@@ -55,7 +55,7 @@ namespace Vulkyrie {
     };
 
     struct GraphicsSettings {
-        ValidationSettings ValidationSettings{};
+        Vulkyrie::ValidationSettings ValidationSettings{};
         Extent2D WindowDimensions{ 800, 600 };
         GraphicsAPI API = GraphicsAPI::Vulkan;
         bool EnableVSync = false;
@@ -94,15 +94,15 @@ namespace Vulkyrie {
 
     struct ApplicationInfo {
         StaticString Name;
-        Version Version;
+        Vulkyrie::Version Version;
     };
 
     struct ApplicationSettings {
         ApplicationInfo GeneralSettings;
-        GraphicsSettings GraphicsSettings;
-        AudioSettings AudioSettings;
-        KeyboardSettings KeyboardSettings;
-        MouseSettings MouseSettings;
+        Vulkyrie::GraphicsSettings GraphicsSettings;
+        Vulkyrie::AudioSettings AudioSettings;
+        Vulkyrie::KeyboardSettings KeyboardSettings;
+        Vulkyrie::MouseSettings MouseSettings;
     };
 
 } // namespace Vulkyrie

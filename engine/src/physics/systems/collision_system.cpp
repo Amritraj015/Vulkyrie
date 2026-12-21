@@ -1270,7 +1270,8 @@ namespace Vulkyrie {
                     }
                 }
 
-                VASSERT(minDepthManifoldIndex >= 0, "Minimum depth manifold index should be valid when trying to reduce potential contact manifolds.");
+                VASSERT(minDepthManifoldIndex != std::numeric_limits<u32>::max(),
+                        "Minimum depth manifold index should be valid when trying to reduce potential contact manifolds.");
 
                 // Remove the potential contact manifold with the smallest depth from this contact pair.
                 pair.RemovePotentialManifoldAtIndex(minDepthManifoldIndex);

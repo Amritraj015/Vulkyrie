@@ -37,7 +37,7 @@ namespace Vulkyrie {
         f32 DepthBiasConstant{ 0.0f };
         f32 DepthBiasSlope{ 0.0f };
         CullMode Cull{ CullMode::Back };
-        FrontFace FrontFace{ FrontFace::CounterClockwise };
+        Vulkyrie::FrontFace FrontFace{ FrontFace::CounterClockwise };
         PolygonFillMode FillMode{ PolygonFillMode::Fill };
         bool DepthClamp{ false };
         bool DepthBiasEnabled{ false };
@@ -83,7 +83,7 @@ namespace Vulkyrie {
         RasterState Raster{};
         DepthStencilState DepthStencil{};
         BlendState Blends[kMaxColorAttachments]{};
-        RenderTargetLayout RenderTargetLayout{};
+        Vulkyrie::RenderTargetLayout RenderTargetLayout{};
         u32 PushConstantBytes{ 0 };
 
 #if defined(VE_VK_ENABLE_VALIDATION)

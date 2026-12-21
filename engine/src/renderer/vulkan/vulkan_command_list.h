@@ -28,7 +28,7 @@ namespace Vulkyrie {
             return mVkCommandBufferHandle;
         }
 
-        [[nodiscard]] VE_INLINE QueueType QueueType() const noexcept {
+        [[nodiscard]] VE_INLINE Vulkyrie::QueueType QueueType() const noexcept {
             return mQueueType;
         }
 

@@ -465,7 +465,7 @@ namespace Vulkyrie {
 #if defined(VE_PLATFORM_LINUX)
             cpu_set_t cpuSet;
             CPU_ZERO(&cpuSet);
-            CPU_SET(static_cast<i32>(core % coreCount), &cpuSet);
+            CPU_SET(static_cast<std::size_t>(core % coreCount), &cpuSet);
             if (pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t), &cpuSet) != 0) {
                 VWARN("JobSystem: failed to pin worker to core {}.", core % coreCount);
             }

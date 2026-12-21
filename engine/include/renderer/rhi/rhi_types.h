@@ -68,9 +68,9 @@ namespace Vulkyrie {
     // -------------------------------------------------------------------
 
     struct DeviceCreationInfo {
-        DeviceCreationInfo(const ApplicationInfo &info,
-                           WindowHandle windowHandle,
-                           const GraphicsSettings &graphicsSettings = {},
+        DeviceCreationInfo(const Vulkyrie::ApplicationInfo &info,
+                           Vulkyrie::WindowHandle windowHandle,
+                           const Vulkyrie::GraphicsSettings &graphicsSettings = {},
                            u32 maxBuffers = 65536,
                            u32 maxTransientBuffers = 128,
                            u32 maxTextures = 262144,
@@ -94,9 +94,9 @@ namespace Vulkyrie {
             , EnableVSync(enableVSync) {
         }
 
-        ApplicationInfo ApplicationInfo;
-        WindowHandle WindowHandle;
-        GraphicsSettings GraphicsSettings;
+        Vulkyrie::ApplicationInfo ApplicationInfo;
+        Vulkyrie::WindowHandle WindowHandle;
+        Vulkyrie::GraphicsSettings GraphicsSettings;
 
         u32 MaxBuffers;
         u32 MaxTransientBuffers;

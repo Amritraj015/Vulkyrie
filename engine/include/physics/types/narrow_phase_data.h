@@ -13,7 +13,7 @@ namespace Vulkyrie {
         NarrowPhaseData(u64 pairID,
                         Entity colliderOneEntity,
                         Entity colliderTwoEntity,
-                        LastFrameCollisionData &lastFrameCollisionInfo,
+                        Vulkyrie::LastFrameCollisionData &lastFrameCollisionInfo,
                         CollisionShape &shapeOne,
                         CollisionShape &shapeTwo,
                         const TransformComponent &shapeOneToWorldTransform,
@@ -37,7 +37,7 @@ namespace Vulkyrie {
         ContactPointData ContactPoints[MAX_CONTACT_POINTS_PER_PAIR_IN_NARROW_PHASE];
         TransformComponent ShapeOneToWorldTransform;
         TransformComponent ShapeTwoToWorldTransform;
-        LastFrameCollisionData &LastFrameCollisionData;
+        Vulkyrie::LastFrameCollisionData &LastFrameCollisionData;
         Entity ColliderOneEntity;
         Entity ColliderTwoEntity;
         CollisionShape &ShapeOne;

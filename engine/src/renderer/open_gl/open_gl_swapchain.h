@@ -21,7 +21,7 @@ namespace Vulkyrie {
         [[nodiscard]] bool Present(u32 imageIndex, u32 renderFinished);
         void Recreate(u32 width, u32 height, bool vSync);
 
-        [[nodiscard]] VE_INLINE Format Format() const noexcept {
+        [[nodiscard]] VE_INLINE Vulkyrie::Format Format() const noexcept {
             return mFormat;
         }
 

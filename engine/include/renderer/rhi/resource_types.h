@@ -62,7 +62,7 @@ namespace Vulkyrie {
         u32 Depth = 1;
         u32 Mips = 1;
         u32 Layers = 1;
-        Format Format = Format::Undefined;
+        Vulkyrie::Format Format = Format::Undefined;
         TextureDimensions Dimension = TextureDimensions::Texture2D;
         SampleCount Samples = SampleCount::None;
         TextureUsage Usage = TextureUsage::Sampled;
@@ -103,11 +103,11 @@ namespace Vulkyrie {
         f32 MaxLod = 1000.0f;
         Filter MinFilter = Filter::Linear;
         Filter MagFilter = Filter::Linear;
-        MipFilter MipFilter = MipFilter::Linear;
+        Vulkyrie::MipFilter MipFilter = MipFilter::Linear;
         AddressMode AddressU = AddressMode::Repeat;
         AddressMode AddressV = AddressMode::Repeat;
         AddressMode AddressW = AddressMode::Repeat;
-        CompareOp CompareOp = CompareOp::Never;
+        Vulkyrie::CompareOp CompareOp = CompareOp::Never;
         bool CompareEnable = false;
     };
 

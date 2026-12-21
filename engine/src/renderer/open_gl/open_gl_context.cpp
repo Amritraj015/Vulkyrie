@@ -146,7 +146,7 @@ namespace Vulkyrie {
 #endif
 
         const auto &surfaceExtent = mDeviceCreationInfo.GraphicsSettings.WindowDimensions;
-        glViewport(0, 0, surfaceExtent.Width, surfaceExtent.Height);
+        glViewport(0, 0, static_cast<GLsizei>(surfaceExtent.Width), static_cast<GLsizei>(surfaceExtent.Height));
 
         mContextCreated = true;
 

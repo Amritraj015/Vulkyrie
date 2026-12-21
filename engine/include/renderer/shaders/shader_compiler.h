@@ -19,7 +19,7 @@ namespace Vulkyrie {
 
     struct ShaderCompileResult final {
         std::vector<std::byte> Blob; // SPIR-V words or GLSL text
-        ShaderKey ShaderKey{};
+        Vulkyrie::ShaderKey ShaderKey{};
         std::string ErrorLog;
 
         [[nodiscard]] VE_INLINE bool Ok() const noexcept {

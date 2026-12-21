@@ -161,7 +161,8 @@ export namespace Vulkyrie { … }              // drop #pragma once
 
 ## Steps
 
-Each step ends with `/build clang-all-debug` and `/test clang-all-debug` passing, then one commit.
+Each step ends with `clang-all-debug` and `gcc-all-debug` building and their tests passing. Then Raj
+reviews the change, and it is committed only once he approves it: one commit per step.
 
 0. **Baseline.** Record:
    - clean and incremental `clang-all-debug` build times (incremental = touch `physics/body/rigid_body.h`,
@@ -215,7 +216,17 @@ Each step ends with `/build clang-all-debug` and `/test clang-all-debug` passing
    - `clang-all-debug`: builds, 965 tests pass, `operator new` still `T` in `tests`. Clean build 24.2 s
      (338 steps), against 28.1 s: the tests now get a precompiled header too.
    - `clang-benchmarks-release` builds and runs.
-   - `gcc-all-debug` fails, as it already did before this step (see Open risks).
+   - `gcc-all-debug` failed, as it had since before step 0, on GCC-only diagnostics. Fixed in its own
+     commit after step 2:
+     - members named after their own type (`Version Version;`, GCC's `-Wchanges-meaning`) name the type
+       with its namespace: `Vulkyrie::Version Version;`, also in constructor parameters before the member;
+     - four conversion warnings get casts; a `std::ranges::find` of a string literal compares against a
+       `std::string_view`; the device-name `snprintf` in `vulkan_context.cpp` truncates explicitly
+       (`"%.*s"`);
+     - a `VASSERT` in `collision_system.cpp` compared an unsigned index `>= 0`, which can't fail; it now
+       checks the index isn't the not-found value.
+
+     Both compilers now build and pass all 965 tests, and `operator new` is `T` in both test binaries.
 3. **Foundation.** `vulkyrie.types`, then `core/` leaf headers (`status_codes`, `logger`, `asserts`
    support, `constants`, `time_step`, `utilities`, `types/`, `utilities/`), `debug/profiler`,
    `memory/memory_tag` + `memory_scope`. `vlkypch.h` becomes a shim. The highest-risk step: almost
@@ -276,19 +287,6 @@ Each step ends with `/build clang-all-debug` and `/test clang-all-debug` passing
   (step 1). After step 10 no shims remain.
 - Every engine module interface compiles once more for each consuming target with different flags
   (CMake's synthetic targets), a Debug build-time cost the baseline comparison will show.
-- **`gcc-all-debug` hasn't built since before step 0**, so the GCC half of every step is unverified,
-  and decision 10 exists for GCC. At `a344e35`, 76 files fail on GCC-only diagnostics:
-  - `-Wchanges-meaning`: a member named after its own type (`Version Version;` in
-    `core/types/application_types.h`, also `rhi_types.h`, `capabilities.h`, `shader_types.h`,
-    `resource_types.h`, `pipeline_types.h`, `shader_compiler.h`, `narrow_phase_data.h`, and two
-    renderer backends);
-  - `-Wconversion`/`-Wsign-conversion`/`-Wtype-limits` in `open_gl_context.cpp`, `vulkan_context.cpp`,
-    `job_system.cpp`, `collision_system.cpp`;
-  - `std::ranges::find` of a string literal in a `std::vector<std::string>` (`frame_graph_tests.cpp`).
-
-  After step 2 the error set is identical; `engine/src/main.cpp` joins the failing files through the
-  same `application_types.h` errors. At `a344e35` it slipped past them only with GCC's module mode on:
-  compiled by hand without `-fmodules-ts`, it fails there too.
 - Windows presets go unbuilt until someone builds on Windows.
 - clang-tidy isn't installed, so how its checks handle modules is unknown.
 

@@ -310,7 +310,7 @@ TEST_CASE("FrameGraph - Multiple resource types", "[framegraph]") {
     REQUIRE(executionCount == 1);
 
     // A backend that opts out of the access hooks still gets its lifecycle callbacks.
-    REQUIRE(std::ranges::find(fixture.Events(), "AcquireBuffer:1024") != fixture.Events().end());
+    REQUIRE(std::ranges::find(fixture.Events(), std::string_view{ "AcquireBuffer:1024" }) != fixture.Events().end());
 }
 
 TEST_CASE("FrameGraph - Empty graph", "[framegraph]") {

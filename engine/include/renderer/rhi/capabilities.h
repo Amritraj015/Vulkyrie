@@ -52,12 +52,12 @@ namespace Vulkyrie {
     struct DeviceIdentity final {
         char DeviceName[255] = {};
         char DriverInfo[512] = {};
-        VendorID VendorID = VendorID::Unknown;
+        Vulkyrie::VendorID VendorID = VendorID::Unknown;
         u32 DeviceID = 0;
         u32 DriverID = 0;
         u32 ApiVersion = 0;
         u32 DriverVersion = 0;
-        DeviceType DeviceType = DeviceType::Other;
+        Vulkyrie::DeviceType DeviceType = DeviceType::Other;
 
         /** @brief Formats this identity as a human-readable block.
          * @returns One `key: value` pair per line, with no trailing newline. */

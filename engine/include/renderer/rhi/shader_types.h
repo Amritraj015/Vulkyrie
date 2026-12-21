@@ -10,8 +10,8 @@ namespace Vulkyrie {
     struct ShaderKey final {
         u64 SourceHash = 0;
         u64 DefineHash = 0;
-        ShaderStage ShaderStage = ShaderStage::None;
-        ShaderTarget ShaderTarget = ShaderTarget::Count;
+        Vulkyrie::ShaderStage ShaderStage = ShaderStage::None;
+        Vulkyrie::ShaderTarget ShaderTarget = ShaderTarget::Count;
 
         [[nodiscard]] VE_INLINE constexpr bool Valid() const noexcept {
             return 0 != SourceHash;

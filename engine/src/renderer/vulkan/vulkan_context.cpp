@@ -619,7 +619,11 @@ namespace Vulkyrie {
 
             // deviceName is a fixed 256-byte buffer and the destination is 255; copying it as a C
             // string keeps the result terminated instead of carrying the source's tail padding.
-            std::snprintf(caps.Identity.DeviceName, sizeof(caps.Identity.DeviceName), "%s", baseProperties.deviceName);
+            std::snprintf(caps.Identity.DeviceName,
+                          sizeof(caps.Identity.DeviceName),
+                          "%.*s",
+                          static_cast<int>(sizeof(caps.Identity.DeviceName) - 1),
+                          baseProperties.deviceName);
 
             caps.Identity.VendorID = ToVendorID(baseProperties.vendorID);
             caps.Identity.DeviceID = baseProperties.deviceID;
@@ -1509,7 +1513,7 @@ namespace Vulkyrie {
     }
 
     void VulkanContext::test() {
-        const u32 frameResIndex = frameIndex++ % MaxFramesInFlight;
+        const u32 frameResIndex = static_cast<u32>(frameIndex++ % MaxFramesInFlight);
         const u64 signalValue = nextSignalValue++;
         const u64 waitValue = signalValue - MaxFramesInFlight;
 
