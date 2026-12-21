@@ -1,16 +1,21 @@
-#include "core/jobs/job_system.h"
+module;
 
-#include "core/asserts.h"
-#include "core/jobs/job_queue.h"
+#include "vulkyrie_macros.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
+#include <format>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <stop_token>
 #include <thread>
+#include <vector>
 
 #if defined(VE_PLATFORM_LINUX)
 #include <pthread.h>
@@ -18,6 +23,16 @@
 #elif defined(VE_PLATFORM_WINDOWS)
 #include <windows.h>
 #endif
+
+module vulkyrie.core.jobs.job_system;
+
+import vulkyrie.core.logger;
+import vulkyrie.core.jobs.job_queue;
+import vulkyrie.types;
+import vulkyrie.core.status_codes;
+import vulkyrie.memory.memory_scope;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.debug.profiler;
 
 namespace Vulkyrie {
 
