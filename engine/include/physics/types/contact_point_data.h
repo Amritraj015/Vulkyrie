@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vlkypch.h"
+
 namespace Vulkyrie {
 
     /** @brief Struct representing the data for a contact point between two colliding shapes. This struct is used to store information about the contact normal,

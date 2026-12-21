@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vulkyrie_macros.h"
+
 #include "vlkypch.h"
 #include "memory/memory_record.h"
 #include "memory/memory_tag.h"
@@ -7,20 +9,6 @@
 #include <atomic>
 
 namespace Vulkyrie {
-
-    /** @brief Master switch for the deep tier: a per-allocation table recording address, size, tag, thread,
-     * timestamp and (optionally) call site.
-     *
-     * On by default in Debug, off in Release. It costs a hashed insert and erase per allocation, which is fine for
-     * a debug session and not for a shipping frame - the cheap counters stay exact either way, so turning this off
-     * loses leak detection and hot spots but never loses attribution. */
-#if !defined(VE_MEMORY_DEEP_TRACKING)
-#if defined(VE_DEBUG)
-#define VE_MEMORY_DEEP_TRACKING 1
-#else
-#define VE_MEMORY_DEEP_TRACKING 0
-#endif
-#endif
 
     /** @brief Assumed cache-line size, used to keep one subsystem's counters off another's line. Duplicated from
      * `core/jobs/job.h`'s `VE_CACHE_LINE_SIZE` rather than included: the memory subsystem sits below the job

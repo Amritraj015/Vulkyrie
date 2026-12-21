@@ -31,6 +31,20 @@ target_include_directories(tests PRIVATE
     ${CMAKE_SOURCE_DIR}/engine/src
 )
 
+file(GLOB_RECURSE VULKYRIE_TEST_MODULES
+    CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cppm
+)
+
+target_sources(tests
+    PRIVATE
+        FILE_SET CXX_MODULES
+        BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
+        FILES ${VULKYRIE_TEST_MODULES}
+)
+
+vulkyrie_use_prelude(tests)
+
 # ---------------------------
 # CTest Integration
 # ---------------------------

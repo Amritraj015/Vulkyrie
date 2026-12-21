@@ -1,19 +1,12 @@
 #pragma once
 
+#include "vulkyrie_macros.h"
+
 #include "memory/memory_record.h"
 
 #include <string>
 
 namespace Vulkyrie {
-
-    /** @brief Master switch for per-allocation callstack capture. Off by default even in Debug: capturing a stack
-     * costs hundreds of nanoseconds to microseconds per allocation, which is a different order of overhead from the
-     * deep table itself. Turn it on when hunting a specific leak, not as a standing configuration. */
-#define VE_MEMORY_CALLSTACKS 0
-
-#if !defined(VE_MEMORY_CALLSTACKS)
-#define VE_MEMORY_CALLSTACKS 0
-#endif
 
     /** @brief A captured stack, small enough to live inside an allocation record. */
     struct Callstack {

@@ -69,12 +69,45 @@ target_compile_definitions(engine
 )
 
 # ---------------------------
+# Modules
+# ---------------------------
+file(GLOB_RECURSE ENGINE_PUBLIC_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/include/*.cppm)
+file(GLOB_RECURSE ENGINE_PRIVATE_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cppm)
+
+# Private modules the tests import directly, so they go in the public set.
+set(ENGINE_TEST_VISIBLE_MODULES_REGEX "/src/core/(jobs/job_queue|log_formatting)\\.cppm$")
+set(ENGINE_TEST_VISIBLE_MODULES ${ENGINE_PRIVATE_MODULES})
+list(FILTER ENGINE_TEST_VISIBLE_MODULES INCLUDE REGEX ${ENGINE_TEST_VISIBLE_MODULES_REGEX})
+list(FILTER ENGINE_PRIVATE_MODULES EXCLUDE REGEX ${ENGINE_TEST_VISIBLE_MODULES_REGEX})
+
+# Each set only when non-empty: CMake builds the engine's modules again for each importing target, and generation fails
+# when that copy has no sources.
+if(ENGINE_PUBLIC_MODULES OR ENGINE_TEST_VISIBLE_MODULES)
+    target_sources(engine
+        PUBLIC
+            FILE_SET CXX_MODULES
+            BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src
+            FILES ${ENGINE_PUBLIC_MODULES} ${ENGINE_TEST_VISIBLE_MODULES}
+    )
+endif()
+
+if(ENGINE_PRIVATE_MODULES)
+    target_sources(engine
+        PRIVATE
+            FILE_SET engine_private_modules
+            TYPE CXX_MODULES
+            BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
+            FILES ${ENGINE_PRIVATE_MODULES}
+    )
+endif()
+
+# ---------------------------
 # Precompiled Headers
 # ---------------------------
-target_precompile_headers(engine
-    PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/include/vlkypch.h
-)
+vulkyrie_use_prelude(engine)
+
+# Its VMA_IMPLEMENTATION define must reach the VMA header, which the prelude has already included.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/vulkan/vulkan_memory_allocator_impl.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 # ---------------------------
 # Compile shaders, use ${SLANG_EXECUTABLE}
@@ -101,5 +134,7 @@ else()
             -Wsign-conversion 
             -Wpedantic
             -Werror
+            # CMake recompiles each module interface for every importing target and passes Clang an unused -c.
+            $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-unused-command-line-argument>
     )
 endif()

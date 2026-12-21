@@ -81,13 +81,17 @@ verification (MSVC/MinGW presets stay, but nobody builds them here).
    The old `x.h` becomes a three-line shim (`#pragma once`, `#include "vulkyrie_macros.h"`,
    `import <its module>;`), so files not yet converted keep compiling. Step 10 deletes every shim.
 
-10. **Every plain file starts with a prelude header**: every standard and third-party header the project
-    uses, and nothing from the engine. A shim's `import` followed by a real `#include <vector>` fails on
+10. **Every plain file starts with a prelude header** (`engine/include/vulkyrie_prelude.h`): every
+    standard header the project uses, glm, and the third-party headers that engine headers include (volk,
+    VMA, glad, GLFW). Nothing from the engine. ImGui stays out (the engine doesn't link it), as do OpenAL
+    and the platform headers (only `.cpp` files include them). A shim's `import` followed by a real `#include <vector>` fails on
     GCC 16 with redefinition errors (step 1). Behind the prelude, any later `#include` of those headers
     is skipped by its include guard, and both compilers pass. The existing precompiled header becomes
     that prelude, applied to **every** target (`tests`, `benchmarks`, `editor`, `sandbox`, `vulky-cli`,
     `runtime` too). Module files skip it (`SKIP_PRECOMPILE_HEADERS`). A header missing from the prelude
     shows up as a GCC error in the file that includes it: add it to the prelude.
+    `vulkan_memory_allocator_impl.cpp` skips the prelude: its `#define VMA_IMPLEMENTATION` has to reach
+    the VMA header before anything else includes it.
 
 ---
 
@@ -129,14 +133,21 @@ export namespace Vulkyrie { … }              // drop #pragma once
   - `target_sources(engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS include src FILES <glob include/*.cppm + the two test-visible ones>)`;
   - a `PRIVATE FILE_SET CXX_MODULES` for the other `src/*.cppm`;
   - keep the `.cpp` glob.
-- The prelude (decision 10) is the precompiled header of every target. Set the
-  `SKIP_PRECOMPILE_HEADERS` source property on every `.cppm` and converted `.cpp`. Step 10 removes
-  `target_precompile_headers`.
+- The prelude (decision 10) is the precompiled header of every target, through
+  `vulkyrie_use_prelude(<target>)` in the root `Prelude.cmake`, called after the target's last
+  `target_sources()`. It sets `SKIP_PRECOMPILE_HEADERS` on every file in the target's module file sets
+  and on every `.cpp` holding a module declaration. That `.cpp` scan runs at configure time: after
+  converting a `.cpp`, run `cmake --preset <preset>` before building, or it compiles with the prelude. CMake does not skip module files on its
+  own: it force-includes the precompiled header into them too. Step 10 deletes `Prelude.cmake`.
+- **The engine adds each module file set only when it has files.** A library with any module set,
+  even an empty private one, gets a copy built per importing target, and CMake fails generation when
+  that copy has no sources ("No SOURCES given to target: engine@synth_…"). Executables don't get
+  copies, so their empty sets are fine.
 - Add `-Wno-unused-command-line-argument` to the engine's Clang flags. CMake compiles each module
   interface a second time for every consuming target with different flags (a "synthetic target",
   cmake-cxxmodules manual). That compile passes Clang an unused `-c`, which the engine's `-Werror` turns
   into an error (step 1).
-- `tests`, `benchmarks`, `editor`, `examples/sandbox`: their own `CXX_MODULES` file sets.
+- `tests`, `benchmarks`, `editor`, `examples/sandbox`, `vulky-cli`: their own `CXX_MODULES` file sets.
   `tests/src/renderer/support/mock_backend` goes into both the tests and benchmarks sets, as it's shared
   today.
 - Step 11:
@@ -193,6 +204,18 @@ Each step ends with `/build clang-all-debug` and `/test clang-all-debug` passing
    - Turn the precompiled header into the prelude (decision 10) for every target; engine headers leave
      it.
    - Add the empty file sets, the precompiled-header skip and the Clang flag.
+
+   **Done (2026-12-21).**
+   - `vulkyrie_macros.h` holds every engine macro; the headers they came from include it. The `VE_VK_*`
+     macros are in `src/renderer/vulkan/vulkan_macros.h`.
+   - `vulkyrie_prelude.h` is the precompiled header of all six targets (engine, tests, benchmarks,
+     editor, sandbox, vulky). `vlkypch.h` is an ordinary header on top of it, which engine source files
+     reach through their own headers. Only `physics/types/contact_point_data.h` lacked it and gained an
+     `#include "vlkypch.h"`.
+   - `clang-all-debug`: builds, 965 tests pass, `operator new` still `T` in `tests`. Clean build 24.2 s
+     (338 steps), against 28.1 s: the tests now get a precompiled header too.
+   - `clang-benchmarks-release` builds and runs.
+   - `gcc-all-debug` fails, as it already did before this step (see Open risks).
 3. **Foundation.** `vulkyrie.types`, then `core/` leaf headers (`status_codes`, `logger`, `asserts`
    support, `constants`, `time_step`, `utilities`, `types/`, `utilities/`), `debug/profiler`,
    `memory/memory_tag` + `memory_scope`. `vlkypch.h` becomes a shim. The highest-risk step: almost
@@ -253,6 +276,19 @@ Each step ends with `/build clang-all-debug` and `/test clang-all-debug` passing
   (step 1). After step 10 no shims remain.
 - Every engine module interface compiles once more for each consuming target with different flags
   (CMake's synthetic targets), a Debug build-time cost the baseline comparison will show.
+- **`gcc-all-debug` hasn't built since before step 0**, so the GCC half of every step is unverified,
+  and decision 10 exists for GCC. At `a344e35`, 76 files fail on GCC-only diagnostics:
+  - `-Wchanges-meaning`: a member named after its own type (`Version Version;` in
+    `core/types/application_types.h`, also `rhi_types.h`, `capabilities.h`, `shader_types.h`,
+    `resource_types.h`, `pipeline_types.h`, `shader_compiler.h`, `narrow_phase_data.h`, and two
+    renderer backends);
+  - `-Wconversion`/`-Wsign-conversion`/`-Wtype-limits` in `open_gl_context.cpp`, `vulkan_context.cpp`,
+    `job_system.cpp`, `collision_system.cpp`;
+  - `std::ranges::find` of a string literal in a `std::vector<std::string>` (`frame_graph_tests.cpp`).
+
+  After step 2 the error set is identical; `engine/src/main.cpp` joins the failing files through the
+  same `application_types.h` errors. At `a344e35` it slipped past them only with GCC's module mode on:
+  compiled by hand without `-fmodules-ts`, it fails there too.
 - Windows presets go unbuilt until someone builds on Windows.
 - clang-tidy isn't installed, so how its checks handle modules is unknown.
 

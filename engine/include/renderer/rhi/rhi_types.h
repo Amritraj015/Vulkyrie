@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vulkyrie_macros.h"
+
 #include "vlkypch.h"
 #include "core/types/application_types.h"
 
@@ -32,14 +34,6 @@ namespace Vulkyrie {
         SurfaceLost, // The surface object itself is gone; recreate surface AND swapchain
         Timeout,
     };
-
-#define VE_RENDERER_QUEUE_TYPES(X)                                                                                                                             \
-    X(Graphics)                                                                                                                                                \
-    X(Compute)                                                                                                                                                 \
-    X(Transfer)                                                                                                                                                \
-    X(SparseBinding)                                                                                                                                           \
-    X(VideoEncode)                                                                                                                                             \
-    X(VideoDecode)
 
     enum class QueueType : u8 {
 #define X(name) name,

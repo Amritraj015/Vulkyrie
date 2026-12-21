@@ -1,12 +1,8 @@
 #pragma once
 
-#include <cstdint>
+#include "vulkyrie_macros.h"
 
-#define VE_RETURN_ON_FAILURE(expr)                                                                                                                             \
-    do {                                                                                                                                                       \
-        Vulkyrie::StatusCode _s = (expr);                                                                                                                      \
-        if (Vulkyrie::StatusCode::Successful != _s) return _s;                                                                                                 \
-    } while (false)
+#include <cstdint>
 
 namespace Vulkyrie {
     /** @brief This `enum` defines status codes to represent various operation results. */

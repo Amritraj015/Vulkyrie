@@ -1,19 +1,14 @@
 #pragma once
 
-// NOTE: This header is force-included via `vlkypch.h`, so it must stay lightweight and
+// NOTE: `vlkypch.h` includes this header, so it must stay lightweight and
 // self-contained: it depends only on `memory_tag.h` + a couple of freestanding std headers, and it
 // must NOT pull in `memory_tracker.h`/`<atomic>` (the scope stack only tracks the *current tag*,
 // never the byte counters) nor `vlkypch.h` (that would create a circular include).
 #include "memory/memory_tag.h"
+#include "vulkyrie_macros.h"
 
 #include <cstddef>
 #include <cstdint>
-
-// Master switch for scope-based attribution. On by default (including release — the cheap tier is
-// release-safe). Define to 0 before including the engine to compile `VE_MEMORY_SCOPE` out entirely.
-#if !defined(VE_MEMORY_TRACKING)
-#define VE_MEMORY_TRACKING 1
-#endif
 
 namespace Vulkyrie {
 
@@ -35,7 +30,7 @@ namespace Vulkyrie {
 
         // Anchor forcing the `global_new_delete.cpp` translation unit to be linked even out of the
         // `engine` static library. The `inline` variable's initializer ODR-uses the function in every
-        // TU that sees this header (i.e. everything, via the PCH), so the linker must pull in the
+        // TU that sees this header (every file that includes `vlkypch.h`), so the linker must pull in the
         // object file that defines it — which also carries the `operator new`/`delete` replacements.
         int ForceLinkGlobalNewDelete();
         [[maybe_unused]] inline int gForceLinkGlobalNewDelete = ForceLinkGlobalNewDelete();
@@ -90,22 +85,8 @@ namespace Vulkyrie {
             PopMemoryTag();
         }
 
-        // Non-copyable and non-movable: the guard is strictly tied to its stack frame. (Written out
-        // manually rather than via VE_DELETE_MOVE_AND_COPY to keep this header self-contained.)
-        MemoryScope(const MemoryScope &) = delete;
-        MemoryScope &operator=(const MemoryScope &) = delete;
-        MemoryScope(MemoryScope &&) = delete;
-        MemoryScope &operator=(MemoryScope &&) = delete;
+        // Non-copyable and non-movable: the guard is strictly tied to its stack frame.
+        VE_DELETE_MOVE_AND_COPY(MemoryScope);
     };
 
 } // namespace Vulkyrie
-
-#if VE_MEMORY_TRACKING
-#define VE_MEMORY_SCOPE_CONCAT(a, b) a##b
-#define VE_MEMORY_SCOPE_LINE(tag, line) ::Vulkyrie::MemoryScope VE_MEMORY_SCOPE_CONCAT(veMemoryScope, line)(tag)
-#define VE_MEMORY_SCOPE(tag) VE_MEMORY_SCOPE_LINE(tag, __LINE__)
-#else
-#define VE_MEMORY_SCOPE_CONCAT(a, b) 
-#define VE_MEMORY_SCOPE_LINE(tag, line) 
-#define VE_MEMORY_SCOPE(tag) 
-#endif

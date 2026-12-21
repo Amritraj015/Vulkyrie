@@ -1,28 +1,14 @@
 #pragma once
 
-// NOTE: This header is force-included via `vlkypch.h` (through `memory_scope.h`), so it must stay
-// self-contained and must NOT include `vlkypch.h` — doing so would create a circular include.
+// NOTE: `vlkypch.h` includes this header (through `memory_scope.h`), so it must stay self-contained and must NOT
+// include `vlkypch.h` — doing so would create a circular include.
+#include "vulkyrie_macros.h"
+
 #include <array>
 #include <cstdint>
 #include <string_view>
 
 namespace Vulkyrie {
-
-#define VE_MEMORY_TAGS(X)                                                                                                                                      \
-    X(Physics)                                                                                                                                                 \
-    X(Rendering)                                                                                                                                               \
-    X(Audio)                                                                                                                                                   \
-    X(Core)                                                                                                                                                    \
-    X(Input)                                                                                                                                                   \
-    X(Events)                                                                                                                                                  \
-    X(Networking)                                                                                                                                              \
-    X(Materials)                                                                                                                                               \
-    X(Platform)                                                                                                                                                \
-    X(Assets)                                                                                                                                                  \
-    X(Editor)                                                                                                                                                  \
-    X(GpuVram)                                                                                                                                                 \
-    X(ThirdParty)                                                                                                                                              \
-    X(Untagged)
 
     /** @brief Identifies the engine subsystem an allocation is attributed to. Values are contiguous
      * from 0 so the tag can index directly into the tracker's per-subsystem counter array. */

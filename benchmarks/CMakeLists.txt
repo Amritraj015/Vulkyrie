@@ -35,6 +35,22 @@ target_include_directories(benchmarks PRIVATE
     ${CMAKE_SOURCE_DIR}/tests/src
 )
 
+# The renderer mocks are shared with the tests.
+file(GLOB_RECURSE VULKYRIE_BENCHMARK_MODULES
+    CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cppm
+    ${CMAKE_SOURCE_DIR}/tests/src/renderer/support/*.cppm
+)
+
+target_sources(benchmarks
+    PRIVATE
+        FILE_SET CXX_MODULES
+        BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/tests/src
+        FILES ${VULKYRIE_BENCHMARK_MODULES}
+)
+
+vulkyrie_use_prelude(benchmarks)
+
 # ---------------------------
 # CTest Integration
 # ---------------------------

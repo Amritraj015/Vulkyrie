@@ -1,21 +1,11 @@
 #pragma once
 
+#include "vulkyrie_macros.h"
+
 #include "core/status_codes.h"
 #include <string_view>
 #include <format>
 #include <memory>
-
-// The following macro expansion values must align with the LogLevel enum values.
-#define VULKYRIE_FATAL_LEVEL_LOG 0 // This is not required but added for completeness.
-#define VULKYRIE_ERROR_LEVEL_LOG 1
-#define VULKYRIE_WARN_LEVEL_LOG 2
-#define VULKYRIE_INFO_LEVEL_LOG 3
-#define VULKYRIE_DEBUG_LEVEL_LOG 4
-#define VULKYRIE_TRACE_LEVEL_LOG 5
-
-#if not defined(VE_LOG_LEVEL)
-#define VE_LOG_LEVEL VULKYRIE_ERROR_LEVEL_LOG
-#endif
 
 namespace Vulkyrie {
 
@@ -87,44 +77,3 @@ namespace Vulkyrie {
         static std::unique_ptr<LogSink> _logSink;
     };
 } // namespace Vulkyrie
-
-// clang-format off
-
-// Captures the file and line of the macro's expansion point. Kept as its own macro so every level agrees.
-#define VE_LOG_SITE LogSite{ FileNameFromPath(__FILE__), __LINE__ }
-
-// Logs a fatal message.
-#define VFATAL(fmt, ...) Logger::Log(LogLevel::Fatal, VE_LOG_SITE, fmt __VA_OPT__(,) __VA_ARGS__)
-
-// Logs an error message.
-#define VERROR(fmt, ...) Logger::Log(LogLevel::Error, VE_LOG_SITE, fmt __VA_OPT__(,) __VA_ARGS__)
-
-// Logs a warning message if warning level logs are enabled else noop.
-#if VE_LOG_LEVEL >= VULKYRIE_WARN_LEVEL_LOG
-#define VWARN(fmt, ...) Logger::Log(LogLevel::Warn, VE_LOG_SITE, fmt __VA_OPT__(,) __VA_ARGS__)
-#else
-#define VWARN(fmt, ...)
-#endif
-
-// Logs an info message if info level logs are enabled else noop.
-#if VE_LOG_LEVEL >= VULKYRIE_INFO_LEVEL_LOG
-#define VINFO(fmt, ...) Logger::Log(LogLevel::Info, VE_LOG_SITE, fmt __VA_OPT__(,) __VA_ARGS__)
-#else
-#define VINFO(fmt, ...)
-#endif
-
-// Logs a debug message if debug level logs are enabled else noop.
-#if VE_LOG_LEVEL >= VULKYRIE_DEBUG_LEVEL_LOG
-#define VDEBUG(fmt, ...) Logger::Log(LogLevel::Debug, VE_LOG_SITE, fmt __VA_OPT__(,) __VA_ARGS__)
-#else
-#define VDEBUG(fmt, ...)
-#endif
-
-// Logs a trace message if trace level logs are enabled else noop.
-#if VE_LOG_LEVEL >= VULKYRIE_TRACE_LEVEL_LOG
-#define VTRACE(fmt, ...) Logger::Log(LogLevel::Trace, VE_LOG_SITE, fmt __VA_OPT__(,) __VA_ARGS__)
-#else
-#define VTRACE(fmt, ...)
-#endif
-
-// clang-format on
