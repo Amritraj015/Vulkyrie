@@ -1,6 +1,30 @@
-#include "renderer/vulkan/vulkan_swapchain.h"
-#include "renderer/vulkan/vulkan_context.h"
-#include "renderer/vulkan/vulkan_utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+#include "renderer/vulkan/vulkan_macros.h"
+
+#include <algorithm>
+#include <array>
+#include <expected>
+#include <limits>
+#include <utility>
+
+#include <volk.h>
+
+module vulkyrie.renderer.vulkan.vulkan_context;
+
+import vulkyrie.renderer.vulkan.vulkan_utilities;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.status_codes;
+import vulkyrie.core.types.application_types;
+import vulkyrie.core.types.handle;
+import vulkyrie.core.types.static_string;
+import vulkyrie.memory.allocators.tracked_std_allocator;
+import vulkyrie.renderer.rhi.constants;
+import vulkyrie.renderer.rhi.formats;
+import vulkyrie.renderer.vulkan.vulkan_host_allocator;
+import vulkyrie.renderer.vulkan.vulkan_types;
 
 namespace Vulkyrie {
 

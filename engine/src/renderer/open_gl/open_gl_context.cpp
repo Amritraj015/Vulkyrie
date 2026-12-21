@@ -1,6 +1,24 @@
-#include "renderer/open_gl/open_gl_context.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <string_view>
+
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
+
+module vulkyrie.renderer.open_gl.open_gl_context;
+
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.status_codes;
+import vulkyrie.core.types.application_types;
+import vulkyrie.core.types.static_string;
+import vulkyrie.renderer.rhi.barrier_types;
+import vulkyrie.renderer.rhi.pipeline_types;
+import vulkyrie.renderer.rhi.resource_types;
+import vulkyrie.renderer.rhi.rhi_types;
+import vulkyrie.renderer.open_gl.open_gl_types;
 
 namespace Vulkyrie {
 

@@ -1,4 +1,4 @@
-#include "renderer/shaders/shader_compiler.h"
+module vulkyrie.renderer.shaders.shader_compiler;
 
 namespace Vulkyrie {
 

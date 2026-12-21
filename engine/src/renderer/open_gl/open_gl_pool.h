@@ -1,7 +1,5 @@
 #pragma once
 
-namespace Vulkyrie {
+#include "vulkyrie_macros.h"
 
-    class OpenGLPool {};
-
-} // namespace Vulkyrie
+import vulkyrie.renderer.open_gl.open_gl_pool;

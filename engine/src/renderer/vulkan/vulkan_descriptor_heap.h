@@ -1,14 +1,5 @@
 #pragma once
 
-#include <volk.h>
+#include "vulkyrie_macros.h"
 
-namespace Vulkyrie {
-
-    class VulkanDescriptorHeap final {
-    public:
-        [[nodiscard]] VkDescriptorSetLayout Layout() const noexcept {
-            return VK_NULL_HANDLE;
-        }
-    };
-
-} // namespace Vulkyrie
+import vulkyrie.renderer.vulkan.vulkan_descriptor_heap;

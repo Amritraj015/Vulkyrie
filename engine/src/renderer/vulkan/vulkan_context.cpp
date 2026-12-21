@@ -1,11 +1,47 @@
-#include "renderer/vulkan/vulkan_context.h"
-#include "core/utilities.h"
-#include "memory/memory_tracker.h"
-#include "renderer/rhi/resource_types.h"
-#include "renderer/vulkan/vulkan_queue.h"
-#include "renderer/vulkan/vulkan_utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+#include "renderer/vulkan/vulkan_macros.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <expected>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
 #include <vulkyrie_version.h>
 #include <GLFW/glfw3.h>
+
+#include <volk.h>
+#include <vk_mem_alloc.h>
+
+module vulkyrie.renderer.vulkan.vulkan_context;
+
+import vulkyrie.core.utilities;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.renderer.rhi.resource_types;
+import vulkyrie.renderer.vulkan.vulkan_utilities;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.status_codes;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.core.types.application_types;
+import vulkyrie.core.types.handle;
+import vulkyrie.core.types.static_string;
+import vulkyrie.renderer.rhi.barrier_types;
+import vulkyrie.renderer.rhi.capabilities;
+import vulkyrie.renderer.rhi.formats;
+import vulkyrie.renderer.rhi.pipeline_types;
+import vulkyrie.renderer.rhi.rhi_types;
+import vulkyrie.renderer.rhi.shader_types;
+import vulkyrie.renderer.vulkan.vulkan_types;
 
 namespace Vulkyrie {
 

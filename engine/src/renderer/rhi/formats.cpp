@@ -1,6 +1,13 @@
-#include "renderer/rhi/formats.h"
+module;
 
-#include "core/asserts.h"
+#include "vulkyrie_macros.h"
+
+#include <iterator>
+
+module vulkyrie.renderer.rhi.formats;
+
+import vulkyrie.core.logger;
+import vulkyrie.types;
 
 namespace Vulkyrie {
 

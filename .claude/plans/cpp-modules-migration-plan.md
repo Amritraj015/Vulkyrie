@@ -146,7 +146,15 @@ export namespace Vulkyrie { … }              // drop #pragma once
   `vlkypch.h` handed them: logger, profiler, memory scope, glm. The compile errors list them.
 - **A member function defined inside a class body is not implicitly `inline` in a module.** Keep
   `VE_INLINE` where it is today, and don't add `inline` everywhere. The Release benchmark check
-  (Verification) decides whether any hot function needs it.
+  (Verification) decides whether any hot function needs it. Clang emits such a function once, in its
+  module's object file, and never inlines it into another module unit, including that module's own
+  implementation files (step 7: the `PassNode` and `ResourceNode` constructors, now `inline`).
+- **Third-party API headers are included by every module file that uses them.** `volk.h`,
+  `vk_mem_alloc.h`, `glad/glad.h`, `GLFW/glfw3.h`: their macros (`VK_SUCCESS`, `GL_*`) never come through
+  an import, and plain files got them from the prelude.
+- **A template's std operators need their header in the template's own preamble.** `nullptr == mContext`
+  on a `Scope` in `Device<B>` needs `<memory>` in `device.cppm`, even though `vulkyrie.types` includes it:
+  a module's includes don't carry through an import.
 - **Logger macros call `Logger::Log` unqualified,** so they still have to expand inside `namespace Vulkyrie`.
 - **Namespace-scope `static` becomes `inline`.** A module can't export a name with internal linkage
   ([module.interface]), so `static constexpr X Name` becomes `inline constexpr X Name` (step 4:
@@ -325,6 +333,30 @@ reviews the change, and it is committed only once he approves it: one commit per
      machine, not the change. Compare later steps against a side-by-side build, not the baseline table.
 7. **`renderer/`**, including the frame-graph and Vulkan clusters, the private backend modules and the
    explicit `template class RendererImpl<…>;` instantiations.
+
+   **Done (2026-12-21).**
+   - 55 headers: 35 public module files and 20 private, as 45 modules. The three clusters keep their
+     central header as the main file (no member includes it): `frame_graph` with 4 partitions,
+     `frame_graph_core` with 2, `vulkan_context` with 4.
+   - 17 sources became implementation files. `vulkan_renderer.cpp` and `open_gl_renderer.cpp` have no
+     header of their own; they join `vulkyrie.renderer.renderer`, because they define the
+     `CreateVulkanRenderer`/`CreateOpenGLRenderer` that `renderer.cpp` declares (a plain file would need
+     `extern "C++"` on both). `vulkan_memory_allocator_impl.cpp` stays plain (decision 10).
+   - `vulkan_macros.h` stays a macro header; files that use `VE_VK_*` include it in their preamble.
+     `vulkan_barrier.h` and `vulkan_descriptor_heap.cpp` are empty and were left alone.
+   - Source changes beyond the recipe:
+     - 12 bodiless declarations lose `VE_INLINE` (step 4's rule): `PipelineCache`'s `PreCompile`,
+       `LoadFromDisk`, `SaveToDisk`, `Size`, and the eight `ToGL*` helpers in `open_gl_utilities`;
+     - `open_gl_utilities` imports `vulkyrie.renderer.rhi.access`: the header used `ResourceState`
+       without including `access.h`;
+     - `PassNode` and `ResourceNode`'s constructors are `inline` (benchmarks below);
+     - `resource_types.cppm` static-asserts `TextureDescriptor{} == TextureDescriptor{}` and the same for
+       `BufferDescriptor`, for a GCC crash (Open risks).
+   - `clang-all-debug` and `gcc-all-debug` build, 965 tests pass on both, `operator new` is `T` in both.
+   - `[framegraph]` benchmarks, step 6 and step 7 side by side, 5 alternating runs each: declaring 41
+     passes was 20% slower (2.41 → 2.89 µs warm, 4.00 → 4.77 µs fresh) because the two node
+     constructors stopped inlining into `frame_graph_core.cpp`. With them `inline`, every row is within
+     noise (warm 2.41 vs 2.42 µs, fresh 4.13 vs 3.98 µs).
 8. **`core/application` cluster, `platform`, `main.cpp`, umbrella modules.** `vulkyrie.h` becomes a shim.
    `inputs.cpp` becomes `vulkyrie.input.inputs`'s implementation file, and the `extern "C++"` block
    in `inputs.cppm` goes (decision 5).
@@ -357,6 +389,17 @@ reviews the change, and it is committed only once he approves it: one commit per
   - clangd go-to-definition works in a converted file.
 
 ## Open risks
+
+- **GCC 16 crashes defining an imported defaulted comparison in a plain file.** When a plain file (a
+  test) is the first to compare two values of a module's type whose `operator==` is `= default`, GCC
+  must define the operator there and segfaults. Step 7 hit it with `TextureDescriptor` and
+  `BufferDescriptor` in `transient_pool_tests.cpp`. The member form crashes too. The workaround makes
+  the module define it: `static_assert(T{} == T{});` after the type. The other 12 defaulted comparisons
+  haven't triggered it; add the same line to any that does.
+- CMake's per-consumer copies of the engine's module files don't get the engine's private flags, so
+  Clang prints "argument unused during compilation: '-c'" for each of them (warnings, not errors,
+  since `-Werror` is private too). Making `-Wno-unused-command-line-argument` public would silence it;
+  step 10 can decide.
 
 - **GCC can't merge a libstdc++ hidden friend instantiated twice.** If a plain file's textual code (an
   unconverted engine header's inline functions) instantiates a libstdc++ hidden friend before an import

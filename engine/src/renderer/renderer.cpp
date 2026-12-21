@@ -1,5 +1,16 @@
-#include "renderer/renderer.h"
-#include "core/asserts.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <utility>
+
+module vulkyrie.renderer.renderer;
+
+import vulkyrie.core.logger;
+import vulkyrie.types;
+import vulkyrie.core.graphics_api;
+import vulkyrie.core.types.static_string;
+import vulkyrie.renderer.rhi.rhi_types;
 
 namespace Vulkyrie {
 

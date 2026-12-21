@@ -1,10 +1,13 @@
-#include "vlkypch.h"
-#include "renderer/renderer_impl.h"
-#include "renderer/backend_concepts.h"
-#include "renderer/open_gl/open_gl_backend.h"
-#include "renderer/frame_graph/frame_graph_concepts.h"
-#include "renderer/frame_graph/resources/frame_graph_buffer.h"
-#include "renderer/frame_graph/resources/frame_graph_texture.h"
+module vulkyrie.renderer.renderer;
+
+import vulkyrie.renderer.renderer_impl;
+import vulkyrie.renderer.backend_concepts;
+import vulkyrie.renderer.open_gl.open_gl_backend;
+import vulkyrie.renderer.frame_graph.frame_graph;
+import vulkyrie.renderer.frame_graph.resources.frame_graph_buffer;
+import vulkyrie.renderer.frame_graph.resources.frame_graph_texture;
+import vulkyrie.types;
+import vulkyrie.renderer.rhi.rhi_types;
 
 namespace Vulkyrie {
 

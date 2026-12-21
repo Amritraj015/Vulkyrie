@@ -1,9 +1,27 @@
-#include "renderer/frame_graph/frame_graph_core.h"
+module;
 
-#include "core/logger.h"
-#include "memory/memory_scope.h"
+#include "vulkyrie_macros.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <functional>
+#include <limits>
+#include <ranges>
+#include <span>
 #include <sstream>
+#include <string>
+#include <utility>
+
+module vulkyrie.renderer.frame_graph.frame_graph_core;
+
+import vulkyrie.core.logger;
+import vulkyrie.memory.memory_scope;
+import vulkyrie.types;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.core.types.handle;
+import vulkyrie.core.types.static_string;
+import vulkyrie.renderer.frame_graph.frame_graph_types;
+import vulkyrie.renderer.rhi.barrier_types;
 
 namespace Vulkyrie::detail {
 

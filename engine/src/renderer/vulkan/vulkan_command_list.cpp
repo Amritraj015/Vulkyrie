@@ -1,6 +1,21 @@
-#include "renderer/vulkan/vulkan_command_list.h"
-#include "renderer/vulkan/vulkan_context.h"
-#include "renderer/vulkan/vulkan_utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+#include "renderer/vulkan/vulkan_macros.h"
+
+#include <array>
+#include <optional>
+#include <span>
+
+#include <volk.h>
+
+module vulkyrie.renderer.vulkan.vulkan_context;
+
+import vulkyrie.renderer.vulkan.vulkan_utilities;
+import vulkyrie.types;
+import vulkyrie.core.types.static_string;
+import vulkyrie.renderer.rhi.barrier_types;
+import vulkyrie.renderer.rhi.rhi_types;
 
 namespace Vulkyrie {
 

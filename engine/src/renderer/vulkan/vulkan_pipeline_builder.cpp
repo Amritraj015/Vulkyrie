@@ -1,6 +1,31 @@
-#include "renderer/vulkan/vulkan_pipeline_builder.h"
-#include "renderer/vulkan/vulkan_context.h"
-#include "renderer/vulkan/vulkan_utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+#include "renderer/vulkan/vulkan_macros.h"
+
+#include <array>
+#include <expected>
+#include <iterator>
+#include <span>
+#include <utility>
+
+#include <volk.h>
+
+module vulkyrie.renderer.vulkan.vulkan_context;
+
+import vulkyrie.renderer.vulkan.vulkan_utilities;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.status_codes;
+import vulkyrie.core.types.static_string;
+import vulkyrie.renderer.rhi.formats;
+import vulkyrie.renderer.rhi.pipeline_types;
+import vulkyrie.renderer.rhi.resource_types;
+import vulkyrie.renderer.rhi.rhi_types;
+import vulkyrie.renderer.rhi.shader_types;
+import vulkyrie.renderer.vulkan.vulkan_descriptor_heap;
+import vulkyrie.renderer.vulkan.vulkan_host_allocator;
+import vulkyrie.renderer.vulkan.vulkan_types;
 
 namespace Vulkyrie {
 

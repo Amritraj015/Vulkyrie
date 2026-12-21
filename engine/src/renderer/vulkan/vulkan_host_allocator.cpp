@@ -1,6 +1,20 @@
-#include "renderer/vulkan/vulkan_host_allocator.h"
+module;
 
-#include "memory/memory_tracker.h"
+#include "vulkyrie_macros.h"
+
+#include <atomic>
+#include <cstddef>
+
+#include <volk.h>
+
+module vulkyrie.renderer.vulkan.vulkan_host_allocator;
+
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.memory.allocators.heap_allocator;
+import vulkyrie.memory.allocators.untracked_allocator;
 
 namespace Vulkyrie {
 

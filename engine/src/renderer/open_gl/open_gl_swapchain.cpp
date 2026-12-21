@@ -1,4 +1,9 @@
-#include "renderer/open_gl/open_gl_swapchain.h"
+module vulkyrie.renderer.open_gl.open_gl_swapchain;
+
+import vulkyrie.types;
+import vulkyrie.core.types.application_types;
+import vulkyrie.renderer.rhi.formats;
+import vulkyrie.renderer.open_gl.open_gl_context;
 
 namespace Vulkyrie {
 

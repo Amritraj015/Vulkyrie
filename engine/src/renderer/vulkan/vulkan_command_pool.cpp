@@ -1,5 +1,26 @@
-#include "renderer/vulkan/vulkan_command_pool.h"
-#include "renderer/vulkan/vulkan_utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+#include "renderer/vulkan/vulkan_macros.h"
+
+#include <array>
+#include <cstddef>
+#include <optional>
+#include <utility>
+
+#include <volk.h>
+
+module vulkyrie.renderer.vulkan.vulkan_command_pool;
+
+import vulkyrie.renderer.vulkan.vulkan_utilities;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.types.static_string;
+import vulkyrie.memory.allocators.tracked_std_allocator;
+import vulkyrie.renderer.rhi.rhi_types;
+import vulkyrie.renderer.vulkan.vulkan_context;
+import vulkyrie.renderer.vulkan.vulkan_host_allocator;
+import vulkyrie.renderer.vulkan.vulkan_types;
 
 namespace Vulkyrie {
 

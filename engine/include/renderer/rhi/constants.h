@@ -1,7 +1,5 @@
 #pragma once
 
-namespace Vulkyrie {
+#include "vulkyrie_macros.h"
 
-    inline constexpr u32 kInvalidRendererIndex = std::numeric_limits<u32>::max();
-
-}
+import vulkyrie.renderer.rhi.constants;
