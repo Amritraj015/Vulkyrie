@@ -1,5 +1,13 @@
-#include "core/ecs/entity_manager.h"
-#include "core/asserts.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.core.ecs.entity_manager;
+
+import vulkyrie.core.logger;
+import vulkyrie.types;
 
 namespace Vulkyrie {
 
