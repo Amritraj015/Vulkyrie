@@ -1,13 +1,19 @@
-#include "memory_test_support.h"
+#include "vulkyrie_macros.h"
 
 #include <catch2/catch_test_macros.hpp>
-#include <memory/callstack.h>
-#include <memory/memory_tracker.h>
 
 #include <algorithm>
 #include <atomic>
 #include <thread>
 #include <vector>
+
+import tests.memory.memory_test_support;
+import vulkyrie.memory.callstack;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.types;
+import vulkyrie.memory.memory_scope;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.memory.memory_record;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::MemoryTests;

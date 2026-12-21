@@ -3,14 +3,16 @@
 // because their slot was recycled into a later incarnation. The rest of the suite only ever passes
 // live handles, so the "detected instead of aliasing a newer job" guarantee the generation exists
 // for is what these tests pin down.
-#include "core/jobs/job_system.h"
-
-#include "jobs_test_support.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
 #include <limits>
+
+import vulkyrie.core.jobs.job_system;
+import tests.core.jobs.jobs_test_support;
+import vulkyrie.types;
+import vulkyrie.core.jobs.job;
 
 using namespace Vulkyrie;
 

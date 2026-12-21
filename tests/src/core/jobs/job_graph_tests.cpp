@@ -1,11 +1,13 @@
-#include "core/jobs/job_system.h"
-
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <thread>
 #include <vector>
+
+import vulkyrie.core.jobs.job_system;
+import vulkyrie.types;
+import vulkyrie.core.jobs.job;
 
 using namespace Vulkyrie;
 

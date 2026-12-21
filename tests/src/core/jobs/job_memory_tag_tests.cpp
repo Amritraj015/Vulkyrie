@@ -3,13 +3,20 @@
 // worker thread. `JobSystem::Create` captures the submitting thread's tag and execution re-enters
 // it, so a VE_MEMORY_SCOPE on the main thread follows the work onto every worker. This test keeps
 // that seam from rotting.
-#include "core/jobs/job_system.h"
-#include "memory/memory_tracker.h"
+
+#include "vulkyrie_macros.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
 #include <cstddef>
+
+import vulkyrie.core.jobs.job_system;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.types;
+import vulkyrie.memory.memory_scope;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.core.jobs.job;
 
 using namespace Vulkyrie;
 

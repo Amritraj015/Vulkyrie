@@ -3,13 +3,14 @@
 // under every job-system number: whatever a push/pop pair costs here is paid by every job that is
 // ever queued, so a regression that shows up in dispatch overhead can be attributed here or ruled
 // out from here.
-#include "support/benchmark_support.h"
-
-#include "core/jobs/job_queue.h"
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/benchmark/catch_chronometer.hpp>
 #include <catch2/catch_test_macros.hpp>
+
+import benchmarks.support.benchmark_support;
+import vulkyrie.core.jobs.job_queue;
+import vulkyrie.types;
 
 using namespace Vulkyrie;
 

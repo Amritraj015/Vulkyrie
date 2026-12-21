@@ -26,11 +26,6 @@ target_link_libraries(tests PRIVATE
     engine
 )
 
-# White-box tests (e.g. the Chase-Lev deque stress) exercise private engine headers directly.
-target_include_directories(tests PRIVATE
-    ${CMAKE_SOURCE_DIR}/engine/src
-)
-
 file(GLOB_RECURSE VULKYRIE_TEST_MODULES
     CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cppm

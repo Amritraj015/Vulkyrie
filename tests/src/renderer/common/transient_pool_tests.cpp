@@ -1,10 +1,13 @@
-#include "../support/mock_backend.h"
-
-#include "renderer/common/deletion_queue.h"
-#include "renderer/common/transient_pool.h"
-#include "renderer/common/transient_registry.h"
-
 #include <catch2/catch_test_macros.hpp>
+
+import tests.renderer.support.mock_backend;
+import vulkyrie.renderer.common.deletion_queue;
+import vulkyrie.renderer.common.transient_pool;
+import vulkyrie.renderer.common.transient_registry;
+import vulkyrie.core.types.application_types;
+import vulkyrie.core.types.static_string;
+import vulkyrie.renderer.rhi.resource_types;
+import vulkyrie.renderer.rhi.rhi_types;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::RendererTests;

@@ -1,13 +1,13 @@
-#include "support/benchmark_support.h"
-
-#include "core/types/pair.h"
-#include "physics/collision/broadphase/dynamic_aabb_tree.h"
-#include "physics/collision/shapes/aabb.h"
-
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <vector>
+
+import benchmarks.support.benchmark_support;
+import vulkyrie.core.types.pair;
+import vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.types;
 
 using namespace Vulkyrie;
 

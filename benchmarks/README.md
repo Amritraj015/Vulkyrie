@@ -46,7 +46,7 @@ the way.
 ```
 benchmarks/src/
   support/                    scaffolding shared by every benchmark, whatever it measures
-    benchmark_support.h         BusyWork, JobSystemScope, ScalingWorkerCounts, WorkerLabel
+    benchmark_support.cppm      BusyWork, JobSystemScope, ScalingWorkerCounts, WorkerLabel
     benchmark_listener.cpp      brings engine subsystems up once per run
   core/jobs/                  mirrors the engine's module layout, same as tests/src/
 ```
@@ -57,19 +57,19 @@ Sources are globbed (`CONFIGURE_DEPENDS`), so a new file is picked up without to
 
 1. Create `benchmarks/src/<module>/<thing>_benchmarks.cpp`, mirroring the engine's layout — e.g.
    `benchmarks/src/physics/collision/dynamic_aabb_tree_benchmarks.cpp`.
-2. Include the scaffolding as `#include "support/benchmark_support.h"` (the include path is rooted
-   at `src/`, so this works at any depth), plus `<catch2/benchmark/catch_benchmark.hpp>` and
-   `<catch2/catch_test_macros.hpp>`.
+2. Include `<catch2/benchmark/catch_benchmark.hpp>` and `<catch2/catch_test_macros.hpp>`, then
+   `import benchmarks.support.benchmark_support;` and the engine modules the benchmark uses.
+   Third-party includes go before every `import`.
 3. Tag the `TEST_CASE` with the subsystem (`"[physics]"`) so it can be run on its own, and add
    `[scaling]` to worker-count sweeps.
 4. If the subsystem needs its own one-time setup, add it to `benchmark_listener.cpp` rather than to
    individual benchmarks — everything measured should start from the engine's normal running state.
 
 ```cpp
-#include "support/benchmark_support.h"
-
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
+
+import benchmarks.support.benchmark_support;
 
 using namespace Vulkyrie;
 

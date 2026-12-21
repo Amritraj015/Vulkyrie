@@ -4,11 +4,13 @@
 // the scheduler actually leans on are unchecked: the owner pops newest-first (cache-hot), thieves
 // take oldest-first (the long tail of work), a push is rejected only at full capacity (the cue to
 // run a job inline), and the deque stays usable after every one of those edges.
-#include "core/jobs/job_queue.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <optional>
+
+import vulkyrie.core.jobs.job_queue;
+import vulkyrie.types;
 
 using namespace Vulkyrie;
 

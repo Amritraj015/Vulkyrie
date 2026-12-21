@@ -2,9 +2,6 @@
 // what does one job cost when the job itself does nothing (the floor under every other number
 // here), what does a dependency edge add, and does the same fixed workload get faster as the pool
 // grows. Run in Release — a Debug number measures the unoptimized build, not the design.
-#include "support/benchmark_support.h"
-
-#include "core/jobs/job_system.h"
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/benchmark/catch_chronometer.hpp>
@@ -12,6 +9,11 @@
 
 #include <atomic>
 #include <vector>
+
+import benchmarks.support.benchmark_support;
+import vulkyrie.core.jobs.job_system;
+import vulkyrie.types;
+import vulkyrie.core.jobs.job;
 
 using namespace Vulkyrie;
 

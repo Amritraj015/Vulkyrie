@@ -1,12 +1,17 @@
-#include "../memory_test_support.h"
+#include "vulkyrie_macros.h"
 
 #include <catch2/catch_test_macros.hpp>
-#include <memory/allocators/tracked_std_allocator.h>
-#include <memory/allocators/untracked_allocator.h>
-#include <memory/memory_tracker.h>
 
 #include <string>
 #include <vector>
+
+import tests.memory.memory_test_support;
+import vulkyrie.memory.allocators.tracked_std_allocator;
+import vulkyrie.memory.allocators.untracked_allocator;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.types;
+import vulkyrie.memory.memory_scope;
+import vulkyrie.memory.memory_tag;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::MemoryTests;

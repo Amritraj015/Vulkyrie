@@ -1,8 +1,8 @@
-#pragma once
+export module editor.vulkyrie_layer_ui;
 
-#include <vulkyrie.h>
+import vulkyrie;
 
-namespace Vulkyrie::Editor {
+export namespace Vulkyrie::Editor {
     using namespace Vulkyrie;
 
     class VulkyrieLayerUI final : public Layer {

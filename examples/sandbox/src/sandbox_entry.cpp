@@ -1,4 +1,5 @@
-#include "sandbox_application.h"
+import vulkyrie;
+import sandbox.sandbox_application;
 
 using namespace Vulkyrie;
 

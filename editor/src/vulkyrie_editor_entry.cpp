@@ -1,5 +1,5 @@
-#include <vulkyrie.h>
-#include "vulkyrie_editor.h"
+import vulkyrie;
+import editor.vulkyrie_editor;
 
 using namespace Vulkyrie;
 

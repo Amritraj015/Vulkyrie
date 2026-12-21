@@ -1,13 +1,27 @@
-#include "support/benchmark_support.h"
-
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <renderer/frame_graph/frame_graph.h>
-
-#include "renderer/support/mock_backend.h"
 
 #include <string>
 #include <vector>
+
+import benchmarks.support.benchmark_support;
+import vulkyrie.renderer.frame_graph.frame_graph;
+import tests.renderer.support.mock_backend;
+import vulkyrie.types;
+import vulkyrie.core.jobs.job_system;
+import vulkyrie.core.types.application_types;
+import vulkyrie.core.types.static_string;
+import vulkyrie.memory.allocators.arena_allocator;
+import vulkyrie.renderer.common.device;
+import vulkyrie.renderer.common.frame_context;
+import vulkyrie.renderer.common.pipeline_cache;
+import vulkyrie.renderer.common.shader_module_cache;
+import vulkyrie.renderer.common.transient_pool;
+import vulkyrie.renderer.frame_graph.frame_graph_types;
+import vulkyrie.renderer.frame_graph.frame_graph_core;
+import vulkyrie.renderer.rhi.barrier_types;
+import vulkyrie.renderer.rhi.resource_types;
+import vulkyrie.renderer.rhi.rhi_types;
 
 using namespace Vulkyrie;
 

@@ -1,17 +1,22 @@
-#pragma once
+module;
 
-// Scaffolding shared by every benchmark in this binary, regardless of which engine subsystem it
-// measures: a workload primitive the optimizer cannot delete, a scoped job-system reconfiguration
-// for scaling sweeps, and the worker-count sweep itself. Anything a second subsystem would also
-// want belongs here rather than in one benchmark file.
-#include "core/jobs/job_system.h"
+#include "vulkyrie_macros.h"
 
 #include <algorithm>
 #include <string>
 #include <thread>
 #include <vector>
 
-namespace Vulkyrie::Bench {
+export module benchmarks.support.benchmark_support;
+
+import vulkyrie.core.jobs.job_system;
+import vulkyrie.types;
+
+// Scaffolding shared by every benchmark in this binary, regardless of which engine subsystem it
+// measures: a workload primitive the optimizer cannot delete, a scoped job-system reconfiguration
+// for scaling sweeps, and the worker-count sweep itself. Anything a second subsystem would also
+// want belongs here rather than in one benchmark file.
+export namespace Vulkyrie::Bench {
 
     /** @brief Worker count meaning "run the workload on the calling thread with no worker pool" —
      * the serial baseline every scaling number is measured against. Passed to `JobSystemScope`. */

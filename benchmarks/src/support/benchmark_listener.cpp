@@ -2,11 +2,12 @@
 // subsystems with an explicit lifecycle are brought up here — once per run, before the first
 // benchmark, and torn down after the last one. A benchmark for any subsystem can therefore assume
 // the engine is in its normal running state; add subsystems here as they grow benchmarks.
-#include "core/jobs/job_system.h"
-#include "core/logger.h"
 
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
+
+import vulkyrie.core.jobs.job_system;
+import vulkyrie.core.logger;
 
 namespace {
 

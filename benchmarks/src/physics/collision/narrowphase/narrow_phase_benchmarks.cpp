@@ -1,19 +1,15 @@
-#include "support/benchmark_support.h"
-
-#include "physics/collision/narrowphase/capsule_vs_capsule_algorithm.h"
-#include "physics/collision/narrowphase/narrow_phase_data_batch.h"
-#include "physics/collision/narrowphase/sphere_vs_convex_polyhedron_algorithm.h"
-#include "physics/collision/narrowphase/sphere_vs_sphere_algorithm.h"
-#include "physics/collision/shapes/box_shape.h"
-#include "physics/collision/shapes/capsule_shape.h"
-#include "physics/collision/shapes/sphere_shape.h"
-#include "physics/physics_context.h"
-#include "physics/types/last_frame_collision_data.h"
+#include "vulkyrie_macros.h"
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <vector>
+
+import benchmarks.support.benchmark_support;
+import vulkyrie.physics.world;
+import vulkyrie.physics.types.last_frame_collision_data;
+import vulkyrie.types;
+import vulkyrie.core.ecs.entity;
 
 using namespace Vulkyrie;
 

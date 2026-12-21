@@ -1,12 +1,19 @@
-#pragma once
+module;
 
-// Shared probes for the memory tests. Several build configurations deliberately compile parts of the memory
-// subsystem out, and a test that depends on one of them should skip rather than fail.
-#include <memory/memory_tracker.h>
+#include "vulkyrie_macros.h"
 
 #include <cstddef>
 
-namespace Vulkyrie::MemoryTests {
+export module tests.memory.memory_test_support;
+
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.types;
+import vulkyrie.memory.memory_scope;
+import vulkyrie.memory.memory_tag;
+
+// Shared probes for the memory tests. Several build configurations deliberately compile parts of the memory
+// subsystem out, and a test that depends on one of them should skip rather than fail.
+export namespace Vulkyrie::MemoryTests {
 
     /** @brief Reports whether the replaced global `operator new` is actually installed.
      *

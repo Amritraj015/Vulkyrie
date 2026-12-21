@@ -1,9 +1,13 @@
-#pragma once
+module;
 
-#include <vulkyrie.h>
+#include "vulkyrie_macros.h"
+
+export module sandbox.sandbox_application;
+
+import vulkyrie;
+
 // #include "sandbox_void_layer.h"
-
-namespace Sandbox {
+export namespace Sandbox {
     using namespace Vulkyrie;
 
     class SandboxApplication : public Application {

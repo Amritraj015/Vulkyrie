@@ -1,9 +1,8 @@
-#include "frame_graph_test_support.h"
-
-#include "renderer/frame_graph/resources/frame_graph_buffer.h"
-#include "renderer/frame_graph/resources/frame_graph_texture.h"
-
 #include <catch2/catch_test_macros.hpp>
+
+import vulkyrie;
+import tests.renderer.frame_graph.frame_graph_test_support;
+import tests.renderer.support.mock_backend;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::FrameGraphTests;

@@ -384,6 +384,37 @@ reviews the change, and it is committed only once he approves it: one commit per
 9. **Consumers.** `tests`, `benchmarks`, `editor`, `sandbox`, `vulky-cli`, `runtime`:
    - replace includes with imports;
    - convert their own headers into modules of their target.
+
+   **Done (2026-12-21).**
+   - 9 headers became modules named `<target>.<path under the target's src/>`, the target being the CMake
+     target (`vulky` for `vulky-cli`): `tests.core.jobs.jobs_test_support`,
+     `tests.memory.memory_test_support`, `tests.renderer.frame_graph.frame_graph_test_support`,
+     `tests.renderer.support.mock_backend` (built into tests and benchmarks),
+     `benchmarks.support.benchmark_support`, `editor.vulkyrie_editor`, `editor.vulkyrie_layer_ui`,
+     `sandbox.sandbox_application`, `vulky.vulky_cli_arguments`. No shims: each target converted whole.
+   - `vulkyrie_editor.cpp` and `vulkyrie_layer_ui.cpp` are implementation files. Every other source
+     stays a plain file: `vulkyrie_macros.h` if it uses macros, then its third-party and std includes,
+     then its imports (decision 7). The two files that define `CreateApplication` must stay plain
+     (decision 5).
+   - A file that included `vulkyrie.h` imports `vulkyrie` and no other public engine module. The rest
+     import, one for one, the module of each header they included, plus each module in that header's
+     include tree whose names they use.
+   - Not converted: the 16 sandbox layer demos (`sandbox_layer_*.h`, `sandbox_void_layer.h`). No file
+     includes them, and they use the renderer classes parked in `renderer/backup/` (`Shader`,
+     `VertexArray`, …), so they don't compile today. They stay plain headers outside the build.
+   - `runtime` has no engine include, so nothing changed there.
+   - The two files outside the build (`frame_graph_resource_tests.cpp`,
+     `pooled_transients_benchmarks.cpp`) were converted the same way, unverified.
+   - `tests` and `benchmarks` drop their extra include folders (`engine/src`, `benchmarks/src`,
+     `tests/src`): their files include nothing from them.
+   - `MockSilentCommandList`'s `Begin`, `End` and `EmitBarriers` are `inline` (benchmarks below).
+     `benchmarks/README.md` shows the module import.
+   - `clang-all-debug` and `gcc-all-debug` build all six targets, 965 tests pass on both, `operator new`
+     is `T` in both.
+   - Release benchmarks, step 8 and step 9 side by side: `Record + Submit (serial)` was 15% slower
+     (0.57 → 0.66 µs) and `Execute 41 passes (serial, fused)` 5% slower, because the mock command list's
+     calls stopped inlining. With them `inline`, every `[framegraph]` row is within noise (0.567 vs
+     0.554 µs, 0.544 vs 0.548 µs), as are `[physics]`, `[jobs]`, `[parallel-for]` and `[queue]`.
 10. **Cleanup.**
     - Delete all shims, `vlkypch.h` and the precompiled header.
     - Update `CLAUDE.md` (conventions + build sections).
@@ -436,6 +467,7 @@ reviews the change, and it is committed only once he approves it: one commit per
   [PR114275](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=114275) (temploid friends instantiated in
   more than one place aren't deduplicated). It can recur until no plain engine headers remain (end of
   step 8), and in step 9 if a third-party header's inline code does the same before an import.
+  Step 9 didn't hit it, with Catch2 included before the imports in every test.
 
 - **Two renderer files are out of the build.** `frame_graph_resource_tests.cpp` and
   `pooled_transients_benchmarks.cpp` call `Device<B>::GetRegistry()`/`GetTransients()`, which were

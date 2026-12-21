@@ -1,7 +1,10 @@
-#pragma once
+module;
+
 #include <string>
 
-namespace VCLI {
+export module vulky.vulky_cli_arguments;
+
+export namespace VCLI {
     struct VulkyCliArguments {
     public:
         bool showHelp = false;

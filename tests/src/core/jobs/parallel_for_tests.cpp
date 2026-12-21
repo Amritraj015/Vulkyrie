@@ -1,11 +1,13 @@
-#include "core/jobs/parallel_for.h"
-
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
 #include <memory>
 #include <thread>
 #include <vector>
+
+import vulkyrie.core.jobs.parallel_for;
+import vulkyrie.types;
+import vulkyrie.core.jobs.job_system;
 
 using namespace Vulkyrie;
 

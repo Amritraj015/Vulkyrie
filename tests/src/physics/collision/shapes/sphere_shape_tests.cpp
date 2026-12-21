@@ -1,9 +1,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <numbers>
-#include <vulkyrie.h>
 
-#include "physics/collision/shapes/sphere_shape.h"
+import vulkyrie;
 
 using namespace Vulkyrie;
 

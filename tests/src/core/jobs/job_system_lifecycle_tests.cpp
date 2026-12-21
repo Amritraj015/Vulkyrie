@@ -4,16 +4,18 @@
 // Initialize, and the foreign-thread contract. All of it is documented public API with no coverage
 // otherwise — and the synchronous path is what ships whenever a tool or test binary never calls
 // Initialize at all.
-#include "core/jobs/job_system.h"
-#include "core/status_codes.h"
-
-#include "jobs_test_support.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
 #include <thread>
 #include <vector>
+
+import vulkyrie.core.jobs.job_system;
+import vulkyrie.core.status_codes;
+import tests.core.jobs.jobs_test_support;
+import vulkyrie.types;
+import vulkyrie.core.jobs.job;
 
 using namespace Vulkyrie;
 

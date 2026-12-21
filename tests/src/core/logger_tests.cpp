@@ -2,18 +2,21 @@
 // reports failures through it (VASSERT -> VERROR), and the shutdown memory report must not perturb
 // the very counters it is printing. These tests pin that guarantee, using the memory tracker itself
 // as the allocation detector, and cover the call-site prefix each message now carries.
-#include "core/logger.h"
 
-#include "core/log_formatting.h"
-
-#include "memory/memory_tag.h"
-#include "memory/memory_tracker.h"
+#include "vulkyrie_macros.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
 #include <cstdint>
 #include <string_view>
+
+import vulkyrie.core.logger;
+import vulkyrie.core.log_formatting;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.types;
+import vulkyrie.core.status_codes;
 
 using namespace Vulkyrie;
 

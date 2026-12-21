@@ -3,9 +3,8 @@
 #include <set>
 #include <tuple>
 #include <vector>
-#include <vulkyrie.h>
 
-#include "physics/collision/shapes/box_shape.h"
+import vulkyrie;
 
 using namespace Vulkyrie;
 

@@ -1,8 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
-#include <memory/allocators/stack_allocator.h>
-#include <memory/memory_tracker.h>
 
 #include <vector>
+
+import vulkyrie.memory.allocators.stack_allocator;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.types;
+import vulkyrie.memory.memory_tag;
 
 using namespace Vulkyrie;
 

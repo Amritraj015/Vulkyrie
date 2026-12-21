@@ -21,21 +21,9 @@ target_link_libraries(benchmarks PRIVATE
     engine
 )
 
-target_include_directories(benchmarks PRIVATE
-    # White-box benchmarks (e.g. the Chase-Lev deque) measure private engine headers directly.
-    ${CMAKE_SOURCE_DIR}/engine/src
-
-    # Rooted at src/ so any benchmark, at any depth, includes the shared scaffolding the same way:
-    # #include "support/benchmark_support.h".
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-
-    # The mock RendererBackend lives with the tests and is shared rather than duplicated: it is the only complete
-    # implementation of the RendererBackend concept in the tree, so a second copy would silently drift the moment
-    # the concept changes.
-    ${CMAKE_SOURCE_DIR}/tests/src
-)
-
-# The renderer mocks are shared with the tests.
+# The mock RendererBackend lives with the tests and is shared rather than duplicated: it is the only complete
+# implementation of the RendererBackend concept in the tree, so a second copy would silently drift the moment
+# the concept changes.
 file(GLOB_RECURSE VULKYRIE_BENCHMARK_MODULES
     CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cppm

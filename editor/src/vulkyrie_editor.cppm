@@ -1,8 +1,8 @@
-#pragma once
+export module editor.vulkyrie_editor;
 
-#include <vulkyrie.h>
+import vulkyrie;
 
-namespace Vulkyrie::Editor {
+export namespace Vulkyrie::Editor {
 
     class VulkyrieEditor : public Application {
     public:

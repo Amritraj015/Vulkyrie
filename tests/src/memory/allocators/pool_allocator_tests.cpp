@@ -1,9 +1,14 @@
+#include "vulkyrie_macros.h"
+
 #include <catch2/catch_test_macros.hpp>
-#include <memory/allocators/pool_allocator.h>
-#include <memory/memory_tracker.h>
 
 #include <set>
 #include <vector>
+
+import vulkyrie.memory.allocators.pool_allocator;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.types;
+import vulkyrie.memory.memory_tag;
 
 using namespace Vulkyrie;
 

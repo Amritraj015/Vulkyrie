@@ -2,9 +2,6 @@
 // comparable to the serial row above it: same items, same per-item work, same arithmetic — only
 // the dispatch differs. A parallel row slower than the serial one means the chunk overhead is
 // bigger than the chunk's work, which is exactly what the grain sweep is for.
-#include "support/benchmark_support.h"
-
-#include "core/jobs/parallel_for.h"
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -12,6 +9,10 @@
 #include <array>
 #include <atomic>
 #include <string>
+
+import benchmarks.support.benchmark_support;
+import vulkyrie.core.jobs.parallel_for;
+import vulkyrie.types;
 
 using namespace Vulkyrie;
 

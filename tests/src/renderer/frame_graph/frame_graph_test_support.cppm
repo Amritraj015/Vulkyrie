@@ -1,19 +1,20 @@
-#pragma once
+module;
+
+#include <atomic>
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
+export module tests.renderer.frame_graph.frame_graph_test_support;
+
+import vulkyrie;
+import tests.renderer.support.mock_backend;
 
 // Mock resource types and the graph fixture shared by every frame graph test file. The resource types record what
 // the graph did to them through `context.Device.Context()` - the same route a real resource type takes to reach its
 // backend - so the tests exercise the typed context rather than a side channel.
-#include <vulkyrie.h>
-
-#include "../support/mock_backend.h"
-
-#include "renderer/frame_graph/frame_graph.h"
-
-#include <atomic>
-#include <string>
-#include <vector>
-
-namespace Vulkyrie::FrameGraphTests {
+export namespace Vulkyrie::FrameGraphTests {
 
     using Backend = RendererTests::MockBackend;
     using AliasingBackend = RendererTests::MockAliasingBackend;

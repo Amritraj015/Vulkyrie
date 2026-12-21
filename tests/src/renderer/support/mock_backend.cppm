@@ -1,21 +1,29 @@
-#pragma once
+module;
+
+#include <span>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+export module tests.renderer.support.mock_backend;
+
+import vulkyrie.core.graphics_api;
+import vulkyrie.core.types.static_string;
+import vulkyrie.renderer.backend_concepts;
+import vulkyrie.renderer.rhi.barrier_types;
+import vulkyrie.renderer.rhi.capabilities;
+import vulkyrie.renderer.rhi.pipeline_types;
+import vulkyrie.renderer.rhi.resource_types;
+import vulkyrie.renderer.rhi.rhi_types;
+import vulkyrie.types;
+import vulkyrie.core.status_codes;
+import vulkyrie.core.types.handle;
 
 // A minimal RendererBackend conformant to renderer/backend_concepts.h, so the transient pool and the frame graph
 // can be exercised without a real GL/Vulkan device. Every create call hands out a fresh incrementing id; nothing
 // touches the GPU.
-#include "core/graphics_api.h"
-#include "core/types/static_string.h"
-#include "renderer/backend_concepts.h"
-#include "renderer/rhi/barrier_types.h"
-#include "renderer/rhi/capabilities.h"
-#include "renderer/rhi/pipeline_types.h"
-#include "renderer/rhi/resource_types.h"
-#include "renderer/rhi/rhi_types.h"
-
-#include <string>
-#include <vector>
-
-namespace Vulkyrie::RendererTests {
+export namespace Vulkyrie::RendererTests {
 
     struct MockImage final {
         u32 Id = 0;
@@ -281,13 +289,14 @@ namespace Vulkyrie::RendererTests {
      * useful there, but it makes the mock the dominant cost in anything measuring the graph. */
     class MockSilentCommandList final {
     public:
-        void Begin() {
+        // `inline` so the graph's calls fold away, as a free backend's would: a module doesn't inline these otherwise.
+        inline void Begin() {
         }
 
-        void End() {
+        inline void End() {
         }
 
-        void EmitBarriers(std::span<const ResourceBarrier> barriers) {
+        inline void EmitBarriers(std::span<const ResourceBarrier> barriers) {
             (void)barriers;
         }
     };

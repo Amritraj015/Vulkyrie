@@ -1,16 +1,29 @@
 // Measures what a frame actually pays for transients that come from `TransientPool` - the path
 // `FrameGraphTexture` takes, rather than a synthetic resource type with a no-op Acquire. This is the row that
 // moves when descriptor identity moves.
-#include "support/benchmark_support.h"
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <renderer/frame_graph/frame_graph.h>
-#include <renderer/frame_graph/resources/frame_graph_texture.h>
-
-#include "renderer/support/mock_backend.h"
 
 #include <vector>
+
+import benchmarks.support.benchmark_support;
+import vulkyrie.renderer.frame_graph.frame_graph;
+import vulkyrie.renderer.frame_graph.resources.frame_graph_texture;
+import tests.renderer.support.mock_backend;
+import vulkyrie.types;
+import vulkyrie.core.types.application_types;
+import vulkyrie.core.types.static_string;
+import vulkyrie.memory.allocators.arena_allocator;
+import vulkyrie.renderer.common.device;
+import vulkyrie.renderer.common.frame_context;
+import vulkyrie.renderer.common.transient_pool;
+import vulkyrie.renderer.common.transient_registry;
+import vulkyrie.renderer.frame_graph.frame_graph_types;
+import vulkyrie.renderer.frame_graph.frame_graph_core;
+import vulkyrie.renderer.rhi.formats;
+import vulkyrie.renderer.rhi.resource_types;
+import vulkyrie.renderer.rhi.rhi_types;
 
 using namespace Vulkyrie;
 

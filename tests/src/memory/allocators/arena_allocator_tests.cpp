@@ -1,9 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
-#include <memory/allocators/arena_allocator.h>
-#include <memory/memory_tracker.h>
 
 #include <cstring>
 #include <vector>
+
+import vulkyrie.memory.allocators.arena_allocator;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.types;
+import vulkyrie.memory.memory_tag;
 
 using namespace Vulkyrie;
 
