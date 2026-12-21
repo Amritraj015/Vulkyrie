@@ -161,10 +161,15 @@ Each step ends with `/build clang-all-debug` and `/test clang-all-debug` passing
 
    Write them in the Results table below.
 
-   **Done (2026-12-21), with a gap.** The benchmarks cover only the job system and the frame graph, so
-   nothing measures physics, the step-6 risk. A physics benchmark (e.g. stepping a `PhysicsWorld` with
-   N bodies in contact) has to exist and be baselined before step 6 starts, or that check measures
-   nothing.
+   **Done (2026-12-21).** The benchmarks covered only the job system and the frame graph, so physics
+   benchmarks were added first:
+   - `benchmarks/src/physics/collision/broadphase/dynamic_aabb_tree_benchmarks.cpp`: build, pair
+     query, forced reinsert;
+   - `benchmarks/src/physics/collision/narrowphase/narrow_phase_benchmarks.cpp`: sphere-sphere,
+     sphere-box, capsule-capsule.
+
+   They cover parts the tests already exercise. A whole-`PhysicsWorld` step can't be benchmarked yet
+   (see Open risks).
 1. **Toolchain smoke test** in the scratchpad, outside the repo. A small CMake project that reproduces
    this plan's risky patterns:
    - glm in the preamble;
@@ -238,6 +243,12 @@ Each step ends with `/build clang-all-debug` and `/test clang-all-debug` passing
 - Release builds failed at HEAD in `vulkan_context.cpp`: `logCapabilities` is only called under
   `VE_DEBUG`, and its loop variable is used only by `VINFO`, which compiles out in Release. Both now
   carry `[[maybe_unused]]`.
+- **The whole physics step is broken**, so step 6 relies on the component benchmarks:
+  - `CollisionSystem::CreateContacts()` is a TODO (`collision_system.cpp:121`), so overlaps are never
+    resolved and bodies fall through the ground;
+  - in Debug, the check at `overlapping_pairs.cpp:149` rejects broadphase ID `0` and traps on the
+    first pair;
+  - a world of overlapping spheres throws `std::bad_alloc` in Release.
 - clangd mid-migration: plain files importing through a shim need a clangd that matches the compiler
   (step 1). After step 10 no shims remain.
 - Every engine module interface compiles once more for each consuming target with different flags
@@ -256,7 +267,7 @@ Baseline taken 2026-12-21 on 16 threads, after the mock stubs and the two exclus
 | Incremental (touch `logger.h`) | 28.0 s (324 steps) | |
 | Tests (`clang-all-debug`) | 965 cases, 18 771 assertions, all pass | |
 | Engine `operator new` in `tests` | defined (`T`) | |
-| Benchmarks (`clang-benchmarks-release`) | 38 results, below | |
+| Benchmarks (`clang-benchmarks-release`) | 44 results, below (physics rows last) | |
 
 ### Benchmark baseline (`clang-benchmarks-release`, mean of Catch2's samples)
 
@@ -300,3 +311,9 @@ Baseline taken 2026-12-21 on 16 threads, after the mock stubs and the two exclus
 | JobQueue owner-side operations | Push + pop round trip | 11.9 ns | 0.168 ns |
 | JobQueue owner-side operations | Fill 1024, drain via TryPop | 6.62 µs | 167 ns |
 | JobQueue owner-side operations | Fill 1024, drain via TrySteal | 11.8 µs | 2.08 µs |
+| Dynamic AABB tree | Build - 1000 leaves | 231 µs | 12.6 µs |
+| Dynamic AABB tree | Query overlapping pairs - 1000 leaves | 892 µs | 60.6 µs |
+| Dynamic AABB tree | Force-reinsert every leaf - 1000 leaves | 274 µs | 5.13 µs |
+| Narrow phase | Sphere vs sphere - 1000 pairs | 4.43 µs | 139 ns |
+| Narrow phase | Sphere vs box - 1000 pairs | 131 µs | 8.75 µs |
+| Narrow phase | Capsule vs capsule - 1000 pairs | 30.1 µs | 6.3 µs |
