@@ -1,0 +1,302 @@
+# C++ Modules Migration
+
+## Context
+
+Move the whole project from `#include` headers to C++20 named modules, one module per header, with the
+standard library brought in by `import std;`. Each step leaves the build green and tests passing.
+
+The toolchain is ready: Clang 23.1.8, GCC 16.2, CMake 4.3, Ninja 1.13. CMake 4.3 ships module and
+`import std` support for Clang with libstdc++ (`/usr/share/cmake/Modules/Compiler/Clang-CXX-CXXImportStd.cmake`).
+`import std` is still behind CMake's `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` flag
+(`/usr/share/cmake/Help/prop_tgt/CXX_MODULE_STD.rst`). glm 1.0.3's own `glm.cppm` doesn't export the
+`gtx` extensions (`length2` and others), so glm stays a header include.
+
+Scale: about 390 files and 74k lines. Out of scope: `renderer/backup/` (outside the build) and Windows
+verification (MSVC/MinGW presets stay, but nobody builds them here).
+
+---
+
+## Locked decisions
+
+1. **One module per header, named after its path.**
+   `engine/include/physics/body/rigid_body.h` → `vulkyrie.physics.body.rigid_body`. Today's include
+   graph has no cycles, so every `#include "x/y.h"` becomes `import vulkyrie.x.y;`, one for one.
+
+2. **Five clusters must each be one module.** A forward declaration (`class PhysicsWorld;`) of a class
+   that lives in another module is illegal, and 26 of today's 31 are in headers that the defining header
+   itself includes. Those headers can't import each other either: that would be a cycle. Each cluster
+   becomes one module named after its central header, with the other headers as partitions (forward
+   declarations are legal between partitions of one module):
+
+   | Cluster module | Headers |
+   |---|---|
+   | `vulkyrie.physics.physics_world` | **51 of 76** physics headers: body, rigid_body, collider, shapes, components, constraints, systems, `types/` |
+   | `vulkyrie.renderer.frame_graph.frame_graph` | frame_graph, _concepts, _context, _resources, resource_entry |
+   | `vulkyrie.renderer.frame_graph.frame_graph_core` | frame_graph_core, pass_node, resource_node |
+   | `vulkyrie.renderer.vulkan.vulkan_context` | vulkan_context, _command_list, _pipeline_builder, _queue, _swapchain |
+   | `vulkyrie.core.application` | application, layer, layer_stack |
+
+   For Debug builds: editing any of the 51 physics headers recompiles everything that imports the
+   physics cluster. Everywhere else, recompiles stay as narrow as today.
+
+3. **Umbrella modules for consumers only.** `vulkyrie.physics`, `vulkyrie.renderer` and so on re-export
+   their subsystem, and `vulkyrie` re-exports everything (it replaces `vulkyrie.h`). Engine code always
+   imports the specific module, never an umbrella, or recompiles widen to the whole subsystem.
+
+4. **Macros live in one header, `engine/include/vulkyrie_macros.h`**, because modules can't export
+   macros. It holds the macro parts of `vlkypch.h`, `logger.h`, `asserts.h`, `status_codes.h`,
+   `profiler.h`, `memory_scope.h`, plus the `VE_MEMORY_TAGS`/`VE_RENDERER_QUEUE_TYPES` X-macros. The
+   `VE_VK_*` macros move to a private `src/renderer/vulkan/vulkan_macros.h`. Every module file includes
+   the macro header in its preamble (the global module fragment, the part before `export module`), and
+   so does any consumer that uses the macros. The aliases in `vlkypch.h` (`u8`…`f64`, `usize`,
+   `Scope`/`Ref`) become the module `vulkyrie.types`.
+
+5. **Two functions must be marked `extern "C++"` or the link breaks.** A module-owned declaration gets
+   a different symbol name, so a declaration that code outside the module defines must opt out of the
+   module:
+   - `CreateApplication`, defined by each app (`vulkyrie.h:91`).
+   - `detail::ForceLinkGlobalNewDelete` (`memory_scope.h`), defined in `global_new_delete.cpp`.
+
+   `global_new_delete.cpp`, `vendor/stb_image.cpp` and `vulkan_memory_allocator_impl.cpp` stay plain
+   `.cpp` files, not module files.
+
+6. **`import std;` arrives in the last step, not the first.** While shims (decision 9) exist,
+   not-yet-converted headers would `#include <vector>` after a shim's import has already brought in
+   `std`. Clang's docs flag that order: "Clang has some optimizations for the case of
+   import-before-include but also the pattern import-before-include may trigger compiler internal
+   issues" ([StandardCPlusPlusModules](https://clang.llvm.org/docs/StandardCPlusPlusModules.html),
+   "Preload the std module"). So module files list their `#include <…>` std headers in the preamble
+   during the migration, and step 11 replaces them all with `import std;`. Step 1 proves `import std`
+   works before any repo change.
+
+7. **Third-party headers (glm, volk, VMA, GLFW, glad, ImGui, Catch2, assimp, OpenAL) stay `#include`s**,
+   in each module's preamble and, in consumers, before any `import`.
+
+8. **Private `src/` headers become modules in a `PRIVATE` file set**, so other targets can't import them.
+   The two that tests read directly go in the `PUBLIC` set:
+   - `core/jobs/job_queue.h`
+   - `core/log_formatting.h`
+
+9. **Files keep their place, and steps stay small through shims.** `git mv x.h x.cppm` keeps history.
+   The old `x.h` becomes a three-line shim (`#pragma once`, `#include "vulkyrie_macros.h"`,
+   `import <its module>;`), so files not yet converted keep compiling. Step 10 deletes every shim.
+
+10. **Every plain file starts with a prelude header**: every standard and third-party header the project
+    uses, and nothing from the engine. A shim's `import` followed by a real `#include <vector>` fails on
+    GCC 16 with redefinition errors (step 1). Behind the prelude, any later `#include` of those headers
+    is skipped by its include guard, and both compilers pass. The existing precompiled header becomes
+    that prelude, applied to **every** target (`tests`, `benchmarks`, `editor`, `sandbox`, `vulky-cli`,
+    `runtime` too). Module files skip it (`SKIP_PRECOMPILE_HEADERS`). A header missing from the prelude
+    shows up as a GCC error in the file that includes it: add it to the prelude.
+
+---
+
+## Conversion recipe (applied to every header and source file)
+
+Header → module interface:
+
+```cpp
+module;
+#include "vulkyrie_macros.h"
+#include <glm/glm.hpp>                       // third-party + std headers the file used
+#include <vector>
+export module vulkyrie.physics.broadphase.dynamic_aabb_tree;
+import vulkyrie.types;
+import vulkyrie.core.logger;                 // was #include "core/logger.h"
+export namespace Vulkyrie { … }              // drop #pragma once
+```
+
+- **Cluster member:**
+  - `export module vulkyrie.physics.physics_world:body.rigid_body;`
+  - other cluster members are imported as `import :body.body;`
+  - the central header's file adds `export import :<each partition>;`
+- **Export everything a header declared, `detail` included.** Other modules name those helpers today.
+- **Source file → implementation file:** same preamble, then
+  `module vulkyrie.physics.broadphase.dynamic_aabb_tree;`. A source file with no matching header stays
+  a plain `.cpp` that imports what it uses.
+- **Source files lose the hidden precompiled header,** so they need explicit imports for whatever
+  `vlkypch.h` handed them: logger, profiler, memory scope, glm. The compile errors list them.
+- **A member function defined inside a class body is not implicitly `inline` in a module.** Keep
+  `VE_INLINE` where it is today, and don't add `inline` everywhere. The Release benchmark check
+  (Verification) decides whether any hot function needs it.
+- **Logger macros call `Logger::Log` unqualified,** so they still have to expand inside `namespace Vulkyrie`.
+
+---
+
+## CMake changes
+
+- `engine/CMakeLists.txt`:
+  - `target_sources(engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS include src FILES <glob include/*.cppm + the two test-visible ones>)`;
+  - a `PRIVATE FILE_SET CXX_MODULES` for the other `src/*.cppm`;
+  - keep the `.cpp` glob.
+- The prelude (decision 10) is the precompiled header of every target. Set the
+  `SKIP_PRECOMPILE_HEADERS` source property on every `.cppm` and converted `.cpp`. Step 10 removes
+  `target_precompile_headers`.
+- Add `-Wno-unused-command-line-argument` to the engine's Clang flags. CMake compiles each module
+  interface a second time for every consuming target with different flags (a "synthetic target",
+  cmake-cxxmodules manual). That compile passes Clang an unused `-c`, which the engine's `-Werror` turns
+  into an error (step 1).
+- `tests`, `benchmarks`, `editor`, `examples/sandbox`: their own `CXX_MODULES` file sets.
+  `tests/src/renderer/support/mock_backend` goes into both the tests and benchmarks sets, as it's shared
+  today.
+- Step 11:
+  - set `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` to `451f2fe2-a8a2-47c3-bc32-94786d8fc91b` (CMake 4.3's ID,
+    found in step 1) before `project()` in the root `CMakeLists.txt`;
+  - set `CMAKE_CXX_MODULE_STD ON`.
+
+  The ID changes with each CMake release, so a CMake upgrade breaks configure until it's updated.
+
+---
+
+## Steps
+
+Each step ends with `/build clang-all-debug` and `/test clang-all-debug` passing, then one commit.
+
+0. **Baseline.** Record:
+   - clean and incremental `clang-all-debug` build times (incremental = touch `physics/body/rigid_body.h`,
+     then separately `core/logger.h`);
+   - test results;
+   - `clang-benchmarks-release` numbers;
+   - whether `nm -C build/clang-all-debug/tests/tests` shows the engine's `operator new` as defined.
+
+   Write them in the Results table below.
+
+   **Done (2026-12-21), with a gap.** The benchmarks cover only the job system and the frame graph, so
+   nothing measures physics, the step-6 risk. A physics benchmark (e.g. stepping a `PhysicsWorld` with
+   N bodies in contact) has to exist and be baselined before step 6 starts, or that check measures
+   nothing.
+1. **Toolchain smoke test** in the scratchpad, outside the repo. A small CMake project that reproduces
+   this plan's risky patterns:
+   - glm in the preamble;
+   - a shim header with an `import` followed by `#include <vector>`;
+   - a two-partition module with a forward declaration between partitions;
+   - an `extern "C++"` function defined outside the module;
+   - a Catch2 test that includes, then imports;
+   - a variant using `import std;` through the experimental flag.
+
+   Build it with Clang 23 and GCC 16, then check clangd go-to-definition across an `import` with
+   `--experimental-modules-support`. **Stop and rethink if shims, `import std` or clangd fail.**
+
+   **Done (2026-12-21).** Every pattern builds and its test passes on Clang 23 and GCC 16, with and
+   without `import std;`, and the engine's `operator new` stays linked. The smoke test forced
+   decision 10 and the `-Wno-unused-command-line-argument` flag. clangd: 0 errors on module files and
+   on plain files that import directly. It fails on a plain file that imports through a shim:
+   Mason's clangd (23.1.0) refuses module files built by Fedora's compiler (23.1.8, a different branch).
+   Fedora's `clang-tools-extra` 23.1.8 matches the compiler and also brings `clang-tidy`.
+2. **Plumbing.**
+   - Add `vulkyrie_macros.h` (the old headers include it, so nothing changes yet).
+   - Turn the precompiled header into the prelude (decision 10) for every target; engine headers leave
+     it.
+   - Add the empty file sets, the precompiled-header skip and the Clang flag.
+3. **Foundation.** `vulkyrie.types`, then `core/` leaf headers (`status_codes`, `logger`, `asserts`
+   support, `constants`, `time_step`, `utilities`, `types/`, `utilities/`), `debug/profiler`,
+   `memory/memory_tag` + `memory_scope`. `vlkypch.h` becomes a shim. The highest-risk step: almost
+   every file depends on these.
+4. **Leaf directories**, one commit each: `memory/`, `core/jobs/`, `core/ecs/`, `events/`, `audio/`,
+   `materials/`, `networking/`.
+5. **`input/`.**
+6. **`physics/`.** The 25 standalone headers, then the 51-header cluster. Then **run the Release
+   benchmarks against the baseline**: the physics loops are where lost cross-module inlining would show.
+7. **`renderer/`**, including the frame-graph and Vulkan clusters, the private backend modules and the
+   explicit `template class RendererImpl<…>;` instantiations.
+8. **`core/application` cluster, `platform`, `main.cpp`, umbrella modules.** `vulkyrie.h` becomes a shim.
+9. **Consumers.** `tests`, `benchmarks`, `editor`, `sandbox`, `vulky-cli`, `runtime`:
+   - replace includes with imports;
+   - convert their own headers into modules of their target.
+10. **Cleanup.**
+    - Delete all shims, `vlkypch.h` and the precompiled header.
+    - Update `CLAUDE.md` (conventions + build sections).
+    - Add `*.cppm` to `.claude/commands/format-check.md`'s file filters.
+    - Note the clangd flag for Neovim.
+11. **`import std;`.** Enable the CMake flag, then replace the std `#include`s in every module preamble
+    and consumer with `import std;`. Third-party includes stay before it.
+
+---
+
+## Verification
+
+- **Every step:** build and tests as above, plus `clang-format --dry-run --Werror` (Mason path) on the
+  touched files, `.cppm` included.
+- **After steps 3, 10 and 11:** `nm` check that the engine's `operator new` replacement is still linked
+  into `tests`.
+- **After steps 6, 7 and 11:** `clang-benchmarks-release` against the baseline. Investigate any
+  regression above about 5% before moving on.
+- **Final:**
+  - clean configure + build of `clang-all-debug`, `gcc-all-debug`, `clang-all-release`;
+  - `ctest`;
+  - launch `editor` and `sandbox` to their main loop (they draw nothing yet);
+  - compare clean and incremental Debug build times with the baseline;
+  - clangd go-to-definition works in a converted file.
+
+## Open risks
+
+- **Two renderer files are out of the build.** `frame_graph_resource_tests.cpp` and
+  `pooled_transients_benchmarks.cpp` call `Device<B>::GetRegistry()`/`GetTransients()`, which were
+  removed in `7f7127e`. They're excluded by `list(REMOVE_ITEM …)` in `tests/CMakeLists.txt` and
+  `benchmarks/CMakeLists.txt` until rewritten. `mock_backend.h` got stubs for the four concept members
+  it lacked (`SemaphoreSubmit`, `NextSignalValue`, `MarkDeviceLost`, `test()`).
+- Release builds failed at HEAD in `vulkan_context.cpp`: `logCapabilities` is only called under
+  `VE_DEBUG`, and its loop variable is used only by `VINFO`, which compiles out in Release. Both now
+  carry `[[maybe_unused]]`.
+- clangd mid-migration: plain files importing through a shim need a clangd that matches the compiler
+  (step 1). After step 10 no shims remain.
+- Every engine module interface compiles once more for each consuming target with different flags
+  (CMake's synthetic targets), a Debug build-time cost the baseline comparison will show.
+- Windows presets go unbuilt until someone builds on Windows.
+- clang-tidy isn't installed, so how its checks handle modules is unknown.
+
+## Results
+
+Baseline taken 2026-12-21 on 16 threads, after the mock stubs and the two exclusions (see Open risks).
+
+| Measure | Baseline | After |
+|---|---|---|
+| Clean `clang-all-debug` build | 28.1 s (329 steps) | |
+| Incremental (touch `rigid_body.h`) | 19.7 s (86 steps) | |
+| Incremental (touch `logger.h`) | 28.0 s (324 steps) | |
+| Tests (`clang-all-debug`) | 965 cases, 18 771 assertions, all pass | |
+| Engine `operator new` in `tests` | defined (`T`) | |
+| Benchmarks (`clang-benchmarks-release`) | 38 results, below | |
+
+### Benchmark baseline (`clang-benchmarks-release`, mean of Catch2's samples)
+
+| Test case | Benchmark | Mean | Std dev |
+|---|---|---|---|
+| Frame graph scaling | Full frame cycle - 60 passes | 12.6 µs | 894 ns |
+| Frame graph scaling | Full frame cycle - 80 passes | 18.4 µs | 571 ns |
+| Frame graph scaling | Full frame cycle - 100 passes | 25.7 µs | 626 ns |
+| Frame graph scaling | Compile only - 60 passes | 8.85 µs | 1.04 µs |
+| Frame graph scaling | Compile only - 80 passes | 13.7 µs | 1.15 µs |
+| Frame graph scaling | Compile only - 100 passes | 20 µs | 1.14 µs |
+| Dependency graph shapes | Fan-out 256 + join | 80 µs | 3.12 µs |
+| Dependency graph shapes | Chain of 256 | 78.7 µs | 3.2 µs |
+| Frame graph culling | Compile a graph that is half dead | 5.4 µs | 863 ns |
+| Frame graph compilation | Compile 41 passes / 41 resources | 5.04 µs | 888 ns |
+| Frame graph compilation | Declare + compile a full frame | 6.92 µs | 123 ns |
+| Job dispatch overhead | Run + Wait, one empty job | 554 ns | 158 ns |
+| Job dispatch overhead | Run + Wait, 1024 empty jobs | 243 µs | 5.87 µs |
+| ParallelFor against a serial loop | Serial loop, 10000 items | 648 µs | 19.9 µs |
+| ParallelFor against a serial loop | ParallelForRange, grain 1 | 328 µs | 5.14 µs |
+| ParallelFor against a serial loop | ParallelForRange, grain 32 | 93.8 µs | 4.58 µs |
+| ParallelFor against a serial loop | ParallelForRange, grain 256 | 63.4 µs | 7.41 µs |
+| ParallelFor against a serial loop | ParallelForRange, grain 4096 | 323 µs | 30.7 µs |
+| Job throughput scales with worker count | 512 jobs of MEDIUM_WORK - synchronous | 332 µs | 13.9 µs |
+| Job throughput scales with worker count | 512 jobs of MEDIUM_WORK - 1 worker | 190 µs | 21.9 µs |
+| Job throughput scales with worker count | 512 jobs of MEDIUM_WORK - 2 workers | 136 µs | 14.1 µs |
+| Job throughput scales with worker count | 512 jobs of MEDIUM_WORK - 4 workers | 95.1 µs | 11.6 µs |
+| Job throughput scales with worker count | 512 jobs of MEDIUM_WORK - 8 workers | 88.5 µs | 8.97 µs |
+| Job throughput scales with worker count | 512 jobs of MEDIUM_WORK - 15 workers | 97 µs | 4.1 µs |
+| Frame graph construction | Declare 41 passes into a warm graph | 2.12 µs | 256 ns |
+| Frame graph construction | Declare 41 passes into a fresh graph | 3.64 µs | 56.5 ns |
+| Frame graph execution | Execute 41 passes (serial, fused) | 546 ns | 1.18 ns |
+| Frame graph execution | Record + Submit (serial) | 557 ns | 10 ns |
+| Frame graph execution | Record + Submit (parallel) | 13.8 µs | 1.01 µs |
+| ParallelFor scales with worker count | 10000 items of SMALL_WORK - synchronous | 655 µs | 21.4 µs |
+| ParallelFor scales with worker count | 10000 items of SMALL_WORK - 1 worker | 354 µs | 31.7 µs |
+| ParallelFor scales with worker count | 10000 items of SMALL_WORK - 2 workers | 237 µs | 3.03 µs |
+| ParallelFor scales with worker count | 10000 items of SMALL_WORK - 4 workers | 153 µs | 17.7 µs |
+| ParallelFor scales with worker count | 10000 items of SMALL_WORK - 8 workers | 87.2 µs | 7.1 µs |
+| ParallelFor scales with worker count | 10000 items of SMALL_WORK - 15 workers | 61.9 µs | 6.57 µs |
+| JobQueue owner-side operations | Push + pop round trip | 11.9 ns | 0.168 ns |
+| JobQueue owner-side operations | Fill 1024, drain via TryPop | 6.62 µs | 167 ns |
+| JobQueue owner-side operations | Fill 1024, drain via TrySteal | 11.8 µs | 2.08 µs |
