@@ -360,6 +360,27 @@ reviews the change, and it is committed only once he approves it: one commit per
 8. **`core/application` cluster, `platform`, `main.cpp`, umbrella modules.** `vulkyrie.h` becomes a shim.
    `inputs.cpp` becomes `vulkyrie.input.inputs`'s implementation file, and the `extern "C++"` block
    in `inputs.cppm` goes (decision 5).
+
+   **Done (2026-12-21).**
+   - `vulkyrie.core.application`: `application.cppm` is the main file, `layer` and `layer_stack` its
+     partitions. `vulkyrie.core.platform` stands alone. `application.cpp`, `platform.cpp` and
+     `inputs.cpp` are implementation files. No plain engine header is left besides the macro headers
+     (`vulkyrie_macros.h`, `core/asserts.h`, `vulkan_macros.h`), the prelude and the shims.
+   - `CreateApplication` is declared in `application.cppm`, after the namespace, as
+     `export extern "C++"` (decision 5). The editor still links its definition (`_Z17CreateApplicationv`),
+     and `IsKeyPressed` now has a module-attached name in `libengine.a`.
+   - `layer_stack`'s `MAX_LAYER_OPERATIONS` and `MAX_LAYERS` are `inline constexpr` (recipe: no
+     namespace-scope `static` in an exported namespace).
+   - Umbrellas: one per directory under `include/`, as `include/<dir>.cppm` → `vulkyrie.<dir>` (audio,
+     core, debug, events, input, materials, memory, networking, physics, renderer), each re-exporting
+     every public module under that directory. `include/vulkyrie.cppm` → `vulkyrie` re-exports the ten
+     plus `vulkyrie.types`. The two test-visible `src/` modules (`job_queue`, `log_formatting`) are in
+     no umbrella. A new public module has to be added to its umbrella by hand.
+   - `vulkyrie.h` is `vulkyrie_macros.h` plus `import vulkyrie;`. The umbrella covers every module its
+     old includes reached, so the shim doesn't list them, and the step 6 include order is gone with
+     them (Open risks).
+   - `main.cpp` stays a plain file (it defines `main`), importing the seven modules it uses.
+   - `clang-all-debug` and `gcc-all-debug` build, 965 tests pass on both, `operator new` is `T` in both.
 9. **Consumers.** `tests`, `benchmarks`, `editor`, `sandbox`, `vulky-cli`, `runtime`:
    - replace includes with imports;
    - convert their own headers into modules of their target.
@@ -368,6 +389,9 @@ reviews the change, and it is committed only once he approves it: one commit per
     - Update `CLAUDE.md` (conventions + build sections).
     - Add `*.cppm` to `.claude/commands/format-check.md`'s file filters.
     - Note the clangd flag for Neovim.
+    - `include/version.h.in` (generated as `vulkyrie_version.h`, included by `application.cpp` and
+      `vulkan_context.cpp`) includes the `static_string` shim: point it at the module before the shim
+      goes.
 11. **`import std;`.** Enable the CMake flag, then replace the std `#include`s in every module preamble
     and consumer with `import std;`. Third-party includes stay before it.
 
@@ -406,7 +430,8 @@ reviews the change, and it is committed only once he approves it: one commit per
   that carries the same instantiation, GCC fails with "mangling of … conflicts with a previous mangle".
   Step 6 hit it with `__normal_iterator`'s `operator==` for `std::vector<u32>`: `frame_graph.h`'s inline
   code, then the `sphere` import, in `frame_graph_tests.cpp` through `vulkyrie.h`. Import first and it
-  compiles, so `vulkyrie.h` lists the physics headers above the frame graph's. Neither
+  compiles, so step 6 listed the physics headers above the frame graph's in `vulkyrie.h` (step 8 made
+  it a single import, so the order no longer exists). Neither
   `-fabi-version=0`, `-fno-module-lazy` nor `-fmodule-implicit-inline` helps. Related GCC work:
   [PR114275](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=114275) (temploid friends instantiated in
   more than one place aren't deduplicated). It can recur until no plain engine headers remain (end of

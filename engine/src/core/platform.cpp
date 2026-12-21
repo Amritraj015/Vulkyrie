@@ -1,15 +1,30 @@
-#include "core/platform.h"
-#include "core/logger.h"
-#include "events/application/window_closed_event.h"
-#include "events/application/window_resized_event.h"
-#include "events/mouse/mouse_moved_event.h"
-#include "events/mouse/mouse_button_pressed_event.h"
-#include "events/mouse/mouse_button_released_event.h"
-#include "events/mouse/mouse_scrolled_event.h"
-#include "events/keyboard/key_pressed_event.h"
-#include "events/keyboard/key_released_event.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <utility>
 
 #include <GLFW/glfw3.h>
+
+module vulkyrie.core.platform;
+
+import vulkyrie.core.logger;
+import vulkyrie.events.application.window_closed_event;
+import vulkyrie.events.application.window_resized_event;
+import vulkyrie.events.mouse.mouse_moved_event;
+import vulkyrie.events.mouse.mouse_button_pressed_event;
+import vulkyrie.events.mouse.mouse_button_released_event;
+import vulkyrie.events.mouse.mouse_scrolled_event;
+import vulkyrie.events.keyboard.key_pressed_event;
+import vulkyrie.events.keyboard.key_released_event;
+import vulkyrie.types;
+import vulkyrie.core.status_codes;
+import vulkyrie.core.graphics_api;
+import vulkyrie.core.types.application_types;
+import vulkyrie.core.types.static_string;
+import vulkyrie.events.enums.key_code;
+import vulkyrie.events.enums.key_modifier;
+import vulkyrie.events.enums.mouse_button;
 
 namespace Vulkyrie {
     /** @brief Converts a GLFW key code to a Vulkyrie key code.

@@ -10,10 +10,6 @@ import vulkyrie.types;
 
 export namespace Vulkyrie {
 
-    // `extern "C++"` while `src/input/inputs.cpp` is a plain file (it needs `Application`, a plain header):
-    // a plain file's definitions only match declarations attached to the global module; otherwise the link fails.
-    extern "C++" {
-
     /** @brief Checks if a specific key is currently pressed.
      * @param key The key code to check.
      * @returns True if the key is pressed, false otherwise.
@@ -30,7 +26,5 @@ export namespace Vulkyrie {
      * @returns A pair of floats representing the X and Y coordinates of the mouse cursor.
      */
     [[nodiscard]] std::pair<f32, f32> GetMousePosition();
-
-    } // extern "C++"
 
 } // namespace Vulkyrie

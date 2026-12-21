@@ -1,10 +1,32 @@
-#include "vlkypch.h"
-#include "core/status_codes.h"
-#include "core/application.h"
-#include "core/platform.h"
-#include "events/application/window_closed_event.h"
-#include "events/event_dispatcher.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <algorithm>
+#include <memory>
+#include <ranges>
+
 #include <vulkyrie_version.h>
+
+module vulkyrie.core.application;
+
+import vulkyrie.core.status_codes;
+import vulkyrie.core.platform;
+import vulkyrie.events.application.window_closed_event;
+import vulkyrie.events.event_dispatcher;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.debug.profiler;
+import vulkyrie.core.graphics_api;
+import vulkyrie.core.time_step;
+import vulkyrie.core.types.application_types;
+import vulkyrie.core.types.static_string;
+import vulkyrie.events.application.window_created_event;
+import vulkyrie.events.application.window_resized_event;
+import vulkyrie.events.event;
+import vulkyrie.renderer.renderer;
+import vulkyrie.renderer.rhi.capabilities;
+import vulkyrie.renderer.rhi.rhi_types;
 
 namespace Vulkyrie {
 

@@ -1,7 +1,14 @@
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <utility>
+
 #include <GLFW/glfw3.h>
-#include "events/enums/key_code.h"
-#include "events/enums/mouse_button.h"
-#include "core/application.h"
+
+module vulkyrie.input.inputs;
+
+import vulkyrie.core.application;
 
 namespace Vulkyrie {
 

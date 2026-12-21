@@ -1,7 +1,12 @@
-#include "vulkyrie.h"
+#include "vulkyrie_macros.h"
 
-#include "core/jobs/job_system.h"
-#include "memory/memory_system.h"
+import vulkyrie.core.application;
+import vulkyrie.core.jobs.job_system;
+import vulkyrie.core.logger;
+import vulkyrie.core.status_codes;
+import vulkyrie.debug.profiler;
+import vulkyrie.memory.memory_system;
+import vulkyrie.types;
 
 #define VE_TERMINATE_ON_FAILURE(expr)                                                                                                                          \
     do {                                                                                                                                                       \
