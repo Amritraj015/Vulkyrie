@@ -63,6 +63,11 @@ verification (MSVC/MinGW presets stay, but nobody builds them here).
    `global_new_delete.cpp`, `vendor/stb_image.cpp` and `vulkan_memory_allocator_impl.cpp` stay plain
    `.cpp` files, not module files.
 
+   From step 5 to step 8, the three functions in `vulkyrie.input.inputs` are `extern "C++"` too.
+   `renderer/camera.h` (step 7) calls `IsKeyPressed`, so `input/` must be a module first. But
+   `inputs.cpp` calls `Application::GetSingleton()`, and `Application` is a module only from step 8. So
+   `inputs.cpp` stays a plain file until then.
+
 6. **`import std;` arrives in the last step, not the first.** While shims (decision 9) exist,
    not-yet-converted headers would `#include <vector>` after a shim's import has already brought in
    `std`. Clang's docs flag that order: "Clang has some optimizations for the case of
@@ -287,11 +292,18 @@ reviews the change, and it is committed only once he approves it: one commit per
      12.5 ns vs 11.9 ns). A first run had some multi-threaded rows 12–29% slower. A rerun had them all
      at or under baseline (fan-out 256 + join 70 µs vs 80 µs), so it was noise.
 5. **`input/`.**
+
+   **Done (2026-12-21).** `inputs.h` is `vulkyrie.input.inputs`. Its functions are
+   `extern "C++"`, and `inputs.cpp` stays a plain file (decision 5). Nothing in the repo calls them
+   yet, so a probe in the scratchpad confirmed it: a caller's undefined symbols match the ones
+   `inputs.cpp` defines in `libengine.a`. Both compilers build, and 965 tests pass on each.
 6. **`physics/`.** The 25 standalone headers, then the 51-header cluster. Then **run the Release
    benchmarks against the baseline**: the physics loops are where lost cross-module inlining would show.
 7. **`renderer/`**, including the frame-graph and Vulkan clusters, the private backend modules and the
    explicit `template class RendererImpl<…>;` instantiations.
 8. **`core/application` cluster, `platform`, `main.cpp`, umbrella modules.** `vulkyrie.h` becomes a shim.
+   `inputs.cpp` becomes `vulkyrie.input.inputs`'s implementation file, and the `extern "C++"` block
+   in `inputs.cppm` goes (decision 5).
 9. **Consumers.** `tests`, `benchmarks`, `editor`, `sandbox`, `vulky-cli`, `runtime`:
    - replace includes with imports;
    - convert their own headers into modules of their target.
