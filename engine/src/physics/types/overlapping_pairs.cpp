@@ -1,5 +1,20 @@
-#include "physics/types/overlapping_pairs.h"
-#include "physics/physics_world.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <vector>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.core.utilities;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.narrow_phase_algorithm;
 
 namespace Vulkyrie {
 

@@ -1,4 +1,7 @@
-#include "physics/systems/constraint_solver_system.h"
+module vulkyrie.physics.world;
+
+import vulkyrie.types;
+import vulkyrie.core.time_step;
 
 namespace Vulkyrie {
 

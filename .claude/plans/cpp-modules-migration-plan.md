@@ -29,11 +29,15 @@ verification (MSVC/MinGW presets stay, but nobody builds them here).
    that lives in another module is illegal, and 26 of today's 31 are in headers that the defining header
    itself includes. Those headers can't import each other either: that would be a cycle. Each cluster
    becomes one module named after its central header, with the other headers as partitions (forward
-   declarations are legal between partitions of one module):
+   declarations are legal between partitions of one module). Physics is the exception: `body.h`
+   includes `physics_world.h`, and a module's main file must re-export every partition, so
+   `physics_world` can't be the main file. Its main file is a new `engine/include/physics/world.cppm`
+   that only re-exports, and all 51 headers are partitions, `physics_world.h` included
+   (`vulkyrie.physics.world:physics_world`):
 
    | Cluster module | Headers |
    |---|---|
-   | `vulkyrie.physics.physics_world` | **51 of 76** physics headers: body, rigid_body, collider, shapes, components, constraints, systems, `types/` |
+   | `vulkyrie.physics.world` | **51 of 76** physics headers: body, rigid_body, collider, shapes, components, constraints, systems, `types/` |
    | `vulkyrie.renderer.frame_graph.frame_graph` | frame_graph, _concepts, _context, _resources, resource_entry |
    | `vulkyrie.renderer.frame_graph.frame_graph_core` | frame_graph_core, pass_node, resource_node |
    | `vulkyrie.renderer.vulkan.vulkan_context` | vulkan_context, _command_list, _pipeline_builder, _queue, _swapchain |
@@ -127,9 +131,13 @@ export namespace Vulkyrie { … }              // drop #pragma once
 ```
 
 - **Cluster member:**
-  - `export module vulkyrie.physics.physics_world:body.rigid_body;`
+  - `export module vulkyrie.physics.world:body.rigid_body;` (partition named after the path below the
+    cluster's directory)
   - other cluster members are imported as `import :body.body;`
-  - the central header's file adds `export import :<each partition>;`
+  - the main file adds `export import :<each partition>;`
+  - a cluster member's source file becomes `module vulkyrie.physics.world;`. It sees the whole cluster
+    through the main file, and imports only modules from outside the cluster.
+  - a cluster member's shim imports the whole cluster module: partitions can't be imported from outside.
 - **Export everything a header declared, `detail` included.** Other modules name those helpers today.
 - **Source file → implementation file:** same preamble, then
   `module vulkyrie.physics.broadphase.dynamic_aabb_tree;`. A source file with no matching header stays
@@ -145,6 +153,9 @@ export namespace Vulkyrie { … }              // drop #pragma once
   `lighting_props`).
 - **`inline` on a declaration with no body is an error.** A module must define every `inline` function
   it declares ([dcl.inline]), so `inline virtual … = 0;` loses its `inline` (step 4: `Event`).
+- **Quaternion math needs `#include <glm/gtc/quaternion.hpp>`.** `glm/glm.hpp` doesn't declare
+  `quat * vec3` or `glm::inverse(quat)`; plain files get them through the prelude's `gtc/type_ptr` and
+  `gtx/string_cast` (step 6 added it by hand to 11 physics files).
 - **`std::` specializations stay outside the exported namespace** (`std::hash<Entity>`,
   `std::formatter<StaticString>`), with their std header in the preamble.
 
@@ -299,6 +310,19 @@ reviews the change, and it is committed only once he approves it: one commit per
    `inputs.cpp` defines in `libengine.a`. Both compilers build, and 965 tests pass on each.
 6. **`physics/`.** The 25 standalone headers, then the 51-header cluster. Then **run the Release
    benchmarks against the baseline**: the physics loops are where lost cross-module inlining would show.
+
+   **Done (2026-12-21).**
+   - 25 standalone modules, plus `vulkyrie.physics.world`: `world.cppm` re-exporting 51 partitions
+     (decision 2). `gjk_algorithm` and `sat_algorithm` stay standalone: they import `vulkyrie.physics.world`,
+     and only cluster source files import them, so there's no cycle.
+   - All 62 sources became implementation files; the 48 of cluster headers are `module vulkyrie.physics.world;`.
+   - `vulkyrie.h` lists the physics headers above the frame graph's, for a GCC bug (Open risks).
+   - `clang-all-debug` and `gcc-all-debug` build, 965 tests pass on both, `operator new` is `T` in both.
+   - `[physics]` benchmarks, step 5 and step 6 built side by side and run alternately (means of 3 runs):
+     sphere vs sphere 5.01 µs vs 4.99 µs, sphere vs box 136 µs vs 139 µs (one 149 µs outlier), the other
+     four rows within 3%. The sphere-vs-sphere loop has no calls left in it, so nothing lost inlining.
+     Both builds ran about 13% above the morning baseline's sphere vs sphere (4.43 µs): drift in the
+     machine, not the change. Compare later steps against a side-by-side build, not the baseline table.
 7. **`renderer/`**, including the frame-graph and Vulkan clusters, the private backend modules and the
    explicit `template class RendererImpl<…>;` instantiations.
 8. **`core/application` cluster, `platform`, `main.cpp`, umbrella modules.** `vulkyrie.h` becomes a shim.
@@ -333,6 +357,17 @@ reviews the change, and it is committed only once he approves it: one commit per
   - clangd go-to-definition works in a converted file.
 
 ## Open risks
+
+- **GCC can't merge a libstdc++ hidden friend instantiated twice.** If a plain file's textual code (an
+  unconverted engine header's inline functions) instantiates a libstdc++ hidden friend before an import
+  that carries the same instantiation, GCC fails with "mangling of … conflicts with a previous mangle".
+  Step 6 hit it with `__normal_iterator`'s `operator==` for `std::vector<u32>`: `frame_graph.h`'s inline
+  code, then the `sphere` import, in `frame_graph_tests.cpp` through `vulkyrie.h`. Import first and it
+  compiles, so `vulkyrie.h` lists the physics headers above the frame graph's. Neither
+  `-fabi-version=0`, `-fno-module-lazy` nor `-fmodule-implicit-inline` helps. Related GCC work:
+  [PR114275](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=114275) (temploid friends instantiated in
+  more than one place aren't deduplicated). It can recur until no plain engine headers remain (end of
+  step 8), and in step 9 if a third-party header's inline code does the same before an import.
 
 - **Two renderer files are out of the build.** `frame_graph_resource_tests.cpp` and
   `pooled_transients_benchmarks.cpp` call `Device<B>::GetRegistry()`/`GetTransients()`, which were

@@ -1,5 +1,11 @@
-#include "physics/collision/narrowphase/convex_polyhedron_vs_convex_polyhedron_algorithm.h"
-#include "physics/collision/narrowphase/sat/sat_algorithm.h"
+module;
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
+import vulkyrie.physics.types.last_frame_collision_data;
 
 namespace Vulkyrie {
 

@@ -1,4 +1,13 @@
-#include "physics/collision/shapes/box_shape.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <glm/glm.hpp>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.core.logger;
+import vulkyrie.physics.physics_constants;
 
 namespace Vulkyrie {
 

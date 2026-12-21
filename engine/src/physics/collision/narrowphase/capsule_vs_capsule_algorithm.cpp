@@ -1,6 +1,22 @@
-#include "physics/collision/narrowphase/capsule_vs_capsule_algorithm.h"
-#include "physics/collision/shapes/capsule_shape.h"
-#include "core/utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtx/norm.hpp>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.core.utilities;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.constants;
+import vulkyrie.physics.components.transform_component_store;
 
 namespace Vulkyrie {
 

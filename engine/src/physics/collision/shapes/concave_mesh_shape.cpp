@@ -1,4 +1,22 @@
-#include "physics/collision/shapes/concave_mesh_shape.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <array>
+#include <cstddef>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.constants;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.half_edge_mesh;
+import vulkyrie.physics.types.triangle_mesh;
 
 namespace Vulkyrie {
 

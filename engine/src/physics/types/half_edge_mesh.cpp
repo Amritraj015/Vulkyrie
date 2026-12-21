@@ -1,4 +1,14 @@
-#include "physics/types/half_edge_mesh.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+#include <unordered_map>
+#include <vector>
+
+module vulkyrie.physics.types.half_edge_mesh;
+
+import vulkyrie.core.logger;
 
 namespace Vulkyrie {
 

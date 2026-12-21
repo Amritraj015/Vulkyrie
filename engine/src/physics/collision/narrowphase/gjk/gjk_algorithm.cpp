@@ -1,8 +1,25 @@
-#include "physics/collision/narrowphase/gjk/gjk_algorithm.h"
-#include "core/constants.h"
-#include "physics/collision/narrowphase/gjk/voronoi_simplex.h"
-#include "physics/collision/shapes/convex_shape.h"
-#include "physics/collision/shapes/triangle_shape.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtx/norm.hpp>
+
+module vulkyrie.physics.collision.narrowphase.gjk.gjk_algorithm;
+
+import vulkyrie.core.constants;
+import vulkyrie.physics.collision.narrowphase.gjk.voronoi_simplex;
+import vulkyrie.physics.world;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.types.last_frame_collision_data;
 
 namespace Vulkyrie {
 

@@ -32,6 +32,36 @@
 // Input includes
 #include "input/inputs.h"
 
+// Material includes
+#include "materials/lighting_props.h"
+
+// Physics includes, above the frame graph's: GCC can't merge a libstdc++ template that a plain header's inline
+// code instantiated with the same instantiation brought in by a later import (here, `sphere`).
+#include "physics/body/body.h"
+#include "physics/body/rigid_body.h"
+#include "physics/physics_world_settings.h"
+#include "physics/physics_context.h"
+#include "physics/physics_world.h"
+#include "physics/components/transform_component_store.h"
+#include "physics/collision/shapes/aabb.h"
+#include "physics/collision/shapes/capsule_shape.h"
+#include "physics/collision/shapes/plane.h"
+#include "physics/collision/shapes/sphere.h"
+#include "physics/collision/shapes/sphere_shape.h"
+#include "physics/collision/shapes/box_shape.h"
+#include "physics/collision/broadphase/dynamic_aabb_tree.h"
+#include "physics/collision/narrowphase/capsule_vs_capsule_algorithm.h"
+#include "physics/collision/narrowphase/sphere_vs_sphere_algorithm.h"
+#include "physics/collision/narrowphase/sphere_vs_capsule_algorithm.h"
+#include "physics/collision/narrowphase/sphere_vs_convex_polyhedron_algorithm.h"
+#include "physics/collision/narrowphase/capsule_vs_convex_polyhedron_algorithm.h"
+#include "physics/collision/narrowphase/narrow_phase_data_batch.h"
+#include "physics/collision/narrowphase/gjk/gjk_algorithm.h"
+#include "physics/collision/narrowphase/gjk/voronoi_simplex.h"
+#include "physics/collision/narrowphase/sat/sat_algorithm.h"
+#include "physics/types/last_frame_collision_data.h"
+#include "physics/types/islands.h"
+
 // Renderer includes
 // #include "renderer/shader.h"
 // #include "renderer/camera.h"
@@ -58,34 +88,5 @@
 #include "renderer/frame_graph/resource_entry.h"
 #include "renderer/frame_graph/pass_node.h"
 // -----------------------------------------------------------
-
-// Material includes
-#include "materials/lighting_props.h"
-
-// Physics includes
-#include "physics/body/body.h"
-#include "physics/body/rigid_body.h"
-#include "physics/physics_world_settings.h"
-#include "physics/physics_context.h"
-#include "physics/physics_world.h"
-#include "physics/components/transform_component_store.h"
-#include "physics/collision/shapes/aabb.h"
-#include "physics/collision/shapes/capsule_shape.h"
-#include "physics/collision/shapes/plane.h"
-#include "physics/collision/shapes/sphere.h"
-#include "physics/collision/shapes/sphere_shape.h"
-#include "physics/collision/shapes/box_shape.h"
-#include "physics/collision/broadphase/dynamic_aabb_tree.h"
-#include "physics/collision/narrowphase/capsule_vs_capsule_algorithm.h"
-#include "physics/collision/narrowphase/sphere_vs_sphere_algorithm.h"
-#include "physics/collision/narrowphase/sphere_vs_capsule_algorithm.h"
-#include "physics/collision/narrowphase/sphere_vs_convex_polyhedron_algorithm.h"
-#include "physics/collision/narrowphase/capsule_vs_convex_polyhedron_algorithm.h"
-#include "physics/collision/narrowphase/narrow_phase_data_batch.h"
-#include "physics/collision/narrowphase/gjk/gjk_algorithm.h"
-#include "physics/collision/narrowphase/gjk/voronoi_simplex.h"
-#include "physics/collision/narrowphase/sat/sat_algorithm.h"
-#include "physics/types/last_frame_collision_data.h"
-#include "physics/types/islands.h"
 
 extern Vulkyrie::Application *CreateApplication();

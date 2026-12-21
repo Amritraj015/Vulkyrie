@@ -1,5 +1,18 @@
-#include "physics/components/collider_component_store.h"
-#include "physics/physics_constants.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+#include <utility>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.physics.physics_constants;
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.types.material;
 
 namespace Vulkyrie {
 

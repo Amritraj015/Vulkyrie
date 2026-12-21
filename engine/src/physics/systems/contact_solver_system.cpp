@@ -1,6 +1,28 @@
-#include "physics/systems/contact_solver_system.h"
-#include "physics/physics_world.h"
-#include "core/utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtx/norm.hpp>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.core.utilities;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.constants;
+import vulkyrie.core.time_step;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.types.contact_manifold;
+import vulkyrie.physics.types.contact_point;
+import vulkyrie.physics.types.height_field;
+import vulkyrie.physics.types.islands;
+import vulkyrie.physics.types.material;
 
 namespace Vulkyrie {
 

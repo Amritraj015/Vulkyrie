@@ -1,10 +1,40 @@
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <limits>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtx/norm.hpp>
 #include <glm/matrix.hpp>
 
-#include "physics/systems/collision_system.h"
-#include "physics/collision/shapes/concave_shape.h"
-#include "physics/collision/shapes/convex_shape.h"
-#include "physics/physics_world.h"
-#include "physics/body/body.h"
+module vulkyrie.physics.world;
+
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.core.types.pair;
+import vulkyrie.core.utilities;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.contact_manifold;
+import vulkyrie.physics.types.contact_manifold_data;
+import vulkyrie.physics.types.contact_pair;
+import vulkyrie.physics.types.contact_point;
+import vulkyrie.physics.types.contact_point_data;
+import vulkyrie.physics.types.half_edge_mesh;
+import vulkyrie.physics.types.height_field;
+import vulkyrie.physics.types.last_frame_collision_data;
+import vulkyrie.physics.types.narrow_phase_algorithm;
+import vulkyrie.physics.types.overlap_callback;
 
 namespace Vulkyrie {
 

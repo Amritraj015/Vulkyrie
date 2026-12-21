@@ -1,4 +1,19 @@
-#include "physics/components/rigid_body_component_store.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+#include <utility>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.physics.components.component_store;
 
 namespace Vulkyrie {
 

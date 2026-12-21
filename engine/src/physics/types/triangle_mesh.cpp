@@ -1,4 +1,4 @@
-#include "physics/types/triangle_mesh.h"
+module vulkyrie.physics.types.triangle_mesh;
 
 namespace Vulkyrie {
 

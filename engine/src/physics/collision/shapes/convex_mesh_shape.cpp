@@ -1,6 +1,20 @@
-#include "physics/collision/shapes/convex_mesh_shape.h"
-#include "core/constants.h"
-#include "core/utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+#include <glm/glm.hpp>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.core.constants;
+import vulkyrie.core.utilities;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.convex_mesh;
+import vulkyrie.physics.types.half_edge_mesh;
 
 namespace Vulkyrie {
 

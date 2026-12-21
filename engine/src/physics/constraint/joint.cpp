@@ -1,6 +1,6 @@
-#include "physics/constraint/joint.h"
-#include "physics/physics_world.h"
-#include "physics/body/rigid_body.h"
+module vulkyrie.physics.world;
+
+import vulkyrie.core.ecs.entity;
 
 namespace Vulkyrie {
 

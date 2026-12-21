@@ -1,4 +1,4 @@
-#include "physics/types/narrow_phase_input.h"
+module vulkyrie.physics.world;
 
 namespace Vulkyrie {
 

@@ -1,4 +1,21 @@
-#include "physics/types/height_field.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+module vulkyrie.physics.types.height_field;
+
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.types.message;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.types.half_edge_mesh;
 
 namespace Vulkyrie {
 

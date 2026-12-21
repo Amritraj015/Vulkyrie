@@ -1,6 +1,13 @@
-#include "physics/collision/shapes/convex_shape.h"
-#include "physics/physics_constants.h"
-#include "core/constants.h"
+module;
+
+#include <glm/glm.hpp>
+#include <glm/gtx/norm.hpp>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.physics.physics_constants;
+import vulkyrie.core.constants;
+import vulkyrie.types;
 
 namespace Vulkyrie {
 

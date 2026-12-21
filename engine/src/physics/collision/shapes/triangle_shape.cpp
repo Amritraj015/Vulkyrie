@@ -1,5 +1,20 @@
-#include "physics/collision/shapes/triangle_shape.h"
-#include "physics/physics_constants.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtx/norm.hpp>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.physics.physics_constants;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.constants;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.types.half_edge_mesh;
 
 namespace Vulkyrie {
 

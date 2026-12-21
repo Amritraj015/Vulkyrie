@@ -1,8 +1,22 @@
-#include "physics/systems/fixed_joint_solver_system.h"
-#include "physics/physics_world.h"
-#include "physics/body/rigid_body.h"
-#include "core/asserts.h"
-#include "core/utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cmath>
+#include <cstddef>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.core.logger;
+import vulkyrie.core.utilities;
+import vulkyrie.types;
+import vulkyrie.core.constants;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component_store;
 
 namespace Vulkyrie {
 

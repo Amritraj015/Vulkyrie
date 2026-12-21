@@ -1,4 +1,24 @@
-#include "physics/body/rigid_body.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.core.ecs.entity_manager;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.physics_world_settings;
+import vulkyrie.physics.types.convex_mesh;
+import vulkyrie.physics.types.material;
 
 namespace Vulkyrie {
 

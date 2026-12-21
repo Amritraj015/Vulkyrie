@@ -1,17 +1,6 @@
 #pragma once
 
+#include "vulkyrie_macros.h"
 #include "vlkypch.h"
 
-namespace Vulkyrie {
-
-    enum class NarrowPhaseAlgorithm : i32 {
-        NoCollisionCheck,
-        SphereVsSphere,
-        SphereVsCapsule,
-        CapsuleVsCapsule,
-        SphereVsConvexPolyhedron,
-        CapsuleVsConvexPolyhedron,
-        ConvexPolyhedronVsConvexPolyhedron
-    };
-
-} // namespace Vulkyrie
+import vulkyrie.physics.types.narrow_phase_algorithm;

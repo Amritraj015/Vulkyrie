@@ -1,4 +1,17 @@
-#include "physics/types/convex_mesh.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cmath>
+#include <cstddef>
+
+#include <glm/glm.hpp>
+
+module vulkyrie.physics.types.convex_mesh;
+
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.physics.types.half_edge_mesh;
 
 namespace Vulkyrie {
 

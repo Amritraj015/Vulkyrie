@@ -1,4 +1,16 @@
-#include "physics/components/ball_and_socket_joint_component_store.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+#include <utility>
+
+module vulkyrie.physics.world;
+
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.physics.components.component_store;
 
 namespace Vulkyrie {
 
