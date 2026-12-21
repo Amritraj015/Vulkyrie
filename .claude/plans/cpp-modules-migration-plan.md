@@ -21,6 +21,9 @@ verification (MSVC/MinGW presets stay, but nobody builds them here).
 1. **One module per header, named after its path.**
    `engine/include/physics/body/rigid_body.h` → `vulkyrie.physics.body.rigid_body`. Today's include
    graph has no cycles, so every `#include "x/y.h"` becomes `import vulkyrie.x.y;`, one for one.
+   Imports don't pass on what they import, so a file also imports each module whose names it reached
+   through another header's includes (step 4: `parallel_for` names `JobHandle`, which it reached through
+   `job_system.h`). Those modules were already in the file's include tree, so no new dependency appears.
 
 2. **Five clusters must each be one module.** A forward declaration (`class PhysicsWorld;`) of a class
    that lives in another module is illegal, and 26 of today's 31 are in headers that the defining header
@@ -132,6 +135,13 @@ export namespace Vulkyrie { … }              // drop #pragma once
   `VE_INLINE` where it is today, and don't add `inline` everywhere. The Release benchmark check
   (Verification) decides whether any hot function needs it.
 - **Logger macros call `Logger::Log` unqualified,** so they still have to expand inside `namespace Vulkyrie`.
+- **Namespace-scope `static` becomes `inline`.** A module can't export a name with internal linkage
+  ([module.interface]), so `static constexpr X Name` becomes `inline constexpr X Name` (step 4:
+  `lighting_props`).
+- **`inline` on a declaration with no body is an error.** A module must define every `inline` function
+  it declares ([dcl.inline]), so `inline virtual … = 0;` loses its `inline` (step 4: `Event`).
+- **`std::` specializations stay outside the exported namespace** (`std::hash<Entity>`,
+  `std::formatter<StaticString>`), with their std header in the preamble.
 
 ---
 
@@ -263,6 +273,19 @@ reviews the change, and it is committed only once he approves it: one commit per
      `rigid_body.h` 17.6 s (86 steps). See Open risks for the clean-build cost.
 4. **Leaf directories**, one commit each: `memory/`, `core/jobs/`, `core/ecs/`, `events/`, `audio/`,
    `materials/`, `networking/`.
+
+   **Done (2026-12-21).**
+   - 43 modules: `memory/` 12 (the allocators, `callstack`, `memory_record`, `memory_system`,
+     `memory_tracker`, and the private `allocation_block`), `core/jobs/` 4 (`job_queue` in the public
+     set, decision 8), `core/ecs/` 2, `events/` 19, `audio/` 3, `materials/` 1, `networking/` 2.
+   - 14 sources became implementation files. `global_new_delete.cpp` stays plain (decision 5).
+   - Source changes beyond the recipe:
+     - `lighting_props`: the 25 materials are `inline constexpr`, not `static constexpr`;
+     - `Event::GetEventType` and `GetCategoryFlags` lose a meaningless `inline`.
+   - `clang-all-debug` and `gcc-all-debug` build, 965 tests pass on both, `operator new` is `T` in both.
+   - `[jobs]` benchmarks in `clang-benchmarks-release`: queue operations match the baseline (push + pop
+     12.5 ns vs 11.9 ns). A first run had some multi-threaded rows 12–29% slower. A rerun had them all
+     at or under baseline (fan-out 256 + join 70 µs vs 80 µs), so it was noise.
 5. **`input/`.**
 6. **`physics/`.** The 25 standalone headers, then the 51-header cluster. Then **run the Release
    benchmarks against the baseline**: the physics loops are where lost cross-module inlining would show.

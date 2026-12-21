@@ -1,5 +1,5 @@
 #pragma once
 
-namespace Vulkyrie {
-    class Client {};
-} // namespace Vulkyrie
+#include "vulkyrie_macros.h"
+
+import vulkyrie.networking.client;
