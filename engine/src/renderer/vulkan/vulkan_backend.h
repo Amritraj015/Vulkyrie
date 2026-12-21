@@ -26,6 +26,9 @@ namespace Vulkyrie {
         using Pipeline = VulkanPipeline;
         using ShaderModule = VulkanShaderModule;
 
+        // Types
+        using SemaphoreSubmit = VulkanSemaphoreSubmit;
+
         static constexpr StaticString kName = "Vulkan";
         static constexpr GraphicsAPI kType = GraphicsAPI::Vulkan;
         static constexpr u32 kFramesInFlight = 2;

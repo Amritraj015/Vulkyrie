@@ -6,9 +6,12 @@
 
 namespace Vulkyrie {
 
+    struct OpenGLSemaphoreSubmit final {};
+
     class OpenGLQueue {
     public:
-        void Submit(std::span<const OpenGLCommandList *const> lists, std::span<u64> waits, std::span<u64> signals);
+        void
+        Submit(std::span<const OpenGLCommandList *const> lists, std::span<const OpenGLSemaphoreSubmit> waits, std::span<const OpenGLSemaphoreSubmit> signals);
         QueueType Type() const noexcept;
 
         u64 NextSignalValue();

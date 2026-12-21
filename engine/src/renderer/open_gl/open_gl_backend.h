@@ -26,6 +26,8 @@ namespace Vulkyrie {
         using Pipeline = OpenGLPipeline;
         using ShaderModule = OpenGLShaderModule;
 
+        using SemaphoreSubmit = OpenGLSemaphoreSubmit;
+
         static constexpr StaticString kName = "OpenGL";
         static constexpr GraphicsAPI kType = GraphicsAPI::OpenGL;
         static constexpr u32 kFramesInFlight = 2;

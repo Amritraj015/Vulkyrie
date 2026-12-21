@@ -1386,11 +1386,11 @@ namespace Vulkyrie {
                 .ColorFormats = { Format::BGRA8Unorm },
                 .ColorCount = 1,
                 .DepthFormat = Format::D32Float,
-                .Samples=  SampleCount::X1, 
+                .Samples = SampleCount::X1, 
             }, 
             .PushConstantBytes = 0,
 #if defined(VE_VK_ENABLE_VALIDATION)
-            .DebugName{ "GraphicsPipeline" },
+            .DebugName = "GraphicsPipeline",
 #endif
         };
 

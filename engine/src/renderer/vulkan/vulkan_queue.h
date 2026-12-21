@@ -11,6 +11,12 @@ namespace Vulkyrie {
 
     class VulkanContext;
 
+    struct VulkanSemaphoreSubmit final {
+        VkSemaphore Semaphore{ VK_NULL_HANDLE };
+        u64 Value{ 0 };
+        VkPipelineStageFlags2 StageFlags{ VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT };
+    };
+
     class VulkanQueue final {
     public:
         VulkanQueue() = default;
@@ -27,7 +33,8 @@ namespace Vulkyrie {
 
         void Release();
 
-        void Submit(std::span<const VulkanCommandList *const> lists, std::span<u64> waits, std::span<u64> signals);
+        void
+        Submit(std::span<const VulkanCommandList *const> lists, std::span<const VulkanSemaphoreSubmit> waits, std::span<const VulkanSemaphoreSubmit> signals);
 
         [[nodiscard]] VE_INLINE QueueType Type() const noexcept {
             return mQueueType;

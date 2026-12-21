@@ -126,7 +126,9 @@ namespace Vulkyrie {
         reset(*this);
     }
 
-    void VulkanQueue::Submit(std::span<const VulkanCommandList *const> lists, std::span<u64> waits, std::span<u64> signals) {
+    void VulkanQueue::Submit(std::span<const VulkanCommandList *const> lists,
+                             std::span<const VulkanSemaphoreSubmit> waits,
+                             std::span<const VulkanSemaphoreSubmit> signals) {
         (void)lists;
         (void)waits;
         (void)signals;

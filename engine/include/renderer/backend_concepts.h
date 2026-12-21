@@ -27,6 +27,9 @@ namespace Vulkyrie {
             typename B::Sampler;
             typename B::Pipeline;
             typename B::ShaderModule;
+
+            // Types
+            typename B::SemaphoreSubmit;
         };
 
         template <typename B>
@@ -115,13 +118,16 @@ namespace Vulkyrie {
         };
 
         template <typename B>
-        concept RendererBackendQueueOps =
-            requires(B::Queue &b, const B::Queue &cb, std::span<const typename B::CommandList *const> lists, std::span<u64> waits, std::span<u64> signals) {
-                { b.Submit(lists, waits, signals) } -> std::same_as<void>;
-                { cb.Type() } noexcept -> std::same_as<QueueType>;
+        concept RendererBackendQueueOps = requires(B::Queue &b,
+                                                   const B::Queue &cb,
+                                                   std::span<const typename B::CommandList *const> lists,
+                                                   std::span<const typename B::SemaphoreSubmit> waits,
+                                                   std::span<const typename B::SemaphoreSubmit> signals) {
+            { b.Submit(lists, waits, signals) } -> std::same_as<void>;
+            { cb.Type() } noexcept -> std::same_as<QueueType>;
 
-                { b.NextSignalValue() } -> std::same_as<u64>;
-            };
+            { b.NextSignalValue() } -> std::same_as<u64>;
+        };
 
         template <typename B>
         concept RendererBackendQueueTimelineOps = requires(const typename B::Queue &cb, u64 v) {
