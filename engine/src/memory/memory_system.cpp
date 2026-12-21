@@ -1,7 +1,12 @@
-#include "memory/memory_system.h"
+module;
 
-#include "memory/callstack.h"
-#include "memory/memory_tracker.h"
+#include "vulkyrie_macros.h"
+
+module vulkyrie.memory.memory_system;
+
+import vulkyrie.memory.callstack;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.core.logger;
 
 namespace Vulkyrie {
 

@@ -1,6 +1,17 @@
-#include "memory/allocators/heap_allocator.h"
+module;
 
-#include "memory/allocation_block.h"
+#include "vulkyrie_macros.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstddef>
+#include <cstring>
+
+module vulkyrie.memory.allocators.heap_allocator;
+
+import vulkyrie.memory.allocation_block;
+import vulkyrie.core.logger;
+import vulkyrie.memory.memory_tag;
 
 namespace Vulkyrie {
 

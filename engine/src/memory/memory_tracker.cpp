@@ -1,11 +1,28 @@
-#include "memory/memory_tracker.h"
+module;
 
-#include "memory/callstack.h"
+#include "vulkyrie_macros.h"
 
+#include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
 #include <mutex>
+#include <ranges>
 #include <thread>
 #include <unordered_map>
+#include <utility>
+
+module vulkyrie.memory.memory_tracker;
+
+import vulkyrie.memory.allocators.untracked_allocator;
+import vulkyrie.memory.callstack;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.memory.memory_tag;
 
 namespace Vulkyrie {
 

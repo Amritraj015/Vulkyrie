@@ -1,7 +1,19 @@
-#include "memory/allocators/pool_allocator.h"
+module;
 
-#include "core/asserts.h"
-#include "memory/memory_tracker.h"
+#include "vulkyrie_macros.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdlib>
+#include <utility>
+
+module vulkyrie.memory.allocators.pool_allocator;
+
+import vulkyrie.core.logger;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.types;
+import vulkyrie.memory.memory_scope;
+import vulkyrie.memory.memory_tag;
 
 namespace Vulkyrie {
 

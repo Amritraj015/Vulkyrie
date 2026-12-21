@@ -1,7 +1,18 @@
-#include "memory/allocators/free_list_allocator.h"
+module;
 
-#include "core/asserts.h"
-#include "memory/memory_tracker.h"
+#include "vulkyrie_macros.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+
+module vulkyrie.memory.allocators.free_list_allocator;
+
+import vulkyrie.core.logger;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.types;
+import vulkyrie.memory.memory_tag;
 
 namespace Vulkyrie {
 

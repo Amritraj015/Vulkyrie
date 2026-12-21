@@ -1,7 +1,12 @@
-#include "memory/callstack.h"
+module;
 
+#include "vulkyrie_macros.h"
+
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
+#include <string>
 
 #if VE_MEMORY_CALLSTACKS
 #if defined(VE_PLATFORM_WINDOWS) || defined(_WIN32)
@@ -16,6 +21,8 @@
 #include <execinfo.h>
 #endif
 #endif
+
+module vulkyrie.memory.callstack;
 
 namespace Vulkyrie {
 
