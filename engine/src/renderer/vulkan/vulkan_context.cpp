@@ -17,10 +17,11 @@ module;
 #include <vector>
 
 #include <vulkyrie_version.h>
-#include <GLFW/glfw3.h>
 
+// Vulkan's header before GLFW's, or GLFW leaves out `glfwCreateWindowSurface`.
 #include <volk.h>
 #include <vk_mem_alloc.h>
+#include <GLFW/glfw3.h>
 
 module vulkyrie.renderer.vulkan.vulkan_context;
 

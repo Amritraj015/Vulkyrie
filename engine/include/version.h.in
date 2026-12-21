@@ -1,6 +1,7 @@
 #pragma once
 
-#include "core/types/static_string.h"
+import vulkyrie.core.types.static_string;
+import vulkyrie.types;
 
 namespace Vulkyrie {
 

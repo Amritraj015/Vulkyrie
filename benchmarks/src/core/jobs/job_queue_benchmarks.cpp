@@ -8,6 +8,9 @@
 #include <catch2/benchmark/catch_chronometer.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
+#include <optional>
+
 import benchmarks.support.benchmark_support;
 import vulkyrie.core.jobs.job_queue;
 import vulkyrie.types;

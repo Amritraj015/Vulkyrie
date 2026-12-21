@@ -33,7 +33,6 @@ endif()
 # Include dependencies configuration
 # -------------------------------------
 include(Dependencies.cmake)
-include(Prelude.cmake)
 
 # -------------------------------------
 # Build the Vulkyrie Engine.

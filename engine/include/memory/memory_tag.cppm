@@ -9,7 +9,7 @@ module;
 
 export module vulkyrie.memory.memory_tag;
 
-// NOTE: Every engine file reaches this module (through `vlkypch.h` and `memory_scope`), so it imports nothing.
+// NOTE: Most engine files import this module (directly or through `memory_scope`), so it imports nothing.
 export namespace Vulkyrie {
 
     /** @brief Identifies the engine subsystem an allocation is attributed to. Values are contiguous

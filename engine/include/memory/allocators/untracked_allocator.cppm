@@ -6,9 +6,9 @@ module;
 
 export module vulkyrie.memory.allocators.untracked_allocator;
 
-// NOTE: Deliberately does NOT include `vlkypch.h`. This allocator is what the memory tracker's own
-// bookkeeping runs on, so it must stay usable from the lowest layers of the memory subsystem without
-// dragging the engine's precompiled header (and its allocations) in behind it.
+// NOTE: Deliberately imports no engine module. This allocator is what the memory tracker's own bookkeeping
+// runs on, so it must stay usable from the lowest layers of the memory subsystem without dragging other
+// modules (and their allocations) in behind it.
 export namespace Vulkyrie {
 
     /** @brief An STL-compatible allocator that goes straight to `std::malloc`/`std::free`, bypassing the engine's

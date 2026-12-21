@@ -1,5 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <latch>
 #include <set>

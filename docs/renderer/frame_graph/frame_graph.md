@@ -57,7 +57,7 @@ a pass — the device, the command list, the resources — is a concrete type ra
 cast out of a `void *`.
 
 This document explains the API, the vocabulary, and — in detail, with a worked example — what
-happens when you call `Compile()`. It is meant to be read alongside the headers; the headers are the
+happens when you call `Compile()`. It is meant to be read alongside the modules; the modules are the
 source of truth.
 
 ## Table of contents
@@ -938,7 +938,7 @@ Three properties worth calling out:
 
 ### `ResourceUsage` and `ResourceBarrier`
 
-These live in [`renderer/rhi/barrier_types.h`](../rhi/barrier_types.h) rather than with the frame
+These live in [`renderer/rhi/barrier_types.cppm`](../rhi/barrier_types.cppm) rather than with the frame
 graph: barriers are an RHI concept that the frame graph *produces*, and the RHI must be able to
 consume them without depending on the frame graph.
 
@@ -1036,7 +1036,7 @@ is where binding at `placement.BlockIndex` / `placement.Offset` goes, and the ot
 `TransientPool<B>::Acquire(descriptor, lifetime)` and lets the pool do whole-resource reuse.
 
 That branch currently asserts rather than binds, because heaps do not exist in the RHI yet —
-`HeapDescriptor` in [`renderer/rhi/memory_types.h`](../rhi/memory_types.h) is still commented out. So
+`HeapDescriptor` in [`renderer/rhi/memory_types.cppm`](../rhi/memory_types.cppm) is still commented out. So
 on a backend with the flag set, a planned transient trips the assertion; it is a placeholder for the
 heap-binding code, not a working path.
 
@@ -1126,7 +1126,7 @@ The graph is split in two, along the line of what actually needs to know about a
 
 ```mermaid
 flowchart TB
-    subgraph Facade["FrameGraph&lt;B&gt; — header, instantiated per backend"]
+    subgraph Facade["FrameGraph&lt;B&gt; — module, instantiated per backend"]
         F1["AddPass / Import / Builder"]
         F2["ResourceEntry&lt;B&gt; — the typed resource objects"]
         F3["Execute / Record / Submit loops"]
@@ -1284,7 +1284,7 @@ capture can inflate behind their back.
   implemented.
 - **Byte-offset placement has nothing to bind to yet.** `FrameGraphTexture<B>` and
   `FrameGraphBuffer<B>` take the placed `Acquire`, but honouring an offset needs RHI heap support that
-  does not exist (`HeapDescriptor` in `rhi/memory_types.h` is still commented out), so that branch
+  does not exist (`HeapDescriptor` in `rhi/memory_types.cppm` is still commented out), so that branch
   asserts rather than binding. Until it lands, all real aliasing comes from `TransientPool` reuse.
 - **Pass bodies cannot record much.** `B::CommandList` requires only `Begin`, `End` and
   `EmitBarriers`; there is no `BindPipeline` / `Draw` / `Dispatch` surface yet, so a pass can reach
@@ -1297,20 +1297,20 @@ capture can inflate behind their back.
 
 ## See also
 
-- [`frame_graph.h`](frame_graph.h), [`frame_graph_types.h`](frame_graph_types.h),
-  [`frame_graph_concepts.h`](frame_graph_concepts.h), [`frame_graph_context.h`](frame_graph_context.h),
-  [`frame_graph_resources.h`](frame_graph_resources.h), [`pass_node.h`](pass_node.h),
-  [`resource_node.h`](resource_node.h), [`resource_entry.h`](resource_entry.h),
-  [`frame_graph_blackboard.h`](frame_graph_blackboard.h) — the public headers this document
+- [`frame_graph.cppm`](frame_graph.cppm), [`frame_graph_types.cppm`](frame_graph_types.cppm),
+  [`frame_graph_concepts.cppm`](frame_graph_concepts.cppm), [`frame_graph_context.cppm`](frame_graph_context.cppm),
+  [`frame_graph_resources.cppm`](frame_graph_resources.cppm), [`pass_node.cppm`](pass_node.cppm),
+  [`resource_node.cppm`](resource_node.cppm), [`resource_entry.cppm`](resource_entry.cppm),
+  [`frame_graph_blackboard.cppm`](frame_graph_blackboard.cppm) — the public modules this document
   describes.
-- [`frame_graph_core.h`](frame_graph_core.h) and
+- [`frame_graph_core.cppm`](frame_graph_core.cppm) and
   [`frame_graph_core.cpp`](../../../src/renderer/frame_graph/frame_graph_core.cpp) — the
   backend-agnostic half, commented at the point of every non-obvious decision.
 - [`resources/`](resources/) — the concrete resource types, `FrameGraphTexture<B>` and
   `FrameGraphBuffer<B>`, both backed by `TransientPool<B>`.
-- [`renderer/rhi/barrier_types.h`](../rhi/barrier_types.h) — `ResourceUsage`, `ResourceBarrier`,
+- [`renderer/rhi/barrier_types.cppm`](../rhi/barrier_types.cppm) — `ResourceUsage`, `ResourceBarrier`,
   `ResourcePlacement` and `ResourceMemoryRequirements`, which the RHI owns rather than the graph.
-- [`renderer/common/transient_pool.h`](../common/transient_pool.h) — where transients actually come
+- [`renderer/common/transient_pool.cppm`](../common/transient_pool.cppm) — where transients actually come
   from, and the other half of the aliasing story.
 - [`tests/src/renderer/frame_graph/`](../../../../tests/src/renderer/frame_graph/) — correctness
   tests covering culling, ordering, lifetimes, barriers and aliasing, plus a deferred-renderer-shaped

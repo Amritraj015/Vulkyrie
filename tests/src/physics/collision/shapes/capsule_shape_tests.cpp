@@ -2,6 +2,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <numbers>
 
+#include <glm/glm.hpp>
+#include <glm/gtc/constants.hpp>
+#include <glm/gtc/quaternion.hpp>
+
 import vulkyrie;
 
 using namespace Vulkyrie;

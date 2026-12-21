@@ -23,8 +23,6 @@ target_sources(sandbox
         FILES ${SANDBOX_MODULES}
 )
 
-vulkyrie_use_prelude(sandbox)
-
 # Copy assets after build
 add_custom_command(
     TARGET sandbox

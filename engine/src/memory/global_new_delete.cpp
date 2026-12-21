@@ -1,16 +1,16 @@
-#include "memory/allocation_block.h"
-#include "memory/memory_scope.h"
-
 #include <cstddef>
 #include <new>
+
+import vulkyrie.memory.allocation_block;
+import vulkyrie.memory.memory_scope;
 
 // ----------------------------------------------------------------------------------------------
 // Linker anchor.
 //
 // Defined UNCONDITIONALLY (even when the overrides below are compiled out) so the reference in
-// `memory_scope.h` always resolves. This is what forces the linker to keep this translation unit —
+// `memory_scope.cppm` always resolves. This is what forces the linker to keep this translation unit —
 // and therefore the operator new/delete replacements — when the `engine` static library is linked
-// into an executable. See memory_scope.h for the matching declaration + anchor variable.
+// into an executable. See memory_scope.cppm for the matching declaration + anchor variable.
 // ----------------------------------------------------------------------------------------------
 namespace Vulkyrie::detail {
     int ForceLinkGlobalNewDelete() {

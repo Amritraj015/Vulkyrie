@@ -102,14 +102,6 @@ if(ENGINE_PRIVATE_MODULES)
 endif()
 
 # ---------------------------
-# Precompiled Headers
-# ---------------------------
-vulkyrie_use_prelude(engine)
-
-# Its VMA_IMPLEMENTATION define must reach the VMA header, which the prelude has already included.
-set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/vulkan/vulkan_memory_allocator_impl.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-
-# ---------------------------
 # Compile shaders, use ${SLANG_EXECUTABLE}
 # ---------------------------
 

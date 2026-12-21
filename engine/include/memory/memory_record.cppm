@@ -10,8 +10,8 @@ export module vulkyrie.memory.memory_record;
 import vulkyrie.memory.allocators.untracked_allocator;
 import vulkyrie.memory.memory_tag;
 
-// NOTE: Kept free of `vlkypch.h` for the same reason as `untracked_allocator.h` - these types are used by the
-// tracker's own bookkeeping, below the level where the engine's vocabulary header is appropriate.
+// NOTE: Imports only `untracked_allocator` and `memory_tag`, for the same reason as `untracked_allocator` - these
+// types are used by the tracker's own bookkeeping, below the level where `vulkyrie.types` is appropriate.
 export namespace Vulkyrie {
 
     /** @brief Maximum stack frames captured per allocation when `VE_MEMORY_CALLSTACKS` is on. Deep enough to get

@@ -1,5 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <concepts>
+#include <type_traits>
+#include <utility>
+
 import vulkyrie;
 import tests.renderer.frame_graph.frame_graph_test_support;
 import tests.renderer.support.mock_backend;

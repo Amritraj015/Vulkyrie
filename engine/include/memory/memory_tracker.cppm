@@ -15,7 +15,7 @@ import vulkyrie.types;
 export namespace Vulkyrie {
 
     /** @brief Assumed cache-line size, used to keep one subsystem's counters off another's line. Duplicated from
-     * `core/jobs/job.h`'s `VE_CACHE_LINE_SIZE` rather than included: the memory subsystem sits below the job
+     * `core/jobs/job.cppm`'s `VE_CACHE_LINE_SIZE` rather than imported: the memory subsystem sits below the job
      * system and must not depend on it. */
     inline constexpr std::size_t VE_MEMORY_CACHE_LINE_SIZE = 64;
 

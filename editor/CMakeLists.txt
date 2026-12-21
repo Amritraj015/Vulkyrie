@@ -23,5 +23,3 @@ target_sources(editor
         BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
         FILES ${VULKYRIE_EDITOR_MODULES}
 )
-
-vulkyrie_use_prelude(editor)

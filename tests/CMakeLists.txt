@@ -38,8 +38,6 @@ target_sources(tests
         FILES ${VULKYRIE_TEST_MODULES}
 )
 
-vulkyrie_use_prelude(tests)
-
 # ---------------------------
 # CTest Integration
 # ---------------------------

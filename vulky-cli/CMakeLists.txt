@@ -22,5 +22,3 @@ target_sources(vulky
         BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
         FILES ${VULKY_CLI_MODULES}
 )
-
-vulkyrie_use_prelude(vulky)

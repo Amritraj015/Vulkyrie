@@ -1,6 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
 #include <unordered_set>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 import vulkyrie;
 

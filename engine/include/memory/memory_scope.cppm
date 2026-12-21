@@ -9,7 +9,7 @@ export module vulkyrie.memory.memory_scope;
 
 import vulkyrie.memory.memory_tag;
 
-// NOTE: Every engine file reaches this module (through `vlkypch.h`), so it must stay lightweight: it imports
+// NOTE: Most engine files import this module (`VE_MEMORY_SCOPE` needs it), so it must stay lightweight: it imports
 // only `memory_tag`, and must NOT import `memory_tracker` or include `<atomic>` (the scope stack only tracks the
 // *current tag*, never the byte counters).
 export namespace Vulkyrie {

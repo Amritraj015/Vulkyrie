@@ -3,6 +3,8 @@
 
 #include <vector>
 
+#include <glm/glm.hpp>
+
 import benchmarks.support.benchmark_support;
 import vulkyrie.core.types.pair;
 import vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;

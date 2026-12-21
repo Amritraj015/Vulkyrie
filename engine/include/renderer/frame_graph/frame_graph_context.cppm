@@ -7,8 +7,8 @@ import vulkyrie.types;
 
 export namespace Vulkyrie {
 
-    // Held by reference below, so the declaration is enough. Including the header would be circular:
-    // frame_graph_resources.h -> resource_entry.h -> frame_graph_concepts.h -> this file.
+    // Held by reference below, so the declaration is enough. Importing its partition would be circular:
+    // frame_graph_resources -> resource_entry -> frame_graph_concepts -> this partition.
     template <RendererBackend B> class FrameGraphResources;
 
     /** @brief What acquiring and releasing a frame graph resource needs: the device that owns the transient pool,

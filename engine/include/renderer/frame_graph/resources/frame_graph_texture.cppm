@@ -45,7 +45,7 @@ export namespace Vulkyrie {
         void Acquire(const Descriptor &descriptor, ResourceLifetime lifetime, ResourcePlacement placement, const FrameGraphContext<B> &context) {
             if constexpr (B::kHasMemoryAliasing) {
                 // TODO: bind into heap `placement.BlockIndex` at `placement.Offset` once the RHI grows heaps
-                // (HeapDescriptor in rhi/memory_types.h is still commented out). Until then the pool's
+                // (HeapDescriptor in rhi/memory_types.cppm is still commented out). Until then the pool's
                 // whole-resource reuse is the only aliasing in play, and honouring an offset is not expressible.
                 VASSERT(!placement.IsAliased, "Byte-offset texture placement needs RHI heap support that does not exist yet.");
             } else {

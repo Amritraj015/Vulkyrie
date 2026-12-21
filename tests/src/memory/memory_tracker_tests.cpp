@@ -1,7 +1,7 @@
-// Referencing MemoryTracker here is also what pulls `global_new_delete.o` (via the anchor in
-// memory_scope.h, reached through memory_tracker.h -> vlkypch.h) into the Catch2 `tests` binary,
-// which gets its own `main` and would otherwise never link the override. If the anchor failed, the
-// `new`/`delete` round-trips below would not move the counters and these tests would fail loudly.
+// Importing `memory_scope` here is also what pulls `global_new_delete.o` (via the anchor in its module
+// initializer) into the Catch2 `tests` binary, which gets its own `main` and would otherwise never link the
+// override. If the anchor failed, the `new`/`delete` round-trips below would not move the counters and these
+// tests would fail loudly.
 
 #include "vulkyrie_macros.h"
 

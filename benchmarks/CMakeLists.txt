@@ -37,8 +37,6 @@ target_sources(benchmarks
         FILES ${VULKYRIE_BENCHMARK_MODULES}
 )
 
-vulkyrie_use_prelude(benchmarks)
-
 # ---------------------------
 # CTest Integration
 # ---------------------------

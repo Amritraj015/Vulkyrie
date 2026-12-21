@@ -18,7 +18,7 @@ export namespace Vulkyrie::MemoryTests {
     /** @brief Reports whether the replaced global `operator new` is actually installed.
      *
      * `VE_MEMORY_DISABLE_GLOBAL_NEW` compiles the replacements out so ASan/Valgrind builds do not fight them, and
-     * the linker can in principle drop the translation unit that defines them (which the anchor in `memory_scope.h`
+     * the linker can in principle drop the translation unit that defines them (which the anchor in `memory_scope.cppm`
      * exists to prevent). Either way the per-subsystem counters and the deep table stop being populated, so this is
      * probed at runtime rather than assumed from a macro: it answers "did the mitigation hold" as well as "is the
      * feature compiled in".

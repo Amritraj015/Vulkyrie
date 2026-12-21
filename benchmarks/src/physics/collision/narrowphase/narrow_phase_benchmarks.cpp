@@ -5,6 +5,9 @@
 
 #include <vector>
 
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
 import benchmarks.support.benchmark_support;
 import vulkyrie.physics.world;
 import vulkyrie.physics.types.last_frame_collision_data;

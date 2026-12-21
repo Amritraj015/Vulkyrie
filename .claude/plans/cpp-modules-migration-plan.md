@@ -423,6 +423,37 @@ reviews the change, and it is committed only once he approves it: one commit per
     - `include/version.h.in` (generated as `vulkyrie_version.h`, included by `application.cpp` and
       `vulkan_context.cpp`) includes the `static_string` shim: point it at the module before the shim
       goes.
+
+    **Done (2026-12-21).**
+    - Deleted: the 200 shims, `vlkypch.h`, `vulkyrie_prelude.h`, `core/asserts.h` (its macros are in
+      `vulkyrie_macros.h`, and only shims included it) and `Prelude.cmake`, with every
+      `vulkyrie_use_prelude` call and the VMA file's precompiled-header skip.
+    - `global_new_delete.cpp` imports `allocation_block` and `memory_scope`. `version.h.in` imports
+      `vulkyrie.core.types.static_string` and `vulkyrie.types`.
+    - Without the prelude, 40 plain files (39 tests and benchmarks, and `main.cpp`) include the std and
+      glm headers they use, mostly `<glm/glm.hpp>`, `<glm/gtc/quaternion.hpp>` and `<cstddef>`.
+    - `vulkan_context.cpp` includes volk and VMA before GLFW: GLFW declares `glfwCreateWindowSurface` only
+      after a Vulkan header. Until now volk came first by accident: `vulkyrie_version.h`'s
+      `static_string` shim included `vlkypch.h`, and so the whole prelude, in that file's preamble.
+    - Comments that named deleted headers now state the rule: the four memory modules' notes about
+      `vlkypch.h`, the link-anchor comments in `global_new_delete.cpp`, `memory_test_support` and
+      `memory_tracker_tests.cpp`, and `frame_graph_context`'s cycle note.
+    - `docs/jobs/job_system.md` and `docs/renderer/frame_graph/frame_graph.md` name the `.cppm` files and
+      say "modules". Their relative links still assume the documents sit in `engine/include/…`, as they
+      did before this step.
+    - `CLAUDE.md`: a Modules section (naming, clusters, umbrellas, what a module file includes, plain-file
+      include order, the inlining rule, `extern "C++"`), the conventions and logging paragraphs, build
+      notes (globbing, public/private file sets, verified compilers) and the clangd flag for VS Code and
+      Neovim. It also fixes paths that were already stale (ECS, `device`, `backend_concepts`, the backend
+      folders, the subsystem documents).
+    - `/format-check` includes `*.cppm`.
+    - `-Wno-unused-command-line-argument` stays private: made public, it removed nothing. The two
+      warnings left per edited module come from the dependency scanner (`clang-scan-deps`), which
+      ignores the flag.
+    - The 16 sandbox layer demos still include the deleted `vulkyrie.h`; they were outside the build
+      already (step 9).
+    - `clang-all-debug` and `gcc-all-debug` build, 965 tests pass on both, `operator new` is `T` in both,
+      and `clang-benchmarks-release` builds.
 11. **`import std;`.** Enable the CMake flag, then replace the std `#include`s in every module preamble
     and consumer with `import std;`. Third-party includes stay before it.
 
@@ -453,8 +484,9 @@ reviews the change, and it is committed only once he approves it: one commit per
   haven't triggered it; add the same line to any that does.
 - CMake's per-consumer copies of the engine's module files don't get the engine's private flags, so
   Clang prints "argument unused during compilation: '-c'" for each of them (warnings, not errors,
-  since `-Werror` is private too). Making `-Wno-unused-command-line-argument` public would silence it;
-  step 10 can decide.
+  since `-Werror` is private too). Step 10 found they come from the dependency scanner
+  (`clang-scan-deps`), which ignores `-Wno-unused-command-line-argument`, so making the flag public
+  doesn't silence them.
 
 - **GCC can't merge a libstdc++ hidden friend instantiated twice.** If a plain file's textual code (an
   unconverted engine header's inline functions) instantiates a libstdc++ hidden friend before an import
