@@ -6,6 +6,9 @@ file(GLOB_RECURSE VULKYRIE_BENCHMARK_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
 )
 
+# Calls Device<B>::GetRegistry()/GetTransients(), which Device does not have; out of the build until rewritten.
+list(REMOVE_ITEM VULKYRIE_BENCHMARK_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/frame_graph/pooled_transients_benchmarks.cpp)
+
 add_executable(benchmarks ${VULKYRIE_BENCHMARK_SOURCES})
 
 # ---------------------------

@@ -73,11 +73,18 @@ namespace Vulkyrie::RendererTests {
         std::vector<std::string> BarrierBatches;
     };
 
+    struct MockSemaphoreSubmit final {};
+
     class MockQueue final {
     public:
         /** @brief Templated on the list type so one queue serves every mock backend, whichever command list it
          * pairs with. */
-        template <typename TCommandList> void Submit(std::span<const TCommandList *const>, std::span<u64>, std::span<u64>) {
+        template <typename TCommandList>
+        void Submit(std::span<const TCommandList *const>, std::span<const MockSemaphoreSubmit>, std::span<const MockSemaphoreSubmit>) {
+        }
+
+        [[nodiscard]] u64 NextSignalValue() {
+            return 0;
         }
 
         [[nodiscard]] QueueType Type() const noexcept {
@@ -140,6 +147,12 @@ namespace Vulkyrie::RendererTests {
         }
 
         void WaitIdle() const {
+        }
+
+        void MarkDeviceLost() {
+        }
+
+        void test() {
         }
 
         /** @brief Sizes an image the way a driver would be asked to, so the resource types that route through the
@@ -223,6 +236,7 @@ namespace Vulkyrie::RendererTests {
         using Sampler = MockSampler;
         using Pipeline = MockPipeline;
         using ShaderModule = MockShaderModule;
+        using SemaphoreSubmit = MockSemaphoreSubmit;
 
         static constexpr StaticString kName = "Mock";
         static constexpr GraphicsAPI kType = GraphicsAPI::None;
@@ -250,6 +264,7 @@ namespace Vulkyrie::RendererTests {
         using Sampler = MockSampler;
         using Pipeline = MockPipeline;
         using ShaderModule = MockShaderModule;
+        using SemaphoreSubmit = MockSemaphoreSubmit;
 
         static constexpr StaticString kName = "MockAliasing";
         static constexpr GraphicsAPI kType = GraphicsAPI::None;
@@ -295,6 +310,7 @@ namespace Vulkyrie::RendererTests {
         using Sampler = MockSampler;
         using Pipeline = MockPipeline;
         using ShaderModule = MockShaderModule;
+        using SemaphoreSubmit = MockSemaphoreSubmit;
 
         static constexpr StaticString kName = "MockParallel";
         static constexpr GraphicsAPI kType = GraphicsAPI::None;

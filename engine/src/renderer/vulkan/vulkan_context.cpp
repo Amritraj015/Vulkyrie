@@ -266,10 +266,10 @@ namespace Vulkyrie {
 
         // The console sink formats each message into a fixed 2 KB stack buffer, so a capability
         // dump goes out one line per call rather than as one message that would truncate.
-        void logCapabilities(const VulkanDeviceCapabilities &caps) {
+        [[maybe_unused]] void logCapabilities(const VulkanDeviceCapabilities &caps) {
             const std::string text = caps.ToString();
 
-            for (const auto line : std::views::split(text, '\n')) {
+            for ([[maybe_unused]] const auto line : std::views::split(text, '\n')) {
                 VINFO("{}", std::string_view(line.begin(), line.end()));
             }
         }
