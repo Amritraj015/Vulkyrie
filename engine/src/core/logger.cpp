@@ -1,6 +1,14 @@
-#include "vlkypch.h"
-#include "core/console_log_sink.h"
-#include "core/file_log_sink.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <memory>
+
+module vulkyrie.core.logger;
+
+import vulkyrie.types;
+import vulkyrie.core.console_log_sink;
+import vulkyrie.core.file_log_sink;
 
 namespace Vulkyrie {
     // Define the static member variable

@@ -1,9 +1,10 @@
+#include <glm/matrix.hpp>
+
 #include "physics/systems/collision_system.h"
 #include "physics/collision/shapes/concave_shape.h"
 #include "physics/collision/shapes/convex_shape.h"
 #include "physics/physics_world.h"
 #include "physics/body/body.h"
-#include <glm/matrix.hpp>
 
 namespace Vulkyrie {
 

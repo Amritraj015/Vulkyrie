@@ -1,0 +1,115 @@
+module;
+
+#include <format>
+#include <string>
+#include <unordered_set>
+
+export module vulkyrie.core.types.application_types;
+
+import vulkyrie.types;
+import vulkyrie.core.graphics_api;
+import vulkyrie.core.types.static_string;
+
+export namespace Vulkyrie {
+
+    struct WindowHandle final {
+        WindowHandle(void *nativeWindow = nullptr, void *nativeDisplay = nullptr)
+            : NativeWindow(nativeWindow)
+            , NativeDisplay(nativeDisplay) {
+        }
+
+        void *NativeWindow;
+        void *NativeDisplay;
+    };
+
+    struct Extent2D final {
+        u32 Width = 0;
+        u32 Height = 0;
+
+        Extent2D() = default;
+
+        Extent2D(u32 width, u32 height)
+            : Width(width)
+            , Height(height) {
+        }
+    };
+
+    struct WindowProps final {
+    public:
+        /** @brief The dimensions for the window to be created. */
+        Extent2D Dimensions;
+
+        /** @brief Title of the window. */
+        StaticString Title;
+
+        /** @brief Whether to enable vertical synchronization (VSync) for the window. */
+        bool EnableVSync = true;
+
+        /** @brief The graphics API to use for rendering. */
+        Vulkyrie::GraphicsAPI GraphicsAPI = GraphicsAPI::Vulkan;
+    };
+
+    struct ValidationSettings {
+        std::unordered_set<std::string> Features{
+            // TODO: Read these from a config file instead.
+            // "gpuav" (int64, timeline semaphores, scalar block layout, 8/16-bit storage)
+            "core", "thread_safety", "sync", "sync_submit_time", "best_practices",
+        };
+
+        bool Has(const std::string &f) const {
+            return Features.contains(f.data());
+        }
+    };
+
+    struct GraphicsSettings {
+        Vulkyrie::ValidationSettings ValidationSettings{};
+        Extent2D WindowDimensions{ 800, 600 };
+        GraphicsAPI API = GraphicsAPI::Vulkan;
+        bool EnableVSync = false;
+    };
+
+    struct AudioSettings {
+        u8 Volume = 50;
+    };
+
+    struct KeyboardSettings {};
+
+    enum class MouseSensitivity : u8 { One = 1, Two, Three, Four, Five, Six, Seven, Eight, Nine, Ten };
+
+    struct MouseSettings {
+        MouseSensitivity SensitivityX = MouseSensitivity::One;
+        MouseSensitivity SensitivityY = MouseSensitivity::One;
+    };
+
+    struct Version final {
+        u32 Major = 0;
+        u32 Minor = 0;
+        u32 Patch = 1;
+
+        constexpr Version() noexcept = default;
+
+        constexpr Version(u32 major, u32 minor, u32 patch) noexcept
+            : Major(major)
+            , Minor(minor)
+            , Patch(patch) {
+        }
+
+        std::string ToString() const {
+            return std::format("v{}.{}.{}", Major, Minor, Patch);
+        }
+    };
+
+    struct ApplicationInfo {
+        StaticString Name;
+        Vulkyrie::Version Version;
+    };
+
+    struct ApplicationSettings {
+        ApplicationInfo GeneralSettings;
+        Vulkyrie::GraphicsSettings GraphicsSettings;
+        Vulkyrie::AudioSettings AudioSettings;
+        Vulkyrie::KeyboardSettings KeyboardSettings;
+        Vulkyrie::MouseSettings MouseSettings;
+    };
+
+} // namespace Vulkyrie

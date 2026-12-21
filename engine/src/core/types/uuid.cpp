@@ -1,4 +1,8 @@
-#include "core/utilities/uuid.h"
+module;
+
+#include <random>
+
+module vulkyrie.core.utilities.uuid;
 
 namespace Vulkyrie {
 

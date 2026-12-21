@@ -70,16 +70,24 @@ verification (MSVC/MinGW presets stay, but nobody builds them here).
    works before any repo change.
 
 7. **Third-party headers (glm, volk, VMA, GLFW, glad, ImGui, Catch2, assimp, OpenAL) stay `#include`s**,
-   in each module's preamble and, in consumers, before any `import`.
+   in each module's preamble and, in consumers, before any `import`. In a plain file this order is
+   required, not style: after an import, Clang treats a `#pragma once` header that the imported
+   module's preamble included as not yet included, so a later `#include` re-enters it and fails with
+   redefinitions. glm guards itself with `#pragma once` (step 3 hit this in `collision_system.cpp`).
+   Before any import, the same `#include` is skipped, because the precompiled prelude already holds it.
 
 8. **Private `src/` headers become modules in a `PRIVATE` file set**, so other targets can't import them.
    The two that tests read directly go in the `PUBLIC` set:
    - `core/jobs/job_queue.h`
    - `core/log_formatting.h`
 
-9. **Files keep their place, and steps stay small through shims.** `git mv x.h x.cppm` keeps history.
-   The old `x.h` becomes a three-line shim (`#pragma once`, `#include "vulkyrie_macros.h"`,
-   `import <its module>;`), so files not yet converted keep compiling. Step 10 deletes every shim.
+9. **Files keep their place, and steps stay small through shims.** `git mv x.h x.cppm`, then the old
+   `x.h` becomes a shim, so files not yet converted keep compiling. Step 10 deletes every shim. A shim
+   is `#pragma once`, `#include "vulkyrie_macros.h"`, the original header's engine `#include`s
+   (themselves shims or plain headers), then `import <its module>;`. The engine includes stay because a
+   module's `import` doesn't pass its own imports on, while unconverted files rely on everything a
+   header pulled in. Git records `x.h` as modified and `x.cppm` as added (the shim keeps the path);
+   `git blame -C x.cppm` follows the lines back into the header.
 
 10. **Every plain file starts with a prelude header** (`engine/include/vulkyrie_prelude.h`): every
     standard header the project uses, glm, and the third-party headers that engine headers include (volk,
@@ -231,6 +239,28 @@ reviews the change, and it is committed only once he approves it: one commit per
    support, `constants`, `time_step`, `utilities`, `types/`, `utilities/`), `debug/profiler`,
    `memory/memory_tag` + `memory_scope`. `vlkypch.h` becomes a shim. The highest-risk step: almost
    every file depends on these.
+
+   **Done (2026-12-21).**
+   - 21 modules. Public: `vulkyrie.types` (`engine/include/types.cppm`, the aliases from `vlkypch.h`),
+     `core.{status_codes, logger, constants, graphics_api, time_step, noise_generator, utilities}`,
+     `core.types.{application_types, handle, message, pair, static_string}`,
+     `core.utilities.{hash_builder, uuid}`, `debug.profiler`, `memory.{memory_tag, memory_scope}`, and
+     the test-visible `core.log_formatting`. Private: `core.{console_log_sink, file_log_sink}`, which
+     `logger.cpp` needs, so they came with it.
+   - Six implementation files: `logger.cpp`, `console_log_sink.cpp`, `file_log_sink.cpp`,
+     `noise_generator.cpp`, `utilities.cpp`, `core/types/uuid.cpp` (the `uuid` module's source).
+   - `asserts.h` stays a header: it holds only macros, and it already includes the logger shim.
+   - `vlkypch.h` is a shim: the prelude, the macro header, the logger, profiler and memory-scope shims,
+     then `import vulkyrie.types;`.
+   - The `operator new` anchor in `memory_scope` is `extern "C++"` (decision 5); `operator new` stays
+     `T` in both test binaries.
+   - `static_assert`s and `std::formatter`/`std::hash` specializations stayed where they were, inside
+     or next to the exported namespace; both compilers accept them.
+   - `collision_system.cpp` moved its `#include <glm/matrix.hpp>` above its engine includes (decision 7).
+   - `clang-all-debug` and `gcc-all-debug` build, 965 tests pass on both; `clang-benchmarks-release`
+     builds and runs.
+   - Clang Debug times: clean 33.7 s (419 steps), touch `logger.cppm` 28.1 s (175 steps), touch
+     `rigid_body.h` 17.6 s (86 steps). See Open risks for the clean-build cost.
 4. **Leaf directories**, one commit each: `memory/`, `core/jobs/`, `core/ecs/`, `events/`, `audio/`,
    `materials/`, `networking/`.
 5. **`input/`.**
@@ -285,8 +315,12 @@ reviews the change, and it is committed only once he approves it: one commit per
   - a world of overlapping spheres throws `std::bad_alloc` in Release.
 - clangd mid-migration: plain files importing through a shim need a clangd that matches the compiler
   (step 1). After step 10 no shims remain.
-- Every engine module interface compiles once more for each consuming target with different flags
-  (CMake's synthetic targets), a Debug build-time cost the baseline comparison will show.
+- Every engine module interface compiles once more for the other targets (CMake's synthetic targets).
+  All five consumers share one copy (`engine@synth_…`), so each public module compiles twice in total.
+- **Clean Debug builds are slower mid-migration**: 33.7 s after step 3, against 28.1 s at baseline and
+  24.2 s after step 2. Module files can't use the precompiled prelude, so each one parses its standard
+  headers from scratch; step 11's `import std;` replaces that with one prebuilt `std` module. Compare
+  again after step 11 before judging the migration's build-time cost.
 - Windows presets go unbuilt until someone builds on Windows.
 - clang-tidy isn't installed, so how its checks handle modules is unknown.
 
