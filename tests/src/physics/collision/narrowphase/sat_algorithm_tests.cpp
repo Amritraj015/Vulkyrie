@@ -29,7 +29,7 @@ namespace {
 TEST_CASE("SATAlgorithm - sphere separated from box above top face", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -49,7 +49,7 @@ TEST_CASE("SATAlgorithm - sphere separated from box above top face", "[physics][
 TEST_CASE("SATAlgorithm - sphere interpenetrating box through top face", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -69,7 +69,7 @@ TEST_CASE("SATAlgorithm - sphere interpenetrating box through top face", "[physi
 TEST_CASE("SATAlgorithm - sphere deeply inside box", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     SphereShape sphere(0.3f);
-    BoxShape box(glm::vec3(2.0f), ctx);
+    BoxShape box(glm::vec3(2.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -86,7 +86,7 @@ TEST_CASE("SATAlgorithm - sphere deeply inside box", "[physics][narrowphase][sat
 TEST_CASE("SATAlgorithm - sphere separated on negative Y axis", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -102,7 +102,7 @@ TEST_CASE("SATAlgorithm - sphere separated on negative Y axis", "[physics][narro
 TEST_CASE("SATAlgorithm - sphere separated diagonally from box corner", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     SphereShape sphere(0.5f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -118,7 +118,7 @@ TEST_CASE("SATAlgorithm - sphere separated diagonally from box corner", "[physic
 TEST_CASE("SATAlgorithm - sphere vs box with reversed shape order (polyhedron as shapeOne)", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -136,7 +136,7 @@ TEST_CASE("SATAlgorithm - sphere vs box with reversed shape order (polyhedron as
 TEST_CASE("SATAlgorithm - sphere vs rotated box (45 deg Y), separated", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -153,7 +153,7 @@ TEST_CASE("SATAlgorithm - sphere vs rotated box (45 deg Y), separated", "[physic
 TEST_CASE("SATAlgorithm - sphere vs rotated box (45 deg Y), colliding", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -170,7 +170,7 @@ TEST_CASE("SATAlgorithm - sphere vs rotated box (45 deg Y), colliding", "[physic
 TEST_CASE("SATAlgorithm - sphere vs box, batch with multiple pairs", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lf0, lf1, lf2;
 
     NarrowPhaseDataBatch batch;
@@ -206,7 +206,7 @@ TEST_CASE("SATAlgorithm - sphere vs box, batch with multiple pairs", "[physics][
 TEST_CASE("SATAlgorithm - upright capsule separated from box above top face", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f); // radius 0.5, half-height 1
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -225,7 +225,7 @@ TEST_CASE("SATAlgorithm - upright capsule separated from box above top face", "[
 TEST_CASE("SATAlgorithm - upright capsule interpenetrating box through top face", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -244,7 +244,7 @@ TEST_CASE("SATAlgorithm - upright capsule interpenetrating box through top face"
 TEST_CASE("SATAlgorithm - upright capsule deeply inside box", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.3f, 0.5f);
-    BoxShape box(glm::vec3(2.0f), ctx);
+    BoxShape box(glm::vec3(2.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -261,7 +261,7 @@ TEST_CASE("SATAlgorithm - upright capsule deeply inside box", "[physics][narrowp
 TEST_CASE("SATAlgorithm - horizontal capsule interpenetrating box top face (edge-edge axis)", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -281,7 +281,7 @@ TEST_CASE("SATAlgorithm - horizontal capsule interpenetrating box top face (edge
 TEST_CASE("SATAlgorithm - horizontal capsule separated from box", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -298,7 +298,7 @@ TEST_CASE("SATAlgorithm - horizontal capsule separated from box", "[physics][nar
 TEST_CASE("SATAlgorithm - capsule vs box with reversed shape order (polyhedron as shapeOne)", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -315,7 +315,7 @@ TEST_CASE("SATAlgorithm - capsule vs box with reversed shape order (polyhedron a
 TEST_CASE("SATAlgorithm - capsule separated on all three axes from box", "[physics][narrowphase][sat]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;

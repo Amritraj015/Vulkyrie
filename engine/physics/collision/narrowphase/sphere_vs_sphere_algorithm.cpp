@@ -4,13 +4,16 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.narrowphase.sphere_vs_sphere_algorithm;
 
 import glm;
 import vulkyrie.core.constants;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
+import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
+import vulkyrie.physics.collision.shapes.sphere_shape;
 import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.types.narrow_phase_data;
 
 namespace Vulkyrie {
 

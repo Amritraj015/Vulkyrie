@@ -4,22 +4,27 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.systems.dynamics_system;
 
 import glm;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
-import vulkyrie.ecs.entity;
 import vulkyrie.core.time_step;
-import vulkyrie.physics.components.component_store;
+import vulkyrie.core.types;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.components.collider_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
 import vulkyrie.physics.components.transform_component_store;
 
 namespace Vulkyrie {
 
-    DynamicsSystem::DynamicsSystem(PhysicsWorld &physicsWorld, bool &enableGravity, glm::vec3 &gravity)
-        : _colliderStore(physicsWorld.GetColliderComponentStore())
-        , _rigidBodyStore(physicsWorld.GetRigidBodyComponentStore())
-        , _transformStore(physicsWorld.GetTransformComponentStore())
+    DynamicsSystem::DynamicsSystem(ColliderComponentStore &colliderStore,
+                                   RigidBodyComponentStore &rigidBodyStore,
+                                   TransformComponentStore &transformStore,
+                                   bool &enableGravity,
+                                   glm::vec3 &gravity)
+        : _colliderStore(colliderStore)
+        , _rigidBodyStore(rigidBodyStore)
+        , _transformStore(transformStore)
         , _enableGravity(enableGravity)
         , _gravity(gravity) {
     }

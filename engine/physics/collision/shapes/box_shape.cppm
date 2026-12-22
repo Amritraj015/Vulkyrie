@@ -4,21 +4,14 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:collision.shapes.box_shape;
+export module vulkyrie.physics.collision.shapes.box_shape;
 
 import std;
 import glm;
-import :collision.shapes.convex_polyhedron_shape;
-import :physics_context;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
-import :collision.shapes.capsule_shape;
-import :collision.shapes.collision_shape;
-import :collision.shapes.convex_mesh_shape;
-import :collision.shapes.height_field_shape;
-import :collision.shapes.sphere_shape;
-import vulkyrie.physics.types.convex_mesh;
+import vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
 import vulkyrie.physics.types.half_edge_mesh;
 
 export namespace Vulkyrie {
@@ -29,13 +22,12 @@ export namespace Vulkyrie {
      * physics simulations where a simple and computationally inexpensive convex shape is required. */
     class BoxShape final : public ConvexPolyhedronShape {
     public:
-        /** @brief Construct a box shape with the specified half extents and margin.
+        /** @brief Construct a box shape with the specified half extents.
          * @param halfExtents The half extents of the box shape as a glm::vec3, where each component represents half the size of the box along that axis.
          * All components must be positive.
-         * @param margin The margin to be applied to the box shape for collision detection purposes. This is an optional parameter that defaults to 0.0f if
-         * not provided. A positive margin can help improve collision detection stability by providing a small buffer around the shape.
+         * @param boxHalfEdgeMesh The edge mesh from `CreateBoxHalfEdgeMesh`. The shape keeps a reference to it, so it must outlive the shape.
          */
-        explicit BoxShape(const glm::vec3 &halfExtents, PhysicsContext &context);
+        explicit BoxShape(const glm::vec3 &halfExtents, HalfEdgeMesh &boxHalfEdgeMesh);
 
         VE_DELETE_MOVE_AND_COPY(BoxShape);
 
@@ -56,9 +48,7 @@ export namespace Vulkyrie {
         void SetHalfExtents(const glm::vec3 &halfExtents) {
             _halfExtents = halfExtents;
 
-            // Notify colliders that the shape has changed so they can update their internal
-            // state accordingly (e.g., recompute AABBs, update broadphase proxies).
-            NotifyCollidersOfShapeChange();
+            markSizeChanged();
         }
 
         /** @brief Get the number of faces of the box shape.

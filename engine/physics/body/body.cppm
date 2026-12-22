@@ -7,26 +7,12 @@ module;
 export module vulkyrie.physics.world:body.body;
 
 import glm;
-import vulkyrie.ecs.entity;
-import :physics_world;
-import :collision.shapes.collision_shape;
-import vulkyrie.physics.collision.shapes.aabb;
-import vulkyrie.ecs.entity_manager;
 import :collision.collider;
-import :collision.shapes.capsule_shape;
-import :collision.shapes.convex_mesh_shape;
-import :collision.shapes.sphere_shape;
-import :components.body_component_store;
-import :components.collider_component_store;
+import :physics_world;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.collision.shapes.collision_shape;
 import vulkyrie.physics.components.transform_component_store;
-import :constraint.joint;
-import :physics_context;
-import :systems.broad_phase_system;
-import :systems.collision_system;
-import :systems.contact_solver_system;
-import :systems.dynamics_system;
-import :types.collision_callback;
-import :types.overlapping_pairs;
 
 export namespace Vulkyrie {
 

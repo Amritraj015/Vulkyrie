@@ -1,6 +1,7 @@
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
 
 import vulkyrie.core.types;
+import vulkyrie.physics.collision.shapes.convex_shape;
 import vulkyrie.physics.physics_constants;
 
 namespace Vulkyrie {

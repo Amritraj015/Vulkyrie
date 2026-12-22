@@ -4,55 +4,66 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:systems.collision_system;
+export module vulkyrie.physics.systems.collision_system;
 
 import std;
+import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.core.types.pair;
-import :collision.collider;
-import :components.collider_component_store;
-import :components.rigid_body_component_store;
-import :systems.broad_phase_system;
-import :types.collision_callback;
-import :types.collision_dispatch;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.components.body_component_store;
+import vulkyrie.physics.components.collider_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.physics_world_settings;
+import vulkyrie.physics.systems.broad_phase_system;
+import vulkyrie.physics.types.collision_callback;
+import vulkyrie.physics.types.collision_dispatch;
 import vulkyrie.physics.types.contact_manifold;
 import vulkyrie.physics.types.contact_manifold_data;
 import vulkyrie.physics.types.contact_pair;
 import vulkyrie.physics.types.contact_point;
-import :types.event_listener;
-import vulkyrie.physics.types.half_edge_mesh;
-import :types.narrow_phase_input;
-import vulkyrie.physics.types.overlap_callback;
-import :types.overlapping_pairs;
-import vulkyrie.core.types;
-import vulkyrie.core.logger;
-import vulkyrie.ecs.entity;
-import :collision.narrowphase.narrow_phase_data_batch;
-import vulkyrie.physics.collision.shapes.aabb;
-import :collision.shapes.collision_shape;
-import :components.body_component_store;
-import vulkyrie.physics.components.transform_component_store;
-import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.contact_point_data;
+import vulkyrie.physics.types.event_listener;
+import vulkyrie.physics.types.half_edge_mesh;
+import vulkyrie.physics.types.narrow_phase_input;
+import vulkyrie.physics.types.overlap_callback;
+import vulkyrie.physics.types.overlapping_pairs;
 
 export namespace Vulkyrie {
 
     class CollisionSystem final {
     public:
-        explicit CollisionSystem(PhysicsWorld &physicsWorld, HalfEdgeMesh &triangleHalfEdgeMesh);
+        /** @brief Constructs the system, binding it to the data it operates on. Everything passed in must outlive the system.
+         * @param bodyStore The bodies the colliders are attached to.
+         * @param rigidBodyStore The rigid bodies, which are given the contact pairs they are part of.
+         * @param colliderStore The colliders to test against each other.
+         * @param transformStore The transforms of the bodies.
+         * @param settings The world's settings, read on every step so changes apply immediately.
+         * @param triangleHalfEdgeMesh The edge mesh for the triangles of concave shapes, from `CreateTriangleHalfEdgeMesh`. */
+        explicit CollisionSystem(BodyComponentStore &bodyStore,
+                                 RigidBodyComponentStore &rigidBodyStore,
+                                 ColliderComponentStore &colliderStore,
+                                 TransformComponentStore &transformStore,
+                                 const PhysicsWorldSettings &settings,
+                                 HalfEdgeMesh &triangleHalfEdgeMesh);
 
         VE_DELETE_MOVE_AND_COPY(CollisionSystem);
 
         /** @brief Default destructor for CollisionSystem. */
         ~CollisionSystem() = default;
 
-        VE_INLINE void AddCollider(Collider &collider, const AABB &aabb) {
-            _broadPhaseSystem.AddCollider(collider, aabb);
+        VE_INLINE void AddCollider(Entity colliderEntity, const AABB &aabb) {
+            _broadPhaseSystem.AddCollider(colliderEntity, aabb);
 
-            const u32 broadPhaseID = _colliderComponentStore.GetBroadPhaseID(collider.GetEntity());
+            const u32 broadPhaseID = _colliderComponentStore.GetBroadPhaseID(colliderEntity);
 
             VASSERT(!_broadPhaseIDToColliderEntityMap.contains(broadPhaseID), "Broad-phase ID already exists in the map when trying to add a collider.");
 
-            _broadPhaseIDToColliderEntityMap.emplace(broadPhaseID, collider.GetEntity());
+            _broadPhaseIDToColliderEntityMap.emplace(broadPhaseID, colliderEntity);
         }
 
         VE_INLINE void UpdateCollider(Entity entity) {
@@ -67,15 +78,19 @@ export namespace Vulkyrie {
             _nonCollidablePairs.erase(OverlappingPairs::ComputeBodiesIndexPair(bodyOneEntity, bodyTwoEntity));
         }
 
-        VE_INLINE void RequestBroadPhaseCollisionCheck(Collider &collider) {
-            if (collider.GetBroadPhaseID() != AABB_TREE_NULL_NODE) {
-                _broadPhaseSystem.AddMovedCollider(collider.GetBroadPhaseID(), collider);
+        VE_INLINE void RequestBroadPhaseCollisionCheck(Entity colliderEntity) {
+            const u32 broadPhaseID = _colliderComponentStore.GetBroadPhaseID(colliderEntity);
+
+            if (broadPhaseID != AABB_TREE_NULL_NODE) {
+                _broadPhaseSystem.AddMovedCollider(broadPhaseID, colliderEntity);
             }
         }
 
-        [[nodiscard]] VE_INLINE const AABB GetWorldAABB(const Collider *collider) const {
-            VASSERT(collider->GetBroadPhaseID() != AABB_TREE_NULL_NODE, "Invalid BroadPhaseID for collider.");
-            return _broadPhaseSystem.GetFatAABB(collider->GetBroadPhaseID());
+        [[nodiscard]] VE_INLINE const AABB GetWorldAABB(Entity colliderEntity) const {
+            const u32 broadPhaseID = _colliderComponentStore.GetBroadPhaseID(colliderEntity);
+
+            VASSERT(broadPhaseID != AABB_TREE_NULL_NODE, "Invalid BroadPhaseID for collider.");
+            return _broadPhaseSystem.GetFatAABB(broadPhaseID);
         }
 
         [[nodiscard]] VE_INLINE std::vector<ContactManifold> *GetCurrentContactManifolds() const {
@@ -106,23 +121,28 @@ export namespace Vulkyrie {
             _overlappingPairs.DisablePair(pairID);
         }
 
-        void RemoveCollider(Collider &collider);
+        void RemoveCollider(Entity colliderEntity);
         void AddNonCollidablePair(Entity bodyOneEntity, Entity bodyTwoEntity);
-        void NotifyOverlappingPairsToTestOverlap(Collider &collider);
-        void ReportContactsAndTriggers();
+
+        /** @brief Reports this step's contacts and triggers, then ends the step for the overlapping pairs. Has to run on every step, with or without a
+         * listener.
+         * @param eventListener The listener to report to, or nullptr if there is none. */
+        void ReportContactsAndTriggers(EventListener *eventListener);
+
         void ComputeCollisions();
         void CreateContacts();
 
-        void TestOverlap(Body &bodyOne, Body &bodyTwo);
-        void TestOverlap(Body &body, OverlapCallback &callback);
+        void TestOverlap(Entity bodyOneEntity, Entity bodyTwoEntity);
+        void TestOverlap(Entity bodyEntity, OverlapCallback &callback);
         void TestOverlap(OverlapCallback &callback);
 
-        void TestCollision(Body &bodyOne, Body &bodyTwo, CollisionCallback &callback);
-        void TestCollision(Body &body, CollisionCallback &callback);
+        void TestCollision(Entity bodyOneEntity, Entity bodyTwoEntity, CollisionCallback &callback);
+        void TestCollision(Entity bodyEntity, CollisionCallback &callback);
         void TestCollision(CollisionCallback &callback);
 
     private:
-        PhysicsWorld &_physicsWorld;
+        const PhysicsWorldSettings &_settings;
+        BodyComponentStore &_bodyComponentStore;
         ColliderComponentStore &_colliderComponentStore;
         RigidBodyComponentStore &_rigidBodyComponentStore;
         CollisionDispatch _collisionDispatch{};
@@ -139,25 +159,25 @@ export namespace Vulkyrie {
 
         std::vector<ContactPair> _contactPairsOne;
         std::vector<ContactPair> _contactPairsTwo;
-        std::vector<ContactPair> *_previousContactPairs;
-        std::vector<ContactPair> *_currentContactPairs;
+        std::vector<ContactPair> *_previousContactPairs = &_contactPairsOne;
+        std::vector<ContactPair> *_currentContactPairs = &_contactPairsTwo;
         std::vector<ContactPair> _lostContactPairs;
         std::unordered_map<u64, u32> _previousPairIDToContactPairIndexMap;
 
         std::vector<ContactManifold> _contactManifoldsOne;
         std::vector<ContactManifold> _contactManifoldsTwo;
-        std::vector<ContactManifold> *_previousContactManifolds;
-        std::vector<ContactManifold> *_currentContactManifolds;
+        std::vector<ContactManifold> *_previousContactManifolds = &_contactManifoldsOne;
+        std::vector<ContactManifold> *_currentContactManifolds = &_contactManifoldsTwo;
 
         std::vector<ContactPoint> _contactPointsOne;
         std::vector<ContactPoint> _contactPointsTwo;
-        std::vector<ContactPoint> *_previousContactPoints;
-        std::vector<ContactPoint> *_currentContactPoints;
+        std::vector<ContactPoint> *_previousContactPoints = &_contactPointsOne;
+        std::vector<ContactPoint> *_currentContactPoints = &_contactPointsTwo;
 
         HalfEdgeMesh &_triangleHalfEdgeMesh;
 
-        size_t _previousPotentialContactManifoldsCount;
-        size_t _previousPotentialContactPointsCount;
+        size_t _previousPotentialContactManifoldsCount = 0;
+        size_t _previousPotentialContactPointsCount = 0;
 
         void computeBroadPhase();
         void computeMiddlePhase(NarrowPhaseInput &batches, bool reportContacts, bool isWorldQuery);

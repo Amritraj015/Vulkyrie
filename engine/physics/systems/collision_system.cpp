@@ -4,50 +4,74 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.systems.collision_system;
 
 import std;
 import glm;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
-import vulkyrie.ecs.entity;
+import vulkyrie.core.types;
 import vulkyrie.core.types.pair;
 import vulkyrie.core.utilities;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.collision.narrowphase.capsule_vs_capsule_algorithm;
+import vulkyrie.physics.collision.narrowphase.capsule_vs_convex_polyhedron_algorithm;
+import vulkyrie.physics.collision.narrowphase.convex_polyhedron_vs_convex_polyhedron_algorithm;
+import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
+import vulkyrie.physics.collision.narrowphase.sphere_vs_capsule_algorithm;
+import vulkyrie.physics.collision.narrowphase.sphere_vs_convex_polyhedron_algorithm;
+import vulkyrie.physics.collision.narrowphase.sphere_vs_sphere_algorithm;
 import vulkyrie.physics.collision.shapes.aabb;
-import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.collision.shapes.collision_shape;
+import vulkyrie.physics.collision.shapes.concave_shape;
+import vulkyrie.physics.collision.shapes.convex_shape;
+import vulkyrie.physics.collision.shapes.triangle_shape;
+import vulkyrie.physics.components.body_component_store;
+import vulkyrie.physics.components.collider_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
 import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.physics_world_settings;
+import vulkyrie.physics.types.collision_callback;
 import vulkyrie.physics.types.contact_manifold;
 import vulkyrie.physics.types.contact_manifold_data;
 import vulkyrie.physics.types.contact_pair;
 import vulkyrie.physics.types.contact_point;
 import vulkyrie.physics.types.contact_point_data;
+import vulkyrie.physics.types.event_listener;
 import vulkyrie.physics.types.half_edge_mesh;
-import vulkyrie.physics.types.height_field;
 import vulkyrie.physics.types.last_frame_collision_data;
 import vulkyrie.physics.types.narrow_phase_algorithm;
+import vulkyrie.physics.types.narrow_phase_data;
+import vulkyrie.physics.types.narrow_phase_input;
 import vulkyrie.physics.types.overlap_callback;
+import vulkyrie.physics.types.overlapping_pairs;
 
 namespace Vulkyrie {
 
-    CollisionSystem::CollisionSystem(PhysicsWorld &physicsWorld, HalfEdgeMesh &triangleHalfEdgeMesh)
-        : _physicsWorld(physicsWorld)
-        , _colliderComponentStore(_physicsWorld.GetColliderComponentStore())
-        , _rigidBodyComponentStore(_physicsWorld.GetRigidBodyComponentStore())
+    CollisionSystem::CollisionSystem(BodyComponentStore &bodyStore,
+                                     RigidBodyComponentStore &rigidBodyStore,
+                                     ColliderComponentStore &colliderStore,
+                                     TransformComponentStore &transformStore,
+                                     const PhysicsWorldSettings &settings,
+                                     HalfEdgeMesh &triangleHalfEdgeMesh)
+        : _settings(settings)
+        , _bodyComponentStore(bodyStore)
+        , _colliderComponentStore(colliderStore)
+        , _rigidBodyComponentStore(rigidBodyStore)
         , _collisionDispatch()
-        , _overlappingPairs(physicsWorld, _collisionDispatch)
-        , _broadPhaseSystem(physicsWorld)
+        , _overlappingPairs(colliderStore, _collisionDispatch)
+        , _broadPhaseSystem(colliderStore, transformStore, _overlappingPairs)
         , _narrowPhaseInput()
         , _triangleHalfEdgeMesh(triangleHalfEdgeMesh) {
     }
 
-    void CollisionSystem::RemoveCollider(Collider &collider) {
-        const u32 broadPhaseID = collider.GetBroadPhaseID();
+    void CollisionSystem::RemoveCollider(Entity colliderEntity) {
+        const u32 broadPhaseID = _colliderComponentStore.GetBroadPhaseID(colliderEntity);
 
         VASSERT(broadPhaseID != AABB_TREE_NULL_NODE, "Collider does not have a valid broad-phase ID when trying to remove it from the collision system.");
         VASSERT(_broadPhaseIDToColliderEntityMap.contains(broadPhaseID), "Broad-phase ID does not exist in the map when trying to remove a collider.");
 
-        const std::vector<u64> &overlappingPairs = _colliderComponentStore.GetOverlappingPairs(collider.GetEntity());
+        const std::vector<u64> &overlappingPairs = _colliderComponentStore.GetOverlappingPairs(colliderEntity);
 
         // Remove all overlapping pairs that involve this collider.
         // This is necessary to ensure that any pairs involving this collider
@@ -62,14 +86,14 @@ namespace Vulkyrie {
 
         // Remove the collider from the broad-phase system,
         // which will also remove it from the AABB tree and the set of moved colliders.
-        _broadPhaseSystem.RemoveCollider(collider);
+        _broadPhaseSystem.RemoveCollider(colliderEntity);
     }
 
     void CollisionSystem::AddNonCollidablePair(Entity bodyOneEntity, Entity bodyTwoEntity) {
         _nonCollidablePairs.emplace(OverlappingPairs::ComputeBodiesIndexPair(bodyOneEntity, bodyTwoEntity));
 
         std::vector<u64> toBeRemoved;
-        const std::vector<Entity> &colliderEntities = _physicsWorld.GetBodyComponentStore().GetColliders(bodyOneEntity);
+        const std::vector<Entity> &colliderEntities = _bodyComponentStore.GetColliders(bodyOneEntity);
 
         // Iterate through the colliders of the first body and check their
         // overlapping pairs to find any pairs that involve the second body.
@@ -98,19 +122,7 @@ namespace Vulkyrie {
         }
     }
 
-    void CollisionSystem::NotifyOverlappingPairsToTestOverlap(Collider &collider) {
-        const std::vector<u64> &overlappingPairs = _colliderComponentStore.GetOverlappingPairs(collider.GetEntity());
-
-        for (const auto overlappingPair : overlappingPairs) {
-            // Notify that the overlapping pair needs to be testbed for overlap
-            _overlappingPairs.SetRequiresCollisionCheck(overlappingPair, true);
-        }
-    }
-
-    void CollisionSystem::ReportContactsAndTriggers() {
-        // Report contacts and triggers to the user.
-        EventListener *eventListener = _physicsWorld.GetEventListener();
-
+    void CollisionSystem::ReportContactsAndTriggers(EventListener *eventListener) {
         if (nullptr != eventListener) {
             // reportContacts(*(eventListener), *_currentContactPairs, *_currentContactManifolds, *_currentContactPoints, _lostContactPairs);
             reportContacts(*eventListener, *_currentContactPairs, *_currentContactPoints, _lostContactPairs);
@@ -141,8 +153,8 @@ namespace Vulkyrie {
         computeNarrowPhase();
     }
 
-    // TODO: Implement this.
     void CollisionSystem::CreateContacts() {
+        // TODO: Create the contacts from the potential contacts of this step.
         // _currentContactManifolds->reserve(_currentContactPairs->size());
         // _currentContactPoints->reserve(_currentContactManifolds->size());
         //
@@ -155,25 +167,29 @@ namespace Vulkyrie {
         //
         // // Compute the lost contacts (contact pairs that were colliding in previous frame but not in this one)
         // computeLostContactPairs();
-        //
-        // _previousContactPoints->clear();
-        // _previousContactManifolds->clear();
-        // _previousContactPairs->clear();
-        //
-        // _previousPotentialContactManifoldsCount = _potentialContactManifolds.capacity();
-        // _previousPotentialContactPointsCount = _potentialContactPoints.capacity();
-        //
-        // // Reset the potential contacts
-        // _potentialContactManifolds.clear();
-        // _potentialContactPoints.clear();
-        //
-        // // Compute the map from contact pairs ids to contact pair for the next frame
+
+        // The next step swaps these buffers in as its current ones and requires them to be empty.
+        _previousContactPoints->clear();
+        _previousContactManifolds->clear();
+        _previousContactPairs->clear();
+
+        _previousPotentialContactManifoldsCount = _potentialContactManifolds.capacity();
+        _previousPotentialContactPointsCount = _potentialContactPoints.capacity();
+
+        // Reset the potential contacts
+        _potentialContactManifolds.clear();
+        _potentialContactPoints.clear();
+
+        // TODO: Compute the map from contact pairs ids to contact pair for the next frame
         // computeMapPreviousContactPairs();
-        //
-        // _narrowPhaseInput.Dispose();
+
+        // Also frees the triangle shapes created for the concave shapes.
+        _narrowPhaseInput.Dispose();
     }
 
-    void CollisionSystem::TestOverlap(Body &bodyOne, Body &bodyTwo) {
+    void CollisionSystem::TestOverlap(Entity bodyOneEntity, Entity bodyTwoEntity) {
+        NarrowPhaseInput narrowPhaseInput;
+
         // Compute broad-phase collision detection to generate potential collision pairs.
         computeBroadPhase();
 
@@ -182,18 +198,18 @@ namespace Vulkyrie {
 
         // Filter the overlapping pairs to only get the ones that involve the specified bodies,
         // and separate them into convex and concave pairs for more efficient processing in the middle phase.
-        filterOverlappingPairs(bodyOne.GetEntity(), bodyTwo.GetEntity(), convexPairs, concavePairs);
+        filterOverlappingPairs(bodyOneEntity, bodyTwoEntity, convexPairs, concavePairs);
 
         if (convexPairs.size() > 0 || concavePairs.size() > 0) {
             // Compute middle-phase collision detection.
-            computeMiddlePhaseCollisionSnapshot(convexPairs, concavePairs, _narrowPhaseInput, false);
+            computeMiddlePhaseCollisionSnapshot(convexPairs, concavePairs, narrowPhaseInput, false);
 
             // Compute narrow-phase collision detection.
-            computeNarrowPhaseOverlapSnapshot(_narrowPhaseInput, nullptr);
+            computeNarrowPhaseOverlapSnapshot(narrowPhaseInput, nullptr);
         }
     }
 
-    void CollisionSystem::TestOverlap(Body &body, OverlapCallback &callback) {
+    void CollisionSystem::TestOverlap(Entity bodyEntity, OverlapCallback &callback) {
         NarrowPhaseInput narrowPhaseInput;
 
         // Compute broad-phase collision detection.
@@ -203,7 +219,7 @@ namespace Vulkyrie {
         std::vector<u64> concavePairs;
 
         // Filter the overlapping pairs to get only the ones with the selected body involved.
-        filterOverlappingPairs(body.GetEntity(), convexPairs, concavePairs);
+        filterOverlappingPairs(bodyEntity, convexPairs, concavePairs);
 
         // If there are any overlapping pairs involving the specified body,
         // we need to perform middle-phase and narrow-phase collision detection to determine if
@@ -231,7 +247,7 @@ namespace Vulkyrie {
         computeNarrowPhaseOverlapSnapshot(narrowPhaseInput, &callback);
     }
 
-    void CollisionSystem::TestCollision(Body &bodyOne, Body &bodyTwo, CollisionCallback &callback) {
+    void CollisionSystem::TestCollision(Entity bodyOneEntity, Entity bodyTwoEntity, CollisionCallback &callback) {
         NarrowPhaseInput narrowPhaseInput;
 
         // Compute broad-phase collision detection.
@@ -241,7 +257,7 @@ namespace Vulkyrie {
         std::vector<u64> convexPairs;
         std::vector<u64> concavePairs;
 
-        filterOverlappingPairs(bodyOne.GetEntity(), bodyTwo.GetEntity(), convexPairs, concavePairs);
+        filterOverlappingPairs(bodyOneEntity, bodyTwoEntity, convexPairs, concavePairs);
 
         if (convexPairs.size() > 0 || concavePairs.size() > 0) {
             // Compute middle-phase collision detection.
@@ -252,7 +268,7 @@ namespace Vulkyrie {
         }
     }
 
-    void CollisionSystem::TestCollision(Body &body, CollisionCallback &callback) {
+    void CollisionSystem::TestCollision(Entity bodyEntity, CollisionCallback &callback) {
         NarrowPhaseInput narrowPhaseInput;
 
         // Compute the broad-phase collision detection.
@@ -262,7 +278,7 @@ namespace Vulkyrie {
         std::vector<u64> convexPairs;
         std::vector<u64> concavePairs;
 
-        filterOverlappingPairs(body.GetEntity(), convexPairs, concavePairs);
+        filterOverlappingPairs(bodyEntity, convexPairs, concavePairs);
 
         if (convexPairs.size() > 0 || concavePairs.size() > 0) {
             // Compute the middle-phase collision detection.
@@ -315,7 +331,7 @@ namespace Vulkyrie {
         const size_t activeColliderComponents = _colliderComponentStore.GetActiveComponentCount();
 
         // Process the convex pairs to generate narrow-phase input batches for narrow-phase collision detection.
-        for (auto &pair : _overlappingPairs._convexPairs) {
+        for (auto &pair : _overlappingPairs.GetConvexPairs()) {
             VASSERT(_colliderComponentStore.GetBroadPhaseID(pair.ColliderOneEntity) != AABB_TREE_NULL_NODE,
                     "Collider one in a convex pair does not have a valid broad-phase ID when trying to compute middle-phase collision.");
             VASSERT(_colliderComponentStore.GetBroadPhaseID(pair.ColliderTwoEntity) != AABB_TREE_NULL_NODE,
@@ -386,7 +402,7 @@ namespace Vulkyrie {
         }
 
         // Process the concave pairs to generate narrow-phase input batches for narrow-phase collision detection.
-        for (auto &pair : _overlappingPairs._concavePairs) {
+        for (auto &pair : _overlappingPairs.GetConcavePairs()) {
             VASSERT(_colliderComponentStore.GetBroadPhaseID(pair.ColliderOneEntity) != AABB_TREE_NULL_NODE,
                     "Collider one in a concave pair does not have a valid broad-phase ID when trying to compute middle-phase collision.");
             VASSERT(_colliderComponentStore.GetBroadPhaseID(pair.ColliderTwoEntity) != AABB_TREE_NULL_NODE,
@@ -454,12 +470,7 @@ namespace Vulkyrie {
 
         // Process the convex pairs to generate narrow-phase input batches for narrow-phase collision detection.
         for (const auto &pairID : convexPairs) {
-            const u64 pairIndex = _overlappingPairs._convexPairIDToPairIndexMap[pairID];
-
-            VASSERT(pairIndex < _overlappingPairs._convexPairs.size(),
-                    "Convex pair index is out of bounds when trying to compute middle-phase collision snapshot.");
-
-            ConvexOverlappingPair &pair = _overlappingPairs._convexPairs[pairIndex];
+            ConvexOverlappingPair &pair = _overlappingPairs.GetConvexPair(pairID);
             const Entity colliderOneEntity = pair.ColliderOneEntity;
             const Entity colliderTwoEntity = pair.ColliderTwoEntity;
             const size_t colliderOneIndex = _colliderComponentStore.GetEntityIndex(colliderOneEntity);
@@ -492,7 +503,7 @@ namespace Vulkyrie {
 
         // Process the concave pairs to generate narrow-phase input batches for narrow-phase collision detection.
         for (const auto &pairID : concavePairs) {
-            ConcaveOverlappingPair &pair = _overlappingPairs._concavePairs[_overlappingPairs._concavePairIDToPairIndexMap[pairID]];
+            ConcaveOverlappingPair &pair = _overlappingPairs.GetConcavePair(pairID);
 
             VASSERT(_colliderComponentStore.GetBroadPhaseID(pair.ColliderOneEntity) != AABB_TREE_NULL_NODE,
                     "Collider one in a concave pair does not have a valid broad-phase ID when trying to compute middle-phase collision snapshot.");
@@ -691,8 +702,8 @@ namespace Vulkyrie {
                                 (shapeTwoCollidesWithMaskBits & shapeOneCollisionCategoryBits) != 0) {
 
                                 // Check if either collider in the pair has a convex shape.
-                                const bool isShapeOneConvex = _colliderComponentStore.GetColliderAtIndex(colliderOneIndex).GetCollisionShape().IsConvex();
-                                const bool isShapeTwoConvex = _colliderComponentStore.GetColliderAtIndex(colliderTwoIndex).GetCollisionShape().IsConvex();
+                                const bool isShapeOneConvex = _colliderComponentStore.GetCollisionShapeAtIndex(colliderOneIndex).IsConvex();
+                                const bool isShapeTwoConvex = _colliderComponentStore.GetCollisionShapeAtIndex(colliderTwoIndex).IsConvex();
 
                                 // If at least one of the colliders in the pair has a convex shape,
                                 // we need to add this pair to the overlapping pair list for narrow-phase collision detection.
@@ -714,8 +725,8 @@ namespace Vulkyrie {
 
     void CollisionSystem::removeNonOverlappingPairs() {
         // Iterate through the active convex overlapping pairs and remove any pairs that no longer overlap according to the broad-phase system.
-        for (size_t i = 0; i < _overlappingPairs._convexPairs.size(); ++i) {
-            ConvexOverlappingPair &pair = _overlappingPairs._convexPairs[i];
+        for (size_t i = 0; i < _overlappingPairs.GetConvexPairs().size(); ++i) {
+            ConvexOverlappingPair &pair = _overlappingPairs.GetConvexPairs()[i];
 
             if (pair.RequiresCollisionCheck) {
                 if (_broadPhaseSystem.TestOverlap(pair.ColliderOneBroadPhaseID, pair.ColliderTwoBroadPhaseID)) {
@@ -728,8 +739,8 @@ namespace Vulkyrie {
         }
 
         // Iterate through the active concave overlapping pairs and remove any pairs that no longer overlap according to the broad-phase system.
-        for (size_t i = 0; i < _overlappingPairs._concavePairs.size(); ++i) {
-            ConcaveOverlappingPair &pair = _overlappingPairs._concavePairs[i];
+        for (size_t i = 0; i < _overlappingPairs.GetConcavePairs().size(); ++i) {
+            ConcaveOverlappingPair &pair = _overlappingPairs.GetConcavePairs()[i];
 
             if (pair.RequiresCollisionCheck) {
                 if (_broadPhaseSystem.TestOverlap(pair.ColliderOneBroadPhaseID, pair.ColliderTwoBroadPhaseID)) {
@@ -762,7 +773,7 @@ namespace Vulkyrie {
 
     void CollisionSystem::removeConvexOverlappingPairWithIndex(u64 pairIndex) {
         // Get the convex overlapping pair at the specified index.
-        OverlappingPair &pair = _overlappingPairs._convexPairs[pairIndex];
+        OverlappingPair &pair = _overlappingPairs.GetConvexPairs()[pairIndex];
 
         // If the pair was colliding in the last frame, add it to the list of lost contact pairs before
         // removing it from the active convex pairs list. This ensures that we can report lost contacts
@@ -778,7 +789,7 @@ namespace Vulkyrie {
 
     void CollisionSystem::removeConcaveOverlappingPairWithIndex(u64 pairIndex) {
         // Get the concave overlapping pair at the specified index.
-        OverlappingPair &pair = _overlappingPairs._concavePairs[pairIndex];
+        OverlappingPair &pair = _overlappingPairs.GetConcavePairs()[pairIndex];
 
         // If the pair was colliding in the last frame, add it to the list of lost contact pairs before
         // removing it from the active concave pairs list. This ensures that we can report lost contacts
@@ -798,8 +809,8 @@ namespace Vulkyrie {
         const size_t colliderTwoIndex = _colliderComponentStore.GetEntityIndex(pair.ColliderTwoEntity);
 
         // Get the entities of the rigid bodies associated with both colliders in the pair.
-        const Entity bodyOneEntity = _colliderComponentStore.GetEntityAtIndex(colliderOneIndex);
-        const Entity bodyTwoEntity = _colliderComponentStore.GetEntityAtIndex(colliderTwoIndex);
+        const Entity bodyOneEntity = _colliderComponentStore.GetBodyEntityAtIndex(colliderOneIndex);
+        const Entity bodyTwoEntity = _colliderComponentStore.GetBodyEntityAtIndex(colliderTwoIndex);
 
         // Determine if either collider in the pair is a trigger, which will affect how we report lost contacts for this pair.
         const bool isColliderOneTrigger = _colliderComponentStore.IsTriggerAtIndex(colliderOneIndex);
@@ -1005,8 +1016,7 @@ namespace Vulkyrie {
                                                    std::vector<ContactManifoldData> &potentialContactManifolds,
                                                    std::unordered_map<u64, u32> &mapPairIdToContactPairIndex,
                                                    std::vector<ContactPair> &contactPairs) {
-        const auto &settings = _physicsWorld.GetSettings();
-        const f32 cosAngleSimilarContactManifold = settings.CosAngleSimilarContactManifold;
+        const f32 cosAngleSimilarContactManifold = _settings.CosAngleSimilarContactManifold;
 
         for (size_t d = 0; d < batch.Data.size(); ++d) {
             NarrowPhaseData &data = batch.Data[d];
@@ -1358,8 +1368,8 @@ namespace Vulkyrie {
         // For each convex overlapping pair,
         // check if they were colliding in the last frame but are no longer colliding in the current frame.
         // If so, add them to the list of lost contact pairs.
-        for (size_t i = 0; i < _overlappingPairs._convexPairs.size(); ++i) {
-            const ConvexOverlappingPair &pair = _overlappingPairs._convexPairs[i];
+        for (size_t i = 0; i < _overlappingPairs.GetConvexPairs().size(); ++i) {
+            const ConvexOverlappingPair &pair = _overlappingPairs.GetConvexPairs()[i];
 
             if (pair.WereCollidingLastFrame && !pair.AreCollidingThisFrame) {
 
@@ -1375,8 +1385,8 @@ namespace Vulkyrie {
         // For each concave overlapping pair,
         // check if they were colliding in the last frame but are no longer colliding in the current frame.
         // If so, add them to the list of lost contact pairs.
-        for (size_t i = 0; i < _overlappingPairs._concavePairs.size(); ++i) {
-            const ConcaveOverlappingPair &pair = _overlappingPairs._concavePairs[i];
+        for (size_t i = 0; i < _overlappingPairs.GetConcavePairs().size(); ++i) {
+            const ConcaveOverlappingPair &pair = _overlappingPairs.GetConcavePairs()[i];
 
             if (pair.WereCollidingLastFrame && !pair.AreCollidingThisFrame) {
 
@@ -1401,7 +1411,7 @@ namespace Vulkyrie {
         // Iterate through the contact pairs and create contact manifolds and contact points for each pair
         // based on the potential contact manifolds and points generated during narrow-phase collision detection.
         for (ContactPair &pair : contactPairs) {
-            VASSERT(pair.ContactManifoldCount > 0, "Contact pair should have at least one contact manifold when trying to create snapshot contacts.");
+            VASSERT(pair.PotentialContactManifoldsCount > 0, "Contact pair should have at least one contact manifold when trying to create snapshot contacts.");
 
             pair.ContactManifoldIndex = static_cast<u32>(contactManifolds.size());
             pair.ContactManifoldCount = pair.PotentialContactManifoldsCount;
@@ -1437,9 +1447,8 @@ namespace Vulkyrie {
     }
 
     void CollisionSystem::initContactsWithPreviousOnes() {
-        const auto &settings = _physicsWorld.GetSettings();
-        const f32 persistentContactDistanceThreshold = settings.PersistentContactDistanceThresholdSquared;
-        const f32 cosAngleSimilarContactManifold = settings.CosAngleSimilarContactManifold;
+        const f32 persistentContactDistanceThreshold = _settings.PersistentContactDistanceThresholdSquared;
+        const f32 cosAngleSimilarContactManifold = _settings.CosAngleSimilarContactManifold;
 
         // Iterate through the current contact pairs and try to initialize their contact manifolds
         // and contact points with the contact manifolds and contact points of the previous contact
@@ -1711,8 +1720,8 @@ namespace Vulkyrie {
                                          std::vector<ContactPair> &lostContactPairs) {
         // Report contacts if there are any contact pairs or lost contact pairs to report.
         if (contactPairs.size() + lostContactPairs.size() > 0) {
-            // CollisionCallback::Data callbackData(contactPairs, manifolds, contactPoints, lostContactPairs, _physicsWorld);
-            CollisionCallback::Data callbackData(contactPairs, contactPoints, lostContactPairs, _physicsWorld);
+            // CollisionCallback::Data callbackData(contactPairs, manifolds, contactPoints, lostContactPairs);
+            CollisionCallback::Data callbackData(contactPairs, contactPoints, lostContactPairs);
             callback.OnCollision(callbackData);
         }
     }
@@ -1761,7 +1770,7 @@ namespace Vulkyrie {
     void CollisionSystem::filterOverlappingPairs(Entity bodyEntity, std::vector<u64> &convexPairs, std::vector<u64> &concavePairs) const {
         // Iterate through the active convex overlapping pairs and add the pair IDs
         // of any pairs that involve the specified body entity to the convexPairs list.
-        for (const auto &pair : _overlappingPairs._convexPairs) {
+        for (const auto &pair : _overlappingPairs.GetConvexPairs()) {
             if (_colliderComponentStore.GetBodyEntity(pair.ColliderOneEntity) == bodyEntity ||
                 _colliderComponentStore.GetBodyEntity(pair.ColliderTwoEntity) == bodyEntity) {
                 convexPairs.push_back(pair.PairID);
@@ -1770,7 +1779,7 @@ namespace Vulkyrie {
 
         // Iterate through the active concave overlapping pairs and add the pair IDs
         // of any pairs that involve the specified body entity to the concavePairs list.
-        for (const auto &pair : _overlappingPairs._concavePairs) {
+        for (const auto &pair : _overlappingPairs.GetConcavePairs()) {
             if (_colliderComponentStore.GetBodyEntity(pair.ColliderOneEntity) == bodyEntity ||
                 _colliderComponentStore.GetBodyEntity(pair.ColliderTwoEntity) == bodyEntity) {
                 concavePairs.push_back(pair.PairID);
@@ -1782,7 +1791,7 @@ namespace Vulkyrie {
     CollisionSystem::filterOverlappingPairs(Entity bodyOneEntity, Entity bodyTwoEntity, std::vector<u64> &convexPairs, std::vector<u64> &concavePairs) const {
         // Iterate through the active convex overlapping pairs and add the pair IDs
         // of any pairs that involve both specified body entities to the convexPairs list.
-        for (const auto &pair : _overlappingPairs._convexPairs) {
+        for (const auto &pair : _overlappingPairs.GetConvexPairs()) {
             const Entity colliderOneBodyEntity = _colliderComponentStore.GetBodyEntity(pair.ColliderOneEntity);
             const Entity colliderTwoBodyEntity = _colliderComponentStore.GetBodyEntity(pair.ColliderTwoEntity);
 
@@ -1794,7 +1803,7 @@ namespace Vulkyrie {
 
         // Iterate through the active concave overlapping pairs and add the pair IDs
         // of any pairs that involve both specified body entities to the concavePairs list.
-        for (const auto &pair : _overlappingPairs._concavePairs) {
+        for (const auto &pair : _overlappingPairs.GetConcavePairs()) {
             const Entity colliderOneBodyEntity = _colliderComponentStore.GetBodyEntity(pair.ColliderOneEntity);
             const Entity colliderTwoBodyEntity = _colliderComponentStore.GetBodyEntity(pair.ColliderTwoEntity);
 

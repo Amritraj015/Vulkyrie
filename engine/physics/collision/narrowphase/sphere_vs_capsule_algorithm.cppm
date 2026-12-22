@@ -4,9 +4,9 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:collision.narrowphase.sphere_vs_capsule_algorithm;
+export module vulkyrie.physics.collision.narrowphase.sphere_vs_capsule_algorithm;
 
-import :collision.narrowphase.narrow_phase_data_batch;
+import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 
 export namespace Vulkyrie {
 

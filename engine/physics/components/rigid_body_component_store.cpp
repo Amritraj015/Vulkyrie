@@ -4,19 +4,17 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.components.rigid_body_component_store;
 
 import std;
 import glm;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.component_store;
 
 namespace Vulkyrie {
 
     RigidBodyComponentStore::RigidBodyComponentStore() {
-        _rigidBodies.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _canSleepFlags.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _isSleepingFlags.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _sleepTimes.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
@@ -54,7 +52,6 @@ namespace Vulkyrie {
         size_t index = _entities.size();
 
         // Append the new component and its associated entity to the end of their respective vectors.
-        _rigidBodies.push_back(component.Body);
         _canSleepFlags.push_back(true);
         _isSleepingFlags.push_back(false);
         _sleepTimes.push_back(f32(0.0f));
@@ -107,7 +104,6 @@ namespace Vulkyrie {
     void RigidBodyComponentStore::swapComponents(size_t indexA, size_t indexB) {
         if (indexA == indexB) return;
 
-        std::swap(_rigidBodies[indexA], _rigidBodies[indexB]);
         std::swap(_canSleepFlags[indexA], _canSleepFlags[indexB]);
         std::swap(_isSleepingFlags[indexA], _isSleepingFlags[indexB]);
         std::swap(_sleepTimes[indexA], _sleepTimes[indexB]);
@@ -146,7 +142,6 @@ namespace Vulkyrie {
     void RigidBodyComponentStore::removeLastComponentAndEntity() {
         VASSERT(!_entities.empty(), "There are no ColliderComponent available to be removed.");
 
-        _rigidBodies.pop_back();
         _canSleepFlags.pop_back();
         _isSleepingFlags.pop_back();
         _sleepTimes.pop_back();

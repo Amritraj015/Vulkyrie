@@ -2,17 +2,23 @@ module;
 
 #include "vulkyrie_macros.h"
 
-export module vulkyrie.physics.world:systems.constraint_solver_system;
+export module vulkyrie.physics.systems.constraint_solver_system;
 
 import glm;
 import vulkyrie.core.time_step;
-import :systems.ball_and_socket_joint_solver_system;
-import :systems.fixed_joint_solver_system;
-import :systems.hinge_joint_solver_system;
-import :systems.slider_joint_solver_system;
 import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
-import :constraint.joint;
+import vulkyrie.physics.components.ball_and_socket_joint_component_store;
+import vulkyrie.physics.components.fixed_joint_component_store;
+import vulkyrie.physics.components.hinge_joint_component_store;
+import vulkyrie.physics.components.joint_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
+import vulkyrie.physics.components.slider_joint_component_store;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.systems.ball_and_socket_joint_solver_system;
+import vulkyrie.physics.systems.fixed_joint_solver_system;
+import vulkyrie.physics.systems.hinge_joint_solver_system;
+import vulkyrie.physics.systems.slider_joint_solver_system;
 
 export namespace Vulkyrie {
 
@@ -36,11 +42,24 @@ export namespace Vulkyrie {
     class ConstraintSolverSystem final {
     public:
         /** @brief Constructs the solver, constructing and binding all four per-joint-type sub-systems.
-         * @param world The physics world whose component stores supply the bodies and joints to solve.
+         * @param rigidBodyStore The bodies the joints constrain.
+         * @param transformStore The transforms of those bodies.
+         * @param jointStore The two bodies and the settings of every joint.
+         * @param ballAndSocketJointStore The solver data of the ball-and-socket joints.
+         * @param fixedJointStore The solver data of the fixed joints.
+         * @param hingeJointStore The solver data of the hinge joints.
+         * @param sliderJointStore The solver data of the slider joints.
          * @param enableWarmStartup Reference to the world's warm-start toggle, forwarded to every sub-system;
          *        when false, each sub-system resets its accumulated impulses every step instead of carrying
          *        them over. */
-        ConstraintSolverSystem(PhysicsWorld &world, bool &enableWarmStartup);
+        explicit ConstraintSolverSystem(RigidBodyComponentStore &rigidBodyStore,
+                                        TransformComponentStore &transformStore,
+                                        JointComponentStore &jointStore,
+                                        BallAndSocketJointComponentStore &ballAndSocketJointStore,
+                                        FixedJointComponentStore &fixedJointStore,
+                                        HingeJointComponentStore &hingeJointStore,
+                                        SliderJointComponentStore &sliderJointStore,
+                                        bool &enableWarmStartup);
 
         VE_DELETE_MOVE_AND_COPY(ConstraintSolverSystem);
 

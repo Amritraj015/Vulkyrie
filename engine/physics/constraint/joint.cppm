@@ -5,20 +5,14 @@ module;
 export module vulkyrie.physics.world:constraint.joint;
 
 import glm;
-import vulkyrie.ecs.entity;
 import vulkyrie.core.time_step;
-import vulkyrie.core.types;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.types.joint_types;
 
 export namespace Vulkyrie {
 
     class RigidBody;
     class PhysicsWorld;
-
-    /** @brief Discriminator identifying which concrete joint type an entity represents. */
-    enum class JointType : i32 { Fixed, Hinge, BallAndSocket, Slider };
-
-    /** @brief Technique used by the constraint solver to correct positional drift between the two constrained bodies. */
-    enum class JointsPositionCorrectionTechnique : i32 { BaumgarteJoints, NonLinearGaussSeidel };
 
     /** @brief Plain-data initialisation struct passed to the world when creating a joint.
      *

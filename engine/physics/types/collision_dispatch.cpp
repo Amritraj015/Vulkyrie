@@ -2,10 +2,10 @@ module;
 
 #include "vulkyrie_macros.h"
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.types.collision_dispatch;
 
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.narrow_phase_algorithm;
 

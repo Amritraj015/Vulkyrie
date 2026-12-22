@@ -8,42 +8,40 @@ export module vulkyrie.physics.world:physics_world;
 
 import std;
 import glm;
-import vulkyrie.ecs.entity_manager;
-import :components.ball_and_socket_joint_component_store;
-import :components.fixed_joint_component_store;
-import :components.hinge_joint_component_store;
-import :components.joint_component_store;
-import :components.body_component_store;
-import :components.collider_component_store;
-import :components.rigid_body_component_store;
-import :components.slider_joint_component_store;
-import vulkyrie.physics.components.transform_component_store;
-import :physics_context;
-import vulkyrie.physics.physics_world_settings;
-import :systems.collision_system;
-import :systems.constraint_solver_system;
-import :systems.contact_solver_system;
-import :systems.dynamics_system;
-import vulkyrie.physics.types.islands;
-import vulkyrie.core.types;
-import vulkyrie.core.logger;
-import vulkyrie.ecs.entity;
-import vulkyrie.core.time_step;
 import :collision.collider;
+import vulkyrie.core.logger;
+import vulkyrie.core.time_step;
+import vulkyrie.core.types;
+import vulkyrie.ecs.entity;
+import vulkyrie.ecs.entity_manager;
 import vulkyrie.physics.collision.shapes.aabb;
-import :collision.shapes.collision_shape;
-import :constraint.ball_and_socket_joint;
-import :constraint.joint;
+import vulkyrie.physics.components.ball_and_socket_joint_component_store;
+import vulkyrie.physics.components.body_component_store;
+import vulkyrie.physics.components.collider_component_store;
+import vulkyrie.physics.components.entity_object_map;
+import vulkyrie.physics.components.fixed_joint_component_store;
+import vulkyrie.physics.components.hinge_joint_component_store;
+import vulkyrie.physics.components.joint_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
+import vulkyrie.physics.components.slider_joint_component_store;
+import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.physics_constants;
-import :systems.broad_phase_system;
-import :types.collision_callback;
-import :types.event_listener;
+import vulkyrie.physics.physics_world_settings;
+import vulkyrie.physics.systems.collision_system;
+import vulkyrie.physics.systems.constraint_solver_system;
+import vulkyrie.physics.systems.contact_solver_system;
+import vulkyrie.physics.systems.dynamics_system;
+import vulkyrie.physics.types.collision_callback;
+import vulkyrie.physics.types.event_listener;
+import vulkyrie.physics.types.half_edge_mesh;
+import vulkyrie.physics.types.islands;
 import vulkyrie.physics.types.overlap_callback;
-import :types.overlapping_pairs;
 
 export namespace Vulkyrie {
 
+    class Body;
     class Joint;
+    class RigidBody;
     struct JointData;
 
     enum class ContactsPositionCorrectionTechnique : i32 {
@@ -231,28 +229,20 @@ export namespace Vulkyrie {
                 return AABB();
             }
 
-            return _collisionSystem.GetWorldAABB(&collider);
+            return _collisionSystem.GetWorldAABB(collider.GetEntity());
         }
 
-        VE_INLINE void TestOverlap(Body &bodyOne, Body &bodyTwo) {
-            _collisionSystem.TestOverlap(bodyOne, bodyTwo);
-        }
+        void TestOverlap(Body &bodyOne, Body &bodyTwo);
 
-        VE_INLINE void TestOverlap(Body &body, OverlapCallback &callback) {
-            _collisionSystem.TestOverlap(body, callback);
-        }
+        void TestOverlap(Body &body, OverlapCallback &callback);
 
         VE_INLINE void TestOverlap(OverlapCallback &callback) {
             _collisionSystem.TestOverlap(callback);
         }
 
-        VE_INLINE void TestCollision(Body &bodyOne, Body &bodyTwo, CollisionCallback &callback) {
-            _collisionSystem.TestCollision(bodyOne, bodyTwo, callback);
-        }
+        void TestCollision(Body &bodyOne, Body &bodyTwo, CollisionCallback &callback);
 
-        VE_INLINE void TestCollision(Body &body, CollisionCallback &callback) {
-            _collisionSystem.TestCollision(body, callback);
-        }
+        void TestCollision(Body &body, CollisionCallback &callback);
 
         VE_INLINE void TestCollision(CollisionCallback &callback) {
             _collisionSystem.TestCollision(callback);
@@ -270,6 +260,61 @@ export namespace Vulkyrie {
             return *_rigidBodies[index];
         }
 
+        /** @brief Retrieves the rigid body that belongs to an entity.
+         * @param entity The entity of a rigid body in this world.
+         * @returns A reference to the rigid body. */
+        [[nodiscard]] VE_INLINE RigidBody &GetRigidBody(Entity entity) {
+            return _rigidBodyMap.Get(entity);
+        }
+
+        /** @brief Retrieves the rigid body that belongs to an entity.
+         * @param entity The entity of a rigid body in this world.
+         * @returns A const reference to the rigid body. */
+        [[nodiscard]] VE_INLINE const RigidBody &GetRigidBody(Entity entity) const {
+            return _rigidBodyMap.Get(entity);
+        }
+
+        /** @brief Retrieves the collider that belongs to an entity.
+         * @param entity The entity of a collider in this world.
+         * @returns A reference to the collider. */
+        [[nodiscard]] VE_INLINE Collider &GetCollider(Entity entity) {
+            return _colliderMap.Get(entity);
+        }
+
+        /** @brief Retrieves the collider that belongs to an entity.
+         * @param entity The entity of a collider in this world.
+         * @returns A const reference to the collider. */
+        [[nodiscard]] VE_INLINE const Collider &GetCollider(Entity entity) const {
+            return _colliderMap.Get(entity);
+        }
+
+        /** @brief Retrieves the joint that belongs to an entity.
+         * @param entity The entity of a joint in this world.
+         * @returns A reference to the joint. */
+        [[nodiscard]] VE_INLINE Joint &GetJoint(Entity entity) {
+            return _jointMap.Get(entity);
+        }
+
+        /** @brief Retrieves the joint that belongs to an entity.
+         * @param entity The entity of a joint in this world.
+         * @returns A const reference to the joint. */
+        [[nodiscard]] VE_INLINE const Joint &GetJoint(Entity entity) const {
+            return _jointMap.Get(entity);
+        }
+
+        /** @brief Lets the world find a collider by its entity. Called by the body that creates the collider.
+         * @param entity The collider's entity.
+         * @param collider The collider. Must stay alive until `UnregisterCollider` is called. */
+        VE_INLINE void RegisterCollider(Entity entity, Collider &collider) {
+            _colliderMap.Set(entity, collider);
+        }
+
+        /** @brief Stops the world from finding a collider. Called by the body that owns the collider, before the entity is destroyed.
+         * @param entity The collider's entity. */
+        VE_INLINE void UnregisterCollider(Entity entity) {
+            _colliderMap.Remove(entity);
+        }
+
         void Update(Timestep timestep);
 
         RigidBody &CreateRigidBody(const TransformComponent &transform);
@@ -282,7 +327,6 @@ export namespace Vulkyrie {
 
     private:
         PhysicsWorldSettings _settings;
-        PhysicsContext _context;
         EntityManager _entityManager;
 
         BodyComponentStore _bodyStore;
@@ -294,6 +338,13 @@ export namespace Vulkyrie {
         HingeJointComponentStore _hingeJointStore;
         SliderJointComponentStore _sliderJointStore;
         JointComponentStore _jointStore;
+
+        EntityObjectMap<RigidBody> _rigidBodyMap;
+        EntityObjectMap<Collider> _colliderMap;
+        EntityObjectMap<Joint> _jointMap;
+
+        /** @brief The edge mesh for the triangles of concave shapes. Declared before the collision system, which keeps a reference to it. */
+        HalfEdgeMesh _triangleHalfEdgeMesh;
 
         CollisionSystem _collisionSystem;
         ConstraintSolverSystem _constraintSolverSystem;

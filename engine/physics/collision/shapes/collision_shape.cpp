@@ -1,4 +1,4 @@
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.shapes.collision_shape;
 
 import glm;
 import vulkyrie.core.types;
@@ -37,12 +37,6 @@ namespace Vulkyrie {
         aabb.SetMinMax(newCenter - newHalfExtents, newCenter + newHalfExtents);
 
         return aabb;
-    }
-
-    void CollisionShape::NotifyCollidersOfShapeChange() const {
-        for (Collider *collider : _colliders) {
-            collider->SetHasColliderShapeChanged(true);
-        }
     }
 
 } // namespace Vulkyrie

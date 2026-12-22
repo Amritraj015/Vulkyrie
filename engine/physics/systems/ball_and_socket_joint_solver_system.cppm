@@ -4,16 +4,15 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:systems.ball_and_socket_joint_solver_system;
+export module vulkyrie.physics.systems.ball_and_socket_joint_solver_system;
 
 import std;
 import glm;
-import :components.ball_and_socket_joint_component_store;
-import :components.joint_component_store;
-import :components.rigid_body_component_store;
-import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.core.types;
-import :constraint.joint;
+import vulkyrie.physics.components.ball_and_socket_joint_component_store;
+import vulkyrie.physics.components.joint_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
+import vulkyrie.physics.components.transform_component_store;
 
 export namespace Vulkyrie {
 
@@ -33,10 +32,17 @@ export namespace Vulkyrie {
     class BallAndSocketJointSolverSystem final {
     public:
         /** @brief Constructs the solver, binding it to the stores it operates on.
-         * @param world The physics world whose component stores supply the bodies and joints to solve.
+         * @param rigidBodyStore The bodies the joints constrain.
+         * @param transformStore The transforms of those bodies.
+         * @param jointStore The two bodies and the settings of every joint.
+         * @param ballAndSocketJointStore The solver data of the joints this system solves.
          * @param enableWarmStartup Reference to the world's warm-start toggle; when false, accumulated
          *        impulses are reset each step instead of being carried over by WarmStart(). */
-        explicit BallAndSocketJointSolverSystem(PhysicsWorld &world, bool &enableWarmStartup);
+        explicit BallAndSocketJointSolverSystem(RigidBodyComponentStore &rigidBodyStore,
+                                                TransformComponentStore &transformStore,
+                                                JointComponentStore &jointStore,
+                                                BallAndSocketJointComponentStore &ballAndSocketJointStore,
+                                                bool &enableWarmStartup);
 
         VE_DELETE_MOVE_AND_COPY(BallAndSocketJointSolverSystem);
 

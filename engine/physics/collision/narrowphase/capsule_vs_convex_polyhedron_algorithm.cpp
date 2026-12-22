@@ -4,19 +4,23 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.narrowphase.capsule_vs_convex_polyhedron_algorithm;
 
 import std;
 import glm;
-import vulkyrie.physics.collision.narrowphase.gjk.gjk_algorithm;
-import vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
-import vulkyrie.core.utilities;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
+import vulkyrie.core.utilities;
+import vulkyrie.physics.collision.narrowphase.gjk.gjk_algorithm;
+import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
+import vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
+import vulkyrie.physics.collision.shapes.capsule_shape;
+import vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
 import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.contact_point_data;
 import vulkyrie.physics.types.last_frame_collision_data;
+import vulkyrie.physics.types.narrow_phase_data;
 
 namespace Vulkyrie {
 

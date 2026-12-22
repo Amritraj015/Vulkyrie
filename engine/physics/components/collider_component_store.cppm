@@ -4,15 +4,14 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:components.collider_component_store;
+export module vulkyrie.physics.components.collider_component_store;
 
 import std;
-import vulkyrie.ecs.entity;
-import :collision.collider;
-import vulkyrie.physics.components.component_store;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
-import :collision.shapes.collision_shape;
+import vulkyrie.core.types;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.collision.shapes.collision_shape;
+import vulkyrie.physics.components.component_store;
 import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.types.material;
 
@@ -24,9 +23,6 @@ export namespace Vulkyrie {
     public:
         /** @brief The entity of the rigid body to which this collider is attached. */
         Entity BodyEntity;
-
-        /** @brief Pointer to the Collider object that owns this component. Must remain valid for the lifetime of the component. */
-        Vulkyrie::Collider *Collider;
 
         /** @brief Transform from the collider's local space to the owning body's local space. */
         TransformComponent LocalToBodyTransform;
@@ -49,7 +45,6 @@ export namespace Vulkyrie {
 
         /** @brief Constructs a ColliderComponent with the given parameters. All reference parameters are copied by value.
          * @param bodyEntity The entity of the rigid body to which this collider is attached.
-         * @param collider Pointer to the owning Collider object.
          * @param localToBodyTransform Transform from the collider's local space to the body's local space.
          * @param collisionShape Pointer to the geometric collision shape.
          * @param collisionCategoryBits Bitmask for the category this collider belongs to.
@@ -57,7 +52,6 @@ export namespace Vulkyrie {
          * @param localToWorldTransform Transform from the collider's local space to world space.
          * @param material Physical material properties for this collider. */
         ColliderComponent(Entity bodyEntity,
-                          Vulkyrie::Collider *collider,
                           const TransformComponent &localToBodyTransform,
                           Vulkyrie::CollisionShape *collisionShape,
                           u16 collisionCategoryBits,
@@ -65,7 +59,6 @@ export namespace Vulkyrie {
                           const TransformComponent &localToWorldTransform,
                           const Vulkyrie::Material &material)
             : BodyEntity(bodyEntity)
-            , Collider(collider)
             , LocalToBodyTransform(localToBodyTransform)
             , CollisionShape(collisionShape)
             , CollisionCategoryBits(collisionCategoryBits)
@@ -79,7 +72,7 @@ export namespace Vulkyrie {
      * components at the front of the storage vector for efficient iteration, while allowing for dynamic addition, removal, activation, and deactivation of
      * components without fragmentation. The manager uses a mapping from entities to component indices to enable fast lookups and updates. Each
      * ColliderComponent contains all the necessary data for collision detection and response in the physics simulation, including references to the associated
-     * Collider, CollisionShape, and Material, as well as transformation data for converting between local and world space. */
+     * CollisionShape and Material, as well as transformation data for converting between local and world space. */
     class ColliderComponentStore final : public ComponentStore {
     public:
         /** @brief Constructs an instance of ColliderComponentStore. */
@@ -113,30 +106,9 @@ export namespace Vulkyrie {
          * @param index The index of the component whose associated entity is to be retrieved. Must be a valid index within the component vector.
          * @returns The entity associated with the component at the specified index in the component vector. */
         [[nodiscard]] VE_INLINE Entity GetBodyEntityAtIndex(size_t index) const {
-            VASSERT(index < _activeCount, "Index out of bounds.");
+            VASSERT(index < _entities.size(), "Index out of bounds.");
 
             return _bodyEntities[index];
-        }
-
-        /** @brief Retrieves a reference to the Collider associated with the specified collider entity. The Collider represents the collision properties and
-         * behavior of the entity in the physics simulation. The entity must have a ColliderComponent associated with it.
-         * @param colliderEntity The entity of the collider whose Collider is to be retrieved.
-         * @returns A reference to the Collider associated with the specified collider entity. This Collider can be used to access and modify the collision
-         * properties and behavior of the entity in the physics simulation. */
-        [[nodiscard]] VE_INLINE Collider &GetCollider(Entity colliderEntity) const {
-            VASSERT(HasComponent(colliderEntity), "Entity does not have a ColliderComponent.");
-
-            return *_colliders[_entityToComponentIndex.find(colliderEntity)->second];
-        }
-
-        /** @brief Retrieves a reference to the Collider associated with the component at the specified index in the component vector. The index must be a
-         * valid index within the component vector.
-         * @param index The index of the component whose Collider is to be retrieved. Must be a valid index within the component vector.
-         * @returns A reference to the Collider associated with the component at the specified index in the component vector. */
-        [[nodiscard]] VE_INLINE Collider &GetColliderAtIndex(size_t index) const {
-            VASSERT(index < _activeCount, "Index out of bounds.");
-
-            return *_colliders[index];
         }
 
         /** @brief Retrieves a reference to the local-to-body transform associated with the specified collider entity. The local-to-body transform
@@ -156,7 +128,7 @@ export namespace Vulkyrie {
          * @param index The index of the component whose local-to-body transform is to be retrieved. Must be a valid index within the component vector.
          * @returns A reference to the local-to-body transform associated with the component at the specified index in the component vector. */
         [[nodiscard]] VE_INLINE const TransformComponent &GetLocalToBodyTransformAtIndex(size_t index) const {
-            VASSERT(index < _activeCount, "Index out of bounds.");
+            VASSERT(index < _entities.size(), "Index out of bounds.");
 
             return _localToBodyTransforms[index];
         }
@@ -189,7 +161,7 @@ export namespace Vulkyrie {
          * @param index The index of the component whose collision shape is to be retrieved. Must be a valid index within the component vector.
          * @returns A reference to the collision shape associated with the component at the specified index in the component vector. */
         [[nodiscard]] VE_INLINE CollisionShape &GetCollisionShapeAtIndex(size_t index) const {
-            VASSERT(index < _activeCount, "Index out of bounds.");
+            VASSERT(index < _entities.size(), "Index out of bounds.");
 
             return *_collisionShapes[index];
         }
@@ -220,7 +192,7 @@ export namespace Vulkyrie {
          * @param index The index of the component whose broad-phase ID is to be retrieved. Must be a valid index within the component vector.
          * @returns The broad-phase ID of the component at the specified index, or AABB_TREE_NULL_NODE if not yet registered. */
         [[nodiscard]] VE_INLINE u32 GetBroadPhaseIDAtIndex(size_t index) const {
-            VASSERT(index < _activeCount, "Index out of bounds.");
+            VASSERT(index < _entities.size(), "Index out of bounds.");
 
             return _broadPhaseIDs[index];
         }
@@ -242,7 +214,7 @@ export namespace Vulkyrie {
          * @param index The index of the component whose collision category bits are to be retrieved. Must be a valid index within the component vector.
          * @returns The collision category bitmask assigned to the component at the specified index. */
         [[nodiscard]] VE_INLINE u16 GetCollisionCategoryBitsAtIndex(size_t index) const {
-            VASSERT(index < _activeCount, "Index out of bounds.");
+            VASSERT(index < _entities.size(), "Index out of bounds.");
 
             return _collisionCategoryBits[index];
         }
@@ -274,7 +246,7 @@ export namespace Vulkyrie {
          * @param index The index of the component whose collides-with mask bits are to be retrieved. Must be a valid index within the component vector.
          * @returns The collides-with bitmask for the component at the specified index. */
         [[nodiscard]] VE_INLINE u16 GetCollidesWithMaskBitsAtIndex(size_t index) const {
-            VASSERT(index < _activeCount, "Index out of bounds.");
+            VASSERT(index < _entities.size(), "Index out of bounds.");
 
             return _collidesWithMaskBits[index];
         }
@@ -306,7 +278,7 @@ export namespace Vulkyrie {
          * @param index The index of the component whose local-to-world transform is to be retrieved. Must be a valid index within the component vector.
          * @returns A reference to the local-to-world transform associated with the component at the specified index in the component vector. */
         [[nodiscard]] VE_INLINE const TransformComponent &GetLocalToWorldTransformAtIndex(size_t index) const {
-            VASSERT(index < _activeCount, "Index out of bounds.");
+            VASSERT(index < _entities.size(), "Index out of bounds.");
 
             return _localToWorldTransforms[index];
         }
@@ -352,51 +324,45 @@ export namespace Vulkyrie {
          * @returns A reference to the vector of broad-phase overlapping pair IDs for the component at the specified index in the component vector. This
          * vector can be used to access and manage the broad-phase pairs that overlap with this collider during collision detection. */
         [[nodiscard]] VE_INLINE std::vector<u64> &GetOverlappingPairsAtIndex(size_t index) {
-            VASSERT(index < _activeCount, "Index out of bounds.");
+            VASSERT(index < _entities.size(), "Index out of bounds.");
 
             return _overlappingPairs[index];
         }
 
-        /** @brief Checks if the collision shape of the specified collider entity has changed size. This flag can be used to indicate that the collision
-         * shape associated with the collider has undergone a size change, which may require updates to the physics simulation or broad-phase collision
-         * detection. The entity must have a ColliderComponent associated with it.
-         * @param colliderEntity The entity of the collider to be checked for collision shape size change.
-         * @returns True if the collision shape of the specified collider entity has changed size, false otherwise. */
+        /** @brief Checks if the collision shape of the specified collider has changed size since the store last acknowledged it. The entity must have a
+         * ColliderComponent associated with it.
+         * @param colliderEntity The entity of the collider to be checked.
+         * @returns True if the shape has changed size since the last acknowledgement, false otherwise. */
         [[nodiscard]] VE_INLINE bool HasCollisionShapeChangedSize(Entity colliderEntity) const {
             VASSERT(HasComponent(colliderEntity), "Entity does not have a ColliderComponent.");
 
-            return static_cast<bool>(_collisionShapeChangedSizeFlags[_entityToComponentIndex.find(colliderEntity)->second]);
+            return HasCollisionShapeChangedSizeAtIndex(_entityToComponentIndex.find(colliderEntity)->second);
         }
 
-        /** @brief Checks if the collision shape of the component at the specified index in the component vector has changed size.
-         * @param index The index of the component to be checked for collision shape size change. Must be a valid index within the component vector.
-         * @returns True if the collision shape of the component at the specified index has changed size, false otherwise. */
+        /** @brief Checks if the collision shape of the collider at the specified index has changed size since the store last acknowledged it.
+         * @param index The index of the component to be checked. Must be a valid index within the component vector.
+         * @returns True if the shape has changed size since the last acknowledgement, false otherwise. */
         [[nodiscard]] VE_INLINE bool HasCollisionShapeChangedSizeAtIndex(size_t index) const {
-            VASSERT(index < _activeCount, "Index out of bounds.");
+            VASSERT(index < _entities.size(), "Index out of bounds.");
 
-            return static_cast<bool>(_collisionShapeChangedSizeFlags[index]);
+            return _shapeSizeRevisions[index] != _collisionShapes[index]->GetSizeRevision();
         }
 
-        /** @brief Sets whether the collision shape of the specified collider entity has changed size. This flag can be used to indicate that the collision
-         * shape associated with the collider has undergone a size change, which may require updates to the physics simulation or broad-phase collision
-         * detection. The entity must have a ColliderComponent associated with it.
-         * @param colliderEntity The entity of the collider whose collision shape size change status is to be set.
-         * @param hasChanged True to indicate that the collision shape has changed size, false otherwise. */
-        VE_INLINE void SetCollisionShapeChangedSize(Entity colliderEntity, bool hasChanged) {
+        /** @brief Records that the current size of the specified collider's shape has been handled. The entity must have a ColliderComponent associated
+         * with it.
+         * @param colliderEntity The entity of the collider whose shape size is acknowledged. */
+        VE_INLINE void AcknowledgeCollisionShapeSize(Entity colliderEntity) {
             VASSERT(HasComponent(colliderEntity), "Entity does not have a ColliderComponent.");
 
-            _collisionShapeChangedSizeFlags[_entityToComponentIndex.find(colliderEntity)->second] = static_cast<u8>(hasChanged);
+            AcknowledgeCollisionShapeSizeAtIndex(_entityToComponentIndex.find(colliderEntity)->second);
         }
 
-        /** @brief Sets whether the collision shape of the specified collider entity has changed size by index. This is an alternative to
-         * SetCollisionShapeChangedSize that allows setting the flag directly by component index, which can be more efficient when iterating over
-         * components. The index must be valid and correspond to a component in the store.
-         * @param index The index of the collider component whose collision shape size change status is to be set.
-         * @param hasChanged True to indicate that the collision shape has changed size, false otherwise. */
-        VE_INLINE void SetCollisionShapeChangedSizeAtIndex(size_t index, bool hasChanged) {
-            VASSERT(index < _collisionShapeChangedSizeFlags.size(), "Index out of bounds.");
+        /** @brief Records that the current size of the shape of the collider at the specified index has been handled.
+         * @param index The index of the collider component. Must be a valid index within the component vector. */
+        VE_INLINE void AcknowledgeCollisionShapeSizeAtIndex(size_t index) {
+            VASSERT(index < _entities.size(), "Index out of bounds.");
 
-            _collisionShapeChangedSizeFlags[index] = static_cast<u8>(hasChanged);
+            _shapeSizeRevisions[index] = _collisionShapes[index]->GetSizeRevision();
         }
 
         /** @brief Checks if the specified collider entity is a trigger. A trigger is a special type of collider that does not participate in physics
@@ -560,9 +526,6 @@ export namespace Vulkyrie {
         /** @brief Parallel array of body entities. Entry i is the rigid-body entity to which collider i is attached. */
         std::vector<Entity> _bodyEntities;
 
-        /** @brief Parallel array of Collider pointers. Entry i points to the Collider object that owns collider i. */
-        std::vector<Collider *> _colliders;
-
         /** @brief Parallel array of broad-phase IDs. Entry i holds the ID assigned by the broad-phase system, or -1 if not yet registered. */
         std::vector<u32> _broadPhaseIDs;
 
@@ -586,9 +549,8 @@ export namespace Vulkyrie {
          * recently collided with collider i. This is used to track collision pairs for narrow-phase testing and contact generation. */
         std::vector<std::vector<u64>> _overlappingPairs;
 
-        /** @brief Parallel array of collision-shape-changed-size flags stored as u8 to keep the array tightly packed. A non-zero value for entry i
-         * indicates the collision shape of collider i has been resized and the broad-phase bounding volume needs updating. */
-        std::vector<u8> _collisionShapeChangedSizeFlags;
+        /** @brief Parallel array of shape size revisions. Entry i is the size revision of collider i's shape that the broad phase last handled. */
+        std::vector<u32> _shapeSizeRevisions;
 
         /** @brief Parallel array of trigger flags stored as u8. A non-zero value for entry i indicates collider i is a trigger volume that generates
          * overlap events but does not participate in collision response. */

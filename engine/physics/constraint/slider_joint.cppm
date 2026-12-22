@@ -5,10 +5,11 @@ module;
 export module vulkyrie.physics.world:constraint.slider_joint;
 
 import glm;
-import vulkyrie.ecs.entity;
 import :constraint.joint;
-import vulkyrie.core.types;
 import vulkyrie.core.time_step;
+import vulkyrie.core.types;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.types.joint_types;
 
 export namespace Vulkyrie {
 

@@ -2,15 +2,14 @@ module;
 
 #include "vulkyrie_macros.h"
 
-export module vulkyrie.physics.world:collision.shapes.sphere_shape;
+export module vulkyrie.physics.collision.shapes.sphere_shape;
 
 import std;
 import glm;
-import :collision.shapes.convex_shape;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
-import :collision.shapes.collision_shape;
+import vulkyrie.physics.collision.shapes.convex_shape;
 import vulkyrie.physics.components.transform_component_store;
 
 export namespace Vulkyrie {
@@ -43,9 +42,7 @@ export namespace Vulkyrie {
             // Set the new radius for the sphere shape.
             _margin = radius;
 
-            // Notify colliders that the shape has changed so they can update their
-            // internal state accordingly (e.g., recompute AABBs, update broadphase proxies).
-            NotifyCollidersOfShapeChange();
+            markSizeChanged();
         }
 
         /** @brief A sphere is not a polyhedral shape.

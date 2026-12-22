@@ -4,20 +4,16 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:types.collision_callback;
+export module vulkyrie.physics.types.collision_callback;
 
 import std;
-import vulkyrie.physics.types.contact_point;
-import vulkyrie.physics.types.contact_pair;
-import vulkyrie.physics.types.contact_manifold;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.types.contact_pair;
+import vulkyrie.physics.types.contact_point;
 
 export namespace Vulkyrie {
-
-    class PhysicsWorld;
-    class Collider;
-    class Body;
 
     class CollisionCallback {
     public:
@@ -56,27 +52,18 @@ export namespace Vulkyrie {
              * contact points for this pair and perform any necessary processing or event dispatch based on the collision data. */
             std::vector<Vulkyrie::ContactPoint> &_contactPoints;
 
-            /** @brief Reference to the physics world that contains this contact pair. */
-            PhysicsWorld &_physicsWorld;
-
             /** @brief True if this is a lost contact pair (contact pair colliding in previous frame but not in current one). */
             bool _isLostContactPair;
 
         public:
-            /** @brief Constructs a ContactPair instance using the provided contact pair data, contact points, physics world reference, and lost contact pair
-             * status.
+            /** @brief Constructs a ContactPair instance using the provided contact pair data, contact points, and lost contact pair status.
              * @param contactPair The contact pair data from the collision system that contains information about the colliding bodies, colliders, and contact
              * points.
              * @param contactPoints A reference to the vector of contact points associated with this contact pair, which contains detailed information about
              * each contact point generated during collision detection.
-             * @param world A reference to the physics world that contains this contact pair, allowing access to other entities and components in the world as
-             * needed for processing collision events.
              * @param isLostContactPair A boolean indicating whether this contact pair is a lost contact pair (i.e., it was colliding in the previous frame but
              * is no longer colliding in the current frame). */
-            ContactPair(const Vulkyrie::ContactPair &contactPair,
-                        std::vector<Vulkyrie::ContactPoint> &contactPoints,
-                        PhysicsWorld &world,
-                        bool isLostContactPair);
+            ContactPair(const Vulkyrie::ContactPair &contactPair, std::vector<Vulkyrie::ContactPoint> &contactPoints, bool isLostContactPair);
 
             // Allow copying but prevent copy assignment (references cannot be reseated).
             ContactPair(const ContactPair &contactPair) = default;
@@ -105,21 +92,29 @@ export namespace Vulkyrie {
                 return ContactPoint(_contactPoints[_contactPair.ContactPointIndex + index]);
             }
 
-            /** @brief Retrieves the first body involved in this contact pair.
-             * @returns A reference to the first Body involved in this contact pair. */
-            [[nodiscard]] Body &GetBodyOne() const;
+            /** @brief Retrieves the first body involved in this contact pair. `PhysicsWorld::GetRigidBody` finds the object.
+             * @returns The entity of the first body. */
+            [[nodiscard]] VE_INLINE Entity GetBodyOneEntity() const {
+                return _contactPair.BodyOneEntity;
+            }
 
-            /** @brief Retrieves the second body involved in this contact pair.
-             * @returns A reference to the second Body involved in this contact pair. */
-            [[nodiscard]] Body &GetBodyTwo() const;
+            /** @brief Retrieves the second body involved in this contact pair. `PhysicsWorld::GetRigidBody` finds the object.
+             * @returns The entity of the second body. */
+            [[nodiscard]] VE_INLINE Entity GetBodyTwoEntity() const {
+                return _contactPair.BodyTwoEntity;
+            }
 
-            /** @brief Retrieves the first collider involved in this contact pair.
-             * @returns A reference to the first Collider involved in this contact pair. */
-            [[nodiscard]] Collider &GetColliderOne() const;
+            /** @brief Retrieves the first collider involved in this contact pair. `PhysicsWorld::GetCollider` finds the object.
+             * @returns The entity of the first collider. */
+            [[nodiscard]] VE_INLINE Entity GetColliderOneEntity() const {
+                return _contactPair.ColliderOneEntity;
+            }
 
-            /** @brief Retrieves the second collider involved in this contact pair.
-             * @returns A reference to the second Collider involved in this contact pair. */
-            [[nodiscard]] Collider &GetColliderTwo() const;
+            /** @brief Retrieves the second collider involved in this contact pair. `PhysicsWorld::GetCollider` finds the object.
+             * @returns The entity of the second collider. */
+            [[nodiscard]] VE_INLINE Entity GetColliderTwoEntity() const {
+                return _contactPair.ColliderTwoEntity;
+            }
 
             /** @brief Retrieves the type of collision event for this contact pair, which indicates whether the pair has just started colliding, is still
              * colliding, or has stopped colliding in the current frame compared to the previous frame.
@@ -139,8 +134,7 @@ export namespace Vulkyrie {
             Data(std::vector<Vulkyrie::ContactPair> &contactPairs,
                  // std::vector<Vulkyrie::ContactManifold> &contactManifolds,
                  std::vector<Vulkyrie::ContactPoint> &contactPoints,
-                 std::vector<Vulkyrie::ContactPair> &lostContactPairs,
-                 PhysicsWorld &world);
+                 std::vector<Vulkyrie::ContactPair> &lostContactPairs);
 
             VE_DELETE_MOVE_AND_COPY(Data);
 
@@ -169,7 +163,6 @@ export namespace Vulkyrie {
             std::vector<Vulkyrie::ContactPair> &_lostContactPairs;
             std::vector<size_t> _contactPairIndices;
             std::vector<size_t> _lostContactPairIndices;
-            PhysicsWorld &_physicsWorld;
         };
 
         virtual void OnCollision(const Data &collisionData) = 0;

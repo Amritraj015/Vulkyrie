@@ -4,18 +4,16 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:components.rigid_body_component_store;
+export module vulkyrie.physics.components.rigid_body_component_store;
 
 import std;
 import glm;
-import vulkyrie.physics.components.component_store;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
+import vulkyrie.physics.components.component_store;
 
 export namespace Vulkyrie {
-
-    class RigidBody;
 
     /** @brief Body type classification used by rigid bodies. Mirrors the runtime Body semantics. */
     enum class BodyType : i32 { Static, Kinematic, Dynamic };
@@ -27,9 +25,6 @@ export namespace Vulkyrie {
      * value (not by reference) to avoid dangling references from temporaries. */
     struct RigidBodyComponent final {
     public:
-        /** @brief Non-owning pointer to the RigidBody instance associated with the entity. */
-        RigidBody *Body;
-
         /** @brief Initial body type (static / kinematic / dynamic). */
         BodyType Type;
 
@@ -37,12 +32,10 @@ export namespace Vulkyrie {
         glm::vec3 WorldPosition;
 
         /** @brief Constructs a RigidBodyComponent with the specified parameters.
-         * @param body Non-owning pointer to the RigidBody instance associated with the entity.
          * @param type Initial body type (static / kinematic / dynamic).
          * @param worldPosition World-space position of the body's reference point at time of construction. */
-        RigidBodyComponent(RigidBody *body, BodyType type, const glm::vec3 &worldPosition)
-            : Body(body)
-            , Type(type)
+        RigidBodyComponent(BodyType type, const glm::vec3 &worldPosition)
+            : Type(type)
             , WorldPosition(worldPosition) {
         }
     };
@@ -50,7 +43,7 @@ export namespace Vulkyrie {
     /** @brief Stores rigid body components using a Structure-of-Arrays (SoA) layout.
      *
      * Each entity that participates as a rigid body in the physics simulation owns exactly one RigidBodyComponent, which
-     * binds it to a RigidBody object and tracks all associated physics properties such as mass, velocities, forces, damping,
+     * tracks all associated physics properties such as mass, velocities, forces, damping,
      * inertia tensors, and constraint solver state. The store maintains the dense active-zone invariant inherited from
      * ComponentStore: active components occupy indices [0, _activeCount) and inactive components occupy [_activeCount, size).
      * Swap operations keep all parallel arrays in sync with _entities at all times, enabling efficient iteration over active
@@ -71,27 +64,6 @@ export namespace Vulkyrie {
          * @param component The RigidBodyComponent to be added to the entity.
          * @param active Whether the entity is currently active. */
         void AddComponent(Entity entity, const RigidBodyComponent &component, bool active);
-
-        /** @brief Retrieves a reference to the RigidBody associated with the specified body entity. The RigidBody represents
-         * the runtime physics state and behavior of the entity in the physics simulation. The entity must have a
-         * RigidBodyComponent associated with it.
-         * @param bodyEntity The entity whose RigidBody is to be retrieved.
-         * @returns A reference to the RigidBody associated with the specified entity. */
-        [[nodiscard]] VE_INLINE RigidBody &GetRigidBody(Entity bodyEntity) {
-            VASSERT(HasComponent(bodyEntity), "Entity does not have a RigidBodyComponent.");
-
-            return *_rigidBodies[_entityToComponentIndex.find(bodyEntity)->second];
-        }
-
-        /** @brief Retrieves a const reference to the RigidBody associated with the specified body entity. The entity must have
-         * a RigidBodyComponent associated with it.
-         * @param bodyEntity The entity whose RigidBody is to be retrieved.
-         * @returns A const reference to the RigidBody associated with the specified entity. */
-        [[nodiscard]] VE_INLINE const RigidBody &GetRigidBody(Entity bodyEntity) const {
-            VASSERT(HasComponent(bodyEntity), "Entity does not have a RigidBodyComponent.");
-
-            return *_rigidBodies[_entityToComponentIndex.find(bodyEntity)->second];
-        }
 
         /** @brief Checks whether the body associated with the specified entity is allowed to enter a sleeping state. Bodies
          * that can sleep will be deactivated by the physics engine when they remain at rest for a sufficient period, improving
@@ -1178,9 +1150,6 @@ export namespace Vulkyrie {
         void removeLastComponentAndEntity() override;
 
     private:
-        /** @brief Parallel array of RigidBody pointers (non-owning). */
-        std::vector<RigidBody *> _rigidBodies;
-
         /** @brief Parallel array of flags indicating whether each body can enter a sleeping state. */
         std::vector<u8> _canSleepFlags;
 

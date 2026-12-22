@@ -4,26 +4,34 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.systems.hinge_joint_solver_system;
 
 import std;
 import glm;
-import vulkyrie.core.logger;
-import vulkyrie.core.utilities;
-import vulkyrie.core.types;
 import vulkyrie.core.constants;
-import vulkyrie.ecs.entity;
+import vulkyrie.core.logger;
 import vulkyrie.core.time_step;
-import vulkyrie.physics.components.component_store;
+import vulkyrie.core.types;
+import vulkyrie.core.utilities;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.components.hinge_joint_component_store;
+import vulkyrie.physics.components.joint_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
 import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.inertia_tensor;
+import vulkyrie.physics.types.joint_types;
 
 namespace Vulkyrie {
 
-    HingeJointSolverSystem::HingeJointSolverSystem(PhysicsWorld &world, bool &enableWarmStartup)
-        : _rigidBodyStore(world.GetRigidBodyComponentStore())
-        , _transformStore(world.GetTransformComponentStore())
-        , _jointStore(world.GetJointComponentStore())
-        , _hingeJointStore(world.GetHingeJointComponentStore())
+    HingeJointSolverSystem::HingeJointSolverSystem(RigidBodyComponentStore &rigidBodyStore,
+                                                   TransformComponentStore &transformStore,
+                                                   JointComponentStore &jointStore,
+                                                   HingeJointComponentStore &hingeJointStore,
+                                                   bool &enableWarmStartup)
+        : _rigidBodyStore(rigidBodyStore)
+        , _transformStore(transformStore)
+        , _jointStore(jointStore)
+        , _hingeJointStore(hingeJointStore)
         , _enableWarmStartup(enableWarmStartup) {
     }
 
@@ -475,8 +483,8 @@ namespace Vulkyrie {
             glm::mat3 invI1;
             glm::mat3 invI2;
 
-            RigidBody::ComputeWorldSpaceInertiaTensorInverse(glm::mat3_cast(q1), invI1Local, invI1);
-            RigidBody::ComputeWorldSpaceInertiaTensorInverse(glm::mat3_cast(q2), invI2Local, invI2);
+            ComputeWorldSpaceInertiaTensorInverse(glm::mat3_cast(q1), invI1Local, invI1);
+            ComputeWorldSpaceInertiaTensorInverse(glm::mat3_cast(q2), invI2Local, invI2);
 
             _hingeJointStore.SetInertiaTensorOfBodyOneInWorldSpaceAtIndex(i, invI1);
             _hingeJointStore.SetInertiaTensorOfBodyTwoInWorldSpaceAtIndex(i, invI2);

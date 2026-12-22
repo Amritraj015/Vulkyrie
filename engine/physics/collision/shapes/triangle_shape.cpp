@@ -2,15 +2,16 @@ module;
 
 #include "vulkyrie_macros.h"
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.shapes.triangle_shape;
 
 import glm;
-import vulkyrie.physics.physics_constants;
-import vulkyrie.core.types;
-import vulkyrie.core.logger;
 import vulkyrie.core.constants;
+import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
 import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.half_edge_mesh;
 
 namespace Vulkyrie {

@@ -4,13 +4,14 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.shapes.convex_mesh_shape;
 
 import glm;
 import vulkyrie.core.constants;
-import vulkyrie.core.utilities;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
+import vulkyrie.core.utilities;
+import vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.convex_mesh;
 import vulkyrie.physics.types.half_edge_mesh;

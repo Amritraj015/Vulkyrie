@@ -4,16 +4,20 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.narrowphase.sphere_vs_capsule_algorithm;
 
 import std;
 import glm;
-import vulkyrie.core.utilities;
-import vulkyrie.core.types;
-import vulkyrie.core.logger;
 import vulkyrie.core.constants;
+import vulkyrie.core.logger;
+import vulkyrie.core.types;
+import vulkyrie.core.utilities;
+import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
+import vulkyrie.physics.collision.shapes.capsule_shape;
+import vulkyrie.physics.collision.shapes.sphere_shape;
 import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.narrow_phase_data;
 
 namespace Vulkyrie {
 

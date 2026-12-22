@@ -4,23 +4,21 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:systems.contact_solver_system;
+export module vulkyrie.physics.systems.contact_solver_system;
 
 import std;
 import glm;
 import vulkyrie.core.time_step;
-import :components.body_component_store;
-import :components.collider_component_store;
-import :components.rigid_body_component_store;
+import vulkyrie.core.types;
+import vulkyrie.physics.components.body_component_store;
+import vulkyrie.physics.components.collider_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
 import vulkyrie.physics.types.contact_manifold;
 import vulkyrie.physics.types.contact_point;
 import vulkyrie.physics.types.islands;
 import vulkyrie.physics.types.material;
-import vulkyrie.core.types;
 
 export namespace Vulkyrie {
-
-    class PhysicsWorld;
 
     /** @brief Sequential-impulse solver for all contact constraints of the world.
      *
@@ -181,11 +179,17 @@ export namespace Vulkyrie {
 
     public:
         /** @brief Constructs the solver, binding it to the stores it operates on.
-         * @param world The physics world whose component stores supply the bodies and colliders to solve.
+         * @param bodyStore The bodies, used to tell which ones have simulation colliders.
+         * @param rigidBodyStore The velocities and masses the solver reads and writes.
+         * @param colliderStore The colliders, which hold the contact materials.
          * @param islands Reference to the world's islands, used to iterate the contact manifolds island by island.
          * @param restitutionVelocityThreshold Reference to the world's threshold below which an impact velocity
          *        produces no restitution (the contact is treated as resting). */
-        explicit ContactSolverSystem(PhysicsWorld &world, Islands &islands, f32 &restitutionVelocityThreshold);
+        explicit ContactSolverSystem(BodyComponentStore &bodyStore,
+                                     RigidBodyComponentStore &rigidBodyStore,
+                                     ColliderComponentStore &colliderStore,
+                                     Islands &islands,
+                                     f32 &restitutionVelocityThreshold);
 
         VE_DELETE_MOVE_AND_COPY(ContactSolverSystem);
 

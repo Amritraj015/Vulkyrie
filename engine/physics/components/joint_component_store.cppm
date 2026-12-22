@@ -4,19 +4,16 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:components.joint_component_store;
+export module vulkyrie.physics.components.joint_component_store;
 
 import std;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
 import vulkyrie.physics.components.component_store;
-import vulkyrie.core.types;
+import vulkyrie.physics.types.joint_types;
 
 export namespace Vulkyrie {
-
-    class Joint;
-    enum class JointType;
-    enum class JointsPositionCorrectionTechnique;
 
     /** @brief Plain-data component passed to `JointComponentStore::AddComponent`.
      *
@@ -30,9 +27,6 @@ export namespace Vulkyrie {
         /** @brief The entity representing the second body involved in the joint. */
         const Entity BodyTwoEntity;
 
-        /** @brief Non-owning pointer to the runtime Joint object that implements the constraint. */
-        Vulkyrie::Joint *Joint;
-
         /** @brief Discriminator indicating which concrete joint type this component represents. */
         Vulkyrie::JointType JointType;
 
@@ -45,19 +39,16 @@ export namespace Vulkyrie {
         /** @brief Constructs a JointComponent with the specified parameters.
          * @param bodyOneEntity The entity representing the first body.
          * @param bodyTwoEntity The entity representing the second body.
-         * @param joint Non-owning pointer to the runtime Joint object.
          * @param jointType Discriminator for the concrete joint type.
          * @param positionCorrectionTechnique Position correction technique used by the solver.
          * @param collisionEnabled Whether collision between the two bodies is enabled. */
         JointComponent(Entity bodyOneEntity,
                        Entity bodyTwoEntity,
-                       Vulkyrie::Joint *joint,
                        Vulkyrie::JointType jointType,
                        Vulkyrie::JointsPositionCorrectionTechnique positionCorrectionTechnique,
                        bool collisionEnabled)
             : BodyOneEntity(bodyOneEntity)
             , BodyTwoEntity(bodyTwoEntity)
-            , Joint(joint)
             , JointType(jointType)
             , PositionCorrectionTechnique(positionCorrectionTechnique)
             , CollisionEnabled(collisionEnabled) {
@@ -67,7 +58,7 @@ export namespace Vulkyrie {
     /** @brief Stores joint components using a Structure-of-Arrays (SoA) layout.
      *
      * Each entity that represents a joint in the physics simulation owns exactly one JointComponent,
-     * which binds it to a Joint object and tracks the two body entities it constrains, the joint type,
+     * which tracks the two body entities it constrains, the joint type,
      * the position correction technique, and per-joint flags such as collision enable and island
      * membership. The store maintains the dense active-zone invariant inherited from ComponentStore:
      * active components occupy indices [0, _activeCount) and inactive components occupy
@@ -120,22 +111,6 @@ export namespace Vulkyrie {
         [[nodiscard]] VE_INLINE Entity GetBodyTwoEntity(Entity entity) const {
             VASSERT(HasComponent(entity), "GetBodyTwoEntity called for unknown entity.");
             return _bodyTwoEntities[_entityToComponentIndex.find(entity)->second];
-        }
-
-        /** @brief Retrieves a const reference to the runtime Joint at the given component index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
-         * @returns Const reference to the Joint object. */
-        [[nodiscard]] VE_INLINE const Joint &GetJointAtIndex(size_t componentIndex) const {
-            VASSERT(componentIndex < _joints.size(), "componentIndex out of bounds of _joints.");
-            return *_joints[componentIndex];
-        }
-
-        /** @brief Retrieves a const reference to the runtime Joint for the specified entity.
-         * @param entity The joint entity to query. Must have a component.
-         * @returns Const reference to the Joint object. */
-        [[nodiscard]] VE_INLINE const Joint &GetJoint(Entity entity) const {
-            VASSERT(HasComponent(entity), "GetJoint called for unknown entity.");
-            return *_joints[_entityToComponentIndex.find(entity)->second];
         }
 
         /** @brief Retrieves the joint type for the component at the given index.
@@ -265,9 +240,6 @@ export namespace Vulkyrie {
 
         /** @brief Entities representing body two for each joint, parallel to all other arrays. */
         std::vector<Entity> _bodyTwoEntities;
-
-        /** @brief Non-owning pointers to the runtime Joint objects, one per joint entity. */
-        std::vector<Joint *> _joints;
 
         /** @brief Discriminators identifying the concrete joint type for each entry, used for type-safe dispatch. */
         std::vector<JointType> _jointTypes;

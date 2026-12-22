@@ -8,15 +8,15 @@ module vulkyrie.physics.world;
 
 import std;
 import glm;
-import vulkyrie.physics.types.material;
 import vulkyrie.core.logger;
 import vulkyrie.ecs.entity;
-import vulkyrie.ecs.entity_manager;
 import vulkyrie.physics.collision.shapes.aabb;
-import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.collision.shapes.collision_shape;
+import vulkyrie.physics.components.collider_component_store;
 import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.physics_world_settings;
+import vulkyrie.physics.types.material;
 
 namespace Vulkyrie {
 
@@ -40,14 +40,14 @@ namespace Vulkyrie {
         VASSERT(colliderIndex < GetColliderCount(), "Collider index out of bounds.");
 
         Entity colliderEntity = _physicsWorld.GetBodyComponentStore().GetColliders(_entity)[colliderIndex];
-        return _physicsWorld.GetColliderComponentStore().GetCollider(colliderEntity);
+        return _physicsWorld.GetCollider(colliderEntity);
     }
 
     const Collider &Body::GetCollider(size_t colliderIndex) const {
         VASSERT(colliderIndex < GetColliderCount(), "Collider index out of bounds.");
 
         Entity colliderEntity = _physicsWorld.GetBodyComponentStore().GetColliders(_entity)[colliderIndex];
-        return _physicsWorld.GetColliderComponentStore().GetCollider(colliderEntity);
+        return _physicsWorld.GetCollider(colliderEntity);
     }
 
     bool Body::ContainsPoint(const glm::vec3 &point) const {
@@ -56,7 +56,7 @@ namespace Vulkyrie {
 
         // Check if the point lies within any of the colliders.
         for (Entity colliderEntity : colliderEntities) {
-            Collider &collider = _physicsWorld.GetColliderComponentStore().GetCollider(colliderEntity);
+            Collider &collider = _physicsWorld.GetCollider(colliderEntity);
 
             // If the point is contained within the collider, return true.
             if (collider.ContainsPoint(point)) {
@@ -81,13 +81,13 @@ namespace Vulkyrie {
         const TransformComponent &bodyTransform = GetTransform();
 
         // Initialize the body's AABB to the world-space AABB of the first collider.
-        Collider &firstCollider = _physicsWorld.GetColliderComponentStore().GetCollider(colliderEntities[0]);
+        Collider &firstCollider = _physicsWorld.GetCollider(colliderEntities[0]);
         AABB bodyAABB = firstCollider.GetCollisionShape().ComputeTransformedAABB(bodyTransform * firstCollider.GetLocalToBodyTransform());
 
         // Merge the body's AABB with the world-space AABBs of the remaining colliders. We start at index 1
         // because the first collider already seeded bodyAABB above, avoiding a redundant transform + merge.
         for (size_t i = 1; i < colliderEntities.size(); ++i) {
-            Collider &collider = _physicsWorld.GetColliderComponentStore().GetCollider(colliderEntities[i]);
+            Collider &collider = _physicsWorld.GetCollider(colliderEntities[i]);
             AABB colliderAABB = collider.GetCollisionShape().ComputeTransformedAABB(bodyTransform * collider.GetLocalToBodyTransform());
 
             bodyAABB.MergeWithAABB(colliderAABB);
@@ -137,7 +137,7 @@ namespace Vulkyrie {
         // TODO: This can be optimized by batching the removal of colliders from the
         // collision system instead of doing it one by one in the RemoveCollider method.
         for (Entity colliderEntity : colliderEntities) {
-            RemoveCollider(_physicsWorld.GetColliderComponentStore().GetCollider(colliderEntity));
+            RemoveCollider(_physicsWorld.GetCollider(colliderEntity));
         }
     }
 
@@ -160,22 +160,22 @@ namespace Vulkyrie {
             const std::vector<Entity> &colliderEntities = bodyComponentStore.GetColliders(_entity);
 
             for (Entity colliderEntity : colliderEntities) {
-                Collider &collider = _physicsWorld.GetColliderComponentStore().GetCollider(colliderEntity);
+                Collider &collider = _physicsWorld.GetCollider(colliderEntity);
                 const TransformComponent &localToBodyTransform = _physicsWorld.GetColliderComponentStore().GetLocalToBodyTransform(colliderEntity);
 
                 const auto aabb = collider.GetCollisionShape().ComputeTransformedAABB(transform * localToBodyTransform);
 
-                _physicsWorld.GetCollisionSystem().AddCollider(collider, aabb);
+                _physicsWorld.GetCollisionSystem().AddCollider(colliderEntity, aabb);
             }
         } else {
             // When deactivating the body, we need to remove its colliders from the collision system so that it no longer participates in collision detection.
             const std::vector<Entity> &colliderEntities = bodyComponentStore.GetColliders(_entity);
 
             for (Entity colliderEntity : colliderEntities) {
-                Collider &collider = _physicsWorld.GetColliderComponentStore().GetCollider(colliderEntity);
+                Collider &collider = _physicsWorld.GetCollider(colliderEntity);
 
                 if (collider.GetBroadPhaseID() != AABB_TREE_NULL_NODE) {
-                    _physicsWorld.GetCollisionSystem().RemoveCollider(collider);
+                    _physicsWorld.GetCollisionSystem().RemoveCollider(colliderEntity);
                 }
             }
         }
@@ -191,7 +191,6 @@ namespace Vulkyrie {
 
         ColliderComponent colliderComponent{
             _entity,
-            collider,
             transform,
             &collisionShape,
             0x0001, // Default to category 1
@@ -203,12 +202,11 @@ namespace Vulkyrie {
         const bool isActive = IsActive();
         _physicsWorld.GetColliderComponentStore().AddComponent(colliderEntity, colliderComponent, isActive);
         _physicsWorld.GetBodyComponentStore().AddColliderToBody(_entity, colliderEntity);
-
-        collisionShape.AddCollider(*collider);
+        _physicsWorld.RegisterCollider(colliderEntity, *collider);
 
         if (isActive) {
             const AABB aabb = collisionShape.ComputeTransformedAABB(localToWorldTransform);
-            _physicsWorld.GetCollisionSystem().AddCollider(*collider, aabb);
+            _physicsWorld.GetCollisionSystem().AddCollider(colliderEntity, aabb);
         }
 
         return *collider;
@@ -216,17 +214,16 @@ namespace Vulkyrie {
 
     void Body::RemoveCollider(Collider &collider) {
         if (collider.GetBroadPhaseID() != AABB_TREE_NULL_NODE) {
-            _physicsWorld.GetCollisionSystem().RemoveCollider(collider);
+            _physicsWorld.GetCollisionSystem().RemoveCollider(collider.GetEntity());
         }
 
         auto &bodyComponentStore = _physicsWorld.GetBodyComponentStore();
 
         bodyComponentStore.RemoveColliderFromBody(_entity, collider.GetEntity());
 
-        collider.GetCollisionShape().RemoveCollider(collider);
-
         _physicsWorld.GetColliderComponentStore().RemoveComponent(collider.GetEntity());
 
+        _physicsWorld.UnregisterCollider(collider.GetEntity());
         _physicsWorld.GetEntityManager().DestroyEntity(collider.GetEntity());
 
         if (bodyComponentStore.HasSimulationColliders(_entity)) {
@@ -243,8 +240,7 @@ namespace Vulkyrie {
         // Request a broad phase collision check for each collider to update their positions in the broad phase system
         // and ensure that any new or moved colliders are correctly accounted for in the next collision detection phase.
         for (Entity colliderEntity : colliderEntities) {
-            Collider &collider = _physicsWorld.GetColliderComponentStore().GetCollider(colliderEntity);
-            _physicsWorld.GetCollisionSystem().RequestBroadPhaseCollisionCheck(collider);
+            _physicsWorld.GetCollisionSystem().RequestBroadPhaseCollisionCheck(colliderEntity);
         }
     }
 

@@ -8,20 +8,26 @@ module vulkyrie.physics.world;
 
 import std;
 import glm;
-import vulkyrie.core.types;
+import vulkyrie.core.constants;
 import vulkyrie.core.logger;
+import vulkyrie.core.time_step;
+import vulkyrie.core.types;
+import vulkyrie.ecs.entity;
 import vulkyrie.memory.memory_scope;
 import vulkyrie.memory.memory_tag;
-import vulkyrie.core.constants;
-import vulkyrie.ecs.entity;
-import vulkyrie.ecs.entity_manager;
-import vulkyrie.core.time_step;
-import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.collision.shapes.shape_half_edge_meshes;
+import vulkyrie.physics.components.ball_and_socket_joint_component_store;
+import vulkyrie.physics.components.hinge_joint_component_store;
+import vulkyrie.physics.components.joint_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
+import vulkyrie.physics.components.slider_joint_component_store;
 import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.inertia_tensor;
 import vulkyrie.physics.physics_world_settings;
+import vulkyrie.physics.types.collision_callback;
 import vulkyrie.physics.types.contact_pair;
-import vulkyrie.physics.types.height_field;
-import vulkyrie.physics.types.islands;
+import vulkyrie.physics.types.joint_types;
+import vulkyrie.physics.types.overlap_callback;
 
 namespace Vulkyrie {
 
@@ -33,10 +39,12 @@ namespace Vulkyrie {
         , _colliderStore()
         , _transformStore()
         , _jointStore()
-        , _collisionSystem(*this, _context.GetBoxShapeHalfEdgeMesh())
-        , _constraintSolverSystem(*this, _enableWarmStartup)
-        , _dynamicsSystem(*this, _gravityEnabled, _settings.Gravity)
-        , _contactSolverSystem(*this, _islands, _settings.RestitutionVelocityThreshold)
+        , _triangleHalfEdgeMesh(CreateTriangleHalfEdgeMesh())
+        , _collisionSystem(_bodyStore, _rigidBodyStore, _colliderStore, _transformStore, _settings, _triangleHalfEdgeMesh)
+        , _constraintSolverSystem(
+              _rigidBodyStore, _transformStore, _jointStore, _basJointStore, _fixedJointStore, _hingeJointStore, _sliderJointStore, _enableWarmStartup)
+        , _dynamicsSystem(_colliderStore, _rigidBodyStore, _transformStore, _gravityEnabled, _settings.Gravity)
+        , _contactSolverSystem(_bodyStore, _rigidBodyStore, _colliderStore, _islands, _settings.RestitutionVelocityThreshold)
         , _eventListener(nullptr)
         , _sleepLinearVelocitySquared(_settings.DefaultSleepLinearVelocity * _settings.DefaultSleepLinearVelocity)
         , _sleepAngularVelocitySquared(_settings.DefaultSleepAngularVelocity * _settings.DefaultSleepAngularVelocity)
@@ -53,7 +61,7 @@ namespace Vulkyrie {
         // from the store (swapping another joint into the front), so we keep destroying the joint at index 0
         // until the store is empty rather than indexing with a running counter that would go out of bounds.
         while (_jointStore.GetTotalComponentCount() > 0) {
-            DestroyJoint(_jointStore.GetJointAtIndex(0));
+            DestroyJoint(GetJoint(_jointStore.GetEntityAtIndex(0)));
         }
 
         // Destroy all the rigid bodies that have not been removed yet. We walk the array from the back
@@ -86,7 +94,7 @@ namespace Vulkyrie {
         _collisionSystem.CreateContacts();
 
         // Report the contacts and triggers to the user through the event listener.
-        _collisionSystem.ReportContactsAndTriggers();
+        _collisionSystem.ReportContactsAndTriggers(_eventListener);
 
         // Recompute the world-space inverse inertia tensors from each body's current orientation.
         updateBodiesInverseWorldInertiaTensors();
@@ -126,6 +134,22 @@ namespace Vulkyrie {
         _processContactPairsOrderIslands.clear();
     }
 
+    void PhysicsWorld::TestOverlap(Body &bodyOne, Body &bodyTwo) {
+        _collisionSystem.TestOverlap(bodyOne.GetEntity(), bodyTwo.GetEntity());
+    }
+
+    void PhysicsWorld::TestOverlap(Body &body, OverlapCallback &callback) {
+        _collisionSystem.TestOverlap(body.GetEntity(), callback);
+    }
+
+    void PhysicsWorld::TestCollision(Body &bodyOne, Body &bodyTwo, CollisionCallback &callback) {
+        _collisionSystem.TestCollision(bodyOne.GetEntity(), bodyTwo.GetEntity(), callback);
+    }
+
+    void PhysicsWorld::TestCollision(Body &body, CollisionCallback &callback) {
+        _collisionSystem.TestCollision(body.GetEntity(), callback);
+    }
+
     RigidBody &PhysicsWorld::CreateRigidBody(const TransformComponent &transform) {
         // Create a new entity to represent the body and register its transform component.
         Entity entity = _entityManager.CreateEntity();
@@ -137,13 +161,13 @@ namespace Vulkyrie {
 
         VASSERT(nullptr != rigidBody, "Could not create RigidBody.");
 
-        // Register the body component (non-owning link back to the runtime object).
-        BodyComponent bodyComponent(rigidBody);
-        _bodyStore.AddComponent(entity, bodyComponent, true);
+        _rigidBodyMap.Set(entity, *rigidBody);
+
+        _bodyStore.AddComponent(entity, true);
 
         // Register the rigid body component. New bodies default to dynamic; the store initializes the
         // mass and inverse mass to one, so no explicit inverse-mass computation is required here.
-        RigidBodyComponent rigidBodyComponent(rigidBody, BodyType::Dynamic, transform.Position);
+        RigidBodyComponent rigidBodyComponent(BodyType::Dynamic, transform.Position);
         _rigidBodyStore.AddComponent(entity, rigidBodyComponent, true);
 
         // Track the body in the world's list of rigid bodies and return it to the caller.
@@ -179,13 +203,14 @@ namespace Vulkyrie {
         const std::vector<Entity> &jointEntities = _rigidBodyStore.GetJoints(entity);
 
         while (jointEntities.size() > 0) {
-            DestroyJoint(_jointStore.GetJoint(jointEntities[0]));
+            DestroyJoint(GetJoint(jointEntities[0]));
         }
 
         // Destroy the corresponding entity and all of its components.
         _bodyStore.RemoveComponent(entity);
         _rigidBodyStore.RemoveComponent(entity);
         _transformStore.RemoveComponent(entity);
+        _rigidBodyMap.Remove(entity);
         _entityManager.DestroyEntity(entity);
 
         // Remove the body from the world's list of rigid bodies and free the runtime object.
@@ -209,10 +234,7 @@ namespace Vulkyrie {
                 _basJointStore.AddComponent(entity, ballAndSocketJointComponent, jointEnabled);
 
                 const auto &data = static_cast<const BallAndSocketJointData &>(jointInfo);
-                auto *joint = new BallAndSocketJoint(entity, *this, data);
-
-                newJoint = joint;
-                _basJointStore.SetJoint(entity, joint);
+                newJoint = new BallAndSocketJoint(entity, *this, data);
 
                 break;
             }
@@ -224,10 +246,7 @@ namespace Vulkyrie {
                     data.LimitEnabled, data.MotorEnabled, data.MinTranslationLimit, data.MaxTranslationLimit, data.MotorSpeed, data.MaxMotorForce);
                 _sliderJointStore.AddComponent(entity, sliderJointComponent, jointEnabled);
 
-                auto *joint = new SliderJoint(entity, *this, data);
-
-                newJoint = joint;
-                _sliderJointStore.SetJoint(entity, joint);
+                newJoint = new SliderJoint(entity, *this, data);
 
                 break;
             }
@@ -239,10 +258,7 @@ namespace Vulkyrie {
                     data.LimitEnabled, data.MotorEnabled, data.MinAngleLimit, data.MaxAngleLimit, data.MotorSpeed, data.MaxMotorTorque);
                 _hingeJointStore.AddComponent(entity, hingeJointComponent, jointEnabled);
 
-                auto *joint = new HingeJoint(entity, *this, data);
-
-                newJoint = joint;
-                _hingeJointStore.SetJoint(entity, joint);
+                newJoint = new HingeJoint(entity, *this, data);
 
                 break;
             }
@@ -251,24 +267,18 @@ namespace Vulkyrie {
                 _fixedJointStore.AddComponent(entity, jointEnabled);
 
                 const auto &data = static_cast<const FixedJointData &>(jointInfo);
-                auto *joint = new FixedJoint(entity, *this, data);
-
-                newJoint = joint;
-                _fixedJointStore.SetJoint(entity, joint);
+                newJoint = new FixedJoint(entity, *this, data);
 
                 break;
             }
         }
 
         // Register the generic joint component that links the joint entity to its two bodies.
-        JointComponent jointComponent(jointInfo.BodyOne->GetEntity(),
-                                      jointInfo.BodyTwo->GetEntity(),
-                                      newJoint,
-                                      jointInfo.Type,
-                                      jointInfo.PositionCorrectionTechnique,
-                                      jointInfo.CollisionEnabled);
+        JointComponent jointComponent(
+            jointInfo.BodyOne->GetEntity(), jointInfo.BodyTwo->GetEntity(), jointInfo.Type, jointInfo.PositionCorrectionTechnique, jointInfo.CollisionEnabled);
 
         _jointStore.AddComponent(entity, jointComponent, jointEnabled);
+        _jointMap.Set(entity, *newJoint);
 
         // If collision between the two constrained bodies is disabled, register them as a non-collidable
         // pair so the collision system skips generating contacts between them.
@@ -329,6 +339,7 @@ namespace Vulkyrie {
             _sliderJointStore.RemoveComponent(jointEntity);
         }
 
+        _jointMap.Remove(jointEntity);
         _entityManager.DestroyEntity(jointEntity);
 
         // Call the destructor of the joint
@@ -485,7 +496,7 @@ namespace Vulkyrie {
 
                 _islands.AddBodyToIsland(bodyToVisitEntity);
 
-                RigidBody &rigidBodyToVisit = _rigidBodyStore.GetRigidBody(bodyToVisitEntity);
+                RigidBody &rigidBodyToVisit = GetRigidBody(bodyToVisitEntity);
 
                 rigidBodyToVisit.SetIsSleeping(false);
 
@@ -631,7 +642,7 @@ namespace Vulkyrie {
             if (minSleepTime >= _settings.TimeToSleep) {
                 for (size_t b = 0; b < _islands.TotalBodiesInIsland[i]; ++b) {
                     const Entity bodyEntity = _islands.BodyEntities[_islands.StartingBodyIndexForIsland[i] + b];
-                    RigidBody &body = _rigidBodyStore.GetRigidBody(bodyEntity);
+                    RigidBody &body = GetRigidBody(bodyEntity);
                     body.SetIsSleeping(true);
                 }
             }
@@ -659,8 +670,8 @@ namespace Vulkyrie {
             const glm::vec3 &localInertiaTensor = _rigidBodyStore.GetInverseLocalInertiaTensorAtIndex(i);
             glm::mat3 &worldInertiaTensor = _rigidBodyStore.GetInverseWorldInertiaTensorAtIndex(i);
 
-            // I_world^-1 = R * I_local^-1 * R^T, computed by the RigidBody helper into the world tensor.
-            RigidBody::ComputeWorldSpaceInertiaTensorInverse(orientation, localInertiaTensor, worldInertiaTensor);
+            // I_world^-1 = R * I_local^-1 * R^T, written straight into the world tensor.
+            ComputeWorldSpaceInertiaTensorInverse(orientation, localInertiaTensor, worldInertiaTensor);
         }
     }
 

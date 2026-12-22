@@ -4,17 +4,15 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.components.fixed_joint_component_store;
 
 import std;
 import vulkyrie.core.logger;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.component_store;
 
 namespace Vulkyrie {
 
     FixedJointComponentStore::FixedJointComponentStore() {
-        _joints.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _localSpaceAnchorPointsOnBodyOne.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _localSpaceAnchorPointsOnBodyTwo.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _r1WorldSpace.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
@@ -36,7 +34,6 @@ namespace Vulkyrie {
         size_t index = _entities.size();
 
         // Append the new component and its associated entity to the end of their respective vectors.
-        _joints.push_back(nullptr);
         _localSpaceAnchorPointsOnBodyOne.emplace_back(0.0f, 0.0f, 0.0f);
         _localSpaceAnchorPointsOnBodyTwo.emplace_back(0.0f, 0.0f, 0.0f);
         _r1WorldSpace.emplace_back(0.0f, 0.0f, 0.0f);
@@ -73,7 +70,6 @@ namespace Vulkyrie {
     void FixedJointComponentStore::swapComponents(size_t indexA, size_t indexB) {
         if (indexA == indexB) return;
 
-        std::swap(_joints[indexA], _joints[indexB]);
         std::swap(_localSpaceAnchorPointsOnBodyOne[indexA], _localSpaceAnchorPointsOnBodyOne[indexB]);
         std::swap(_localSpaceAnchorPointsOnBodyTwo[indexA], _localSpaceAnchorPointsOnBodyTwo[indexB]);
         std::swap(_r1WorldSpace[indexA], _r1WorldSpace[indexB]);
@@ -96,7 +92,6 @@ namespace Vulkyrie {
     void FixedJointComponentStore::removeLastComponentAndEntity() {
         VASSERT(!_entities.empty(), "There are no BodyComponents available to be removed.");
 
-        _joints.pop_back();
         _localSpaceAnchorPointsOnBodyOne.pop_back();
         _localSpaceAnchorPointsOnBodyTwo.pop_back();
         _r1WorldSpace.pop_back();

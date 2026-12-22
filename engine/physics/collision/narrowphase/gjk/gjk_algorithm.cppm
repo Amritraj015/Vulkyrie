@@ -7,8 +7,8 @@ module;
 export module vulkyrie.physics.collision.narrowphase.gjk.gjk_algorithm;
 
 import std;
-import vulkyrie.physics.world;
 import vulkyrie.core.types;
+import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 
 export namespace Vulkyrie {
 

@@ -4,14 +4,14 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:collision.shapes.height_field_shape;
+export module vulkyrie.physics.collision.shapes.height_field_shape;
 
 import std;
 import glm;
-import vulkyrie.physics.types.height_field;
-import :collision.shapes.concave_shape;
 import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.collision.shapes.concave_shape;
+import vulkyrie.physics.types.height_field;
 
 export namespace Vulkyrie {
 

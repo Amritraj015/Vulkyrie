@@ -4,18 +4,18 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:collision.narrowphase.narrow_phase_data_batch;
+export module vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 
 import std;
 import glm;
-import :types.narrow_phase_data;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
-import :collision.shapes.collision_shape;
+import vulkyrie.physics.collision.shapes.collision_shape;
 import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.last_frame_collision_data;
+import vulkyrie.physics.types.narrow_phase_data;
 
 export namespace Vulkyrie {
 
@@ -52,7 +52,7 @@ export namespace Vulkyrie {
             NarrowPhaseData &data = Data[index];
 
             if (data.ContactPointCount < MAX_CONTACT_POINTS_PER_PAIR_IN_NARROW_PHASE) {
-                VASSERT(glm::length2(contactNormal) == f32(1.0), "Contact normal should be a normalized vector with length of 1.");
+                VASSERT(glm::abs(glm::length2(contactNormal) - 1.0f) < 1.0e-4f, "Contact normal should be a normalized vector with length of 1.");
 
                 data.ContactPoints[data.ContactPointCount] = {
                     contactNormal, localSpaceContactPointOnBodyOne, localSpaceContactPointOnBodyTwo, penetrationDepth

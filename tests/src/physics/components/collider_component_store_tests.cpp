@@ -24,21 +24,18 @@ static Material makeMaterial(f32 friction = 0.5f, f32 restitution = 0.3f, f32 de
     return Material(friction, restitution, density);
 }
 
-// Constructs a minimal ColliderComponent. The store stores Collider* and CollisionShape*
-// as raw pointers and never dereferences them internally, so nullptr is safe for store tests.
+// The shape of every collider that doesn't test its shape. The store keeps a pointer to it.
+static SphereShape &sharedShape() {
+    static SphereShape shape(1.0f);
+    return shape;
+}
+
 static ColliderComponent makeComponent(Entity bodyEntity,
                                        const TransformComponent &localToBody = makeTransform(0.0f),
                                        const TransformComponent &localToWorld = makeTransform(0.0f),
                                        u16 categoryBits = 0x0001,
                                        u16 maskBits = 0xFFFF) {
-    return ColliderComponent(bodyEntity,
-                             nullptr, // Collider* — not dereferenced by the store
-                             localToBody,
-                             nullptr, // CollisionShape* — not dereferenced by the store
-                             categoryBits,
-                             maskBits,
-                             localToWorld,
-                             makeMaterial());
+    return ColliderComponent(bodyEntity, localToBody, &sharedShape(), categoryBits, maskBits, localToWorld, makeMaterial());
 }
 
 // Verifies the dense packing invariant: active components occupy [0, activeCount)
@@ -325,7 +322,7 @@ TEST_CASE("ColliderComponentStore - Material values stored on add", "[ecs][colli
     Entity body = em.CreateEntity();
     Entity e = em.CreateEntity();
 
-    ColliderComponent comp(body, nullptr, makeTransform(0.0f), nullptr, 0x0001, 0xFFFF, makeTransform(0.0f), makeMaterial(0.8f, 0.2f, 2.0f));
+    ColliderComponent comp(body, makeTransform(0.0f), &sharedShape(), 0x0001, 0xFFFF, makeTransform(0.0f), makeMaterial(0.8f, 0.2f, 2.0f));
     store.AddComponent(e, comp, true);
 
     REQUIRE(store.GetMaterial(e).GetFrictionCoefficient() == Catch::Approx(0.8f).epsilon(0.001f));
@@ -415,26 +412,51 @@ TEST_CASE("ColliderComponentStore - SetQueryCollider true/false round-trips", "[
     REQUIRE_FALSE(store.IsQueryCollider(e));
 }
 
-TEST_CASE("ColliderComponentStore - HasCollisionShapeChangedSize initializes to false", "[ecs][collider]") {
+TEST_CASE("ColliderComponentStore - A shape resized before AddComponent does not count as changed", "[ecs][collider]") {
     EntityManager em;
     ColliderComponentStore store;
+    SphereShape shape(1.0f);
+    shape.SetRadius(2.0f);
+
     Entity body = em.CreateEntity();
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeComponent(body), true);
+    store.AddComponent(e, ColliderComponent(body, makeTransform(0.0f), &shape, 0x0001, 0xFFFF, makeTransform(0.0f), makeMaterial()), true);
+
     REQUIRE_FALSE(store.HasCollisionShapeChangedSize(e));
 }
 
-TEST_CASE("ColliderComponentStore - SetCollisionShapeChangedSize true/false round-trips", "[ecs][collider]") {
+TEST_CASE("ColliderComponentStore - Resizing a shape marks each of its colliders until acknowledged", "[ecs][collider]") {
     EntityManager em;
     ColliderComponentStore store;
-    Entity body = em.CreateEntity();
-    Entity e = em.CreateEntity();
-    store.AddComponent(e, makeComponent(body), true);
+    SphereShape shape(1.0f);
 
-    store.SetCollisionShapeChangedSize(e, true);
-    REQUIRE(store.HasCollisionShapeChangedSize(e));
-    store.SetCollisionShapeChangedSize(e, false);
-    REQUIRE_FALSE(store.HasCollisionShapeChangedSize(e));
+    Entity body = em.CreateEntity();
+    Entity e1 = em.CreateEntity();
+    Entity e2 = em.CreateEntity();
+    Entity other = em.CreateEntity();
+    const ColliderComponent component(body, makeTransform(0.0f), &shape, 0x0001, 0xFFFF, makeTransform(0.0f), makeMaterial());
+    store.AddComponent(e1, component, true);
+    store.AddComponent(e2, component, true);
+    store.AddComponent(other, makeComponent(body), true);
+
+    shape.SetRadius(3.0f);
+    REQUIRE(store.HasCollisionShapeChangedSize(e1));
+    REQUIRE(store.HasCollisionShapeChangedSize(e2));
+    REQUIRE_FALSE(store.HasCollisionShapeChangedSize(other));
+
+    store.AcknowledgeCollisionShapeSize(e1);
+    REQUIRE_FALSE(store.HasCollisionShapeChangedSize(e1));
+    REQUIRE(store.HasCollisionShapeChangedSize(e2));
+
+    store.AcknowledgeCollisionShapeSizeAtIndex(store.GetEntityIndex(e2));
+    REQUIRE_FALSE(store.HasCollisionShapeChangedSizeAtIndex(store.GetEntityIndex(e2)));
+
+    // The stored number has to follow its collider when a removal moves components around.
+    shape.SetRadius(4.0f);
+    store.AcknowledgeCollisionShapeSize(e2);
+    store.RemoveComponent(e1);
+    REQUIRE_FALSE(store.HasCollisionShapeChangedSize(e2));
+    REQUIRE_FALSE(store.HasCollisionShapeChangedSize(other));
 }
 
 TEST_CASE("ColliderComponentStore - Flags are independent per entity", "[ecs][collider]") {
@@ -923,31 +945,17 @@ TEST_CASE("ColliderComponentStore - GetBodyEntity preserved after SetActiveStatu
 // Pointer passthrough
 // ===========================================================================================
 
-TEST_CASE("ColliderComponentStore - GetCollider returns stored pointer", "[ecs][collider]") {
-    EntityManager em;
-    ColliderComponentStore store;
-    Entity body = em.CreateEntity();
-    Entity e = em.CreateEntity();
-
-    // The store stores and returns the pointer as-is; use a non-null sentinel to verify.
-    auto *sentinel = reinterpret_cast<Collider *>(static_cast<uintptr_t>(0xDEADBEEF));
-    ColliderComponent comp(body, sentinel, makeTransform(0.0f), nullptr, 0x0001, 0xFFFF, makeTransform(0.0f), makeMaterial());
-    store.AddComponent(e, comp, true);
-
-    REQUIRE(&store.GetCollider(e) == sentinel);
-}
-
 TEST_CASE("ColliderComponentStore - GetCollisionShape returns stored pointer", "[ecs][collider]") {
     EntityManager em;
     ColliderComponentStore store;
     Entity body = em.CreateEntity();
     Entity e = em.CreateEntity();
 
-    auto *sentinel = reinterpret_cast<CollisionShape *>(static_cast<uintptr_t>(0xCAFEBABE));
-    ColliderComponent comp(body, nullptr, makeTransform(0.0f), sentinel, 0x0001, 0xFFFF, makeTransform(0.0f), makeMaterial());
+    SphereShape shape(1.0f);
+    ColliderComponent comp(body, makeTransform(0.0f), &shape, 0x0001, 0xFFFF, makeTransform(0.0f), makeMaterial());
     store.AddComponent(e, comp, true);
 
-    REQUIRE(&store.GetCollisionShape(e) == sentinel);
+    REQUIRE(&store.GetCollisionShape(e) == &shape);
 }
 
 // ===========================================================================================

@@ -4,40 +4,33 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:systems.broad_phase_system;
+export module vulkyrie.physics.systems.broad_phase_system;
 
 import std;
-import vulkyrie.core.types.pair;
-import vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;
-import :components.collider_component_store;
-import vulkyrie.physics.components.transform_component_store;
-import :components.rigid_body_component_store;
 import vulkyrie.core.types;
+import vulkyrie.core.types.pair;
 import vulkyrie.ecs.entity;
-import :collision.collider;
+import vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;
 import vulkyrie.physics.collision.shapes.aabb;
-import :collision.shapes.collision_shape;
+import vulkyrie.physics.components.collider_component_store;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.types.overlapping_pairs;
 
 export namespace Vulkyrie {
 
-    class CollisionSystem;
-    class PhysicsWorld;
-
     /** @brief The BroadPhaseSystem is responsible for managing the broad phase of collision detection in the physics simulation. It uses a dynamic AABB tree to
      * efficiently organize colliders in the physics world and quickly identify potential collisions between entities. The broad phase system interacts with the
-     * collider, transform, and rigid body component stores to maintain accurate AABBs for colliders and to track which colliders have moved and need to be
-     * updated in the broad phase system. It also works closely with the collision system to notify it of potential overlaps between colliders that need to be
-     * tested for actual collisions in the narrow phase. The BroadPhaseSystem class provides methods for adding, removing, and updating colliders in the broad
-     * phase system, as well as for testing overlaps and computing overlapping pairs of colliders for collision detection. */
+     * collider and transform component stores to maintain accurate AABBs for colliders and to track which colliders have moved and need to be
+     * updated in the broad phase system. It also marks the overlapping pairs of every moved collider, so the collision system tests them again. The
+     * BroadPhaseSystem class provides methods for adding, removing, and updating colliders in the broad phase system, as well as for testing overlaps and
+     * computing overlapping pairs of colliders for collision detection. */
     class BroadPhaseSystem final {
     public:
-        /** @brief Constructs an instance of BroadPhaseSystem with references to the necessary component stores and collision system from the physics world.
-         * The constructor initializes the dynamic AABB tree and sets up the references to the rigid body, collider, and transform component stores, as well
-         * as the collision system, which are essential for managing colliders and their AABBs in the broad phase of collision detection. The
-         * BroadPhaseSystem relies on these component stores to access and update collider information, and it interacts with the collision system to notify
-         * it of potential overlaps that need to be tested for collisions.
-         * @param physicsWorld The physics world that this broad phase system belongs to. */
-        explicit BroadPhaseSystem(PhysicsWorld &physicsWorld);
+        /** @brief Constructs the system, binding it to the data it operates on.
+         * @param colliderStore The colliders to track. Their broad phase IDs are written here.
+         * @param transformStore The transforms of the bodies the colliders are attached to.
+         * @param overlappingPairs The pairs to mark for testing when one of their colliders moves. */
+        explicit BroadPhaseSystem(ColliderComponentStore &colliderStore, TransformComponentStore &transformStore, OverlappingPairs &overlappingPairs);
 
         VE_DELETE_MOVE_AND_COPY(BroadPhaseSystem);
 
@@ -48,19 +41,17 @@ export namespace Vulkyrie {
          * system will use this AABB tree to efficiently identify potential collisions between colliders during collision detection. The method also
          * assigns a broad phase ID to the collider, which can be used for tracking and updating the collider's position in the broad phase system as it
          * moves or changes shape during the simulation.
-         * @param collider The collider to be added to the broad phase system. This collider must have a valid AABB that represents its collision geometry
-         * in world space.
+         * @param colliderEntity The entity of the collider to be added. Must not already be in the broad phase system.
          * @param aabb The axis-aligned bounding box (AABB) that represents the collision geometry of the collider in world space. This AABB is used for
          * efficient broad phase collision detection and should encompass the entire shape of the collider. */
-        void AddCollider(Collider &collider, const AABB &aabb);
+        void AddCollider(Entity colliderEntity, const AABB &aabb);
 
         /** @brief Removes a collider from the broad phase system by removing its AABB from the dynamic AABB tree. This method should be called when a
          * collider is removed from the physics world or when it is deactivated, to ensure that it is no longer considered for collision detection in the
          * broad phase. The method uses the collider's broad phase ID to identify and remove its corresponding AABB from the tree, effectively excluding it
          * from future broad phase collision checks.
-         * @param collider The collider to be removed from the broad phase system. This collider must have a valid broad phase ID that corresponds to its
-         * entry in the dynamic AABB tree. */
-        void RemoveCollider(Collider &collider);
+         * @param colliderEntity The entity of the collider to be removed. Must be in the broad phase system. */
+        void RemoveCollider(Entity colliderEntity);
 
         /** @brief Updates the position of a collider in the broad phase system by updating its AABB in the dynamic AABB tree. This method should be called
          * whenever a collider has moved or changed shape in a way that affects its AABB, to ensure that the broad phase system has the latest information
@@ -80,8 +71,9 @@ export namespace Vulkyrie {
          * the collider's position in the dynamic AABB tree accordingly. The method uses the collider's broad phase ID to track which colliders have been
          * moved and need to be updated in the next broad phase update cycle.
          * @param broadPhaseID The broad phase ID of the collider that has been moved and needs to be updated in the broad phase system. This ID corresponds
-         * to the entry of the collider in the dynamic AABB tree, and it must be valid and currently active in the broad phase system. */
-        void AddMovedCollider(u32 broadPhaseID, Collider &collider);
+         * to the entry of the collider in the dynamic AABB tree, and it must be valid and currently active in the broad phase system.
+         * @param colliderEntity The entity of that collider. Its overlapping pairs are marked for testing. */
+        void AddMovedCollider(u32 broadPhaseID, Entity colliderEntity);
 
         /** @brief Tests whether the fat AABBs of two colliders, identified by their broad phase IDs, overlap in the broad phase system. This method
          * retrieves the fat AABBs associated with the specified broad phase IDs from the dynamic AABB tree and checks for overlap between them. If the
@@ -126,17 +118,14 @@ export namespace Vulkyrie {
          * for accurate collision detection and response. */
         DynamicAABBTree _aabbTree;
 
-        /** @brief A reference to the RigidBodyComponentStore. */
-        RigidBodyComponentStore &_rigidBodyComponentStore;
-
         /** @brief A reference to the ColliderComponentStore. */
         ColliderComponentStore &_colliderComponentStore;
 
         /** @brief A reference to the TransformComponentStore. */
         TransformComponentStore &_transformComponentStore;
 
-        /** @brief A reference to the CollisionSystem */
-        CollisionSystem &_collisionSystem;
+        /** @brief A reference to the overlapping pairs, owned by the collision system. */
+        OverlappingPairs &_overlappingPairs;
 
         /** @brief A buffer that stores the broad phase IDs of colliders that have been moved and need to be updated in the broad phase system. This buffer
          * is used to track which colliders have changed position or shape during the simulation, allowing the broad phase system to efficiently update

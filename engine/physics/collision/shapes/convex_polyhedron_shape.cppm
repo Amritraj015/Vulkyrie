@@ -4,14 +4,14 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:collision.shapes.convex_polyhedron_shape;
+export module vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
 
 import std;
 import glm;
-import :collision.shapes.convex_shape;
-import vulkyrie.physics.types.half_edge_mesh;
 import vulkyrie.core.types;
+import vulkyrie.physics.collision.shapes.convex_shape;
 import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.half_edge_mesh;
 
 export namespace Vulkyrie {
 

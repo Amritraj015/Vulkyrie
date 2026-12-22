@@ -6,10 +6,19 @@
 import std;
 import glm;
 import benchmarks.support.benchmark_support;
-import vulkyrie.physics.world;
-import vulkyrie.physics.types.last_frame_collision_data;
 import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
+import vulkyrie.physics.collision.narrowphase.capsule_vs_capsule_algorithm;
+import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
+import vulkyrie.physics.collision.narrowphase.sphere_vs_convex_polyhedron_algorithm;
+import vulkyrie.physics.collision.narrowphase.sphere_vs_sphere_algorithm;
+import vulkyrie.physics.collision.shapes.box_shape;
+import vulkyrie.physics.collision.shapes.capsule_shape;
+import vulkyrie.physics.collision.shapes.collision_shape;
+import vulkyrie.physics.collision.shapes.sphere_shape;
+import vulkyrie.physics.physics_context;
+import vulkyrie.physics.types.last_frame_collision_data;
+import vulkyrie.physics.types.narrow_phase_data;
 
 using namespace Vulkyrie;
 
@@ -76,7 +85,7 @@ TEST_CASE("Narrow phase", "[physics]") {
         return sphereVsSphere.PerformCollisionCheck(spheres.Fresh(), 0, PAIRS);
     };
 
-    BoxShape box(glm::vec3(0.5f), context);
+    BoxShape box(glm::vec3(0.5f), context.GetBoxShapeHalfEdgeMesh());
     PairBatch spheresOnBoxes(sphere, box, glm::vec3(0.f, -0.9f, 0.f));
     SphereVsConvexPolyhedronAlgorithm sphereVsBox;
     REQUIRE(sphereVsBox.PerformCollisionCheck(spheresOnBoxes.Fresh(), 0, PAIRS, false));

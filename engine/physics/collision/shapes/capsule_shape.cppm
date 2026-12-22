@@ -2,14 +2,13 @@ module;
 
 #include "vulkyrie_macros.h"
 
-export module vulkyrie.physics.world:collision.shapes.capsule_shape;
+export module vulkyrie.physics.collision.shapes.capsule_shape;
 
 import glm;
-import :collision.shapes.convex_shape;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
-import :collision.shapes.collision_shape;
+import vulkyrie.physics.collision.shapes.convex_shape;
 
 export namespace Vulkyrie {
 
@@ -44,9 +43,7 @@ export namespace Vulkyrie {
             // Set the new radius for the capsule shape.
             _margin = radius;
 
-            // Notify colliders that the shape has changed so they can update their internal
-            // state accordingly (e.g., recompute AABBs, update broadphase proxies).
-            NotifyCollidersOfShapeChange();
+            markSizeChanged();
         }
 
         /** @brief Get the height of the capsule shape.
@@ -70,9 +67,7 @@ export namespace Vulkyrie {
             // Set the half-height of the capsule.
             _halfHeight = height * 0.5f;
 
-            // Notify colliders that the shape has changed so they can update their internal
-            // state accordingly (e.g., recompute AABBs, update broadphase proxies).
-            NotifyCollidersOfShapeChange();
+            markSizeChanged();
         }
 
         /** @brief Check if the collision shape is polyhedral.

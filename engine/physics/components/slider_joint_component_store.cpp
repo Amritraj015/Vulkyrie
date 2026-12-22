@@ -4,18 +4,16 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.components.slider_joint_component_store;
 
 import std;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.component_store;
 
 namespace Vulkyrie {
 
     SliderJointComponentStore::SliderJointComponentStore() {
-        _joints.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _localSpaceAnchorPointsOnBodyOne.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _localSpaceAnchorPointsOnBodyTwo.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _bodyOneInertiaTensorsInWorldSpace.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
@@ -61,7 +59,6 @@ namespace Vulkyrie {
 
         size_t index = _entities.size();
 
-        _joints.push_back(nullptr);
         _localSpaceAnchorPointsOnBodyOne.emplace_back(0.0f, 0.0f, 0.0f);
         _localSpaceAnchorPointsOnBodyTwo.emplace_back(0.0f, 0.0f, 0.0f);
         _bodyOneInertiaTensorsInWorldSpace.emplace_back();
@@ -120,7 +117,6 @@ namespace Vulkyrie {
     void SliderJointComponentStore::swapComponents(size_t indexA, size_t indexB) {
         if (indexA == indexB) return;
 
-        std::swap(_joints[indexA], _joints[indexB]);
         std::swap(_localSpaceAnchorPointsOnBodyOne[indexA], _localSpaceAnchorPointsOnBodyOne[indexB]);
         std::swap(_localSpaceAnchorPointsOnBodyTwo[indexA], _localSpaceAnchorPointsOnBodyTwo[indexB]);
         std::swap(_bodyOneInertiaTensorsInWorldSpace[indexA], _bodyOneInertiaTensorsInWorldSpace[indexB]);
@@ -168,7 +164,6 @@ namespace Vulkyrie {
     void SliderJointComponentStore::removeLastComponentAndEntity() {
         VASSERT(!_entities.empty(), "There are no SliderJointComponents available to be removed.");
 
-        _joints.pop_back();
         _localSpaceAnchorPointsOnBodyOne.pop_back();
         _localSpaceAnchorPointsOnBodyTwo.pop_back();
         _bodyOneInertiaTensorsInWorldSpace.pop_back();

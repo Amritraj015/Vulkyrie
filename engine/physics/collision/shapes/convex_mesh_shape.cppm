@@ -4,16 +4,15 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:collision.shapes.convex_mesh_shape;
+export module vulkyrie.physics.collision.shapes.convex_mesh_shape;
 
 import std;
 import glm;
-import :collision.shapes.convex_polyhedron_shape;
-import vulkyrie.physics.types.convex_mesh;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
-import :collision.shapes.collision_shape;
+import vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
+import vulkyrie.physics.types.convex_mesh;
 import vulkyrie.physics.types.half_edge_mesh;
 
 export namespace Vulkyrie {
@@ -32,8 +31,7 @@ export namespace Vulkyrie {
             // Recompute the scaled face normals.
             computeScaledFaceNormals();
 
-            // Notify collider shape change.
-            NotifyCollidersOfShapeChange();
+            markSizeChanged();
         }
 
         [[nodiscard]] VE_INLINE const glm::vec3 &GetScale() const {

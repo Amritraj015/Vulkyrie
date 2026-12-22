@@ -4,19 +4,17 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.components.joint_component_store;
 
 import std;
 import vulkyrie.core.logger;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.component_store;
 
 namespace Vulkyrie {
 
     JointComponentStore::JointComponentStore() {
         _bodyOneEntities.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _bodyTwoEntities.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
-        _joints.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _jointTypes.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _positionCorrectionTechniques.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
         _collisionEnabledFlags.reserve(INITIAL_COMPONENT_RESERVATION_COUNT);
@@ -31,7 +29,6 @@ namespace Vulkyrie {
         // Append the new component and its associated entity to the end of their respective vectors.
         _bodyOneEntities.push_back(component.BodyOneEntity);
         _bodyTwoEntities.emplace_back(component.BodyTwoEntity);
-        _joints.push_back(component.Joint);
         _jointTypes.push_back(component.JointType);
         _positionCorrectionTechniques.push_back(component.PositionCorrectionTechnique);
         _collisionEnabledFlags.push_back(component.CollisionEnabled);
@@ -61,7 +58,6 @@ namespace Vulkyrie {
 
         std::swap(_bodyOneEntities[indexA], _bodyOneEntities[indexB]);
         std::swap(_bodyTwoEntities[indexA], _bodyTwoEntities[indexB]);
-        std::swap(_joints[indexA], _joints[indexB]);
         std::swap(_jointTypes[indexA], _jointTypes[indexB]);
         std::swap(_positionCorrectionTechniques[indexA], _positionCorrectionTechniques[indexB]);
         std::swap(_collisionEnabledFlags[indexA], _collisionEnabledFlags[indexB]);
@@ -77,7 +73,6 @@ namespace Vulkyrie {
 
         _bodyOneEntities.pop_back();
         _bodyTwoEntities.pop_back();
-        _joints.pop_back();
         _jointTypes.pop_back();
         _positionCorrectionTechniques.pop_back();
         _collisionEnabledFlags.pop_back();

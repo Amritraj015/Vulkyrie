@@ -2,8 +2,9 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.narrowphase.convex_polyhedron_vs_convex_polyhedron_algorithm;
 
+import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 import vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
 import vulkyrie.physics.types.last_frame_collision_data;
 

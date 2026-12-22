@@ -4,15 +4,14 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:components.hinge_joint_component_store;
+export module vulkyrie.physics.components.hinge_joint_component_store;
 
 import std;
 import glm;
 import vulkyrie.core.logger;
-import :constraint.hinge_joint;
-import vulkyrie.physics.components.component_store;
 import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
+import vulkyrie.physics.components.component_store;
 
 export namespace Vulkyrie {
 
@@ -71,40 +70,6 @@ export namespace Vulkyrie {
          * @param component Initialisation data for the component.
          * @param active Whether the joint entity is currently active. */
         void AddComponent(Entity jointEntity, const HingeJointComponent &component, bool active);
-
-        // ---- Joint pointer ----
-
-        /** @brief Returns the HingeJoint pointer for the given entity.
-         * @param jointEntity Must have a component.
-         * @returns Non-owning pointer to the HingeJoint, or nullptr if not yet assigned. */
-        [[nodiscard]] VE_INLINE HingeJoint *GetJoint(Entity jointEntity) const {
-            VASSERT(HasComponent(jointEntity), "No joints registered for entity.");
-            return _joints[_entityToComponentIndex.find(jointEntity)->second];
-        }
-
-        /** @brief Returns the HingeJoint pointer at the given component index.
-         * @param componentIndex Must be in bounds.
-         * @returns Non-owning pointer to the HingeJoint, or nullptr if not yet assigned. */
-        [[nodiscard]] VE_INLINE HingeJoint *GetJointAtIndex(size_t componentIndex) const {
-            VASSERT(componentIndex < _joints.size(), "componentIndex out of bounds of _joints.");
-            return _joints[componentIndex];
-        }
-
-        /** @brief Sets the HingeJoint pointer for the given entity.
-         * @param jointEntity Must have a component.
-         * @param joint Non-owning pointer to associate with the entity. */
-        VE_INLINE void SetJoint(Entity jointEntity, HingeJoint *joint) {
-            VASSERT(HasComponent(jointEntity), "No joints registered for entity.");
-            _joints[_entityToComponentIndex.find(jointEntity)->second] = joint;
-        }
-
-        /** @brief Sets the HingeJoint pointer at the given component index.
-         * @param componentIndex Must be in bounds.
-         * @param joint Non-owning pointer to store at the index. */
-        VE_INLINE void SetJointAtIndex(size_t componentIndex, HingeJoint *joint) {
-            VASSERT(componentIndex < _joints.size(), "componentIndex out of bounds of _joints.");
-            _joints[componentIndex] = joint;
-        }
 
         // ---- Local-space anchor point on body one ----
 
@@ -1187,9 +1152,6 @@ export namespace Vulkyrie {
         void removeLastComponentAndEntity() override;
 
     private:
-        /** @brief Non-owning pointers to the runtime HingeJoint objects, one per joint entity. */
-        std::vector<HingeJoint *> _joints;
-
         /** @brief Anchor points for each joint expressed in body one's local space. Used each frame to recompute the world-space lever arm r1. */
         std::vector<glm::vec3> _localSpaceAnchorPointsOnBodyOne;
 

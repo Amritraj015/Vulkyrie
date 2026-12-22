@@ -4,27 +4,26 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:physics_context;
+export module vulkyrie.physics.physics_context;
 
 import std;
 import glm;
-import :collision.shapes.capsule_shape;
-import :collision.shapes.concave_mesh_shape;
-import :collision.shapes.convex_mesh_shape;
-import :collision.shapes.height_field_shape;
-import :collision.shapes.sphere_shape;
+import vulkyrie.core.types;
+import vulkyrie.core.types.message;
+import vulkyrie.physics.collision.shapes.box_shape;
+import vulkyrie.physics.collision.shapes.capsule_shape;
+import vulkyrie.physics.collision.shapes.concave_mesh_shape;
+import vulkyrie.physics.collision.shapes.convex_mesh_shape;
+import vulkyrie.physics.collision.shapes.height_field_shape;
+import vulkyrie.physics.collision.shapes.sphere_shape;
 import vulkyrie.physics.physics_world_settings;
 import vulkyrie.physics.types.convex_mesh;
 import vulkyrie.physics.types.half_edge_mesh;
 import vulkyrie.physics.types.height_field;
 import vulkyrie.physics.types.triangle_mesh;
-import vulkyrie.core.types;
-import vulkyrie.core.types.message;
+import vulkyrie.physics.world;
 
 export namespace Vulkyrie {
-
-    class BoxShape;
-    class PhysicsWorld;
 
     class PhysicsContext final {
     public:
@@ -92,15 +91,6 @@ export namespace Vulkyrie {
 
         HalfEdgeMesh _boxShapeHalfEdgeMesh;
         HalfEdgeMesh _triangleShapeHalfEdgeMesh;
-
-        /** @brief Populates the shared box half-edge mesh with the 8 vertices and 6 faces of a unit box and builds the half-edge connectivity. Vertex and
-         * face ordering match `BoxShape::GetVertexPosition` and `BoxShape::GetFaceNormal` respectively, so half-edge topology queries on any `BoxShape`
-         * resolve against the correct analytic data. */
-        void initBoxShapeHalfEdgeMesh();
-
-        /** @brief Populates the shared triangle half-edge mesh with 3 vertices and the two faces of a double-sided triangle (front face 0, back face 1,
-         * matching `TriangleShape::GetFaceNormal`) and builds the half-edge connectivity. */
-        void initTriangleShapeHalfEdgeMesh();
     };
 
 } // namespace Vulkyrie

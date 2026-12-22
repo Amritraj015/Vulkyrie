@@ -1,4 +1,4 @@
-module vulkyrie.physics.world;
+module vulkyrie.physics.types.narrow_phase_input;
 
 namespace Vulkyrie {
 

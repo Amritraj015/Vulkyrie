@@ -11,8 +11,8 @@ using namespace Vulkyrie;
 // ---------------------------------------------------------------------------
 
 // Creates a RigidBodyComponent with the given parameters
-static RigidBodyComponent makeRigidBodyComp(RigidBody *body, BodyType type = BodyType::Dynamic, const glm::vec3 &worldPos = glm::vec3(0.0f)) {
-    return RigidBodyComponent{ body, type, worldPos };
+static RigidBodyComponent makeRigidBodyComp(BodyType type = BodyType::Dynamic, const glm::vec3 &worldPos = glm::vec3(0.0f)) {
+    return RigidBodyComponent{ type, worldPos };
 }
 
 // Verifies the dense-packing invariant: active components occupy [0, activeCount)
@@ -42,7 +42,7 @@ TEST_CASE("RigidBodyComponentStore - Add single active component", "[ecs][rigidb
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     requireDensePacking(store, { e }, {});
     REQUIRE(store.HasComponent(e));
@@ -53,7 +53,7 @@ TEST_CASE("RigidBodyComponentStore - Add single inactive component", "[ecs][rigi
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), false);
+    store.AddComponent(e, makeRigidBodyComp(), false);
 
     requireDensePacking(store, {}, { e });
     REQUIRE(store.HasComponent(e));
@@ -67,9 +67,9 @@ TEST_CASE("RigidBodyComponentStore - Add multiple active components", "[ecs][rig
     Entity e2 = em.CreateEntity();
     Entity e3 = em.CreateEntity();
 
-    store.AddComponent(e1, makeRigidBodyComp(nullptr), true);
-    store.AddComponent(e2, makeRigidBodyComp(nullptr), true);
-    store.AddComponent(e3, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e1, makeRigidBodyComp(), true);
+    store.AddComponent(e2, makeRigidBodyComp(), true);
+    store.AddComponent(e3, makeRigidBodyComp(), true);
 
     requireDensePacking(store, { e1, e2, e3 }, {});
 }
@@ -81,8 +81,8 @@ TEST_CASE("RigidBodyComponentStore - Add multiple inactive components", "[ecs][r
     Entity e1 = em.CreateEntity();
     Entity e2 = em.CreateEntity();
 
-    store.AddComponent(e1, makeRigidBodyComp(nullptr), false);
-    store.AddComponent(e2, makeRigidBodyComp(nullptr), false);
+    store.AddComponent(e1, makeRigidBodyComp(), false);
+    store.AddComponent(e2, makeRigidBodyComp(), false);
 
     requireDensePacking(store, {}, { e1, e2 });
 }
@@ -95,9 +95,9 @@ TEST_CASE("RigidBodyComponentStore - Add active after inactive components trigge
     Entity inactive2 = em.CreateEntity();
     Entity active1 = em.CreateEntity();
 
-    store.AddComponent(inactive1, makeRigidBodyComp(nullptr), false);
-    store.AddComponent(inactive2, makeRigidBodyComp(nullptr), false);
-    store.AddComponent(active1, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(inactive1, makeRigidBodyComp(), false);
+    store.AddComponent(inactive2, makeRigidBodyComp(), false);
+    store.AddComponent(active1, makeRigidBodyComp(), true);
 
     requireDensePacking(store, { active1 }, { inactive1, inactive2 });
 }
@@ -111,10 +111,10 @@ TEST_CASE("RigidBodyComponentStore - Interleaved active and inactive additions",
     Entity e3 = em.CreateEntity();
     Entity e4 = em.CreateEntity();
 
-    store.AddComponent(e1, makeRigidBodyComp(nullptr), true);
-    store.AddComponent(e2, makeRigidBodyComp(nullptr), false);
-    store.AddComponent(e3, makeRigidBodyComp(nullptr), true);
-    store.AddComponent(e4, makeRigidBodyComp(nullptr), false);
+    store.AddComponent(e1, makeRigidBodyComp(), true);
+    store.AddComponent(e2, makeRigidBodyComp(), false);
+    store.AddComponent(e3, makeRigidBodyComp(), true);
+    store.AddComponent(e4, makeRigidBodyComp(), false);
 
     requireDensePacking(store, { e1, e3 }, { e2, e4 });
 }
@@ -125,67 +125,9 @@ TEST_CASE("RigidBodyComponentStore - AddComponent initializes WorldPosition", "[
 
     Entity e = em.CreateEntity();
     glm::vec3 worldPos(10.0f, 20.0f, 30.0f);
-    store.AddComponent(e, makeRigidBodyComp(nullptr, BodyType::Dynamic, worldPos), true);
+    store.AddComponent(e, makeRigidBodyComp(BodyType::Dynamic, worldPos), true);
 
     REQUIRE(store.GetWorldCenterOfMass(e) == worldPos);
-}
-
-// ===========================================================================================
-// GetRigidBody - pointer identity
-// ===========================================================================================
-
-TEST_CASE("RigidBodyComponentStore - GetRigidBody returns the correct body pointer", "[ecs][rigidbody]") {
-    PhysicsWorldSettings ws("test_world");
-    PhysicsWorld world(ws);
-    EntityManager bodyEm;
-    std::unique_ptr<RigidBody> rb1(new RigidBody(bodyEm.CreateEntity(), world));
-    std::unique_ptr<RigidBody> rb2(new RigidBody(bodyEm.CreateEntity(), world));
-
-    EntityManager em;
-    RigidBodyComponentStore store;
-    Entity e1 = em.CreateEntity();
-    Entity e2 = em.CreateEntity();
-
-    store.AddComponent(e1, makeRigidBodyComp(rb1.get()), true);
-    store.AddComponent(e2, makeRigidBodyComp(rb2.get()), true);
-
-    REQUIRE(&store.GetRigidBody(e1) == rb1.get());
-    REQUIRE(&store.GetRigidBody(e2) == rb2.get());
-}
-
-TEST_CASE("RigidBodyComponentStore - GetRigidBody const overload works correctly", "[ecs][rigidbody]") {
-    PhysicsWorldSettings ws("test_world");
-    PhysicsWorld world(ws);
-    EntityManager bodyEm;
-    std::unique_ptr<RigidBody> rb(new RigidBody(bodyEm.CreateEntity(), world));
-
-    EntityManager em;
-    RigidBodyComponentStore store;
-    Entity e = em.CreateEntity();
-
-    store.AddComponent(e, makeRigidBodyComp(rb.get()), true);
-
-    const RigidBodyComponentStore &constStore = store;
-    REQUIRE(&constStore.GetRigidBody(e) == rb.get());
-}
-
-TEST_CASE("RigidBodyComponentStore - GetRigidBody returns correct pointer after swap on add", "[ecs][rigidbody]") {
-    PhysicsWorldSettings ws("test_world");
-    PhysicsWorld world(ws);
-    EntityManager bodyEm;
-    std::unique_ptr<RigidBody> rb1(new RigidBody(bodyEm.CreateEntity(), world));
-    std::unique_ptr<RigidBody> rb2(new RigidBody(bodyEm.CreateEntity(), world));
-
-    EntityManager em;
-    RigidBodyComponentStore store;
-    Entity inactive = em.CreateEntity();
-    Entity active = em.CreateEntity();
-
-    store.AddComponent(inactive, makeRigidBodyComp(rb1.get()), false);
-    store.AddComponent(active, makeRigidBodyComp(rb2.get()), true);
-
-    REQUIRE(&store.GetRigidBody(inactive) == rb1.get());
-    REQUIRE(&store.GetRigidBody(active) == rb2.get());
 }
 
 // ===========================================================================================
@@ -200,9 +142,9 @@ TEST_CASE("RigidBodyComponentStore - BodyType is correctly set on creation", "[e
     Entity eKinematic = em.CreateEntity();
     Entity eDynamic = em.CreateEntity();
 
-    store.AddComponent(eStatic, makeRigidBodyComp(nullptr, BodyType::Static), true);
-    store.AddComponent(eKinematic, makeRigidBodyComp(nullptr, BodyType::Kinematic), true);
-    store.AddComponent(eDynamic, makeRigidBodyComp(nullptr, BodyType::Dynamic), true);
+    store.AddComponent(eStatic, makeRigidBodyComp(BodyType::Static), true);
+    store.AddComponent(eKinematic, makeRigidBodyComp(BodyType::Kinematic), true);
+    store.AddComponent(eDynamic, makeRigidBodyComp(BodyType::Dynamic), true);
 
     REQUIRE(store.GetBodyType(eStatic) == BodyType::Static);
     REQUIRE(store.GetBodyType(eKinematic) == BodyType::Kinematic);
@@ -214,7 +156,7 @@ TEST_CASE("RigidBodyComponentStore - SetBodyType changes body type", "[ecs][rigi
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr, BodyType::Dynamic), true);
+    store.AddComponent(e, makeRigidBodyComp(BodyType::Dynamic), true);
 
     store.SetBodyType(e, BodyType::Static);
     REQUIRE(store.GetBodyType(e) == BodyType::Static);
@@ -232,7 +174,7 @@ TEST_CASE("RigidBodyComponentStore - CanSleep defaults to true", "[ecs][rigidbod
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.CanSleep(e) == true);
 }
@@ -242,7 +184,7 @@ TEST_CASE("RigidBodyComponentStore - SetCanSleep updates can sleep flag", "[ecs]
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     store.SetCanSleep(e, false);
     REQUIRE(store.CanSleep(e) == false);
@@ -256,7 +198,7 @@ TEST_CASE("RigidBodyComponentStore - IsSleeping defaults to false", "[ecs][rigid
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.IsSleeping(e) == false);
 }
@@ -266,7 +208,7 @@ TEST_CASE("RigidBodyComponentStore - SetIsSleeping updates sleeping flag", "[ecs
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     store.SetIsSleeping(e, true);
     REQUIRE(store.IsSleeping(e) == true);
@@ -280,7 +222,7 @@ TEST_CASE("RigidBodyComponentStore - GetSleepTime defaults to zero", "[ecs][rigi
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetSleepTime(e) == 0.0f);
 }
@@ -290,7 +232,7 @@ TEST_CASE("RigidBodyComponentStore - SetSleepTime updates sleep time", "[ecs][ri
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     store.SetSleepTime(e, 2.5f);
     REQUIRE(store.GetSleepTime(e) == 2.5f);
@@ -308,7 +250,7 @@ TEST_CASE("RigidBodyComponentStore - Linear velocity defaults to zero", "[ecs][r
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetLinearVelocity(e) == glm::vec3(0.0f));
 }
@@ -318,7 +260,7 @@ TEST_CASE("RigidBodyComponentStore - SetLinearVelocity updates linear velocity",
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 vel(10.0f, 20.0f, 30.0f);
     store.SetLinearVelocity(e, vel);
@@ -330,7 +272,7 @@ TEST_CASE("RigidBodyComponentStore - Angular velocity defaults to zero", "[ecs][
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetAngularVelocity(e) == glm::vec3(0.0f));
 }
@@ -340,7 +282,7 @@ TEST_CASE("RigidBodyComponentStore - SetAngularVelocity updates angular velocity
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 angVel(0.1f, 0.2f, 0.3f);
     store.SetAngularVelocity(e, angVel);
@@ -356,7 +298,7 @@ TEST_CASE("RigidBodyComponentStore - External force defaults to zero", "[ecs][ri
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetExternalForce(e) == glm::vec3(0.0f));
 }
@@ -366,7 +308,7 @@ TEST_CASE("RigidBodyComponentStore - SetExternalForce updates external force", "
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 force(100.0f, 200.0f, 300.0f);
     store.SetExternalForce(e, force);
@@ -378,7 +320,7 @@ TEST_CASE("RigidBodyComponentStore - External torque defaults to zero", "[ecs][r
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetExternalTorque(e) == glm::vec3(0.0f));
 }
@@ -388,7 +330,7 @@ TEST_CASE("RigidBodyComponentStore - SetExternalTorque updates external torque",
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 torque(10.0f, 20.0f, 30.0f);
     store.SetExternalTorque(e, torque);
@@ -404,7 +346,7 @@ TEST_CASE("RigidBodyComponentStore - Linear damping defaults to zero", "[ecs][ri
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetLinearDamping(e) == 0.0f);
 }
@@ -414,7 +356,7 @@ TEST_CASE("RigidBodyComponentStore - SetLinearDamping updates linear damping", "
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     store.SetLinearDamping(e, 0.5f);
     REQUIRE(store.GetLinearDamping(e) == 0.5f);
@@ -425,7 +367,7 @@ TEST_CASE("RigidBodyComponentStore - Angular damping defaults to zero", "[ecs][r
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetAngularDamping(e) == 0.0f);
 }
@@ -435,7 +377,7 @@ TEST_CASE("RigidBodyComponentStore - SetAngularDamping updates angular damping",
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     store.SetAngularDamping(e, 0.3f);
     REQUIRE(store.GetAngularDamping(e) == 0.3f);
@@ -450,7 +392,7 @@ TEST_CASE("RigidBodyComponentStore - Mass defaults to 1.0", "[ecs][rigidbody]") 
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetMass(e) == 1.0f);
 }
@@ -460,7 +402,7 @@ TEST_CASE("RigidBodyComponentStore - SetMass updates mass", "[ecs][rigidbody]") 
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     store.SetMass(e, 10.0f);
     REQUIRE(store.GetMass(e) == 10.0f);
@@ -471,7 +413,7 @@ TEST_CASE("RigidBodyComponentStore - Inverse mass defaults to 1.0", "[ecs][rigid
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetInverseMass(e) == 1.0f);
 }
@@ -481,7 +423,7 @@ TEST_CASE("RigidBodyComponentStore - SetInverseMass updates inverse mass", "[ecs
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     store.SetInverseMass(e, 0.1f);
     REQUIRE(store.GetInverseMass(e) == 0.1f);
@@ -492,7 +434,7 @@ TEST_CASE("RigidBodyComponentStore - SetInverseMass to zero for static bodies", 
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr, BodyType::Static), true);
+    store.AddComponent(e, makeRigidBodyComp(BodyType::Static), true);
 
     store.SetInverseMass(e, 0.0f);
     REQUIRE(store.GetInverseMass(e) == 0.0f);
@@ -507,7 +449,7 @@ TEST_CASE("RigidBodyComponentStore - Local inertia tensor defaults to identity d
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetLocalInertiaTensor(e) == glm::vec3(1.0f));
 }
@@ -517,7 +459,7 @@ TEST_CASE("RigidBodyComponentStore - SetLocalInertiaTensor updates local inertia
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 inertia(2.0f, 3.0f, 4.0f);
     store.SetLocalInertiaTensor(e, inertia);
@@ -529,7 +471,7 @@ TEST_CASE("RigidBodyComponentStore - Inverse local inertia tensor defaults to id
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetInverseLocalInertiaTensor(e) == glm::vec3(1.0f));
 }
@@ -539,7 +481,7 @@ TEST_CASE("RigidBodyComponentStore - SetInverseLocalInertiaTensor updates invers
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 invInertia(0.5f, 0.33f, 0.25f);
     store.SetInverseLocalInertiaTensor(e, invInertia);
@@ -551,7 +493,7 @@ TEST_CASE("RigidBodyComponentStore - Inverse world inertia tensor defaults to id
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::mat3 identity = glm::identity<glm::mat3>();
     REQUIRE(store.GetInverseWorldInertiaTensor(e) == identity);
@@ -562,7 +504,7 @@ TEST_CASE("RigidBodyComponentStore - SetInverseWorldInertiaTensor updates invers
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::mat3 invWorldInertia(2.0f, 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f, 0.0f, 4.0f);
     store.SetInverseWorldInertiaTensor(e, invWorldInertia);
@@ -578,7 +520,7 @@ TEST_CASE("RigidBodyComponentStore - Constrained linear velocity defaults to zer
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetConstrainedLinearVelocity(e) == glm::vec3(0.0f));
 }
@@ -588,7 +530,7 @@ TEST_CASE("RigidBodyComponentStore - SetConstrainedLinearVelocity updates constr
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 vel(5.0f, 10.0f, 15.0f);
     store.SetConstrainedLinearVelocity(e, vel);
@@ -600,7 +542,7 @@ TEST_CASE("RigidBodyComponentStore - Constrained angular velocity defaults to ze
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetConstrainedAngularVelocity(e) == glm::vec3(0.0f));
 }
@@ -610,7 +552,7 @@ TEST_CASE("RigidBodyComponentStore - SetConstrainedAngularVelocity updates const
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 angVel(0.5f, 1.0f, 1.5f);
     store.SetConstrainedAngularVelocity(e, angVel);
@@ -626,7 +568,7 @@ TEST_CASE("RigidBodyComponentStore - Split linear velocity defaults to zero", "[
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetSplitLinearVelocity(e) == glm::vec3(0.0f));
 }
@@ -636,7 +578,7 @@ TEST_CASE("RigidBodyComponentStore - SetSplitLinearVelocity updates split linear
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 vel(1.0f, 2.0f, 3.0f);
     store.SetSplitLinearVelocity(e, vel);
@@ -648,7 +590,7 @@ TEST_CASE("RigidBodyComponentStore - Split angular velocity defaults to zero", "
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetSplitAngularVelocity(e) == glm::vec3(0.0f));
 }
@@ -658,7 +600,7 @@ TEST_CASE("RigidBodyComponentStore - SetSplitAngularVelocity updates split angul
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 angVel(0.1f, 0.2f, 0.3f);
     store.SetSplitAngularVelocity(e, angVel);
@@ -674,7 +616,7 @@ TEST_CASE("RigidBodyComponentStore - Constrained position defaults to zero", "[e
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetConstrainedPosition(e) == glm::vec3(0.0f));
 }
@@ -684,7 +626,7 @@ TEST_CASE("RigidBodyComponentStore - SetConstrainedPosition updates constrained 
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 pos(10.0f, 20.0f, 30.0f);
     store.SetConstrainedPosition(e, pos);
@@ -696,7 +638,7 @@ TEST_CASE("RigidBodyComponentStore - GetConstrainedPosition returns mutable refe
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     store.GetConstrainedPosition(e) = glm::vec3(5.0f, 10.0f, 15.0f);
     REQUIRE(store.GetConstrainedPosition(e) == glm::vec3(5.0f, 10.0f, 15.0f));
@@ -707,7 +649,7 @@ TEST_CASE("RigidBodyComponentStore - Constrained orientation defaults to identit
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
     REQUIRE(store.GetConstrainedOrientation(e) == identity);
@@ -718,7 +660,7 @@ TEST_CASE("RigidBodyComponentStore - SetConstrainedOrientation updates constrain
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::quat rotation = glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
     store.SetConstrainedOrientation(e, rotation);
@@ -730,7 +672,7 @@ TEST_CASE("RigidBodyComponentStore - GetConstrainedOrientation returns mutable r
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::quat rotation(0.707f, 0.0f, 0.707f, 0.0f);
     store.GetConstrainedOrientation(e) = rotation;
@@ -746,7 +688,7 @@ TEST_CASE("RigidBodyComponentStore - Local center of mass defaults to zero", "[e
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetLocalCenterOfMass(e) == glm::vec3(0.0f));
 }
@@ -756,7 +698,7 @@ TEST_CASE("RigidBodyComponentStore - SetLocalCenterOfMass updates local center o
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 com(0.5f, 0.0f, 0.0f);
     store.SetLocalCenterOfMass(e, com);
@@ -769,7 +711,7 @@ TEST_CASE("RigidBodyComponentStore - World center of mass initialized from World
 
     Entity e = em.CreateEntity();
     glm::vec3 worldPos(100.0f, 200.0f, 300.0f);
-    store.AddComponent(e, makeRigidBodyComp(nullptr, BodyType::Dynamic, worldPos), true);
+    store.AddComponent(e, makeRigidBodyComp(BodyType::Dynamic, worldPos), true);
 
     REQUIRE(store.GetWorldCenterOfMass(e) == worldPos);
 }
@@ -779,7 +721,7 @@ TEST_CASE("RigidBodyComponentStore - SetWorldCenterOfMass updates world center o
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 worldCom(50.0f, 100.0f, 150.0f);
     store.SetWorldCenterOfMass(e, worldCom);
@@ -795,7 +737,7 @@ TEST_CASE("RigidBodyComponentStore - Gravity enabled defaults to true", "[ecs][r
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.IsGravityEnabled(e) == true);
 }
@@ -805,7 +747,7 @@ TEST_CASE("RigidBodyComponentStore - SetGravityEnabled updates gravity flag", "[
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     store.SetGravityEnabled(e, false);
     REQUIRE(store.IsGravityEnabled(e) == false);
@@ -819,7 +761,7 @@ TEST_CASE("RigidBodyComponentStore - IsInIsland defaults to false", "[ecs][rigid
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.IsInIsland(e) == false);
 }
@@ -829,7 +771,7 @@ TEST_CASE("RigidBodyComponentStore - SetInIsland updates island flag", "[ecs][ri
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     store.SetInIsland(e, true);
     REQUIRE(store.IsInIsland(e) == true);
@@ -847,7 +789,7 @@ TEST_CASE("RigidBodyComponentStore - Linear lock axis factors default to all fre
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetLinearLockAxisFactor(e) == glm::vec3(1.0f));
 }
@@ -857,7 +799,7 @@ TEST_CASE("RigidBodyComponentStore - SetLinearLockAxisFactor updates linear lock
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 lockFactors(1.0f, 0.0f, 1.0f); // Lock Y axis
     store.SetLinearLockAxisFactor(e, lockFactors);
@@ -869,7 +811,7 @@ TEST_CASE("RigidBodyComponentStore - Angular lock axis factors default to all fr
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetAngularLockAxisFactor(e) == glm::vec3(1.0f));
 }
@@ -879,7 +821,7 @@ TEST_CASE("RigidBodyComponentStore - SetAngularLockAxisFactor updates angular lo
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     glm::vec3 lockFactors(0.0f, 1.0f, 0.0f); // Lock X and Z, free Y
     store.SetAngularLockAxisFactor(e, lockFactors);
@@ -895,7 +837,7 @@ TEST_CASE("RigidBodyComponentStore - GetJoints returns empty vector by default",
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.GetJoints(e).empty());
 }
@@ -906,7 +848,7 @@ TEST_CASE("RigidBodyComponentStore - AddJointToBody adds joint entity", "[ecs][r
 
     Entity body = em.CreateEntity();
     Entity joint = em.CreateEntity();
-    store.AddComponent(body, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(body, makeRigidBodyComp(), true);
 
     store.AddJointToBody(body, joint);
     auto &joints = store.GetJoints(body);
@@ -922,7 +864,7 @@ TEST_CASE("RigidBodyComponentStore - AddJointToBody adds multiple joints", "[ecs
     Entity joint1 = em.CreateEntity();
     Entity joint2 = em.CreateEntity();
     Entity joint3 = em.CreateEntity();
-    store.AddComponent(body, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(body, makeRigidBodyComp(), true);
 
     store.AddJointToBody(body, joint1);
     store.AddJointToBody(body, joint2);
@@ -941,7 +883,7 @@ TEST_CASE("RigidBodyComponentStore - RemoveJointFromBody removes joint entity", 
 
     Entity body = em.CreateEntity();
     Entity joint = em.CreateEntity();
-    store.AddComponent(body, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(body, makeRigidBodyComp(), true);
 
     store.AddJointToBody(body, joint);
     REQUIRE(store.GetJoints(body).size() == 1);
@@ -958,7 +900,7 @@ TEST_CASE("RigidBodyComponentStore - RemoveJointFromBody uses swap-erase (order 
     Entity joint1 = em.CreateEntity();
     Entity joint2 = em.CreateEntity();
     Entity joint3 = em.CreateEntity();
-    store.AddComponent(body, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(body, makeRigidBodyComp(), true);
 
     store.AddJointToBody(body, joint1);
     store.AddJointToBody(body, joint2);
@@ -981,7 +923,7 @@ TEST_CASE("RigidBodyComponentStore - AddContactPair adds contact pair index", "[
     RigidBodyComponentStore store;
 
     Entity body = em.CreateEntity();
-    store.AddComponent(body, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(body, makeRigidBodyComp(), true);
 
     store.AddContactPair(body, 42);
     store.AddContactPair(body, 100);
@@ -996,7 +938,7 @@ TEST_CASE("RigidBodyComponentStore - RemoveAllContactPairs clears contact pairs"
     RigidBodyComponentStore store;
 
     Entity body = em.CreateEntity();
-    store.AddComponent(body, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(body, makeRigidBodyComp(), true);
 
     store.AddContactPair(body, 10);
     store.AddContactPair(body, 20);
@@ -1018,7 +960,7 @@ TEST_CASE("RigidBodyComponentStore - SetActiveStatus activates inactive componen
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), false);
+    store.AddComponent(e, makeRigidBodyComp(), false);
 
     requireDensePacking(store, {}, { e });
 
@@ -1031,7 +973,7 @@ TEST_CASE("RigidBodyComponentStore - SetActiveStatus deactivates active componen
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     requireDensePacking(store, { e }, {});
 
@@ -1040,23 +982,17 @@ TEST_CASE("RigidBodyComponentStore - SetActiveStatus deactivates active componen
 }
 
 TEST_CASE("RigidBodyComponentStore - SetActiveStatus preserves all component data during swap", "[ecs][rigidbody]") {
-    PhysicsWorldSettings ws("test_world");
-    PhysicsWorld world(ws);
-    EntityManager bodyEm;
-    std::unique_ptr<RigidBody> rb(new RigidBody(bodyEm.CreateEntity(), world));
-
     EntityManager em;
     RigidBodyComponentStore store;
     Entity e = em.CreateEntity();
 
-    store.AddComponent(e, makeRigidBodyComp(rb.get(), BodyType::Kinematic, glm::vec3(10.0f, 20.0f, 30.0f)), true);
+    store.AddComponent(e, makeRigidBodyComp(BodyType::Kinematic, glm::vec3(10.0f, 20.0f, 30.0f)), true);
     store.SetMass(e, 5.0f);
     store.SetLinearVelocity(e, glm::vec3(1.0f, 2.0f, 3.0f));
     store.SetAngularVelocity(e, glm::vec3(0.1f, 0.2f, 0.3f));
 
     store.SetActiveStatus(e, false);
 
-    REQUIRE(&store.GetRigidBody(e) == rb.get());
     REQUIRE(store.GetBodyType(e) == BodyType::Kinematic);
     REQUIRE(store.GetMass(e) == 5.0f);
     REQUIRE(store.GetLinearVelocity(e) == glm::vec3(1.0f, 2.0f, 3.0f));
@@ -1073,7 +1009,7 @@ TEST_CASE("RigidBodyComponentStore - RemoveComponent removes active component", 
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     REQUIRE(store.HasComponent(e));
     store.RemoveComponent(e);
@@ -1085,7 +1021,7 @@ TEST_CASE("RigidBodyComponentStore - RemoveComponent removes inactive component"
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), false);
+    store.AddComponent(e, makeRigidBodyComp(), false);
 
     REQUIRE(store.HasComponent(e));
     store.RemoveComponent(e);
@@ -1100,9 +1036,9 @@ TEST_CASE("RigidBodyComponentStore - RemoveComponent maintains dense packing", "
     Entity e2 = em.CreateEntity();
     Entity e3 = em.CreateEntity();
 
-    store.AddComponent(e1, makeRigidBodyComp(nullptr), true);
-    store.AddComponent(e2, makeRigidBodyComp(nullptr), true);
-    store.AddComponent(e3, makeRigidBodyComp(nullptr), false);
+    store.AddComponent(e1, makeRigidBodyComp(), true);
+    store.AddComponent(e2, makeRigidBodyComp(), true);
+    store.AddComponent(e3, makeRigidBodyComp(), false);
 
     store.RemoveComponent(e2);
 
@@ -1110,25 +1046,18 @@ TEST_CASE("RigidBodyComponentStore - RemoveComponent maintains dense packing", "
 }
 
 TEST_CASE("RigidBodyComponentStore - RemoveComponent preserves data of remaining components", "[ecs][rigidbody]") {
-    PhysicsWorldSettings ws("test_world");
-    PhysicsWorld world(ws);
-    EntityManager bodyEm;
-    std::unique_ptr<RigidBody> rb1(new RigidBody(bodyEm.CreateEntity(), world));
-    std::unique_ptr<RigidBody> rb2(new RigidBody(bodyEm.CreateEntity(), world));
-
     EntityManager em;
     RigidBodyComponentStore store;
     Entity e1 = em.CreateEntity();
     Entity e2 = em.CreateEntity();
 
-    store.AddComponent(e1, makeRigidBodyComp(rb1.get()), true);
-    store.AddComponent(e2, makeRigidBodyComp(rb2.get()), true);
+    store.AddComponent(e1, makeRigidBodyComp(), true);
+    store.AddComponent(e2, makeRigidBodyComp(), true);
     store.SetMass(e1, 10.0f);
     store.SetMass(e2, 20.0f);
 
     store.RemoveComponent(e2);
 
-    REQUIRE(&store.GetRigidBody(e1) == rb1.get());
     REQUIRE(store.GetMass(e1) == 10.0f);
 }
 
@@ -1141,7 +1070,7 @@ TEST_CASE("RigidBodyComponentStore - Multiple activations/deactivations preserve
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
     store.SetLinearVelocity(e, glm::vec3(10.0f, 20.0f, 30.0f));
 
     store.SetActiveStatus(e, false);
@@ -1164,7 +1093,7 @@ TEST_CASE("RigidBodyComponentStore - Large number of components maintains dense 
     for (int i = 0; i < 100; ++i) {
         Entity e = em.CreateEntity();
         bool active = (i % 2 == 0);
-        store.AddComponent(e, makeRigidBodyComp(nullptr), active);
+        store.AddComponent(e, makeRigidBodyComp(), active);
         if (active) {
             activeEntities.push_back(e);
         } else {
@@ -1180,7 +1109,7 @@ TEST_CASE("RigidBodyComponentStore - Zero mass and inverse mass edge case", "[ec
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr, BodyType::Static), true);
+    store.AddComponent(e, makeRigidBodyComp(BodyType::Static), true);
 
     store.SetMass(e, 0.0f);
     store.SetInverseMass(e, 0.0f);
@@ -1194,7 +1123,7 @@ TEST_CASE("RigidBodyComponentStore - Axis lock factors can be partially locked",
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     // Lock only X and Z linear, free Y
     store.SetLinearLockAxisFactor(e, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -1210,7 +1139,7 @@ TEST_CASE("RigidBodyComponentStore - Quaternion normalization is caller's respon
     RigidBodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(e, makeRigidBodyComp(), true);
 
     // Store doesn't normalize quaternions - caller must ensure they're valid
     glm::quat unnormalized(2.0f, 0.0f, 0.0f, 0.0f);
@@ -1224,7 +1153,7 @@ TEST_CASE("RigidBodyComponentStore - Joint removal from body with no joints does
 
     Entity body = em.CreateEntity();
     Entity joint = em.CreateEntity();
-    store.AddComponent(body, makeRigidBodyComp(nullptr), true);
+    store.AddComponent(body, makeRigidBodyComp(), true);
 
     // This should trigger an assertion in debug builds, but we can't test that directly
     // In release, it will search and not find the joint
@@ -1239,9 +1168,9 @@ TEST_CASE("RigidBodyComponentStore - All BodyType values are supported", "[ecs][
     Entity eKinematic = em.CreateEntity();
     Entity eDynamic = em.CreateEntity();
 
-    store.AddComponent(eStatic, makeRigidBodyComp(nullptr, BodyType::Static), true);
-    store.AddComponent(eKinematic, makeRigidBodyComp(nullptr, BodyType::Kinematic), true);
-    store.AddComponent(eDynamic, makeRigidBodyComp(nullptr, BodyType::Dynamic), true);
+    store.AddComponent(eStatic, makeRigidBodyComp(BodyType::Static), true);
+    store.AddComponent(eKinematic, makeRigidBodyComp(BodyType::Kinematic), true);
+    store.AddComponent(eDynamic, makeRigidBodyComp(BodyType::Dynamic), true);
 
     REQUIRE(store.GetBodyType(eStatic) == BodyType::Static);
     REQUIRE(store.GetBodyType(eKinematic) == BodyType::Kinematic);

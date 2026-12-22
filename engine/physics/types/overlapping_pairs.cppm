@@ -4,25 +4,20 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:types.overlapping_pairs;
+export module vulkyrie.physics.types.overlapping_pairs;
 
 import std;
 import vulkyrie.core.logger;
-import vulkyrie.ecs.entity;
+import vulkyrie.core.types;
 import vulkyrie.core.types.pair;
 import vulkyrie.core.utilities;
-import :components.body_component_store;
-import :components.collider_component_store;
-import :components.rigid_body_component_store;
-import :types.collision_dispatch;
-import vulkyrie.physics.types.narrow_phase_algorithm;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.components.collider_component_store;
+import vulkyrie.physics.types.collision_dispatch;
 import vulkyrie.physics.types.last_frame_collision_data;
-import vulkyrie.core.types;
-import :collision.shapes.collision_shape;
+import vulkyrie.physics.types.narrow_phase_algorithm;
 
 export namespace Vulkyrie {
-
-    class PhysicsWorld;
 
     /**
      * @brief Base struct representing a broad-phase overlapping pair.
@@ -246,17 +241,14 @@ export namespace Vulkyrie {
      * lookup, insertion, and removal.
      */
     class OverlappingPairs final {
-        friend class CollisionSystem;
-
     public:
         /**
          * @brief Constructs the OverlappingPairs manager.
          *
-         * @param physicsWorld           The owning physics world; component stores are borrowed from it.
-         * @param pairsThatCannotCollide Set of body-entity pairs excluded from all collision.
-         * @param collisionDispatch      Dispatch table mapping shape-type pairs to narrow-phase algorithms.
+         * @param colliderStore     The colliders the pairs are made of. Each collider keeps the IDs of its own pairs.
+         * @param collisionDispatch Dispatch table mapping shape-type pairs to narrow-phase algorithms.
          */
-        explicit OverlappingPairs(PhysicsWorld &physicsWorld, CollisionDispatch &collisionDispatch);
+        explicit OverlappingPairs(ColliderComponentStore &colliderStore, CollisionDispatch &collisionDispatch);
 
         VE_DELETE_MOVE_AND_COPY(OverlappingPairs);
 
@@ -408,6 +400,62 @@ export namespace Vulkyrie {
         }
 
         /**
+         * @brief Returns the active convex pairs. Adding, removing, enabling or disabling a pair invalidates the view.
+         * @returns A view of the active convex pairs.
+         */
+        [[nodiscard]] VE_INLINE std::span<ConvexOverlappingPair> GetConvexPairs() {
+            return _convexPairs;
+        }
+
+        /**
+         * @brief Returns the active convex pairs. Adding, removing, enabling or disabling a pair invalidates the view.
+         * @returns A read-only view of the active convex pairs.
+         */
+        [[nodiscard]] VE_INLINE std::span<const ConvexOverlappingPair> GetConvexPairs() const {
+            return _convexPairs;
+        }
+
+        /**
+         * @brief Returns the active concave pairs. Adding, removing, enabling or disabling a pair invalidates the view.
+         * @returns A view of the active concave pairs.
+         */
+        [[nodiscard]] VE_INLINE std::span<ConcaveOverlappingPair> GetConcavePairs() {
+            return _concavePairs;
+        }
+
+        /**
+         * @brief Returns the active concave pairs. Adding, removing, enabling or disabling a pair invalidates the view.
+         * @returns A read-only view of the active concave pairs.
+         */
+        [[nodiscard]] VE_INLINE std::span<const ConcaveOverlappingPair> GetConcavePairs() const {
+            return _concavePairs;
+        }
+
+        /**
+         * @brief Returns the active convex pair with the given ID.
+         * @param pairID The ID of an active convex pair.
+         * @returns A reference to the pair.
+         */
+        [[nodiscard]] VE_INLINE ConvexOverlappingPair &GetConvexPair(u64 pairID) {
+            const auto it = _convexPairIDToPairIndexMap.find(pairID);
+            VASSERT(it != _convexPairIDToPairIndexMap.end(), "There is no active convex pair with this ID.");
+
+            return _convexPairs[it->second];
+        }
+
+        /**
+         * @brief Returns the active concave pair with the given ID.
+         * @param pairID The ID of an active concave pair.
+         * @returns A reference to the pair.
+         */
+        [[nodiscard]] VE_INLINE ConcaveOverlappingPair &GetConcavePair(u64 pairID) {
+            const auto it = _concavePairIDToPairIndexMap.find(pairID);
+            VASSERT(it != _concavePairIDToPairIndexMap.end(), "There is no active concave pair with this ID.");
+
+            return _concavePairs[it->second];
+        }
+
+        /**
          * @brief Returns a canonically ordered pair of body entities.
          *
          * The entity with the lower ID is always placed first, ensuring a consistent
@@ -436,9 +484,7 @@ export namespace Vulkyrie {
         std::unordered_map<u64, size_t> _disabledConvexPairIDToPairIndexMap;
         std::unordered_map<u64, size_t> _concavePairIDToPairIndexMap;
         std::unordered_map<u64, size_t> _disabledConcavePairIDToPairIndexMap;
-        BodyComponentStore &_bodyComponentStore;
         ColliderComponentStore &_colliderComponentStore;
-        RigidBodyComponentStore &_rigidBodyComponentStore;
         CollisionDispatch &_collisionDispatch;
 
         void removeDisabledConvexPairWithIndex(size_t pairIndex, bool removeFromColliders);

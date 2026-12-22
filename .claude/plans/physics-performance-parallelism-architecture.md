@@ -273,8 +273,9 @@ Documented target, not built now (waiting on the Vulkan backend to mature):
   from worker threads (needed once systems parallelize); the per-thread tree scratch from Phase 3
   enables this.
 - **Decouple runtime `RigidBody` objects from the hot loop.** `CreateRigidBody` heap-allocates a
-  `RigidBody` and stores raw pointers (`physics_world.cpp:112`); keep those as the *handle/API*
-  layer but ensure the step loop touches only SoA arrays (mostly true already — finish it).
+  `RigidBody`; keep those as the *handle/API* layer. The component stores hold no object pointers:
+  `PhysicsWorld` finds the objects by entity (`components/entity_object_map.cppm`), so the systems
+  touch only SoA arrays.
 - **Batch create/destroy** to avoid mid-frame store reshuffles; defer structural changes to step
   boundaries.
 - **Event/callback dispatch** (`ReportContactsAndTriggers`) should collect events into per-worker

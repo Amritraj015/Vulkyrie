@@ -129,10 +129,10 @@ Engine code is C++20 named modules, one per `.cppm`, named `vulkyrie.` plus its 
 `engine/physics/body/rigid_body.cppm` is `vulkyrie.physics.body.rigid_body`. Modules under a library's `internal/`
 folder are private to that library. Files that forward-declare each other's classes share one module as partitions
 (`export module X:part;`, imported as `import :part;`), and the module's main file re-exports every partition:
-`vulkyrie.physics.world` (`physics/world.cppm`, most of `physics/`), `vulkyrie.application.application`,
-`vulkyrie.renderer.frame_graph.frame_graph`, `vulkyrie.renderer.frame_graph.frame_graph_core` and
-`vulkyrie.vulkan.internal.vulkan_context`. App and test modules are named `<target>.<path under the target's src/>`
-(e.g. `tests.renderer.support.mock_backend`).
+`vulkyrie.physics.world` (`physics/world.cppm`: the world, bodies, colliders and joints),
+`vulkyrie.application.application`, `vulkyrie.renderer.frame_graph.frame_graph`,
+`vulkyrie.renderer.frame_graph.frame_graph_core` and `vulkyrie.vulkan.internal.vulkan_context`. App and test modules
+are named `<target>.<path under the target's src/>` (e.g. `tests.renderer.support.mock_backend`).
 
 - **A library imports only the engine libraries it lists** in its `engine/<lib>/CMakeLists.txt`; any other import
   fails to build. Add a dependency only where the graph in `docs/architecture.md` allows it.
@@ -183,7 +183,8 @@ index is recycled). `EntityManager` only creates/destroys/recycles entity IDs â€
 registry. Instead, each component type has its own `*ComponentStore` (e.g. `RigidBodyComponentStore`,
 `TransformComponentStore`, `ColliderComponentStore`, `JointComponentStore`, `FixedJointComponentStore`, ...) that
 stores its data densely (SoA-style) and maps `Entity -> index` internally. Systems hold references to the stores
-they need and iterate "active" components by index rather than querying by entity.
+they need and iterate "active" components by index rather than querying by entity. The physics stores hold data only:
+`PhysicsWorld::GetRigidBody/GetCollider/GetJoint(Entity)` find the object, and collision callbacks report entities.
 
 ### Physics engine (`engine/physics/`)
 

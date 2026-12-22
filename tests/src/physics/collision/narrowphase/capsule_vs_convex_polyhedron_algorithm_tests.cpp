@@ -28,7 +28,7 @@ namespace {
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - upright capsule clearly above box", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f); // radius 0.5, half-height 1
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -46,7 +46,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - upright capsule clearly above bo
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - upright capsule separated laterally", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -62,7 +62,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - upright capsule separated latera
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - upright capsule separated on all axes", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -82,7 +82,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - upright capsule separated on all
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule just touching box top (GJK margin path)", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -99,7 +99,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule just touching box top (G
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - upright capsule deeply inside box (SAT path)", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.3f, 0.5f);
-    BoxShape box(glm::vec3(2.0f), ctx);
+    BoxShape box(glm::vec3(2.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -116,7 +116,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - upright capsule deeply inside bo
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule near box centre (deeply inside)", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(3.0f), ctx);
+    BoxShape box(glm::vec3(3.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -133,7 +133,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule near box centre (deeply 
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule colliding on lateral face of box", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -154,7 +154,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule colliding on lateral fac
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - horizontal capsule above box, separated", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -172,7 +172,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - horizontal capsule above box, se
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - horizontal capsule penetrating box top face", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -195,7 +195,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - horizontal capsule penetrating b
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - box as shapeOne, capsule as shapeTwo, colliding", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -212,7 +212,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - box as shapeOne, capsule as shap
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - box as shapeOne, capsule as shapeTwo, separated", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -232,7 +232,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - box as shapeOne, capsule as shap
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - batch with mixed colliding and separated pairs", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lf0, lf1, lf2;
 
     NarrowPhaseDataBatch batch;
@@ -265,7 +265,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - batch with mixed colliding and s
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule vs rotated box, separated", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -282,7 +282,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule vs rotated box, separate
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule vs rotated box, colliding", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.5f, 2.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -303,7 +303,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule vs rotated box, collidin
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - thin capsule inside large box", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(0.05f, 0.2f);
-    BoxShape box(glm::vec3(5.0f), ctx);
+    BoxShape box(glm::vec3(5.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -319,7 +319,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - thin capsule inside large box", 
 TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - fat capsule engulfing small box", "[physics][narrowphase][capsule_poly]") {
     PhysicsContext ctx;
     CapsuleShape capsule(2.0f, 0.5f);
-    BoxShape box(glm::vec3(0.3f), ctx);
+    BoxShape box(glm::vec3(0.3f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;

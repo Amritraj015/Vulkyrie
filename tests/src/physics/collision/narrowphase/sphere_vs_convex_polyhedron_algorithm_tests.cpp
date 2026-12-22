@@ -28,7 +28,7 @@ namespace {
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere clearly above box, separated", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -45,7 +45,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere clearly above box, separat
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere separated laterally from box", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -61,7 +61,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere separated laterally from b
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere separated diagonally from box", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(0.5f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -77,7 +77,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere separated diagonally from 
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere very far from box", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -97,7 +97,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere very far from box", "[phys
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere just touching box top face (GJK margin path)", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -114,7 +114,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere just touching box top face
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere deeply interpenetrating box (SAT path)", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -132,7 +132,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere deeply interpenetrating bo
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere centre near box centre", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(0.5f);
-    BoxShape box(glm::vec3(2.0f), ctx);
+    BoxShape box(glm::vec3(2.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -150,7 +150,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere centre near box centre", "
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere colliding on lateral face", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -170,7 +170,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere colliding on lateral face"
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - box as shapeOne, sphere as shapeTwo, colliding", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -187,7 +187,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - box as shapeOne, sphere as shapeT
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - box as shapeOne, sphere as shapeTwo, separated", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -207,7 +207,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - box as shapeOne, sphere as shapeT
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - batch with mixed colliding and separated pairs", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lf0, lf1, lf2;
 
     NarrowPhaseDataBatch batch;
@@ -240,7 +240,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - batch with mixed colliding and se
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere vs 45-degree rotated box, separated", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -257,7 +257,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere vs 45-degree rotated box, 
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere vs 45-degree rotated box, colliding", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(1.0f);
-    BoxShape box(glm::vec3(1.0f), ctx);
+    BoxShape box(glm::vec3(1.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -278,7 +278,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere vs 45-degree rotated box, 
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - tiny sphere inside large box", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(0.01f);
-    BoxShape box(glm::vec3(10.0f), ctx);
+    BoxShape box(glm::vec3(10.0f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -295,7 +295,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - tiny sphere inside large box", "[
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - large sphere engulfing small box", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(5.0f);
-    BoxShape box(glm::vec3(0.5f), ctx);
+    BoxShape box(glm::vec3(0.5f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
@@ -311,7 +311,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - large sphere engulfing small box"
 TEST_CASE("SphereVsConvexPolyhedronAlgorithm - large sphere separated from small box", "[physics][narrowphase][sphere_poly]") {
     PhysicsContext ctx;
     SphereShape sphere(5.0f);
-    BoxShape box(glm::vec3(0.5f), ctx);
+    BoxShape box(glm::vec3(0.5f), ctx.GetBoxShapeHalfEdgeMesh());
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;

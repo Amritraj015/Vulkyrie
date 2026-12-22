@@ -2,10 +2,11 @@ module;
 
 #include "vulkyrie_macros.h"
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.shapes.sphere_shape;
 
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
+import vulkyrie.physics.collision.shapes.convex_shape;
 import vulkyrie.physics.physics_constants;
 
 namespace Vulkyrie {

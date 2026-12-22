@@ -2,17 +2,15 @@ module;
 
 #include "vulkyrie_macros.h"
 
-export module vulkyrie.physics.world:systems.dynamics_system;
+export module vulkyrie.physics.systems.dynamics_system;
 
 import glm;
 import vulkyrie.core.time_step;
-import :components.collider_component_store;
-import :components.rigid_body_component_store;
+import vulkyrie.physics.components.collider_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
 import vulkyrie.physics.components.transform_component_store;
 
 export namespace Vulkyrie {
-
-    class PhysicsWorld;
 
     /**
      * @brief Computes and applies Newtonian dynamics for all active rigid bodies each simulation step.
@@ -32,11 +30,17 @@ export namespace Vulkyrie {
     public:
         /**
          * @brief Constructs a DynamicsSystem that operates on the stores owned by @p physicsWorld.
-         * @param physicsWorld  The world whose component stores this system will read and write.
-         * @param enableGravity Reference to the world-level gravity toggle; read each step.
-         * @param gravity       Reference to the world gravity vector; read each step.
+         * @param colliderStore  The colliders whose world transforms follow their bodies.
+         * @param rigidBodyStore The bodies to integrate.
+         * @param transformStore The transforms of those bodies.
+         * @param enableGravity  Reference to the world-level gravity toggle; read each step.
+         * @param gravity        Reference to the world gravity vector; read each step.
          */
-        DynamicsSystem(PhysicsWorld &physicsWorld, bool &enableGravity, glm::vec3 &gravity);
+        explicit DynamicsSystem(ColliderComponentStore &colliderStore,
+                                RigidBodyComponentStore &rigidBodyStore,
+                                TransformComponentStore &transformStore,
+                                bool &enableGravity,
+                                glm::vec3 &gravity);
 
         VE_DELETE_MOVE_AND_COPY(DynamicsSystem);
 

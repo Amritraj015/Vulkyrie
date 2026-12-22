@@ -4,20 +4,19 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:collision.shapes.triangle_shape;
+export module vulkyrie.physics.collision.shapes.triangle_shape;
 
 import std;
 import glm;
 import vulkyrie.core.constants;
-import :collision.shapes.convex_polyhedron_shape;
-import vulkyrie.physics.types.half_edge_mesh;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
-import :collision.shapes.collision_shape;
-import :collision.shapes.convex_shape;
+import vulkyrie.physics.collision.shapes.collision_shape;
+import vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
 import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.half_edge_mesh;
 
 export namespace Vulkyrie {
 
@@ -76,12 +75,12 @@ export namespace Vulkyrie {
         /** @brief Default destructor for TriangleShape. */
         virtual ~TriangleShape() override = default;
 
-        /** @brief Applies smooth triangle mesh contact resolution to a contact between two shapes, at least one of which must be a TriangleShape.
+        /** @brief Applies smooth triangle mesh contact resolution to a contact between two shapes. Does nothing when neither is a TriangleShape.
          * Implements the technique from "Game Physics Pearls" (van den Bergen & Gregorius, ch. 5) to eliminate the internal-edge artefact that occurs
          * when a convex shape slides across adjacent triangles of a concave mesh: the raw triangle edge normal is replaced by the barycentric-interpolated
          * smooth normal at the contact point, and the contact point on the other shape is re-projected to stay aligned with the new normal.
-         * @param shapeOne First collision shape in the contact pair. Must be a TriangleShape if shapeTwo is not.
-         * @param shapeTwo Second collision shape in the contact pair. Must be a TriangleShape if shapeOne is not.
+         * @param shapeOne First collision shape in the contact pair. Must not be a TriangleShape if shapeTwo is.
+         * @param shapeTwo Second collision shape in the contact pair. Must not be a TriangleShape if shapeOne is.
          * @param localContactPointShapeOne Local-space contact point on shapeOne. Updated in-place when shapeTwo is the triangle.
          * @param localContactPointShapeTwo Local-space contact point on shapeTwo. Updated in-place when shapeOne is the triangle.
          * @param shapeOneToWorld World-space transform of shapeOne.
@@ -97,8 +96,8 @@ export namespace Vulkyrie {
                                                                const TransformComponent &shapeTwoToWorld,
                                                                const f32 penetrationDepth,
                                                                glm::vec3 &outSmoothVertexNormal) {
-            VASSERT(shapeOne->GetName() == CollisionShapeName::Triangle || shapeTwo->GetName() == CollisionShapeName::Triangle,
-                    "At least one of the shapes must be a triangle shape to compute smooth triangle mesh contact.");
+            VASSERT(shapeOne->GetName() != CollisionShapeName::Triangle || shapeTwo->GetName() != CollisionShapeName::Triangle,
+                    "At most one of the shapes can be a triangle shape when computing smooth triangle mesh contact.");
 
             const bool isShape1Triangle = shapeOne->GetName() == CollisionShapeName::Triangle;
 

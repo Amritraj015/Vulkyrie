@@ -5,10 +5,12 @@ module;
 module vulkyrie.physics.world;
 
 import glm;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
 import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.collision.shapes.collision_shape;
+import vulkyrie.physics.components.collider_component_store;
 import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.types.material;
 
@@ -17,10 +19,6 @@ namespace Vulkyrie {
     Collider::Collider(Entity entity, Body &body)
         : _entity(entity)
         , _body(body) {
-    }
-
-    void Collider::SetHasColliderShapeChanged(bool hasChanged) const {
-        _body.GetPhysicsWorld().GetColliderComponentStore().SetCollisionShapeChangedSize(_entity, hasChanged);
     }
 
     CollisionShape &Collider::GetCollisionShape() {
@@ -84,7 +82,7 @@ namespace Vulkyrie {
         ColliderComponentStore &colliderComponentStore = _body.GetPhysicsWorld().GetColliderComponentStore();
         colliderComponentStore.SetCollisionCategoryBits(_entity, collisionCategoryBits);
 
-        _body.GetPhysicsWorld().GetCollisionSystem().RequestBroadPhaseCollisionCheck(*this);
+        _body.GetPhysicsWorld().GetCollisionSystem().RequestBroadPhaseCollisionCheck(_entity);
 
         VTRACE("Collider {}: Set Collision category bits: {}", colliderComponentStore.GetBroadPhaseID(_entity), collisionCategoryBits);
     }
@@ -97,7 +95,7 @@ namespace Vulkyrie {
         ColliderComponentStore &colliderComponentStore = _body.GetPhysicsWorld().GetColliderComponentStore();
         colliderComponentStore.SetCollidesWithMaskBits(_entity, maskBits);
 
-        _body.GetPhysicsWorld().GetCollisionSystem().RequestBroadPhaseCollisionCheck(*this);
+        _body.GetPhysicsWorld().GetCollisionSystem().RequestBroadPhaseCollisionCheck(_entity);
 
         VTRACE("Collider {}: Set Collides With mask bits: {}", colliderComponentStore.GetBroadPhaseID(_entity), maskBits);
     }

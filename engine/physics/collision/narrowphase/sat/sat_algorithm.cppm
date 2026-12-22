@@ -7,8 +7,11 @@ module;
 export module vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
 
 import glm;
-import vulkyrie.physics.world;
 import vulkyrie.core.types;
+import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
+import vulkyrie.physics.collision.shapes.capsule_shape;
+import vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
+import vulkyrie.physics.collision.shapes.sphere_shape;
 import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.types.half_edge_mesh;
 

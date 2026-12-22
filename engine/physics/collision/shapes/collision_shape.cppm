@@ -2,19 +2,16 @@ module;
 
 #include "vulkyrie_macros.h"
 
-export module vulkyrie.physics.world:collision.shapes.collision_shape;
+export module vulkyrie.physics.collision.shapes.collision_shape;
 
 import std;
 import glm;
-import vulkyrie.physics.physics_constants;
+import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
 import vulkyrie.physics.components.transform_component_store;
-import vulkyrie.core.types;
-import vulkyrie.ecs.entity;
+import vulkyrie.physics.physics_constants;
 
 export namespace Vulkyrie {
-
-    class Collider;
 
     /** Base class for all collision shapes. */
     class CollisionShape {
@@ -52,22 +49,12 @@ export namespace Vulkyrie {
             return _id;
         }
 
-        /** @brief Add a collider to the list of colliders using this collision shape.
-         * @param collider The collider to be added to the list of colliders using this collision shape. */
-        VE_INLINE void AddCollider(Collider &collider) {
-            _colliders.push_back(&collider);
+        /** @brief Retrieves how many times this shape's size has changed. A collider compares it with the last number it handled to find out whether its
+         * bounds are out of date.
+         * @returns The number of size changes since construction. */
+        [[nodiscard]] VE_INLINE u32 GetSizeRevision() const {
+            return _sizeRevision;
         }
-
-        /** @brief Remove a collider from the list of colliders using this collision shape.
-         * @param collider The collider to be removed from the list of colliders using this collision shape. */
-        VE_INLINE void RemoveCollider(Collider &collider) {
-            std::erase(_colliders, &collider);
-        }
-
-        /** @brief Notify all colliders that are using this collision shape that the shape has changed. This is important for ensuring that any changes to
-         * the collision shape (e.g., resizing, changing properties) are properly communicated to the colliders that rely on it for collision detection and
-         * response, allowing them to update their internal state accordingly. */
-        void NotifyCollidersOfShapeChange() const;
 
         /** @brief Check if the collision shape is convex.
          * @returns True if the collision shape is convex, false otherwise.
@@ -118,9 +105,14 @@ export namespace Vulkyrie {
         /** @brief The unique identifier of the collision shape in the overlapping pair. */
         const u32 _id;
 
-        /** @brief Colliders that are using this collision shape. This allows the shape to notify its colliders of any changes that may affect collision
-         * detection or response. */
-        std::vector<Collider *> _colliders;
+        /** @brief Records that the size has changed. Every setter that changes the shape's bounds must call it, or the broad phase keeps the old ones. */
+        VE_INLINE void markSizeChanged() {
+            _sizeRevision++;
+        }
+
+    private:
+        /** @brief The number of size changes since construction. */
+        u32 _sizeRevision = 0;
     };
 
 } // namespace Vulkyrie

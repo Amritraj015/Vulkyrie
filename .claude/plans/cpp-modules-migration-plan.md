@@ -550,12 +550,9 @@ reviews the change, and it is committed only once he approves it: one commit per
 - Release builds failed at HEAD in `vulkan_context.cpp`: `logCapabilities` is only called under
   `VE_DEBUG`, and its loop variable is used only by `VINFO`, which compiles out in Release. Both now
   carry `[[maybe_unused]]`.
-- **The whole physics step is broken**, so step 6 relies on the component benchmarks:
-  - `CollisionSystem::CreateContacts()` is a TODO (`collision_system.cpp:121`), so overlaps are never
-    resolved and bodies fall through the ground;
-  - in Debug, the check at `overlapping_pairs.cpp:149` rejects broadphase ID `0` and traps on the
-    first pair;
-  - a world of overlapping spheres throws `std::bad_alloc` in Release.
+- **Physics creates no contacts.** `CollisionSystem::CreateContacts()` is a TODO, so overlaps are never
+  resolved and bodies fall through the ground. The rest of the step runs
+  (`physics-module-split-plan.md`, step 1), and `physics_world_tests.cpp` covers it.
 - clangd mid-migration: plain files importing through a shim need a clangd that matches the compiler
   (step 1). After step 10 no shims remain.
 - Every engine module interface compiles once more for the other targets (CMake's synthetic targets).

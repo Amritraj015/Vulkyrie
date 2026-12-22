@@ -4,33 +4,38 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.systems.contact_solver_system;
 
 import std;
 import glm;
-import vulkyrie.core.utilities;
-import vulkyrie.core.types;
-import vulkyrie.core.logger;
 import vulkyrie.core.constants;
+import vulkyrie.core.logger;
 import vulkyrie.core.time_step;
-import vulkyrie.physics.components.component_store;
+import vulkyrie.core.types;
+import vulkyrie.core.utilities;
+import vulkyrie.physics.components.body_component_store;
+import vulkyrie.physics.components.collider_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
 import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.types.contact_manifold;
 import vulkyrie.physics.types.contact_point;
-import vulkyrie.physics.types.height_field;
 import vulkyrie.physics.types.islands;
 import vulkyrie.physics.types.material;
 
 namespace Vulkyrie {
 
-    ContactSolverSystem::ContactSolverSystem(PhysicsWorld &world, Islands &islands, f32 &restitutionVelocityThreshold)
+    ContactSolverSystem::ContactSolverSystem(BodyComponentStore &bodyStore,
+                                             RigidBodyComponentStore &rigidBodyStore,
+                                             ColliderComponentStore &colliderStore,
+                                             Islands &islands,
+                                             f32 &restitutionVelocityThreshold)
         : _restitutionVelocityThreshold(restitutionVelocityThreshold)
         , _islands(islands)
         , _allContactManifolds(nullptr)
         , _allContactPoints(nullptr)
-        , _bodyStore(world.GetBodyComponentStore())
-        , _rigidBodyStore(world.GetRigidBodyComponentStore())
-        , _colliderStore(world.GetColliderComponentStore())
+        , _bodyStore(bodyStore)
+        , _rigidBodyStore(rigidBodyStore)
+        , _colliderStore(colliderStore)
         , _splitImpulseActive(true) {
     }
 

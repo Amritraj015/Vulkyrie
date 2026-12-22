@@ -112,7 +112,7 @@ graph BT
 
   | Cluster | Partitions |
   |---|---|
-  | `vulkyrie.physics.world` (`physics/world.cppm`) | 51, most of `physics/` |
+  | `vulkyrie.physics.world` (`physics/world.cppm`) | `physics_world`, `body.body`, `body.rigid_body`, `collision.collider`, `constraint.joint`, `constraint.ball_and_socket_joint`, `constraint.fixed_joint`, `constraint.hinge_joint`, `constraint.slider_joint` |
   | `vulkyrie.application.application` | `layer`, `layer_stack` |
   | `vulkyrie.renderer.frame_graph.frame_graph` | `frame_graph_concepts`, `frame_graph_context`, `frame_graph_resources`, `resource_entry` |
   | `vulkyrie.renderer.frame_graph.frame_graph_core` | `pass_node`, `resource_node` |

@@ -2,16 +2,14 @@ module;
 
 #include "vulkyrie_macros.h"
 
-export module vulkyrie.physics.world:collision.shapes.concave_shape;
+export module vulkyrie.physics.collision.shapes.concave_shape;
 
 import std;
 import glm;
-import :collision.shapes.collision_shape;
-import :collision.shapes.triangle_shape;
 import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
-import :collision.shapes.convex_polyhedron_shape;
-import :collision.shapes.convex_shape;
+import vulkyrie.physics.collision.shapes.collision_shape;
+import vulkyrie.physics.collision.shapes.triangle_shape;
 import vulkyrie.physics.physics_constants;
 
 export namespace Vulkyrie {
@@ -46,7 +44,7 @@ export namespace Vulkyrie {
         VE_INLINE virtual void SetScale(const glm::vec3 &scale) {
             _scale = scale;
 
-            NotifyCollidersOfShapeChange();
+            markSizeChanged();
         }
 
         /** @brief Get which side(s) of triangles are tested during raycasting.

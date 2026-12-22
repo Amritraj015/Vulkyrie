@@ -1,6 +1,7 @@
 module vulkyrie.physics.world;
 
 import vulkyrie.ecs.entity;
+import vulkyrie.physics.types.joint_types;
 
 namespace Vulkyrie {
 
@@ -11,12 +12,12 @@ namespace Vulkyrie {
 
     RigidBody *Joint::GetBodyOne() const {
         const Entity bodyOneEntity = _physicsWorld.GetJointComponentStore().GetBodyOneEntity(_entity);
-        return &_physicsWorld.GetRigidBodyComponentStore().GetRigidBody(bodyOneEntity);
+        return &_physicsWorld.GetRigidBody(bodyOneEntity);
     }
 
     RigidBody *Joint::GetBodyTwo() const {
         const Entity bodyTwoEntity = _physicsWorld.GetJointComponentStore().GetBodyTwoEntity(_entity);
-        return &_physicsWorld.GetRigidBodyComponentStore().GetRigidBody(bodyTwoEntity);
+        return &_physicsWorld.GetRigidBody(bodyTwoEntity);
     }
 
     JointType Joint::GetJointType() const {
@@ -31,8 +32,8 @@ namespace Vulkyrie {
         const Entity bodyOneEntity = _physicsWorld.GetJointComponentStore().GetBodyOneEntity(_entity);
         const Entity bodyTwoEntity = _physicsWorld.GetJointComponentStore().GetBodyTwoEntity(_entity);
 
-        RigidBody &rigidBodyOne = _physicsWorld.GetRigidBodyComponentStore().GetRigidBody(bodyOneEntity);
-        RigidBody &rigidBodyTwo = _physicsWorld.GetRigidBodyComponentStore().GetRigidBody(bodyTwoEntity);
+        RigidBody &rigidBodyOne = _physicsWorld.GetRigidBody(bodyOneEntity);
+        RigidBody &rigidBodyTwo = _physicsWorld.GetRigidBody(bodyTwoEntity);
 
         // Waking the bodies ensures the solver picks them up on the next step even if they were
         // put to sleep before this joint parameter change took effect.

@@ -6,16 +6,17 @@ module vulkyrie.physics.world;
 
 import std;
 import glm;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
-import vulkyrie.ecs.entity_manager;
 import vulkyrie.physics.collision.shapes.aabb;
-import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.collision.shapes.collision_shape;
+import vulkyrie.physics.components.collider_component_store;
+import vulkyrie.physics.components.rigid_body_component_store;
 import vulkyrie.physics.components.transform_component_store;
 import vulkyrie.physics.physics_world_settings;
-import vulkyrie.physics.types.convex_mesh;
 import vulkyrie.physics.types.material;
+import vulkyrie.physics.types.overlapping_pairs;
 
 namespace Vulkyrie {
 
@@ -569,7 +570,6 @@ namespace Vulkyrie {
 
         ColliderComponent colliderComponent{
             _entity,
-            collider,
             transform,
             &collisionShape,
             0x0001, // Default to category 1
@@ -583,9 +583,7 @@ namespace Vulkyrie {
         const bool isDisabled = _physicsWorld.GetRigidBodyComponentStore().EntityDisabled(_entity);
         _physicsWorld.GetColliderComponentStore().AddComponent(colliderEntity, colliderComponent, !isDisabled);
         _physicsWorld.GetBodyComponentStore().AddColliderToBody(_entity, colliderEntity);
-
-        // Link the collider to its collision shape.
-        collisionShape.AddCollider(*collider);
+        _physicsWorld.RegisterCollider(colliderEntity, *collider);
 
         // Only add the collider to the broad phase when the body is active. Note this keys off the active
         // flag (not the disabled zone) so that a sleeping-but-active body still has its colliders in the
@@ -594,7 +592,7 @@ namespace Vulkyrie {
 
         if (isActive) {
             const AABB aabb = collisionShape.ComputeTransformedAABB(localToWorldTransform);
-            _physicsWorld.GetCollisionSystem().AddCollider(*collider, aabb);
+            _physicsWorld.GetCollisionSystem().AddCollider(colliderEntity, aabb);
         }
 
         // A rigid body's colliders participate in the simulation, so mark the body as having simulation colliders.
@@ -683,7 +681,7 @@ namespace Vulkyrie {
                     const bool isNeighborDisabled = rigidBodyStore.EntityDisabled(isCurrentBody1 ? body2Entity : body1Entity);
 
                     if (isNeighborDisabled) {
-                        RigidBody &neighborBody = rigidBodyStore.GetRigidBody(isCurrentBody1 ? body2Entity : body1Entity);
+                        RigidBody &neighborBody = _physicsWorld.GetRigidBody(isCurrentBody1 ? body2Entity : body1Entity);
 
                         neighborBody.SetIsSleeping(false);
                     }

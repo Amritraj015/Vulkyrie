@@ -2,9 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-export module vulkyrie.physics.world:types.event_listener;
+export module vulkyrie.physics.types.event_listener;
 
-import :types.collision_callback;
+import vulkyrie.physics.types.collision_callback;
 import vulkyrie.physics.types.overlap_callback;
 
 export namespace Vulkyrie {

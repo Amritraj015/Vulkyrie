@@ -1,8 +1,10 @@
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.shapes.concave_shape;
 
 import glm;
 import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.collision.shapes.collision_shape;
+import vulkyrie.physics.collision.shapes.triangle_shape;
 import vulkyrie.physics.physics_constants;
 
 namespace Vulkyrie {

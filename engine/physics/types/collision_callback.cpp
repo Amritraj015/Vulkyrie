@@ -4,52 +4,31 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.types.collision_callback;
 
 import std;
 import vulkyrie.core.logger;
 import vulkyrie.physics.types.contact_pair;
 import vulkyrie.physics.types.contact_point;
-import vulkyrie.physics.types.overlap_callback;
 
 namespace Vulkyrie {
 
     CollisionCallback::ContactPair::ContactPair(const Vulkyrie::ContactPair &contactPair,
                                                 std::vector<Vulkyrie::ContactPoint> &contactPoints,
-                                                PhysicsWorld &world,
                                                 bool isLostContactPair)
         : _contactPair(contactPair)
         , _contactPoints(contactPoints)
-        , _physicsWorld(world)
         , _isLostContactPair(isLostContactPair) {
-    }
-
-    Body &CollisionCallback::ContactPair::GetBodyOne() const {
-        return _physicsWorld.GetBodyComponentStore().GetBody(_contactPair.BodyOneEntity);
-    }
-
-    Body &CollisionCallback::ContactPair::GetBodyTwo() const {
-        return _physicsWorld.GetBodyComponentStore().GetBody(_contactPair.BodyTwoEntity);
-    }
-
-    Collider &CollisionCallback::ContactPair::GetColliderOne() const {
-        return _physicsWorld.GetColliderComponentStore().GetCollider(_contactPair.ColliderOneEntity);
-    }
-
-    Collider &CollisionCallback::ContactPair::GetColliderTwo() const {
-        return _physicsWorld.GetColliderComponentStore().GetCollider(_contactPair.ColliderTwoEntity);
     }
 
     CollisionCallback::Data::Data(std::vector<Vulkyrie::ContactPair> &contactPairs,
                                   // std::vector<Vulkyrie::ContactManifold> &contactManifolds,
                                   std::vector<Vulkyrie::ContactPoint> &contactPoints,
-                                  std::vector<Vulkyrie::ContactPair> &lostContactPairs,
-                                  PhysicsWorld &world)
+                                  std::vector<Vulkyrie::ContactPair> &lostContactPairs)
         : _contactPairs(contactPairs)
         // , _contactManifolds(contactManifolds)
         , _contactPoints(contactPoints)
-        , _lostContactPairs(lostContactPairs)
-        , _physicsWorld(world) {
+        , _lostContactPairs(lostContactPairs) {
 
         _contactPairIndices.reserve(_contactPairs.size());
         _lostContactPairIndices.reserve(_lostContactPairs.size());
@@ -74,12 +53,12 @@ namespace Vulkyrie {
 
         if (index < _contactPairIndices.size()) {
             // Return the contact pair.
-            return CollisionCallback::ContactPair((_contactPairs)[_contactPairIndices[index]], _contactPoints, _physicsWorld, false);
+            return CollisionCallback::ContactPair((_contactPairs)[_contactPairIndices[index]], _contactPoints, false);
         }
 
         // Return the lost contact pair.
         const size_t lostContactPairIndex = index - _contactPairIndices.size();
-        return CollisionCallback::ContactPair(_lostContactPairs[_lostContactPairIndices[lostContactPairIndex]], _contactPoints, _physicsWorld, true);
+        return CollisionCallback::ContactPair(_lostContactPairs[_lostContactPairIndices[lostContactPairIndex]], _contactPoints, true);
     }
 
 } // namespace Vulkyrie

@@ -1,9 +1,10 @@
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.shapes.height_field_shape;
 
 import std;
 import glm;
 import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.collision.shapes.concave_shape;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.height_field;
 

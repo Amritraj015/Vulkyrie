@@ -6,8 +6,9 @@ export module vulkyrie.physics.world:constraint.fixed_joint;
 
 import glm;
 import :constraint.joint;
-import vulkyrie.ecs.entity;
 import vulkyrie.core.time_step;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.types.joint_types;
 
 export namespace Vulkyrie {
 

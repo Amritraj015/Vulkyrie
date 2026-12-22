@@ -4,23 +4,23 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.types.overlapping_pairs;
 
 import std;
-import vulkyrie.core.types;
 import vulkyrie.core.logger;
-import vulkyrie.ecs.entity;
+import vulkyrie.core.types;
 import vulkyrie.core.utilities;
-import vulkyrie.physics.components.component_store;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.collision.shapes.collision_shape;
+import vulkyrie.physics.components.collider_component_store;
 import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.collision_dispatch;
 import vulkyrie.physics.types.narrow_phase_algorithm;
 
 namespace Vulkyrie {
 
-    OverlappingPairs::OverlappingPairs(PhysicsWorld &physicsWorld, CollisionDispatch &collisionDispatch)
-        : _bodyComponentStore(physicsWorld.GetBodyComponentStore())
-        , _colliderComponentStore(physicsWorld.GetColliderComponentStore())
-        , _rigidBodyComponentStore(physicsWorld.GetRigidBodyComponentStore())
+    OverlappingPairs::OverlappingPairs(ColliderComponentStore &colliderStore, CollisionDispatch &collisionDispatch)
+        : _colliderComponentStore(colliderStore)
         , _collisionDispatch(collisionDispatch) {
     }
 
@@ -160,7 +160,8 @@ namespace Vulkyrie {
     }
 
     size_t OverlappingPairs::AddPair(size_t colliderOneIndex, size_t colliderTwoIndex, bool isConvexPair) {
-        VASSERT(_colliderComponentStore.GetBroadPhaseIDAtIndex(colliderOneIndex) && _colliderComponentStore.GetBroadPhaseIDAtIndex(colliderTwoIndex),
+        VASSERT(_colliderComponentStore.GetBroadPhaseIDAtIndex(colliderOneIndex) != AABB_TREE_NULL_NODE &&
+                    _colliderComponentStore.GetBroadPhaseIDAtIndex(colliderTwoIndex) != AABB_TREE_NULL_NODE,
                 "Trying to add a pair with broad-phase IDs that do not exist in the collider component store.");
 
         const CollisionShape *collisionShapeOne = &_colliderComponentStore.GetCollisionShapeAtIndex(colliderOneIndex);

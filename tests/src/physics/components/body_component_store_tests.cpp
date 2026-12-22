@@ -9,13 +9,6 @@ using namespace Vulkyrie;
 // Helpers
 // ---------------------------------------------------------------------------
 
-// Creates a BodyComponent wrapping the given (potentially null) Body pointer.
-// Use nullptr for tests that never call GetBody; use a real Body* for pointer-
-// identity tests (see the "GetBody" section below).
-static BodyComponent makeBodyComp(Body *body) {
-    return BodyComponent{ body };
-}
-
 // Verifies the dense-packing invariant: active components occupy [0, activeCount)
 // and inactive components occupy [activeCount, totalCount).
 static void requireDensePacking(BodyComponentStore &store, const std::vector<Entity> &expectedActive, const std::vector<Entity> &expectedInactive) {
@@ -43,7 +36,7 @@ TEST_CASE("BodyComponentStore - Add single active component", "[ecs][body]") {
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
 
     requireDensePacking(store, { e }, {});
     REQUIRE(store.HasComponent(e));
@@ -54,7 +47,7 @@ TEST_CASE("BodyComponentStore - Add single inactive component", "[ecs][body]") {
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), false);
+    store.AddComponent(e, false);
 
     requireDensePacking(store, {}, { e });
     REQUIRE(store.HasComponent(e));
@@ -68,9 +61,9 @@ TEST_CASE("BodyComponentStore - Add multiple active components", "[ecs][body]") 
     Entity e2 = em.CreateEntity();
     Entity e3 = em.CreateEntity();
 
-    store.AddComponent(e1, makeBodyComp(nullptr), true);
-    store.AddComponent(e2, makeBodyComp(nullptr), true);
-    store.AddComponent(e3, makeBodyComp(nullptr), true);
+    store.AddComponent(e1, true);
+    store.AddComponent(e2, true);
+    store.AddComponent(e3, true);
 
     requireDensePacking(store, { e1, e2, e3 }, {});
 }
@@ -82,8 +75,8 @@ TEST_CASE("BodyComponentStore - Add multiple inactive components", "[ecs][body]"
     Entity e1 = em.CreateEntity();
     Entity e2 = em.CreateEntity();
 
-    store.AddComponent(e1, makeBodyComp(nullptr), false);
-    store.AddComponent(e2, makeBodyComp(nullptr), false);
+    store.AddComponent(e1, false);
+    store.AddComponent(e2, false);
 
     requireDensePacking(store, {}, { e1, e2 });
 }
@@ -96,9 +89,9 @@ TEST_CASE("BodyComponentStore - Add active after inactive components triggers sw
     Entity inactive2 = em.CreateEntity();
     Entity active1 = em.CreateEntity();
 
-    store.AddComponent(inactive1, makeBodyComp(nullptr), false);
-    store.AddComponent(inactive2, makeBodyComp(nullptr), false);
-    store.AddComponent(active1, makeBodyComp(nullptr), true);
+    store.AddComponent(inactive1, false);
+    store.AddComponent(inactive2, false);
+    store.AddComponent(active1, true);
 
     requireDensePacking(store, { active1 }, { inactive1, inactive2 });
 }
@@ -112,78 +105,12 @@ TEST_CASE("BodyComponentStore - Interleaved active and inactive additions", "[ec
     Entity e3 = em.CreateEntity();
     Entity e4 = em.CreateEntity();
 
-    store.AddComponent(e1, makeBodyComp(nullptr), true);
-    store.AddComponent(e2, makeBodyComp(nullptr), false);
-    store.AddComponent(e3, makeBodyComp(nullptr), true);
-    store.AddComponent(e4, makeBodyComp(nullptr), false);
+    store.AddComponent(e1, true);
+    store.AddComponent(e2, false);
+    store.AddComponent(e3, true);
+    store.AddComponent(e4, false);
 
     requireDensePacking(store, { e1, e3 }, { e2, e4 });
-}
-
-// ===========================================================================================
-// GetBody - pointer identity
-// Uses a real PhysicsWorld and Body objects to avoid undefined behaviour.
-// ===========================================================================================
-
-TEST_CASE("BodyComponentStore - GetBody returns the correct body pointer", "[ecs][body]") {
-    PhysicsWorldSettings ws("test_world");
-    PhysicsWorld world(ws);
-    EntityManager bodyEm;
-    std::unique_ptr<Body> b1(new Body(bodyEm.CreateEntity(), world));
-    std::unique_ptr<Body> b2(new Body(bodyEm.CreateEntity(), world));
-
-    EntityManager em;
-    BodyComponentStore store;
-    Entity e1 = em.CreateEntity();
-    Entity e2 = em.CreateEntity();
-
-    store.AddComponent(e1, makeBodyComp(b1.get()), true);
-    store.AddComponent(e2, makeBodyComp(b2.get()), true);
-
-    REQUIRE(&store.GetBody(e1) == b1.get());
-    REQUIRE(&store.GetBody(e2) == b2.get());
-}
-
-TEST_CASE("BodyComponentStore - GetBody returns correct pointer after active-zone swap on add", "[ecs][body]") {
-    PhysicsWorldSettings ws("test_world");
-    PhysicsWorld world(ws);
-    EntityManager bodyEm;
-    std::unique_ptr<Body> b1(new Body(bodyEm.CreateEntity(), world));
-    std::unique_ptr<Body> b2(new Body(bodyEm.CreateEntity(), world));
-
-    EntityManager em;
-    BodyComponentStore store;
-    Entity inactive = em.CreateEntity();
-    Entity active = em.CreateEntity();
-
-    // Inactive goes in first; adding an active component afterwards triggers a swap.
-    store.AddComponent(inactive, makeBodyComp(b1.get()), false);
-    store.AddComponent(active, makeBodyComp(b2.get()), true);
-
-    REQUIRE(&store.GetBody(inactive) == b1.get());
-    REQUIRE(&store.GetBody(active) == b2.get());
-}
-
-TEST_CASE("BodyComponentStore - GetBody returns correct pointer after SetActiveStatus swap", "[ecs][body]") {
-    PhysicsWorldSettings ws("test_world");
-    PhysicsWorld world(ws);
-    EntityManager bodyEm;
-    std::unique_ptr<Body> b1(new Body(bodyEm.CreateEntity(), world));
-    std::unique_ptr<Body> b2(new Body(bodyEm.CreateEntity(), world));
-
-    EntityManager em;
-    BodyComponentStore store;
-    Entity e1 = em.CreateEntity();
-    Entity e2 = em.CreateEntity();
-
-    store.AddComponent(e1, makeBodyComp(b1.get()), false);
-    store.AddComponent(e2, makeBodyComp(b2.get()), false);
-
-    // Activating e1 swaps it into the active zone, moving e2's data.
-    store.SetActiveStatus(e1, true);
-
-    REQUIRE(&store.GetBody(e1) == b1.get());
-    REQUIRE(&store.GetBody(e2) == b2.get());
 }
 
 // ===========================================================================================
@@ -195,7 +122,7 @@ TEST_CASE("BodyComponentStore - _bodyActiveFlags is true by default for active E
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
 
     REQUIRE(store.IsBodyActive(e));
 }
@@ -205,7 +132,7 @@ TEST_CASE("BodyComponentStore - _bodyActiveFlags is false when added as inactive
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), false);
+    store.AddComponent(e, false);
 
     // Both the ECS active status and the physics-simulation body-active flag mirror the active param.
     REQUIRE_FALSE(store.IsBodyActive(e));
@@ -217,7 +144,7 @@ TEST_CASE("BodyComponentStore - _simulationColliderFlags is false by default", "
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
 
     REQUIRE_FALSE(store.HasSimulationColliders(e));
 }
@@ -231,7 +158,7 @@ TEST_CASE("BodyComponentStore - SetBodyActive to false", "[ecs][body]") {
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
 
     store.SetBodyActive(e, false);
 
@@ -243,7 +170,7 @@ TEST_CASE("BodyComponentStore - SetBodyActive toggle", "[ecs][body]") {
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
 
     store.SetBodyActive(e, false);
     REQUIRE_FALSE(store.IsBodyActive(e));
@@ -257,7 +184,7 @@ TEST_CASE("BodyComponentStore - SetBodyActive is independent of ECS active statu
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), false); // ECS inactive
+    store.AddComponent(e, false); // ECS inactive
 
     store.SetBodyActive(e, false);
     REQUIRE_FALSE(store.IsBodyActive(e));
@@ -277,7 +204,7 @@ TEST_CASE("BodyComponentStore - SetHasSimulationColliders to true", "[ecs][body]
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
 
     store.SetHasSimulationColliders(e, true);
 
@@ -289,7 +216,7 @@ TEST_CASE("BodyComponentStore - SetHasSimulationColliders toggle", "[ecs][body]"
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
 
     store.SetHasSimulationColliders(e, true);
     REQUIRE(store.HasSimulationColliders(e));
@@ -307,7 +234,7 @@ TEST_CASE("BodyComponentStore - GetColliders is empty after AddComponent", "[ecs
     BodyComponentStore store;
 
     Entity body = em.CreateEntity();
-    store.AddComponent(body, makeBodyComp(nullptr), true);
+    store.AddComponent(body, true);
 
     REQUIRE(store.GetColliders(body).empty());
 }
@@ -319,7 +246,7 @@ TEST_CASE("BodyComponentStore - AddColliderToBody adds a collider", "[ecs][body]
     Entity body = em.CreateEntity();
     Entity collider = em.CreateEntity();
 
-    store.AddComponent(body, makeBodyComp(nullptr), true);
+    store.AddComponent(body, true);
     store.AddColliderToBody(body, collider);
 
     const auto &colliders = store.GetColliders(body);
@@ -336,7 +263,7 @@ TEST_CASE("BodyComponentStore - AddColliderToBody adds multiple colliders", "[ec
     Entity c2 = em.CreateEntity();
     Entity c3 = em.CreateEntity();
 
-    store.AddComponent(body, makeBodyComp(nullptr), true);
+    store.AddComponent(body, true);
     store.AddColliderToBody(body, c1);
     store.AddColliderToBody(body, c2);
     store.AddColliderToBody(body, c3);
@@ -359,8 +286,8 @@ TEST_CASE("BodyComponentStore - Collider lists are independent per body", "[ecs]
     Entity c1 = em.CreateEntity();
     Entity c2 = em.CreateEntity();
 
-    store.AddComponent(body1, makeBodyComp(nullptr), true);
-    store.AddComponent(body2, makeBodyComp(nullptr), true);
+    store.AddComponent(body1, true);
+    store.AddComponent(body2, true);
 
     store.AddColliderToBody(body1, c1);
     store.AddColliderToBody(body2, c2);
@@ -382,7 +309,7 @@ TEST_CASE("BodyComponentStore - RemoveColliderFromBody removes the only collider
     Entity body = em.CreateEntity();
     Entity c1 = em.CreateEntity();
 
-    store.AddComponent(body, makeBodyComp(nullptr), true);
+    store.AddComponent(body, true);
     store.AddColliderToBody(body, c1);
     store.RemoveColliderFromBody(body, c1);
 
@@ -398,7 +325,7 @@ TEST_CASE("BodyComponentStore - RemoveColliderFromBody removes middle collider (
     Entity c2 = em.CreateEntity();
     Entity c3 = em.CreateEntity();
 
-    store.AddComponent(body, makeBodyComp(nullptr), true);
+    store.AddComponent(body, true);
     store.AddColliderToBody(body, c1);
     store.AddColliderToBody(body, c2);
     store.AddColliderToBody(body, c3);
@@ -422,7 +349,7 @@ TEST_CASE("BodyComponentStore - RemoveColliderFromBody removes last collider in 
     Entity c1 = em.CreateEntity();
     Entity c2 = em.CreateEntity();
 
-    store.AddComponent(body, makeBodyComp(nullptr), true);
+    store.AddComponent(body, true);
     store.AddColliderToBody(body, c1);
     store.AddColliderToBody(body, c2);
     store.RemoveColliderFromBody(body, c2);
@@ -440,7 +367,7 @@ TEST_CASE("BodyComponentStore - RemoveColliderFromBody removes first collider (s
     Entity c1 = em.CreateEntity();
     Entity c2 = em.CreateEntity();
 
-    store.AddComponent(body, makeBodyComp(nullptr), true);
+    store.AddComponent(body, true);
     store.AddColliderToBody(body, c1);
     store.AddColliderToBody(body, c2);
     store.RemoveColliderFromBody(body, c1); // c2 swaps into index 0
@@ -459,7 +386,7 @@ TEST_CASE("BodyComponentStore - Remove only active component", "[ecs][body]") {
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
     store.RemoveComponent(e);
 
     requireDensePacking(store, {}, {});
@@ -471,7 +398,7 @@ TEST_CASE("BodyComponentStore - Remove only inactive component", "[ecs][body]") 
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), false);
+    store.AddComponent(e, false);
     store.RemoveComponent(e);
 
     requireDensePacking(store, {}, {});
@@ -486,9 +413,9 @@ TEST_CASE("BodyComponentStore - Remove active component preserves other active c
     Entity e2 = em.CreateEntity();
     Entity e3 = em.CreateEntity();
 
-    store.AddComponent(e1, makeBodyComp(nullptr), true);
-    store.AddComponent(e2, makeBodyComp(nullptr), true);
-    store.AddComponent(e3, makeBodyComp(nullptr), true);
+    store.AddComponent(e1, true);
+    store.AddComponent(e2, true);
+    store.AddComponent(e3, true);
 
     store.RemoveComponent(e1);
 
@@ -506,9 +433,9 @@ TEST_CASE("BodyComponentStore - Remove active component with inactive present", 
     Entity a2 = em.CreateEntity();
     Entity i1 = em.CreateEntity();
 
-    store.AddComponent(a1, makeBodyComp(nullptr), true);
-    store.AddComponent(a2, makeBodyComp(nullptr), true);
-    store.AddComponent(i1, makeBodyComp(nullptr), false);
+    store.AddComponent(a1, true);
+    store.AddComponent(a2, true);
+    store.AddComponent(i1, false);
 
     store.RemoveComponent(a1);
 
@@ -523,9 +450,9 @@ TEST_CASE("BodyComponentStore - Remove inactive component with active present", 
     Entity i1 = em.CreateEntity();
     Entity i2 = em.CreateEntity();
 
-    store.AddComponent(a1, makeBodyComp(nullptr), true);
-    store.AddComponent(i1, makeBodyComp(nullptr), false);
-    store.AddComponent(i2, makeBodyComp(nullptr), false);
+    store.AddComponent(a1, true);
+    store.AddComponent(i1, false);
+    store.AddComponent(i2, false);
 
     store.RemoveComponent(i1);
 
@@ -540,7 +467,7 @@ TEST_CASE("BodyComponentStore - Collider list is removed with its component", "[
     Entity c1 = em.CreateEntity();
     Entity c2 = em.CreateEntity();
 
-    store.AddComponent(body, makeBodyComp(nullptr), true);
+    store.AddComponent(body, true);
     store.AddColliderToBody(body, c1);
     store.AddColliderToBody(body, c2);
 
@@ -558,9 +485,9 @@ TEST_CASE("BodyComponentStore - Remove all components one by one", "[ecs][body]"
     Entity e2 = em.CreateEntity();
     Entity e3 = em.CreateEntity();
 
-    store.AddComponent(e1, makeBodyComp(nullptr), true);
-    store.AddComponent(e2, makeBodyComp(nullptr), true);
-    store.AddComponent(e3, makeBodyComp(nullptr), false);
+    store.AddComponent(e1, true);
+    store.AddComponent(e2, true);
+    store.AddComponent(e3, false);
 
     store.RemoveComponent(e2);
     requireDensePacking(store, { e1 }, { e3 });
@@ -581,7 +508,7 @@ TEST_CASE("BodyComponentStore - SetActiveStatus true on inactive component", "[e
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), false);
+    store.AddComponent(e, false);
 
     requireDensePacking(store, {}, { e });
 
@@ -595,7 +522,7 @@ TEST_CASE("BodyComponentStore - SetActiveStatus true on already active is a no-o
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
 
     store.SetActiveStatus(e, true);
 
@@ -607,7 +534,7 @@ TEST_CASE("BodyComponentStore - SetActiveStatus false on active component", "[ec
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
 
     requireDensePacking(store, { e }, {});
 
@@ -621,7 +548,7 @@ TEST_CASE("BodyComponentStore - SetActiveStatus false on already inactive is a n
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), false);
+    store.AddComponent(e, false);
 
     store.SetActiveStatus(e, false);
 
@@ -636,9 +563,9 @@ TEST_CASE("BodyComponentStore - SetActiveStatus true on one of several inactive 
     Entity e2 = em.CreateEntity();
     Entity e3 = em.CreateEntity();
 
-    store.AddComponent(e1, makeBodyComp(nullptr), false);
-    store.AddComponent(e2, makeBodyComp(nullptr), false);
-    store.AddComponent(e3, makeBodyComp(nullptr), false);
+    store.AddComponent(e1, false);
+    store.AddComponent(e2, false);
+    store.AddComponent(e3, false);
 
     store.SetActiveStatus(e2, true);
 
@@ -652,7 +579,7 @@ TEST_CASE("BodyComponentStore - SetActiveStatus preserves body flags and collide
     Entity body = em.CreateEntity();
     Entity c1 = em.CreateEntity();
 
-    store.AddComponent(body, makeBodyComp(nullptr), false);
+    store.AddComponent(body, false);
     store.AddColliderToBody(body, c1);
     store.SetBodyActive(body, false);
     store.SetHasSimulationColliders(body, true);
@@ -675,7 +602,7 @@ TEST_CASE("BodyComponentStore - IsDisabled returns false for active component", 
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
 
     REQUIRE_FALSE(store.EntityDisabled(e));
 }
@@ -685,7 +612,7 @@ TEST_CASE("BodyComponentStore - IsDisabled returns true for inactive component",
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), false);
+    store.AddComponent(e, false);
 
     REQUIRE(store.EntityDisabled(e));
 }
@@ -695,7 +622,7 @@ TEST_CASE("BodyComponentStore - IsDisabled reflects ECS active status after SetA
     BodyComponentStore store;
 
     Entity e = em.CreateEntity();
-    store.AddComponent(e, makeBodyComp(nullptr), true);
+    store.AddComponent(e, true);
 
     REQUIRE_FALSE(store.EntityDisabled(e));
 
@@ -721,13 +648,13 @@ TEST_CASE("BodyComponentStore - All parallel arrays stay in sync after add-trigg
     Entity c1 = em.CreateEntity();
 
     // Populate the inactive entity with distinct flag values and a collider.
-    store.AddComponent(inactive, makeBodyComp(nullptr), false);
+    store.AddComponent(inactive, false);
     store.AddColliderToBody(inactive, c1);
     store.SetBodyActive(inactive, false);
     store.SetHasSimulationColliders(inactive, true);
 
     // Adding an active component after an inactive one triggers swapComponents.
-    store.AddComponent(active, makeBodyComp(nullptr), true);
+    store.AddComponent(active, true);
 
     requireDensePacking(store, { active }, { inactive });
 
@@ -752,8 +679,8 @@ TEST_CASE("BodyComponentStore - All parallel arrays stay in sync after SetActive
     Entity c1 = em.CreateEntity();
     Entity c2 = em.CreateEntity();
 
-    store.AddComponent(e1, makeBodyComp(nullptr), false);
-    store.AddComponent(e2, makeBodyComp(nullptr), false);
+    store.AddComponent(e1, false);
+    store.AddComponent(e2, false);
 
     store.AddColliderToBody(e1, c1);
     store.SetBodyActive(e1, false);
@@ -789,9 +716,9 @@ TEST_CASE("BodyComponentStore - All parallel arrays stay in sync after RemoveCom
     Entity e3 = em.CreateEntity();
     Entity c1 = em.CreateEntity();
 
-    store.AddComponent(e1, makeBodyComp(nullptr), true);
-    store.AddComponent(e2, makeBodyComp(nullptr), true);
-    store.AddComponent(e3, makeBodyComp(nullptr), true);
+    store.AddComponent(e1, true);
+    store.AddComponent(e2, true);
+    store.AddComponent(e3, true);
 
     store.AddColliderToBody(e3, c1);
     store.SetBodyActive(e3, false);

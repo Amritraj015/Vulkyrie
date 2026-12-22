@@ -19,7 +19,7 @@ namespace Vulkyrie {
         , _penetrationImpulse(0.0f)
         , _isRestingContact(false) {
         VASSERT(_penetrationDepth > f32(0.0), "Penetration depth should be greater than zero for a valid contact point.");
-        VASSERT(glm::length2(_worldSpaceContactNormal) == f32(1.0), "Contact normal should be a normalized vector with length of 1.");
+        VASSERT(glm::abs(glm::length2(_worldSpaceContactNormal) - 1.0f) < 1.0e-4f, "Contact normal should be a normalized vector with length of 1.");
     }
 
 } // namespace Vulkyrie

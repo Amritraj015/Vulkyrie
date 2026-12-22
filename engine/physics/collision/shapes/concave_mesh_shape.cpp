@@ -4,14 +4,16 @@ module;
 
 #include <cstddef>
 
-module vulkyrie.physics.world;
+module vulkyrie.physics.collision.shapes.concave_mesh_shape;
 
 import std;
 import glm;
-import vulkyrie.core.types;
-import vulkyrie.core.logger;
 import vulkyrie.core.constants;
+import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.collision.shapes.concave_shape;
+import vulkyrie.physics.collision.shapes.triangle_shape;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.half_edge_mesh;
 import vulkyrie.physics.types.triangle_mesh;

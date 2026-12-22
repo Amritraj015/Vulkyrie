@@ -4,15 +4,14 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:components.ball_and_socket_joint_component_store;
+export module vulkyrie.physics.components.ball_and_socket_joint_component_store;
 
 import std;
 import glm;
 import vulkyrie.core.logger;
-import vulkyrie.physics.components.component_store;
-import :constraint.ball_and_socket_joint;
 import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
+import vulkyrie.physics.components.component_store;
 
 export namespace Vulkyrie {
 
@@ -40,7 +39,7 @@ export namespace Vulkyrie {
     /** @brief Stores ball-and-socket joint components using a Structure-of-Arrays (SoA) layout.
      *
      * Each entity that represents a ball-and-socket joint owns exactly one BallAndSocketJointComponent,
-     * which binds it to a BallAndSocketJoint object and tracks all constraint solver state needed for
+     * which tracks all constraint solver state needed for
      * each simulation step: anchor points in local space, world-space lever arms, inertia tensors, the
      * translational impulse, bias vector, inverse mass matrix, and optional cone-limit state. The store
      * maintains the dense active-zone invariant inherited from ComponentStore: active components occupy
@@ -63,38 +62,6 @@ export namespace Vulkyrie {
          * @param component The BallAndSocketJointComponent to be added.
          * @param active Whether the joint entity is currently active. */
         void AddComponent(Entity jointEntity, const BallAndSocketJointComponent &component, bool active);
-
-        /** @brief Retrieves the BallAndSocketJoint pointer associated with the specified entity.
-         * @param jointEntity The entity whose joint is to be retrieved. Must have a component.
-         * @returns Non-owning pointer to the BallAndSocketJoint, or nullptr if not yet assigned. */
-        [[nodiscard]] VE_INLINE BallAndSocketJoint *GetJoint(Entity jointEntity) const {
-            VASSERT(HasComponent(jointEntity), "No joints registered for entity.");
-            return _joints[_entityToComponentIndex.find(jointEntity)->second];
-        }
-
-        /** @brief Retrieves the BallAndSocketJoint pointer at the given component index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
-         * @returns Non-owning pointer to the BallAndSocketJoint, or nullptr if not yet assigned. */
-        [[nodiscard]] VE_INLINE BallAndSocketJoint *GetJointAtIndex(size_t componentIndex) const {
-            VASSERT(componentIndex < _joints.size(), "componentIndex out of bounds of _joints.");
-            return _joints[componentIndex];
-        }
-
-        /** @brief Sets the BallAndSocketJoint pointer for the specified entity.
-         * @param jointEntity The entity whose joint pointer is to be set. Must have a component.
-         * @param joint Non-owning pointer to the BallAndSocketJoint to associate with the entity. */
-        VE_INLINE void SetJoint(Entity jointEntity, BallAndSocketJoint *joint) {
-            VASSERT(HasComponent(jointEntity), "No joints registered for entity.");
-            _joints[_entityToComponentIndex.find(jointEntity)->second] = joint;
-        }
-
-        /** @brief Sets the BallAndSocketJoint pointer at the given component index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
-         * @param joint Non-owning pointer to the BallAndSocketJoint to store at the index. */
-        VE_INLINE void SetJointAtIndex(size_t componentIndex, BallAndSocketJoint *joint) {
-            VASSERT(componentIndex < _joints.size(), "componentIndex out of bounds of _joints.");
-            _joints[componentIndex] = joint;
-        }
 
         /** @brief Retrieves the anchor point on body one expressed in that body's local space for the specified entity.
          * @param jointEntity The entity whose anchor point is to be retrieved. Must have a component.
@@ -623,9 +590,6 @@ export namespace Vulkyrie {
         void removeLastComponentAndEntity() override;
 
     private:
-        /** @brief Non-owning pointers to the runtime BallAndSocketJoint objects, one per joint entity. */
-        std::vector<BallAndSocketJoint *> _joints;
-
         /** @brief Anchor points for each joint expressed in body one's local space. Used each frame to recompute the world-space lever arm r1. */
         std::vector<glm::vec3> _localSpaceAnchorPointsOnBodyOne;
 

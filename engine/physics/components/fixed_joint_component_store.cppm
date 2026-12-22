@@ -4,21 +4,20 @@ module;
 
 #include <cstddef>
 
-export module vulkyrie.physics.world:components.fixed_joint_component_store;
+export module vulkyrie.physics.components.fixed_joint_component_store;
 
 import std;
 import glm;
 import vulkyrie.core.logger;
-import vulkyrie.physics.components.component_store;
-import :constraint.fixed_joint;
 import vulkyrie.ecs.entity;
+import vulkyrie.physics.components.component_store;
 
 export namespace Vulkyrie {
 
     /** @brief Stores fixed joint components using a Structure-of-Arrays (SoA) layout.
      *
-     * Each entity that represents a fixed joint owns exactly one component, which binds it to a
-     * FixedJoint object and tracks all constraint solver state needed for each simulation step:
+     * Each entity that represents a fixed joint owns exactly one component, which tracks all
+     * constraint solver state needed for each simulation step:
      * anchor points in local space, world-space lever arms, inertia tensors, translational and
      * rotational impulses, their respective inverse mass matrices and bias vectors, and the initial
      * inverse orientation difference used to enforce the rotational constraint. The store maintains
@@ -41,38 +40,6 @@ export namespace Vulkyrie {
          * @param jointEntity The entity to which the component will be added. Must not already have a component.
          * @param active Whether the joint entity is currently active. */
         void AddComponent(Entity jointEntity, bool active);
-
-        /** @brief Retrieves the FixedJoint pointer associated with the specified entity.
-         * @param jointEntity The entity whose joint is to be retrieved. Must have a component.
-         * @returns Non-owning pointer to the FixedJoint, or nullptr if not yet assigned. */
-        [[nodiscard]] VE_INLINE FixedJoint *GetJoint(Entity jointEntity) const {
-            VASSERT(HasComponent(jointEntity), "No joints registered for entity.");
-            return _joints[_entityToComponentIndex.find(jointEntity)->second];
-        }
-
-        /** @brief Retrieves the FixedJoint pointer at the given component index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
-         * @returns Non-owning pointer to the FixedJoint, or nullptr if not yet assigned. */
-        [[nodiscard]] VE_INLINE FixedJoint *GetJointAtIndex(size_t componentIndex) const {
-            VASSERT(componentIndex < _joints.size(), "componentIndex out of bounds of _joints.");
-            return _joints[componentIndex];
-        }
-
-        /** @brief Sets the FixedJoint pointer for the specified entity.
-         * @param jointEntity The entity whose joint pointer is to be set. Must have a component.
-         * @param joint Non-owning pointer to the FixedJoint to associate with the entity. */
-        VE_INLINE void SetJoint(Entity jointEntity, FixedJoint *joint) {
-            VASSERT(HasComponent(jointEntity), "No joints registered for entity.");
-            _joints[_entityToComponentIndex.find(jointEntity)->second] = joint;
-        }
-
-        /** @brief Sets the FixedJoint pointer at the given component index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
-         * @param joint Non-owning pointer to the FixedJoint to store at the index. */
-        VE_INLINE void SetJointAtIndex(size_t componentIndex, FixedJoint *joint) {
-            VASSERT(componentIndex < _joints.size(), "componentIndex out of bounds of _joints.");
-            _joints[componentIndex] = joint;
-        }
 
         /** @brief Retrieves the anchor point on body one expressed in that body's local space for the specified entity.
          * @param jointEntity The entity whose anchor point is to be retrieved. Must have a component.
@@ -501,9 +468,6 @@ export namespace Vulkyrie {
         void removeLastComponentAndEntity() override;
 
     private:
-        /** @brief Non-owning pointers to the runtime FixedJoint objects, one per joint entity. */
-        std::vector<FixedJoint *> _joints;
-
         /** @brief Anchor points for each joint expressed in body one's local space. Used each frame to recompute the world-space lever arm r1. */
         std::vector<glm::vec3> _localSpaceAnchorPointsOnBodyOne;
 
@@ -540,7 +504,8 @@ export namespace Vulkyrie {
         /** @brief Baumgarte position-correction bias vectors for the rotational constraint, computed each simulation step. */
         std::vector<glm::vec3> _rotationBiases;
 
-        /** @brief Inverses of the initial relative orientations between the two bodies, computed once at joint creation and used to enforce the rotational constraint. */
+        /** @brief Inverses of the initial relative orientations between the two bodies, computed once at joint creation and used to enforce the rotational
+         * constraint. */
         std::vector<glm::quat> _initialOrientationDifferenceInverses;
     };
 
