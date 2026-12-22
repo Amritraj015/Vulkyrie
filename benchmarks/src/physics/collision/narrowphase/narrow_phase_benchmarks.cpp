@@ -8,8 +8,8 @@ import glm;
 import benchmarks.support.benchmark_support;
 import vulkyrie.physics.world;
 import vulkyrie.physics.types.last_frame_collision_data;
-import vulkyrie.types;
-import vulkyrie.core.ecs.entity;
+import vulkyrie.core.types;
+import vulkyrie.ecs.entity;
 
 using namespace Vulkyrie;
 

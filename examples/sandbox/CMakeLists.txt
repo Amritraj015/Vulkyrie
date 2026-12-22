@@ -9,7 +9,7 @@ add_executable(sandbox ${SANDBOX_SOURCES})
 target_compile_features(sandbox PRIVATE cxx_std_26)
 
 # Link engine
-target_link_libraries(sandbox PRIVATE engine imgui::imgui)
+target_link_libraries(sandbox PRIVATE Vulkyrie::Engine Vulkyrie::Main imgui::imgui)
 
 file(GLOB_RECURSE SANDBOX_MODULES
     CONFIGURE_DEPENDS

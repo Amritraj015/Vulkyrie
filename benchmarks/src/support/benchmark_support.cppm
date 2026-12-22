@@ -5,8 +5,8 @@ module;
 export module benchmarks.support.benchmark_support;
 
 import std;
-import vulkyrie.core.jobs.job_system;
-import vulkyrie.types;
+import vulkyrie.jobs.job_system;
+import vulkyrie.core.types;
 
 // Scaffolding shared by every benchmark in this binary, regardless of which engine subsystem it
 // measures: a workload primitive the optimizer cannot delete, a scoped job-system reconfiguration

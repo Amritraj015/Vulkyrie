@@ -58,7 +58,7 @@ sections assume you've read it.
 
 | Term | Meaning |
 |---|---|
-| **Job** | One schedulable unit of work: a type-erased callable plus scheduling state. Represented by the [`Job`](job.cppm) struct, stored in a fixed pool. |
+| **Job** | One schedulable unit of work: a type-erased callable plus scheduling state. Represented by the [`Job`](../../engine/jobs/job.cppm) struct, stored in a fixed pool. |
 | **Slot** | A single element of the job pool (`Job[MaxJobs]`). Slots are claimed, used, and recycled — never allocated or freed individually. |
 | **Handle** (`JobHandle`) | A `{index, generation}` pair identifying a job. Outlives the job itself; see [generational handles](#the-job-pool-and-generational-handles). |
 | **Generation** | A counter bumped every time a slot is claimed. Distinguishes "this handle refers to the job that used to be in this slot" from "this handle refers to what's in the slot *now*". |
@@ -74,13 +74,13 @@ sections assume you've read it.
 | **Finish** | What happens after a job's callable returns: its slot is marked reusable and its successor list is walked (see [the completion cascade](#the-completion-cascade)). |
 | **Worker** | A thread owned by the job system: the main thread (worker 0) or a spawned pool thread (workers 1..N). Each owns exactly one queue. |
 | **Foreign thread** | Any thread the job system does not own. Has no queue; work it schedules runs inline, synchronously, on that thread. |
-| **Queue** ([`JobQueue`](../../../src/core/jobs/job_queue.cppm)) | A fixed-capacity Chase-Lev work-stealing deque, one per worker. Holds *packed handles* of ready jobs. |
+| **Queue** ([`JobQueue`](../../engine/jobs/job_queue.cppm)) | A fixed-capacity Chase-Lev work-stealing deque, one per worker. Holds *packed handles* of ready jobs. |
 | **Owner** | The thread that owns a given `JobQueue`. Only the owner pushes/pops at the deque's "bottom". |
 | **Thief** | Any thread stealing from a queue it doesn't own, via the deque's "top". |
 | **Assist** | Run one job found by scanning queues (own first, then random victims), rather than sleeping or blocking. Both idle workers and a thread inside `Wait` assist. |
 | **Packed handle** | A `JobHandle` compressed into a single `u64` (`{generation:32, index:32}`) for cheap atomic transport through queues and edges. |
 | **Synchronous / inline execution** | Running a job immediately on the calling thread instead of queuing it — the path taken with zero workers, on foreign threads, or when a queue is full. |
-| **Chunk** (`ParallelFor`) | One contiguous sub-range of a parallel loop's index space, dispatched as one job. See [`ChunkCountFor`](parallel_for.cppm)/`ChunkRangeFor`. |
+| **Chunk** (`ParallelFor`) | One contiguous sub-range of a parallel loop's index space, dispatched as one job. See [`ChunkCountFor`](../../engine/jobs/parallel_for.cppm)/`ChunkRangeFor`. |
 | **Grain size** | The target number of loop items per chunk, passed to `ParallelFor`/`ParallelForRange`. |
 | **Memory tag / scope** | The engine's allocation-attribution mechanism (`MemoryTag`, `VE_MEMORY_SCOPE`). The job system captures the submitting thread's tag and re-establishes it while the job runs, so worker-side allocations attribute correctly. |
 | **Eventcount** | The `WorkSignal` atomic idle workers `wait()` on. Bumped on every push so a wakeup can never be missed, even if the sleeper hasn't started waiting yet. |
@@ -93,7 +93,7 @@ sections assume you've read it.
 
 ## Public API
 
-Everything here lives in [`job_system.cppm`](job_system.cppm) unless noted.
+Everything here lives in [`job_system.cppm`](../../engine/jobs/job_system.cppm) unless noted.
 
 ### `JobHandle`
 
@@ -168,7 +168,7 @@ template <typename TFunc> static JobHandle JobSystem::Run(TFunc &&fn); // Create
 
 - `Create` claims a slot and stores `fn` (invoked as `fn()`); the job will not run until scheduled.
   `fn`'s decayed type must be nothrow-move-constructible and fit in `JOB_PAYLOAD_CAPACITY` (64
-  bytes) — both are compile-time `static_assert`s in [`Job::Emplace`](job.cppm), not runtime checks.
+  bytes) — both are compile-time `static_assert`s in [`Job::Emplace`](../../engine/jobs/job.cppm), not runtime checks.
 - `AddDependency(job, dependsOn)` must be called **after** creating `job` and **before**
   scheduling it. `dependsOn` may be in any state; if it has already finished, the dependency is
   satisfied immediately.
@@ -190,7 +190,7 @@ of deadlocking. Both functions treat invalid or stale handles as already finishe
 
 ### `Job` (the payload container)
 
-[`job.cppm`](job.cppm) defines the pool element itself. You rarely touch this type directly — `Create`
+[`job.cppm`](../../engine/jobs/job.cppm) defines the pool element itself. You rarely touch this type directly — `Create`
 does — but its layout explains several of the internal invariants:
 
 ```mermaid
@@ -221,7 +221,7 @@ cheaper and is what keeps jobs allocation-free.
 
 ### `ParallelFor` / `ParallelForRange`
 
-[`parallel_for.cppm`](parallel_for.cppm) is a convenience layer built entirely on the public
+[`parallel_for.cppm`](../../engine/jobs/parallel_for.cppm) is a convenience layer built entirely on the public
 `JobSystem` API above — it introduces no new scheduling mechanism.
 
 ```cpp
@@ -326,9 +326,9 @@ JobSystem::Wait(outer);
 
 ## Internals
 
-Everything below lives in [`job_system.cpp`](../../../src/core/jobs/job_system.cpp) (an anonymous
+Everything below lives in [`job_system.cpp`](../../engine/jobs/job_system.cpp) (an anonymous
 namespace holding all implementation detail) and the private module
-[`job_queue.cppm`](../../../src/core/jobs/job_queue.cppm).
+[`job_queue.cppm`](../../engine/jobs/job_queue.cppm).
 
 ### Architecture at a glance
 
@@ -480,7 +480,7 @@ fallback, not an expected event.
 
 ### The Chase-Lev work-stealing deque
 
-[`JobQueue`](../../../src/core/jobs/job_queue.cppm) is a fixed-capacity ring buffer implementing the
+[`JobQueue`](../../engine/jobs/job_queue.cppm) is a fixed-capacity ring buffer implementing the
 Lê/Pop/Cocchini/Nardelli (PPoPP'13) Chase-Lev deque. One instance per participating thread.
 
 ```mermaid
@@ -651,7 +651,7 @@ inside a job it submits, no matter which worker actually executes it.
 - `AddDependency(job, dependsOn)` must run after `Create(job)` and before `Schedule(job)` — never
   after. In debug builds this is asserted; in release it's contained (skipped) rather than
   corrupting an unrelated job's state, but the fix is always to reorder the caller's code.
-  See the release-only [misuse tests](../../../../tests/src/core/jobs/job_misuse_release_tests.cpp)
+  See the release-only [misuse tests](../../tests/src/jobs/job_misuse_release_tests.cpp)
   for exactly what "contained" means.
 - A job's callable must not let an exception escape — on a worker thread that terminates the
   process; on the inline path it unwinds through the scheduler and leaks the slot.
@@ -663,14 +663,14 @@ inside a job it submits, no matter which worker actually executes it.
 
 ## See also
 
-- [`job.cppm`](job.cppm), [`job_system.cppm`](job_system.cppm), [`parallel_for.cppm`](parallel_for.cppm) — the
+- [`job.cppm`](../../engine/jobs/job.cppm), [`job_system.cppm`](../../engine/jobs/job_system.cppm), [`parallel_for.cppm`](../../engine/jobs/parallel_for.cppm) — the
   public modules this document describes.
-- [`job_system.cpp`](../../../src/core/jobs/job_system.cpp),
-  [`job_queue.cppm`](../../../src/core/jobs/job_queue.cppm) — the implementation; heavily commented at
+- [`job_system.cpp`](../../engine/jobs/job_system.cpp),
+  [`job_queue.cppm`](../../engine/jobs/job_queue.cppm) — the implementation; heavily commented at
   the point of every non-obvious decision.
-- [`tests/src/core/jobs/`](../../../../tests/src/core/jobs/) — correctness tests, including the
+- [`tests/src/jobs/`](../../tests/src/jobs/) — correctness tests, including the
   graph-shape tests, the deque's exactly-once stress test, and the release-only misuse/recovery
   tests referenced above.
-- [`benchmarks/src/core/jobs/`](../../../../benchmarks/src/core/jobs/) and
-  [`benchmarks/README.md`](../../../../benchmarks/README.md) — throughput and scaling
+- [`benchmarks/src/jobs/`](../../benchmarks/src/jobs/) and
+  [`benchmarks/README.md`](../../benchmarks/README.md) — throughput and scaling
   measurements for this system.

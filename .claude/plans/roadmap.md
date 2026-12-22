@@ -19,9 +19,9 @@ below is history rather than guidance. What remains is a straight choice between
   Scaffolding built, no Vulkan yet — see
   [phase-0 bring-up](vulkan-renderer-phase-0-bring-up.md).
 - [Shared job system](shared-job-system-implementation-plan.md) — **done**; see
-  [core/jobs/README.md](engine/include/core/jobs/README.md).
+  [docs/jobs/job_system.md](../../docs/jobs/job_system.md).
 - [Frame graph](frame-graph-performance-and-correctness-plan.md) — **done**; see
-  [frame_graph/README.md](engine/include/renderer/frame_graph/README.md).
+  [docs/renderer/frame_graph/frame_graph.md](../../docs/renderer/frame_graph/frame_graph.md).
 
 ## The two cross-dependencies (both satisfied)
 

@@ -1,131 +1,53 @@
 # ---------------------------
-# Sources
+# Libraries, each after the ones it imports (docs/architecture.md)
 # ---------------------------
-file(GLOB_RECURSE ENGINE_SOURCES
-    CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
-)
-
-add_library(engine STATIC ${ENGINE_SOURCES})
-
-# ---------------------------
-# C++ Standard
-# ---------------------------
-target_compile_features(engine PUBLIC cxx_std_26)
-
-# ---------------------------
-# Engine Version Constants (Generated)
-# ---------------------------
-configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/include/version.h.in
-    ${CMAKE_CURRENT_BINARY_DIR}/generated/vulkyrie_version.h
-    @ONLY
-)
+add_subdirectory(core)
+add_subdirectory(memory)
+add_subdirectory(jobs)
+add_subdirectory(ecs)
+add_subdirectory(platform)
+add_subdirectory(rhi)
+add_subdirectory(renderer)
+add_subdirectory(vulkan)
+add_subdirectory(open_gl)
+add_subdirectory(physics)
+add_subdirectory(audio)
+add_subdirectory(networking)
+add_subdirectory(scene)
+add_subdirectory(application)
+add_subdirectory(main)
 
 # ---------------------------
-# Include Paths
+# Umbrella modules (engine/*.cppm), for apps and tests
 # ---------------------------
-target_include_directories(engine
+# No engine library links this target, so engine code can't import an umbrella.
+file(GLOB VULKYRIE_UMBRELLA_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cppm)
+
+add_library(vulkyrie_engine STATIC)
+add_library(Vulkyrie::Engine ALIAS vulkyrie_engine)
+target_compile_features(vulkyrie_engine PUBLIC cxx_std_26)
+
+target_sources(vulkyrie_engine
     PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>
-    PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${CMAKE_CURRENT_BINARY_DIR}/generated
-        # ${Stb_INCLUDE_DIR}
-        ${STB_INCLUDE_DIRS} # Defined in Dependencies.cmake in the root directory.
+        FILE_SET CXX_MODULES
+        BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}
+        FILES ${VULKYRIE_UMBRELLA_MODULES}
 )
 
-# ---------------------------
-# Dependencies
-# ---------------------------
-target_link_libraries(engine
+target_link_libraries(vulkyrie_engine
     PUBLIC
-        Threads::Threads
-        glfw
-        glad::glad
-        volk::volk
-        volk::volk_headers
-        GPUOpen::VulkanMemoryAllocator
-        unofficial::spirv-reflect
-        glm_module
-        assimp::assimp
-        OpenAL::OpenAL
-        # slang::slang
+        Vulkyrie::Core
+        Vulkyrie::Memory
+        Vulkyrie::Jobs
+        Vulkyrie::ECS
+        Vulkyrie::Platform
+        Vulkyrie::RHI
+        Vulkyrie::Renderer
+        Vulkyrie::Physics
+        Vulkyrie::Audio
+        Vulkyrie::Networking
+        Vulkyrie::Scene
+        Vulkyrie::Application
 )
 
-# ---------------------------
-# Compile Definitions (Propagate to all dependents)
-# ---------------------------
-target_compile_definitions(engine
-    PUBLIC
-        VE_EXPORTS
-        $<$<CONFIG:Debug>:VE_DEBUG>
-        VE_LOG_LEVEL=${VE_LOG_LEVEL}
-        VE_VK_ENABLE_VALIDATION
-        VK_NO_PROTOTYPES
-        GLFW_INCLUDE_NONE
-)
-
-# ---------------------------
-# Modules
-# ---------------------------
-file(GLOB_RECURSE ENGINE_PUBLIC_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/include/*.cppm)
-file(GLOB_RECURSE ENGINE_PRIVATE_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cppm)
-
-# Private modules the tests import directly, so they go in the public set.
-set(ENGINE_TEST_VISIBLE_MODULES_REGEX "/src/core/(jobs/job_queue|log_formatting)\\.cppm$")
-set(ENGINE_TEST_VISIBLE_MODULES ${ENGINE_PRIVATE_MODULES})
-list(FILTER ENGINE_TEST_VISIBLE_MODULES INCLUDE REGEX ${ENGINE_TEST_VISIBLE_MODULES_REGEX})
-list(FILTER ENGINE_PRIVATE_MODULES EXCLUDE REGEX ${ENGINE_TEST_VISIBLE_MODULES_REGEX})
-
-# Each set only when non-empty: CMake builds the engine's modules again for each importing target, and generation fails
-# when that copy has no sources.
-if(ENGINE_PUBLIC_MODULES OR ENGINE_TEST_VISIBLE_MODULES)
-    target_sources(engine
-        PUBLIC
-            FILE_SET CXX_MODULES
-            BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src
-            FILES ${ENGINE_PUBLIC_MODULES} ${ENGINE_TEST_VISIBLE_MODULES}
-    )
-endif()
-
-if(ENGINE_PRIVATE_MODULES)
-    target_sources(engine
-        PRIVATE
-            FILE_SET engine_private_modules
-            TYPE CXX_MODULES
-            BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
-            FILES ${ENGINE_PRIVATE_MODULES}
-    )
-endif()
-
-# ---------------------------
-# Compile shaders, use ${SLANG_EXECUTABLE}
-# ---------------------------
-
-# ---------------------------
-# Warnings & Errors (Propagate)
-# ---------------------------
-if (MSVC)
-    target_compile_options(engine
-       PRIVATE 
-            /W4
-            /WX
-       PUBLIC
-            /Zc:preprocessor
-            /EHsc
-    )
-else()
-    target_compile_options(engine
-        PRIVATE
-            -Wall
-            -Wextra
-            -Wconversion 
-            -Wsign-conversion 
-            -Wpedantic
-            -Werror
-            # CMake recompiles each module interface for every importing target and passes Clang an unused -c.
-            $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-unused-command-line-argument>
-    )
-endif()
+vulkyrie_set_warnings(vulkyrie_engine)

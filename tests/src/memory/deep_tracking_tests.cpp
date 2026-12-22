@@ -6,7 +6,7 @@ import std;
 import tests.memory.memory_test_support;
 import vulkyrie.memory.callstack;
 import vulkyrie.memory.memory_tracker;
-import vulkyrie.types;
+import vulkyrie.core.types;
 import vulkyrie.memory.memory_scope;
 import vulkyrie.memory.memory_tag;
 import vulkyrie.memory.memory_record;

@@ -48,7 +48,7 @@ benchmarks/src/
   support/                    scaffolding shared by every benchmark, whatever it measures
     benchmark_support.cppm      BusyWork, JobSystemScope, ScalingWorkerCounts, WorkerLabel
     benchmark_listener.cpp      brings engine subsystems up once per run
-  core/jobs/                  mirrors the engine's module layout, same as tests/src/
+  jobs/                       mirrors the engine's module layout, same as tests/src/
 ```
 
 Sources are globbed (`CONFIGURE_DEPENDS`), so a new file is picked up without touching CMake.

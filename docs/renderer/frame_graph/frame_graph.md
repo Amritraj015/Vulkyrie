@@ -938,7 +938,7 @@ Three properties worth calling out:
 
 ### `ResourceUsage` and `ResourceBarrier`
 
-These live in [`renderer/rhi/barrier_types.cppm`](../rhi/barrier_types.cppm) rather than with the frame
+These live in [`rhi/barrier_types.cppm`](../../../engine/rhi/barrier_types.cppm) rather than with the frame
 graph: barriers are an RHI concept that the frame graph *produces*, and the RHI must be able to
 consume them without depending on the frame graph.
 
@@ -1036,7 +1036,7 @@ is where binding at `placement.BlockIndex` / `placement.Offset` goes, and the ot
 `TransientPool<B>::Acquire(descriptor, lifetime)` and lets the pool do whole-resource reuse.
 
 That branch currently asserts rather than binds, because heaps do not exist in the RHI yet —
-`HeapDescriptor` in [`renderer/rhi/memory_types.cppm`](../rhi/memory_types.cppm) is still commented out. So
+`HeapDescriptor` in [`rhi/memory_types.cppm`](../../../engine/rhi/memory_types.cppm) is still commented out. So
 on a backend with the flag set, a planned transient trips the assertion; it is a placeholder for the
 heap-binding code, not a working path.
 
@@ -1113,7 +1113,7 @@ null function pointer and skips the call rather than dispatching into an empty f
 > bytes. On a backend without `kHasMemoryAliasing` the placement always arrives unset, so the same
 > type must also work by taking its own storage.
 
-`FrameGraphTexture<B>` and `FrameGraphBuffer<B>` in [`resources/`](resources/) are the worked
+`FrameGraphTexture<B>` and `FrameGraphBuffer<B>` in [`resources/`](../../../engine/renderer/frame_graph/resources/) are the worked
 examples, and are what the two real backends are `static_assert`ed against.
 
 ## Under the hood
@@ -1297,26 +1297,26 @@ capture can inflate behind their back.
 
 ## See also
 
-- [`frame_graph.cppm`](frame_graph.cppm), [`frame_graph_types.cppm`](frame_graph_types.cppm),
-  [`frame_graph_concepts.cppm`](frame_graph_concepts.cppm), [`frame_graph_context.cppm`](frame_graph_context.cppm),
-  [`frame_graph_resources.cppm`](frame_graph_resources.cppm), [`pass_node.cppm`](pass_node.cppm),
-  [`resource_node.cppm`](resource_node.cppm), [`resource_entry.cppm`](resource_entry.cppm),
-  [`frame_graph_blackboard.cppm`](frame_graph_blackboard.cppm) — the public modules this document
+- [`frame_graph.cppm`](../../../engine/renderer/frame_graph/frame_graph.cppm), [`frame_graph_types.cppm`](../../../engine/renderer/frame_graph/frame_graph_types.cppm),
+  [`frame_graph_concepts.cppm`](../../../engine/renderer/frame_graph/frame_graph_concepts.cppm), [`frame_graph_context.cppm`](../../../engine/renderer/frame_graph/frame_graph_context.cppm),
+  [`frame_graph_resources.cppm`](../../../engine/renderer/frame_graph/frame_graph_resources.cppm), [`pass_node.cppm`](../../../engine/renderer/frame_graph/pass_node.cppm),
+  [`resource_node.cppm`](../../../engine/renderer/frame_graph/resource_node.cppm), [`resource_entry.cppm`](../../../engine/renderer/frame_graph/resource_entry.cppm),
+  [`frame_graph_blackboard.cppm`](../../../engine/renderer/frame_graph/frame_graph_blackboard.cppm) — the public modules this document
   describes.
-- [`frame_graph_core.cppm`](frame_graph_core.cppm) and
-  [`frame_graph_core.cpp`](../../../src/renderer/frame_graph/frame_graph_core.cpp) — the
+- [`frame_graph_core.cppm`](../../../engine/renderer/frame_graph/frame_graph_core.cppm) and
+  [`frame_graph_core.cpp`](../../../engine/renderer/frame_graph/frame_graph_core.cpp) — the
   backend-agnostic half, commented at the point of every non-obvious decision.
-- [`resources/`](resources/) — the concrete resource types, `FrameGraphTexture<B>` and
+- [`resources/`](../../../engine/renderer/frame_graph/resources/) — the concrete resource types, `FrameGraphTexture<B>` and
   `FrameGraphBuffer<B>`, both backed by `TransientPool<B>`.
-- [`renderer/rhi/barrier_types.cppm`](../rhi/barrier_types.cppm) — `ResourceUsage`, `ResourceBarrier`,
+- [`rhi/barrier_types.cppm`](../../../engine/rhi/barrier_types.cppm) — `ResourceUsage`, `ResourceBarrier`,
   `ResourcePlacement` and `ResourceMemoryRequirements`, which the RHI owns rather than the graph.
-- [`renderer/common/transient_pool.cppm`](../common/transient_pool.cppm) — where transients actually come
+- [`renderer/common/transient_pool.cppm`](../../../engine/renderer/common/transient_pool.cppm) — where transients actually come
   from, and the other half of the aliasing story.
-- [`tests/src/renderer/frame_graph/`](../../../../tests/src/renderer/frame_graph/) — correctness
+- [`tests/src/renderer/frame_graph/`](../../../tests/src/renderer/frame_graph/) — correctness
   tests covering culling, ordering, lifetimes, barriers and aliasing, plus a deferred-renderer-shaped
   integration test. These double as worked examples.
-- [`benchmarks/src/renderer/frame_graph/`](../../../../benchmarks/src/renderer/frame_graph/) and
-  [`benchmarks/README.md`](../../../../benchmarks/README.md) — declare, compile and execute
+- [`benchmarks/src/renderer/frame_graph/`](../../../benchmarks/src/renderer/frame_graph/) and
+  [`benchmarks/README.md`](../../../benchmarks/README.md) — declare, compile and execute
   measurements.
-- [`core/jobs/README.md`](../../core/jobs/README.md) — the job system that `RecordParallel` fans out
+- [`docs/jobs/job_system.md`](../../jobs/job_system.md) — the job system that `RecordParallel` fans out
   across.

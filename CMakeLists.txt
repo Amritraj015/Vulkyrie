@@ -38,7 +38,9 @@ endif()
 # -------------------------------------
 # Include dependencies configuration
 # -------------------------------------
-include(Dependencies.cmake)
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+include(Dependencies)
+include(VulkyrieLibrary)
 
 # -------------------------------------
 # Build the Vulkyrie Engine.

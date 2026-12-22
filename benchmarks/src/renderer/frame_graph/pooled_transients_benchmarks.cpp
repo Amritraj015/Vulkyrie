@@ -12,7 +12,7 @@ import benchmarks.support.benchmark_support;
 import vulkyrie.renderer.frame_graph.frame_graph;
 import vulkyrie.renderer.frame_graph.resources.frame_graph_texture;
 import tests.renderer.support.mock_backend;
-import vulkyrie.types;
+import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.memory.allocators.arena_allocator;
@@ -22,9 +22,9 @@ import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.renderer.common.transient_registry;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
 import vulkyrie.renderer.frame_graph.frame_graph_core;
-import vulkyrie.renderer.rhi.formats;
-import vulkyrie.renderer.rhi.resource_types;
-import vulkyrie.renderer.rhi.rhi_types;
+import vulkyrie.rhi.formats;
+import vulkyrie.rhi.resource_types;
+import vulkyrie.rhi.rhi_types;
 
 using namespace Vulkyrie;
 

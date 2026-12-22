@@ -9,7 +9,7 @@
 
 import std;
 import vulkyrie.memory.memory_tracker;
-import vulkyrie.types;
+import vulkyrie.core.types;
 import vulkyrie.memory.memory_scope;
 import vulkyrie.memory.memory_tag;
 
