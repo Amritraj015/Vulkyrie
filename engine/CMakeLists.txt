@@ -16,9 +16,10 @@ target_compile_features(engine PUBLIC cxx_std_26)
 # ---------------------------
 # Engine Version Constants (Generated)
 # ---------------------------
+# Generated as the module `vulkyrie.core.version`, added to the public module set below.
 configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/include/version.h.in
-    ${CMAKE_CURRENT_BINARY_DIR}/generated/vulkyrie_version.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/core/version.cppm.in
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/core/version.cppm
     @ONLY
 )
 
@@ -31,7 +32,6 @@ target_include_directories(engine
         $<INSTALL_INTERFACE:include>
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${CMAKE_CURRENT_BINARY_DIR}/generated
         # ${Stb_INCLUDE_DIR}
         ${STB_INCLUDE_DIRS} # Defined in Dependencies.cmake in the root directory.
 )
@@ -85,8 +85,8 @@ if(ENGINE_PUBLIC_MODULES OR ENGINE_TEST_VISIBLE_MODULES)
     target_sources(engine
         PUBLIC
             FILE_SET CXX_MODULES
-            BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src
-            FILES ${ENGINE_PUBLIC_MODULES} ${ENGINE_TEST_VISIBLE_MODULES}
+            BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR}/generated
+            FILES ${ENGINE_PUBLIC_MODULES} ${ENGINE_TEST_VISIBLE_MODULES} ${CMAKE_CURRENT_BINARY_DIR}/generated/core/version.cppm
     )
 endif()
 

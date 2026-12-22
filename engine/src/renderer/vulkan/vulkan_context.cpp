@@ -3,8 +3,6 @@ module;
 #include "vulkyrie_macros.h"
 #include "renderer/vulkan/vulkan_macros.h"
 
-#include <vulkyrie_version.h>
-
 // Vulkan's header before GLFW's, or GLFW leaves out `glfwCreateWindowSurface`.
 #include <volk.h>
 #include <vk_mem_alloc.h>
@@ -14,6 +12,7 @@ module vulkyrie.renderer.vulkan.vulkan_context;
 
 import std;
 import vulkyrie.core.utilities;
+import vulkyrie.core.version;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.renderer.rhi.resource_types;
 import vulkyrie.renderer.vulkan.vulkan_utilities;

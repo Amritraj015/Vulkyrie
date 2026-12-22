@@ -7,24 +7,39 @@ module;
 module vulkyrie.input.inputs;
 
 import std;
-import vulkyrie.core.application;
+import vulkyrie.core.logger;
 
 namespace Vulkyrie {
 
+    namespace {
+
+        /** @brief The window the input functions poll; set by `detail::BindInputWindow`. */
+        GLFWwindow *gInputWindow = nullptr;
+
+    } // namespace
+
     [[nodiscard]] bool IsKeyPressed(const KeyCode key) {
-        return glfwGetKey(static_cast<GLFWwindow *>(Application::GetSingleton().GetWindowHandle()), static_cast<u16>(key)) == GLFW_PRESS;
+        VASSERT(nullptr != gInputWindow, "Input polled with no window bound.");
+        return glfwGetKey(gInputWindow, static_cast<u16>(key)) == GLFW_PRESS;
     }
 
     [[nodiscard]] bool IsMouseButtonPressed(const MouseButton button) {
-        return glfwGetMouseButton(static_cast<GLFWwindow *>(Application::GetSingleton().GetWindowHandle()), static_cast<u8>(button)) == GLFW_PRESS;
+        VASSERT(nullptr != gInputWindow, "Input polled with no window bound.");
+        return glfwGetMouseButton(gInputWindow, static_cast<u8>(button)) == GLFW_PRESS;
     }
 
     [[nodiscard]] std::pair<f32, f32> GetMousePosition() {
+        VASSERT(nullptr != gInputWindow, "Input polled with no window bound.");
+
         double xpos, ypos;
 
-        glfwGetCursorPos(static_cast<GLFWwindow *>(Application::GetSingleton().GetWindowHandle()), &xpos, &ypos);
+        glfwGetCursorPos(gInputWindow, &xpos, &ypos);
 
         return { static_cast<f32>(xpos), static_cast<f32>(ypos) };
+    }
+
+    void detail::BindInputWindow(void *nativeWindow) noexcept {
+        gInputWindow = static_cast<GLFWwindow *>(nativeWindow);
     }
 
 } // namespace Vulkyrie

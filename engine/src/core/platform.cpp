@@ -24,6 +24,7 @@ import vulkyrie.core.types.static_string;
 import vulkyrie.events.enums.key_code;
 import vulkyrie.events.enums.key_modifier;
 import vulkyrie.events.enums.mouse_button;
+import vulkyrie.input.inputs;
 
 namespace Vulkyrie {
     /** @brief Converts a GLFW key code to a Vulkyrie key code.
@@ -350,6 +351,7 @@ namespace Vulkyrie {
     }
 
     Platform::~Platform() {
+        detail::BindInputWindow(nullptr);
         glfwDestroyWindow(static_cast<GLFWwindow *>(pWindow));
         glfwTerminate();
     }
@@ -393,6 +395,8 @@ namespace Vulkyrie {
             // Return an error code.
             return StatusCode::FailedToCreateWindow;
         }
+
+        detail::BindInputWindow(pWindow);
 
         // Set the window user pointer to this instance.
         glfwSetWindowUserPointer(static_cast<GLFWwindow *>(pWindow), &mEventCallbackFn);

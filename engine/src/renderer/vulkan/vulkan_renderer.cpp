@@ -1,4 +1,4 @@
-module vulkyrie.renderer.renderer;
+module vulkyrie.renderer.vulkan.vulkan_renderer;
 
 import vulkyrie.renderer.renderer_impl;
 import vulkyrie.renderer.backend_concepts;

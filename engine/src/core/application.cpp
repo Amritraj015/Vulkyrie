@@ -2,8 +2,6 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <vulkyrie_version.h>
-
 module vulkyrie.core.application;
 
 import std;
@@ -18,12 +16,15 @@ import vulkyrie.core.graphics_api;
 import vulkyrie.core.time_step;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.static_string;
+import vulkyrie.core.version;
 import vulkyrie.events.application.window_created_event;
 import vulkyrie.events.application.window_resized_event;
 import vulkyrie.events.event;
 import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.rhi.capabilities;
 import vulkyrie.renderer.rhi.rhi_types;
+import vulkyrie.renderer.open_gl.open_gl_renderer;
+import vulkyrie.renderer.vulkan.vulkan_renderer;
 
 namespace Vulkyrie {
 
@@ -36,6 +37,19 @@ namespace Vulkyrie {
                 .EnableVSync = settings.GraphicsSettings.EnableVSync,
                 .GraphicsAPI = settings.GraphicsSettings.API,
             };
+        }
+
+        [[nodiscard]] Scope<Renderer> CreateRenderer(const GraphicsAPI api, const DeviceCreationInfo &info) {
+            switch (api) {
+                case GraphicsAPI::Vulkan:
+                    return CreateVulkanRenderer(info);
+                case GraphicsAPI::OpenGL:
+                    return CreateOpenGLRenderer(info);
+                default:
+                    VASSERT(false, "Invalid Renderer Type");
+            };
+
+            std::unreachable();
         }
 
     } // namespace
@@ -67,7 +81,7 @@ namespace Vulkyrie {
         };
 
         // Try to initialzed the renderer.
-        mRenderer = Renderer::Create(graphicsSettings.API, info);
+        mRenderer = CreateRenderer(graphicsSettings.API, info);
 
         // Initialize the renderer context.
         VE_RETURN_ON_FAILURE(mRenderer->InitializeContext());

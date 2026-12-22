@@ -1,9 +1,9 @@
-#pragma once
+export module vulkyrie.core.version;
 
 import vulkyrie.core.types.static_string;
 import vulkyrie.types;
 
-namespace Vulkyrie {
+export namespace Vulkyrie {
 
     inline constexpr StaticString kEngineName = "@PROJECT_NAME@";
     inline constexpr u32 kEngineMajorVersion = @PROJECT_VERSION_MAJOR@;

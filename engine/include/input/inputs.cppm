@@ -24,4 +24,14 @@ export namespace Vulkyrie {
      */
     [[nodiscard]] std::pair<f32, f32> GetMousePosition();
 
+    namespace detail {
+
+        /** @brief Sets the window the input functions poll. `Platform` binds its window once created and unbinds it
+         * before destroying it; the input functions must not run while no window is bound.
+         * @param nativeWindow The native window handle, or null to unbind.
+         */
+        void BindInputWindow(void *nativeWindow) noexcept;
+
+    } // namespace detail
+
 } // namespace Vulkyrie
