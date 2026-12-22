@@ -484,6 +484,13 @@ committed once he approves: one commit per step. The test suite runs once, after
 5. **Tests and benchmarks folders** (decision 9). `git mv` the two `core/jobs/` folders, rename the support
    module, and update its importers and the `docs/jobs/job_system.md` links to them.
 
+   **Done (2026-12-21).**
+   - Both compilers build, compiling all 11 test files and 3 benchmark files from the new folders.
+   - The four `docs/jobs/job_system.md` links to the moved folders and `benchmarks/README.md` now resolve from
+     `docs/jobs/`. Its engine links wait for step 6.
+   - The `benchmarks/README.md` layout block moved into this step from step 6, since it only names the moved
+     folder.
+
 6. **Documentation.**
    - **`docs/architecture.md`** (new). Sections:
      1. Purpose: the engine's structure, the rules that keep it, and where each kind of code goes. It describes
@@ -527,7 +534,7 @@ committed once he approves: one commit per step. The test suite runs once, after
        `application.cpp`".
    - **`docs/jobs/job_system.md` and `docs/renderer/frame_graph/frame_graph.md`:** relative links to the new
      paths. They're broken today: they assume the documents sit in `engine/include/…`.
-   - **`benchmarks/README.md`:** the layout block (`jobs/` instead of `core/jobs/`).
+   - **`benchmarks/README.md`:** the layout block (`jobs/` instead of `core/jobs/`), done in step 5.
    - **`.claude/plans/roadmap.md`:** its two links to `engine/include/core/jobs/README.md` and
      `engine/include/renderer/frame_graph/README.md`, broken since those files became `docs/jobs/job_system.md` and
      `docs/renderer/frame_graph/frame_graph.md`.

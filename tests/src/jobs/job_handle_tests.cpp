@@ -8,7 +8,7 @@
 
 import std;
 import vulkyrie.jobs.job_system;
-import tests.core.jobs.jobs_test_support;
+import tests.jobs.jobs_test_support;
 import vulkyrie.core.types;
 import vulkyrie.jobs.job;
 

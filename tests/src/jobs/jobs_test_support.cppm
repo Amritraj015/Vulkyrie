@@ -2,7 +2,7 @@ module;
 
 #include "vulkyrie_macros.h"
 
-export module tests.core.jobs.jobs_test_support;
+export module tests.jobs.jobs_test_support;
 
 import vulkyrie.jobs.job_system;
 

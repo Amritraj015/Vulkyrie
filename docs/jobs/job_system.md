@@ -651,7 +651,7 @@ inside a job it submits, no matter which worker actually executes it.
 - `AddDependency(job, dependsOn)` must run after `Create(job)` and before `Schedule(job)` — never
   after. In debug builds this is asserted; in release it's contained (skipped) rather than
   corrupting an unrelated job's state, but the fix is always to reorder the caller's code.
-  See the release-only [misuse tests](../../../../tests/src/core/jobs/job_misuse_release_tests.cpp)
+  See the release-only [misuse tests](../../tests/src/jobs/job_misuse_release_tests.cpp)
   for exactly what "contained" means.
 - A job's callable must not let an exception escape — on a worker thread that terminates the
   process; on the inline path it unwinds through the scheduler and leaks the slot.
@@ -668,9 +668,9 @@ inside a job it submits, no matter which worker actually executes it.
 - [`job_system.cpp`](../../../src/core/jobs/job_system.cpp),
   [`job_queue.cppm`](../../../src/core/jobs/job_queue.cppm) — the implementation; heavily commented at
   the point of every non-obvious decision.
-- [`tests/src/core/jobs/`](../../../../tests/src/core/jobs/) — correctness tests, including the
+- [`tests/src/jobs/`](../../tests/src/jobs/) — correctness tests, including the
   graph-shape tests, the deque's exactly-once stress test, and the release-only misuse/recovery
   tests referenced above.
-- [`benchmarks/src/core/jobs/`](../../../../benchmarks/src/core/jobs/) and
-  [`benchmarks/README.md`](../../../../benchmarks/README.md) — throughput and scaling
+- [`benchmarks/src/jobs/`](../../benchmarks/src/jobs/) and
+  [`benchmarks/README.md`](../../benchmarks/README.md) — throughput and scaling
   measurements for this system.
