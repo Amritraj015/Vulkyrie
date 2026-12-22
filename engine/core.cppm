@@ -1,5 +1,5 @@
 // Apps and tests only: engine libraries don't link `Vulkyrie::Engine`.
-// Every public module under engine/core/ is listed here except `log_formatting`, which only tests import.
+// Every public module under engine/core/ is listed here except `log_formatting`, public only so tests can import it.
 export module vulkyrie.core;
 
 export import vulkyrie.core.constants;

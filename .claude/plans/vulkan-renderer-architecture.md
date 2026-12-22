@@ -22,30 +22,30 @@ narrower slice that makes it do something real.
 
 ### Built and reusable
 
-- **`core/types/handle.h`** implements `Handle<T>` (plain index) and `GenerationalHandle<T>` (20-bit
+- **`core/types/handle.cppm`** implements `Handle<T>` (plain index) and `GenerationalHandle<T>` (20-bit
   index + 12-bit generation packed into a `u32`), each `static_assert`ed trivially copyable with
-  `sizeof == sizeof(u32)`. `renderer/rhi/rhi_types.h` builds `BufferHandle`, `TextureHandle`,
+  `sizeof == sizeof(u32)`. `rhi/rhi_types.cppm` builds `BufferHandle`, `TextureHandle`,
   `SamplerHandle`, `PipelineHandle`, `QueryHeapHandle`, `ShaderHandle` and `HeapHandle` on top of it.
   The frame graph reuses the same primitives.
-- **The job system** (`core/jobs/`, documented in its own
-  [README](engine/include/core/jobs/README.md)) is implemented: lock-free work stealing,
+- **The job system** (`jobs/`, documented in
+  [docs/jobs/job_system.md](../../docs/jobs/job_system.md)) is implemented: lock-free work stealing,
   dependency-graph scheduling, `parallel_for`. It uses the trampoline-dispatch pattern
   (`InvokeFn = void(*)(void*)`, inline payload, null `Destroy` for trivially-destructible captures) that
   the frame graph's own allocation-free design mirrors. This is what `RecordParallel` fans work across.
-- **The frame graph** (`renderer/frame_graph/`, documented in its own
-  [README](engine/include/renderer/frame_graph/README.md)) is complete and mature: a public
+- **The frame graph** (`renderer/frame_graph/`, documented in
+  [docs/renderer/frame_graph/frame_graph.md](../../docs/renderer/frame_graph/frame_graph.md)) is complete and mature: a public
   `GetResource<T>(handle)` reachable from execute functors; a real topological sort (Kahn's algorithm)
   with cycle detection; `ResourceUsage`/`ResourceBarrier` structs carrying stage/access/layout/queue
   masks a backend can derive Vulkan barriers from, batched per pass; transient memory aliasing via
   `GetMemoryRequirements` + a placed `Create` overload, with a self-checking `FrameGraphAliasingReport`;
   `Record()`/`RecordParallel()`/`Submit()` split from `Execute()`; a single `FrameGraphContext` carrying
   `RenderContext`, `TransientResources` and `EmitBarriers`; and an allocation-free steady state after
-  warm-up. **Do not build a second one, and do not re-plan it** — see its README for the full API.
-  - Open limitations, per that README: `Import` seeds no initial usage, so the first barrier on an
+  warm-up. **Do not build a second one, and do not re-plan it** — see its document for the full API.
+  - Open limitations, per that document: `Import` seeds no initial usage, so the first barrier on an
     imported resource transitions from a state it may not be in; `ResourceUsage::QueueType` reaches the
     backend but nothing schedules passes onto queues; and **`FrameGraphBuffer` is a stub** whose
     `Create`/`Destroy` are commented out, so `FrameGraphTexture` is the only complete resource type.
-- **`renderer/renderer.h`** is the abstract seam — the only virtual dispatch in the stack:
+- **`renderer/renderer.cppm`** is the abstract seam — the only virtual dispatch in the stack:
   ```cpp
   class Renderer {
   public:
@@ -59,26 +59,27 @@ narrower slice that makes it do something real.
       [[nodiscard]] virtual const RendererStatistics &GetStatistics() const noexcept = 0;
   };
   ```
-- **`renderer/backends/backend_concepts.h`** defines `RendererBackend`, composed of six sub-concepts: a
+- **`rhi/backend_concepts.cppm`** defines `RendererBackend`, composed of six sub-concepts: a
   backend trait struct must name five collaborator types (`Context`, `Queue`, `CommandList`,
   `CommandPool`, `Swapchain`), five trivially-copyable handle types (`Image`, `Buffer`, `Sampler`,
   `Pipeline`, `ShaderModule`), a set of `static constexpr` constants, and specific member-function
-  shapes on `Context`/`Queue`/`CommandList`. `vulkan/vulkan_backend.h` and `open_gl/open_gl_backend.h`
+  shapes on `Context`/`Queue`/`CommandList`. `vulkan/internal/vulkan_backend.cppm` and `open_gl/internal/open_gl_backend.cppm`
   are the two trait structs, each checked by `static_assert(RendererBackend<…>)` in
   `vulkan_renderer.cpp` / `open_gl_renderer.cpp` next to the explicit
   `template class RendererImpl<…>;` instantiation.
-- **`renderer/backends/device.h`** — `Device<B>` owns `B::Context`, a `ShaderCompiler`, and
+- **`renderer/common/device.cppm`** — `Device<B>` owns `B::Context`, a `ShaderCompiler`, and
   `DeletionQueue<B>`, `TransientPool<B>`, `ShaderModuleCache<B>`, `PipelineCache<B>`.
-  **`src/renderer/renderer_impl.h`** — `RendererImpl<B> : Renderer` wraps one `Device<B>` and one
+  **`renderer/renderer_impl.cppm`** — `RendererImpl<B> : Renderer` wraps one `Device<B>` and one
   `B::Swapchain`. This is the single class both backends instantiate, in place of two hand-written,
   drifting `VulkanRenderer`/`OpenGLRenderer` classes.
-- **`Application`** (`core/application.h`/`.cpp`) is the sole lifecycle owner. `core/engine.h`/`.cpp` no
-  longer exist in the tree. `Application::Run()` calls
-  `mRenderer = Renderer::Create(mAppSettings.GraphicsSettings.API, {})` in the frame-setup path.
+- **`Application`** (`application/application.cppm`/`.cpp`) is the sole lifecycle owner. `core/engine.h`/`.cpp` no
+  longer exist in the tree. `Application::Run()` creates
+  the renderer in the frame-setup path through `CreateRenderer` (`application.cpp`), which calls the chosen backend's
+  factory.
 
 ### Still stubs
 
-Verified by reading every file under `engine/src/renderer/backends/`:
+Verified by reading every file under `engine/vulkan/` and `engine/open_gl/`:
 
 - `VulkanImage/Buffer/Sampler/Pipeline/ShaderModule` and their `OpenGL*` counterparts are empty structs
   — `struct VulkanImage{};`. No `Vk*` member anywhere in the tree.
@@ -177,7 +178,7 @@ These are cheap to fix now and expensive once more code leans on the current sha
 - **Upside.** Zero vtable overhead below the one seam that genuinely needs runtime dispatch — the
   graphics API is a startup config value, not a per-call decision. Handles are `static_assert`-enforced
   trivially-copyable POD at the concept boundary, not POD by convention. The capability constants encode
-  "GL literally cannot express this" at compile time, and `backend_concepts.h` documents *why* inline:
+  "GL literally cannot express this" at compile time, and `backend_concepts.cppm` documents *why* inline:
   GL has `GLsync` fences rather than monotonic `u64` timeline values, so `TimelineTarget()` has nothing
   to return; GL has no barrier objects carrying layouts; GL cannot place two textures on one allocation;
   GL contexts are thread-affine, so recording is a serial replay. One `RendererImpl<B>` replaces two
@@ -201,7 +202,7 @@ These are cheap to fix now and expensive once more code leans on the current sha
 
 ## Architecture
 
-### 1. RHI (`renderer/rhi/` + `renderer/backends/`)
+### 1. RHI (`rhi/` + `renderer/common/`)
 
 Scaffolding exists; what is missing, in dependency order:
 
@@ -214,7 +215,7 @@ Scaffolding exists; what is missing, in dependency order:
 - `TransientPool<B>` pooling anything.
 - The concept corrections in defects 2 and 3.
 
-### 2. Vulkan backend (`renderer/backends/vulkan/`)
+### 2. Vulkan backend (`vulkan/`)
 
 Instance and device selection, `DeviceCapabilities`, dedicated graphics/async-compute/async-transfer
 queues, a VMA allocator wired to a `GpuVram` memory-tracker bucket, a bindless global descriptor set
@@ -246,7 +247,7 @@ The graph-side work is done. What remains is backend-specific:
 - **Frames in flight:** `B::kFramesInFlight` is already a per-backend compile-time constant (2 for both),
   and `DeletionQueue<B>`'s bucket array is sized off it.
 
-### 5. Statistics (`renderer/rhi/rhi_types.h::RendererStatistics`)
+### 5. Statistics (`rhi/rhi_types.cppm::RendererStatistics`)
 
 The struct already carries `FrameIndex`, `TransientBytesPeak`, `PassesDeclared`, `PassesCulled`,
 `BarrierBatches`, `DrawCalls`, `PipelineBinds`, `CpuRecordMs`, `GraphCompileMs`, `GpuFrameMs` and
@@ -255,7 +256,7 @@ default-constructed member. Still needed: GPU timestamp and pipeline-statistics 
 `VK_EXT_memory_budget` + VMA stats feeding a `GpuVram` bucket, frame-pacing history, an ImGui HUD,
 `Profiler` chrome-tracing integration, CSV/JSON export, and `VK_EXT_debug_utils` object naming.
 
-### 6. Shader pipeline (`renderer/backends/{shader_compiler,shader_module_cache,pipeline_cache}.h`)
+### 6. Shader pipeline (`renderer/shaders/shader_compiler.cppm`, `renderer/common/{shader_module_cache,pipeline_cache}.cppm`)
 
 The seams exist and are empty. Offline `glslc`→SPIR-V for shipping, runtime `shaderc` for hot-reload,
 SPIRV-Cross reflection driving descriptor and pipeline layouts automatically, permutations via a
@@ -334,21 +335,21 @@ scheduled, not assumed.
 
 ## Representative files
 
-**Exist (stubs):** `renderer/{rhi/rhi_types,renderer}.h`;
-`renderer/backends/{backend_concepts,device,deletion_queue,transient_pool,pipeline_cache,shader_module_cache,shader_compiler}.h`;
-`src/renderer/renderer_impl.h`; `src/renderer/renderer.cpp`;
-`src/renderer/backends/vulkan/{vulkan_backend,vulkan_context,vulkan_types,vulkan_queue,vulkan_pool,vulkan_command_list,vulkan_swapchain}.h`
-plus `vulkan_context.cpp` and `vulkan_renderer.cpp`; the `open_gl/` mirror of the same list.
+**Exist (stubs):** `rhi/{rhi_types,backend_concepts}.cppm`; `renderer/renderer.cppm`;
+`renderer/common/{device,deletion_queue,transient_pool,pipeline_cache,shader_module_cache}.cppm`;
+`renderer/shaders/shader_compiler.cppm`; `renderer/renderer_impl.cppm`;
+`vulkan/internal/{vulkan_backend,vulkan_context,vulkan_types,vulkan_queue,vulkan_command_pool,vulkan_command_list,vulkan_swapchain}.cppm`
+plus `vulkan_context.cpp` and `vulkan/vulkan_renderer.{cppm,cpp}`; the `open_gl/` mirror of the same list.
 
 **To create:**
-`src/renderer/backends/vulkan/{vulkan_common,vulkan_loader,vulkan_platform,vulkan_instance,vulkan_physical_device,vulkan_device,vulkan_swapchain_support}.{h,cpp}`
-(see the phase-0 document for the decomposition); `renderer/stats/{renderer_stats.h,gpu_profiler.{h,cpp}}`;
-`renderer/{render_thread.{h,cpp},render_view.h}`; `editor/src/renderer_stats_panel.{h,cpp}`;
+`vulkan/internal/{vulkan_common,vulkan_loader,vulkan_platform,vulkan_instance,vulkan_physical_device,vulkan_device,vulkan_swapchain_support}.{cppm,cpp}`
+(see the phase-0 document for the decomposition); `renderer/stats/{renderer_stats.cppm,gpu_profiler.{cppm,cpp}}`;
+`renderer/{render_thread.{cppm,cpp},render_view.cppm}`; `editor/src/renderer_stats_panel.{cppm,cpp}`;
 `assets/shaders/*.glsl`.
 
-**To modify:** `core/application.{h,cpp}` (destruction order, populate `DeviceCreationInfo`, wire
-`Render()`/`OnWindowResize()`), `core/vulkyrie_glfw_platform.cpp` (API-neutral hardening), `vcpkg.json`,
-`Dependencies.cmake`, `engine/CMakeLists.txt`, the editor's ImGui backend.
+**To modify:** `application/application.{cppm,cpp}` (destruction order, populate `DeviceCreationInfo`, wire
+`Render()`/`OnWindowResize()`), `platform/platform.cpp` (API-neutral hardening), `vcpkg.json`,
+`cmake/Dependencies.cmake`, `engine/{renderer,vulkan}/CMakeLists.txt`, the editor's ImGui backend.
 
 ---
 
@@ -372,7 +373,7 @@ plus `vulkan_context.cpp` and `vulkan_renderer.cpp`; the `open_gl/` mirror of th
 
 - [vulkan-renderer-phase-0-bring-up.md](vulkan-renderer-phase-0-bring-up.md) — the first slice: design
   and ordered execution for Vulkan bring-up on this scaffolding.
-- [frame_graph/README.md](engine/include/renderer/frame_graph/README.md) and
-  [core/jobs/README.md](engine/include/core/jobs/README.md) — the two mature subsystems this plan
+- [docs/renderer/frame_graph/frame_graph.md](../../docs/renderer/frame_graph/frame_graph.md) and
+  [docs/jobs/job_system.md](../../docs/jobs/job_system.md) — the two mature subsystems this plan
   reuses. Both are the live source of truth for their areas.
 - [roadmap.md](roadmap.md) — cross-plan sequencing.

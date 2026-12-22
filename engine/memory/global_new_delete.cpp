@@ -9,7 +9,7 @@ import vulkyrie.memory.memory_scope;
 //
 // Defined UNCONDITIONALLY (even when the overrides below are compiled out) so the reference in
 // `memory_scope.cppm` always resolves. This is what forces the linker to keep this translation unit —
-// and therefore the operator new/delete replacements — when the `engine` static library is linked
+// and therefore the operator new/delete replacements — when the `vulkyrie_memory` static library is linked
 // into an executable. See memory_scope.cppm for the matching declaration + anchor variable.
 // ----------------------------------------------------------------------------------------------
 namespace Vulkyrie::detail {

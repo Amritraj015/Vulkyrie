@@ -29,10 +29,11 @@ export namespace Vulkyrie {
         inline thread_local constinit MemoryScopeStack tMemoryScopeStack{};
 
         // Anchor forcing the `global_new_delete.cpp` translation unit to be linked even out of the
-        // `engine` static library. Every importer runs this module's initializer, which calls the function,
-        // so the linker must pull in the object file that defines it — which also carries the `operator
-        // new`/`delete` replacements. `extern "C++"` because that file is outside this module: without it
-        // the declaration belongs to the module, its symbol name changes, and the link fails.
+        // `vulkyrie_memory` static library, which must hold both files. Every importer runs this module's
+        // initializer, which calls the function, so the linker must pull in the object file that defines it —
+        // which also carries the `operator new`/`delete` replacements. `extern "C++"` because that file is
+        // outside this module: without it the declaration belongs to the module, its symbol name changes, and
+        // the link fails.
         extern "C++" int ForceLinkGlobalNewDelete();
         [[maybe_unused]] inline int gForceLinkGlobalNewDelete = ForceLinkGlobalNewDelete();
 

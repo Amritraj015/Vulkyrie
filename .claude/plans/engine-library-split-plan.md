@@ -438,7 +438,10 @@ committed once he approves: one commit per step. The test suite runs once, after
    - `job_queue` is imported by tests and benchmarks, so the jobs umbrella says so.
    - Five test and benchmark comments that named `engine/src` were rewritten: the job queue is "a public module
      only so tests and benchmarks can import it", and Catch2's `main` replaces `engine/main/main.cpp`.
-   - `clang-all-debug` and `gcc-all-debug` build, and `clang-format` passes on all 357 touched files.
+   - `clang-all-debug` and `gcc-all-debug` build.
+   - `clang-format` adds no violation, but ten of the 357 touched files fail it, each with the count it had before step
+     1 (list in step 6). This check passed the file list to zsh as one argument, so it checked nothing; step 6 re-ran
+     it one file at a time.
 
 4. **Split into libraries.**
    - Write `engine/<lib>/CMakeLists.txt` for the 14 libraries and `main/`, using decision 1's tables.
@@ -546,6 +549,37 @@ committed once he approves: one commit per step. The test suite runs once, after
      targets and binaries that don't change.
    - Leave alone Raj's uncommitted files: `.vscode/settings.json` and `docs/renderer/next_steps.md` (which names
      no engine path).
+
+   **Done (2026-12-21).**
+   - `docs/architecture.md` has the ten sections, with the purpose as its opening paragraph. Its citations were each
+     checked against the page they link: cmake-cxxmodules(7) and target_link_libraries(1) for CMake 4.3, the GNU ld
+     options page, and [class.mfct]/1.
+   - `CLAUDE.md` also drops `runtime` from the targets it says the repo builds: the folder exists, but the root
+     `CMakeLists.txt` never adds it.
+   - Every relative link in `docs/jobs/job_system.md`, `docs/renderer/frame_graph/frame_graph.md`, the renderer plan
+     and the roadmap resolves. The exception is the roadmap's link to `frame-graph-performance-and-correctness-plan.md`,
+     a file that was never in git.
+   - `vulkan-renderer-architecture.md` got every file reference that names a current file, not only the 12 lines,
+     since most of its paths are `.h` names from before the modules migration. Its analysis of that older code is
+     left for Raj:
+     - the bullet saying `Renderer::Create` gets a default-constructed `DeviceCreationInfo`, which `e179535` filled
+       in, so it keeps the old name;
+     - the forward-declared pipeline descriptors;
+     - the two orphan headers, which no longer exist;
+     - `vulkyrie_glfw_platform.cpp:346-347` and the `application.cpp` line numbers.
+   - Two code comments named "the `engine` static library" and now name `vulkyrie_memory`
+     (`memory/memory_scope.cppm`, `memory/global_new_delete.cpp`).
+   - The `core.cppm` and `jobs.cppm` umbrella comments from step 3 said only tests import `log_formatting` and
+     `job_queue`. The log sinks and `job_system.cpp` import them too, so the comments now say each is "public only
+     so tests (and benchmarks) can import it".
+   - `clang-format`, run one file at a time on the 357 C++ files the refactor touched, finds no new violation. Ten
+     files fail with the same counts they had before step 1, and are left as they are:
+     - `memory/allocators/{arena,free_list,stack}_allocator.cppm` and `memory/memory_scope.cppm`: one each;
+     - `physics/components/fixed_joint_component_store.cppm` and `physics/systems/broad_phase_system.cpp`: one each;
+     - `renderer/common/transient_registry.cppm`: six;
+     - `renderer/frame_graph/frame_graph_core.cpp` and `renderer/frame_graph/resources/frame_graph_texture.cppm`:
+       one each;
+     - `rhi/formats.cpp`: 51.
 
 ---
 
