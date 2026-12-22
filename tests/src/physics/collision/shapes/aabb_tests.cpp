@@ -1,5 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+// glm's `operator<<`, which Catch2 uses to print a failed vec3 comparison, needs `<iomanip>` visible here: the glm
+// module's interface drops the `<iomanip>` it includes, as glm's own code never uses it.
+#include <iomanip>
 
 import glm;
 import vulkyrie;

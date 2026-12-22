@@ -1,15 +1,10 @@
 # -------------------------------------
 # Global configuration
 # -------------------------------------
-cmake_minimum_required(VERSION 4.2)
-
-# CMake 4.3's ID for its experimental `import std;` gate. The ID can change between CMake releases: if configure
-# says `import std` support isn't enabled, set it to that release's (`Help/dev/experimental.rst` in CMake's source).
-set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
+cmake_minimum_required(VERSION 4.5)
 
 project(vulkyrie VERSION 0.0.1)
 set(CMAKE_CXX_STANDARD 26)
-set(CMAKE_CXX_MODULE_STD ON)
 
 # -------------------------------------
 # Options

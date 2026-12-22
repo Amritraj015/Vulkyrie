@@ -16,7 +16,7 @@ build, default `clang-all-debug`), `/test [preset] [name-or-tag]` (build + run t
 `/format-check [base-ref]` (clang-format + clang-tidy on files changed from `main`, read-only). The details below
 apply when running the underlying commands directly.
 
-Building requires **CMake 4.3** (the root `CMakeLists.txt` names 4.3's ID for the experimental `import std;` gate), a C++26 compiler (GCC/Clang/MSVC), **Ninja**, and **vcpkg** with `VCPKG_ROOT` set
+Building requires **CMake 4.5** (the first release with non-experimental `import std;` support), a C++26 compiler (GCC/Clang/MSVC), **Ninja**, and **vcpkg** with `VCPKG_ROOT` set
 (presets reference `$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`). Dependencies (glfw3, glad, glm, imgui,
 assimp, openal-soft, stb, catch2) are resolved via `vcpkg.json`/`cmake/Dependencies.cmake`. The code is C++20 modules
 (see Architecture); it is verified with Clang 23 and GCC 16, and the MSVC/MinGW presets are unbuilt.

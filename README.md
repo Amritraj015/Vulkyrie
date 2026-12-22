@@ -21,7 +21,7 @@
 
 Make sure you have the following installed:
 
-- **CMake** (version 4.2 or higher)
+- **CMake** (version 4.5 or higher)
 - A C/C++ compiler that supports C++26, such as:
   - **GCC**
   - **MSVC**

@@ -65,9 +65,9 @@ graph BT
 - **CMake enforces the direction.** A target's build learns only the modules of the targets it links, directly or
   through their PUBLIC dependencies: its collate step depends on "the collate results of any dependent targets which
   provide C++ modules"
-  ([cmake-cxxmodules(7), Generate](https://cmake.org/cmake/help/v4.3/manual/cmake-cxxmodules.7.html#generate)). A
+  ([cmake-cxxmodules(7), Generate](https://cmake.org/cmake/help/v4.5/manual/cmake-cxxmodules.7.html#generate)). A
   module from another target's PRIVATE module set can't be imported at all
-  ([Module Visibility](https://cmake.org/cmake/help/v4.3/manual/cmake-cxxmodules.7.html#module-visibility)). An
+  ([Module Visibility](https://cmake.org/cmake/help/v4.5/manual/cmake-cxxmodules.7.html#module-visibility)). An
   import from any other library fails the build, because the compiler can't find the module. The listing rule above
   is not checked: a module that arrives through another library's PUBLIC dependency compiles, so review catches it.
 - **To add a dependency,** add the library to `PUBLIC_DEPS` or `PRIVATE_DEPS` in `engine/<lib>/CMakeLists.txt`, and
@@ -94,7 +94,7 @@ graph BT
   `renderer/internal/stb_image.cpp` and `vulkan/internal/vulkan_memory_allocator_impl.cpp`.
 - **`internal/` holds private modules.** Every `.cppm` under `engine/<lib>/internal/` is in the library's PRIVATE
   module set. Other targets can't import it, and neither can the library's own public modules
-  ([Module Visibility](https://cmake.org/cmake/help/v4.3/manual/cmake-cxxmodules.7.html#module-visibility)): only
+  ([Module Visibility](https://cmake.org/cmake/help/v4.5/manual/cmake-cxxmodules.7.html#module-visibility)): only
   its implementation files and other `internal/` modules can. The folder is `internal` because `private` is a
   keyword and can't appear in a module name.
 - **Modules that tests import are public.** `jobs/job_queue.cppm` and `core/log_formatting.cppm` are ordinary public
@@ -126,7 +126,7 @@ graph BT
 
 - **Each library links its third-party libraries PRIVATE.** A static library still passes its PRIVATE dependencies
   on to the executables that link it, as link dependencies without their include folders or definitions
-  ([target_link_libraries(1), Linking Object Libraries](https://cmake.org/cmake/help/v4.3/command/target_link_libraries.html#linking-object-libraries)).
+  ([target_link_libraries(1), Linking Object Libraries](https://cmake.org/cmake/help/v4.5/command/target_link_libraries.html#linking-object-libraries)).
 - **Only implementation files and `internal/` modules include third-party headers.** That keeps Vulkan, OpenGL,
   GLFW and OpenAL types out of every public module, so no library outside `vulkan`, `open_gl`, `platform` and
   `audio` sees them.
@@ -231,15 +231,14 @@ If step 1 or 3 fails, `main` returns its status code. If `CreateApplication()` r
 
 ## Build cost
 
-- **A public module compiles twice; an `internal/` one compiles once.** CMake compiles a library's public modules
-  for the library, then again in a synthetic target that builds only their compiled interfaces (BMIs), for
-  importing targets. Importers never get the library's own BMIs, because "the compatibility of BMI files is extremely
-  narrow and cannot be shared between arbitrary import instances", and there is one synthetic target per library
-  because CMake "currently assumes that all usages are compatible"
-  ([cmake-cxxmodules(7), Generate](https://cmake.org/cmake/help/v4.3/manual/cmake-cxxmodules.7.html#generate)).
-  Here both compiles use the same flags apart from the one that skips the object file (`--precompile` for Clang,
-  `-fmodule-only` for GCC), so the second is duplicate work, and a module that only its own library uses belongs in
-  `internal/`.
+- **Each module compiles once.** An importing target reuses the library's own compiled interfaces (BMIs) when the
+  two have the same compile options, ignoring warnings, definitions and include paths, and the same C++ standard
+  settings; otherwise CMake builds a second copy of every module it imports, in a synthetic target with the
+  importer's options ([cmake-cxxmodules(7), Generate](https://cmake.org/cmake/help/v4.5/manual/cmake-cxxmodules.7.html#generate),
+  and `GetTargetForCxxModules` in CMake's `cmGeneratorTarget.cxx`). Every target here matches, so the only synthetic
+  target is `@cmake_cxx_std@synth_0`, which builds `std` once: CMake treats the standard library as an imported
+  target, and imported modules are built only in synthetic targets. A non-warning `target_compile_options` on one
+  target brings the copies back for everything it imports.
 - **Each library adds a scan and a collate step** to the build.
 - **Never include a glm header** ([Third-party code](#third-party-code)).
 - **Mark hot functions that other files call `VE_INLINE`.** A member function defined in its class is implicitly

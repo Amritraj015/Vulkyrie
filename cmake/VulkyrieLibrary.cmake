@@ -11,8 +11,6 @@ function(vulkyrie_set_warnings target)
                 -Wsign-conversion
                 -Wpedantic
                 -Werror
-                # CMake recompiles each module interface for every importing target and passes Clang an unused -c.
-                $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-unused-command-line-argument>
         )
     endif()
 endfunction()
@@ -47,26 +45,17 @@ function(vulkyrie_add_library lib)
     add_library(Vulkyrie::${ARG_ALIAS} ALIAS ${target})
     target_compile_features(${target} PUBLIC cxx_std_26)
 
-    # Each set only when non-empty: CMake builds a library's modules again for its importers, and generation fails
-    # when that copy has no sources.
-    if(public_modules)
-        target_sources(${target}
-            PUBLIC
-                FILE_SET CXX_MODULES
-                BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR} ${ARG_EXTRA_BASE_DIRS}
-                FILES ${public_modules}
-        )
-    endif()
-
-    if(internal_modules)
-        target_sources(${target}
-            PRIVATE
-                FILE_SET ${target}_internal
-                TYPE CXX_MODULES
-                BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}
-                FILES ${internal_modules}
-        )
-    endif()
+    target_sources(${target}
+        PUBLIC
+            FILE_SET CXX_MODULES
+            BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR} ${ARG_EXTRA_BASE_DIRS}
+            FILES ${public_modules}
+        PRIVATE
+            FILE_SET ${target}_internal
+            TYPE CXX_MODULES
+            BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}
+            FILES ${internal_modules}
+    )
 
     vulkyrie_set_warnings(${target})
 
