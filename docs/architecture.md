@@ -232,11 +232,14 @@ If step 1 or 3 fails, `main` returns its status code. If `CreateApplication()` r
 ## Build cost
 
 - **A public module compiles twice; an `internal/` one compiles once.** CMake compiles a library's public modules
-  for the library, then again in a synthetic target that builds their compiled interfaces (BMIs) for importing
-  targets, one per library: "CMake currently assumes that all usages are compatible and will only create one set of
-  BMIs for each target"
-  ([cmake-cxxmodules(7), Generate](https://cmake.org/cmake/help/v4.3/manual/cmake-cxxmodules.7.html#generate)), so a
-  module that only its own library uses belongs in `internal/`.
+  for the library, then again in a synthetic target that builds only their compiled interfaces (BMIs), for
+  importing targets. Importers never get the library's own BMIs, because "the compatibility of BMI files is extremely
+  narrow and cannot be shared between arbitrary import instances", and there is one synthetic target per library
+  because CMake "currently assumes that all usages are compatible"
+  ([cmake-cxxmodules(7), Generate](https://cmake.org/cmake/help/v4.3/manual/cmake-cxxmodules.7.html#generate)).
+  Here both compiles use the same flags apart from the one that skips the object file (`--precompile` for Clang,
+  `-fmodule-only` for GCC), so the second is duplicate work, and a module that only its own library uses belongs in
+  `internal/`.
 - **Each library adds a scan and a collate step** to the build.
 - **Never include a glm header** ([Third-party code](#third-party-code)).
 - **Mark hot functions that other files call `VE_INLINE`.** A member function defined in its class is implicitly
