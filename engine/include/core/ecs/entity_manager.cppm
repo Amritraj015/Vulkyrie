@@ -3,11 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <deque>
-#include <vector>
 
 export module vulkyrie.core.ecs.entity_manager;
 
+import std;
 import vulkyrie.core.ecs.entity;
 import vulkyrie.types;
 

@@ -1,9 +1,6 @@
-module;
-
-#include <string>
-
 export module vulkyrie.events.event;
 
+import std;
 import vulkyrie.events.enums.event_type;
 import vulkyrie.types;
 

@@ -2,12 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <format>
-#include <string>
-#include <utility>
-
 export module vulkyrie.events.mouse.mouse_scrolled_event;
 
+import std;
 import vulkyrie.events.event;
 import vulkyrie.events.enums.event_category;
 import vulkyrie.types;

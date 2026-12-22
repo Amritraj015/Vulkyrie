@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <utility>
-
 export module vulkyrie.events.keyboard.key_event;
 
+import std;
 import vulkyrie.events.event;
 import vulkyrie.events.enums.event_category;
 import vulkyrie.events.enums.key_code;

@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.world:body.rigid_body;
 
+import glm;
 import :body.body;
 import vulkyrie.types;
 import vulkyrie.core.logger;

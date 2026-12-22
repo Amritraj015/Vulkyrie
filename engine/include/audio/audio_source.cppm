@@ -1,9 +1,6 @@
-module;
-
-#include <glm/glm.hpp>
-
 export module vulkyrie.audio.audio_source;
 
+import glm;
 import vulkyrie.types;
 import vulkyrie.debug.profiler;
 

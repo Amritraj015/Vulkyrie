@@ -3,10 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
 
 export module vulkyrie.physics.world:types.collision_callback;
 
+import std;
 import vulkyrie.physics.types.contact_point;
 import vulkyrie.physics.types.contact_pair;
 import vulkyrie.physics.types.contact_manifold;

@@ -2,12 +2,10 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <vector>
-
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.world:collision.shapes.concave_shape;
 
+import std;
+import glm;
 import :collision.shapes.collision_shape;
 import :collision.shapes.triangle_shape;
 import vulkyrie.types;

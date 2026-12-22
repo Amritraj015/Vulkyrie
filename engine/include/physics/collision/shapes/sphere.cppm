@@ -1,11 +1,6 @@
-module;
-
-#include <cmath>
-#include <numbers>
-#include <vector>
-
 export module vulkyrie.physics.collision.shapes.sphere;
 
+import std;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

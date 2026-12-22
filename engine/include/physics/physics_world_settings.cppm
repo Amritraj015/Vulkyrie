@@ -1,12 +1,7 @@
-module;
-
-#include <numbers>
-#include <string>
-
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.physics_world_settings;
 
+import std;
+import glm;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

@@ -8,6 +8,7 @@ find_package(volk CONFIG REQUIRED)
 find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 find_package(unofficial-spirv-reflect CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
+find_path(GLM_MODULE_DIR "glm/glm.cppm" REQUIRED)
 find_package(imgui CONFIG REQUIRED)
 find_package(assimp CONFIG REQUIRED)
 find_package(OpenAL CONFIG REQUIRED)
@@ -21,3 +22,22 @@ find_path(STB_INCLUDE_DIRS "stb_image.h")
 if(VULKYRIE_BUILD_TESTS OR VULKYRIE_BUILD_BENCHMARKS)
     find_package(Catch2 CONFIG REQUIRED)
 endif()
+
+# glm's own module, `import glm;`. Nothing in the project includes a glm header: a module that includes glm while
+# importing another that does merges the two copies, which cost 15-30 s per file.
+add_library(glm_module STATIC)
+target_sources(glm_module
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS ${GLM_MODULE_DIR}
+        FILES ${GLM_MODULE_DIR}/glm/glm.cppm
+)
+target_link_libraries(glm_module PUBLIC glm::glm)
+# The inline namespaces export the gtc and gtx extensions (`length2`, `to_string`) as `glm::` rather than
+# `glm::gtx::`, as glm's headers declare them.
+target_compile_definitions(glm_module
+    PUBLIC
+        GLM_ENABLE_EXPERIMENTAL
+        GLM_GTC_INLINE_NAMESPACE
+        GLM_GTX_INLINE_NAMESPACE
+)

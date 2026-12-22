@@ -3,12 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <unordered_map>
-#include <unordered_set>
-#include <vector>
 
 export module vulkyrie.physics.world:systems.collision_system;
 
+import std;
 import vulkyrie.core.types.pair;
 import :collision.collider;
 import :components.collider_component_store;

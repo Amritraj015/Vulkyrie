@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <limits>
-
 export module vulkyrie.renderer.open_gl.open_gl_swapchain;
 
+import std;
 import vulkyrie.core.types.application_types;
 import vulkyrie.renderer.open_gl.open_gl_context;
 import vulkyrie.types;

@@ -2,12 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <array>
-#include <cstdint>
-#include <string>
-
 export module vulkyrie.memory.callstack;
 
+import std;
 import vulkyrie.memory.memory_record;
 
 export namespace Vulkyrie {

@@ -4,10 +4,9 @@ module;
 
 #include <cstddef>
 
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
 
+import glm;
 import vulkyrie.physics.world;
 import vulkyrie.types;
 import vulkyrie.physics.components.transform_component_store;

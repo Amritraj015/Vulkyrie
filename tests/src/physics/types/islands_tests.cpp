@@ -1,9 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
-#include <tuple>
-#include <vector>
 
+import std;
 import vulkyrie;
 
 using namespace Vulkyrie;

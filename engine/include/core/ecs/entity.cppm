@@ -3,10 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <functional>
 
 export module vulkyrie.core.ecs.entity;
 
+import std;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

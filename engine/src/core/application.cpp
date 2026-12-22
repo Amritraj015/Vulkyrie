@@ -2,14 +2,11 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
-#include <memory>
-#include <ranges>
-
 #include <vulkyrie_version.h>
 
 module vulkyrie.core.application;
 
+import std;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.platform;
 import vulkyrie.events.application.window_closed_event;

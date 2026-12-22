@@ -2,13 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <cmath>
 #include <cstddef>
-
-#include <glm/glm.hpp>
 
 module vulkyrie.physics.types.convex_mesh;
 
+import std;
+import glm;
 import vulkyrie.types;
 import vulkyrie.core.logger;
 import vulkyrie.physics.types.half_edge_mesh;

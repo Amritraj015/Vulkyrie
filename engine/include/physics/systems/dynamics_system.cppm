@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.world:systems.dynamics_system;
 
+import glm;
 import vulkyrie.core.time_step;
 import :components.collider_component_store;
 import :components.rigid_body_component_store;

@@ -1,9 +1,6 @@
-module;
-
-#include <glm/glm.hpp>
-
 module vulkyrie.physics.world;
 
+import glm;
 import vulkyrie.types;
 import vulkyrie.physics.collision.shapes.aabb;
 import vulkyrie.physics.physics_constants;

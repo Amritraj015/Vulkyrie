@@ -2,15 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <atomic>
-#include <cstddef>
-#include <memory>
-#include <new>
-#include <type_traits>
-#include <utility>
-
 export module vulkyrie.core.jobs.job;
 
+import std;
 import vulkyrie.types;
 import vulkyrie.memory.memory_tag;
 

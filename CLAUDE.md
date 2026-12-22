@@ -16,7 +16,7 @@ build, default `clang-all-debug`), `/test [preset] [name-or-tag]` (build + run t
 `/format-check [base-ref]` (clang-format + clang-tidy on files changed from `main`, read-only). The details below
 apply when running the underlying commands directly.
 
-Building requires **CMake 4.2+**, a C++26 compiler (GCC/Clang/MSVC), **Ninja**, and **vcpkg** with `VCPKG_ROOT` set
+Building requires **CMake 4.3** (the root `CMakeLists.txt` names 4.3's ID for the experimental `import std;` gate), a C++26 compiler (GCC/Clang/MSVC), **Ninja**, and **vcpkg** with `VCPKG_ROOT` set
 (presets reference `$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`). Dependencies (glfw3, glad, glm, imgui,
 assimp, openal-soft, stb, catch2) are resolved via `vcpkg.json`/`Dependencies.cmake`. The code is C++20 modules
 (see Architecture); it is verified with Clang 23 and GCC 16, and the MSVC/MinGW presets are unbuilt.
@@ -134,13 +134,17 @@ modules are named `<target>.<path under the target's src/>` (e.g. `tests.rendere
   `vulkyrie.<dir>` (`include/<dir>.cppm`), are for apps and tests only, and list every public module by hand: add
   a new public module to its umbrella.
 - **A module file includes everything it uses.** Its global module fragment (`module;` … before `export module`)
-  includes `vulkyrie_macros.h` if it uses a macro, every std header, and every third-party header (glm, volk,
-  VMA, GLFW, glad): neither macros nor included headers come through an import. Imports aren't transitive
-  either: import each module whose names the file uses.
-- **Plain files** (apps, tests, `main.cpp`) include third-party and std headers before any `import`: Clang
+  includes `vulkyrie_macros.h` if it uses a macro and every third-party header (volk, VMA, GLFW, glad):
+  neither macros nor included headers come through an import. glm comes from `import glm;` (glm's own module,
+  built by `Dependencies.cmake`); never include a glm header, as a module that includes glm while importing one
+  that does merges the two copies, which costs 15–30 s per file. The standard library comes from `import std;`,
+  which exports no macros and no unqualified C names, so a file using `SIZE_MAX`, `stdout` or a bare `size_t`
+  still includes `<cstdint>`, `<cstdio>` or `<cstddef>`. Imports aren't transitive either: import each module
+  whose names the file uses.
+- **Plain files** (apps, tests, `main.cpp`) include third-party headers before any `import`, `import std;` too: Clang
   re-enters a `#pragma once` header that an imported module already included and fails with redefinitions.
 - **A member function defined in its class isn't implicitly `inline` in a module**, and Clang won't inline it
-  into another file. Mark hot ones `inline`/`VE_INLINE`; the Release benchmarks decide which.
+  into another file. Mark hot ones `VE_INLINE`; the Release benchmarks decide which.
 - `inline`/`VE_INLINE` on a declaration with no body is an error. Namespace-scope constants are `inline
   constexpr`, not `static`. `std::` specializations sit outside the `export` block.
 - A function declared in a module but defined outside it is `extern "C++"`: `CreateApplication`, which each app

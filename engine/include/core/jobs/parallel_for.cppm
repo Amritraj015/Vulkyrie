@@ -2,14 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
-#include <concepts>
-#include <cstddef>
-#include <type_traits>
-#include <vector>
-
 export module vulkyrie.core.jobs.parallel_for;
 
+import std;
 import vulkyrie.core.jobs.job;
 import vulkyrie.core.jobs.job_system;
 import vulkyrie.types;

@@ -1,11 +1,6 @@
-module;
-
-#include <format>
-#include <string>
-#include <utility>
-
 export module vulkyrie.events.application.window_created_event;
 
+import std;
 import vulkyrie.events.event;
 import vulkyrie.events.enums.event_category;
 import vulkyrie.core.types.application_types;

@@ -1,12 +1,6 @@
-module;
-
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <vector>
-
 export module vulkyrie.memory.memory_record;
 
+import std;
 import vulkyrie.memory.allocators.untracked_allocator;
 import vulkyrie.memory.memory_tag;
 

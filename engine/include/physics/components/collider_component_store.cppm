@@ -3,11 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <span>
-#include <vector>
 
 export module vulkyrie.physics.world:components.collider_component_store;
 
+import std;
 import vulkyrie.core.ecs.entity;
 import :collision.collider;
 import vulkyrie.physics.components.component_store;

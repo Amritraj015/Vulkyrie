@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.types.contact_manifold;
 
+import glm;
 import vulkyrie.core.ecs.entity;
 import vulkyrie.types;
 

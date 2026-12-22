@@ -2,13 +2,13 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <atomic>
 #include <cstddef>
 
 #include <volk.h>
 
 export module vulkyrie.renderer.vulkan.vulkan_host_allocator;
 
+import std;
 import vulkyrie.memory.allocators.heap_allocator;
 import vulkyrie.memory.memory_tag;
 

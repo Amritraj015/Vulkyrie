@@ -3,10 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
 
 export module vulkyrie.physics.types.islands;
 
+import std;
 import vulkyrie.core.ecs.entity;
 
 export namespace Vulkyrie {

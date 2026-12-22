@@ -2,14 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <array>
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 export module vulkyrie.physics.types.triangle_mesh;
 
+import std;
+import glm;
 import vulkyrie.core.logger;
 import vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;
 import vulkyrie.types;

@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <memory>
-
 export module vulkyrie.renderer.common.device;
 
+import std;
 import vulkyrie.renderer.backend_concepts;
 import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.common.pipeline_cache;

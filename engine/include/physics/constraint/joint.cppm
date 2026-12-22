@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.world:constraint.joint;
 
+import glm;
 import vulkyrie.core.ecs.entity;
 import vulkyrie.core.time_step;
 import vulkyrie.types;

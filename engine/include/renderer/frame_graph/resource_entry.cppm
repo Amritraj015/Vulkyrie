@@ -2,12 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <memory>
-#include <type_traits>
-#include <utility>
-
 export module vulkyrie.renderer.frame_graph.frame_graph:resource_entry;
 
+import std;
 import vulkyrie.core.logger;
 import :frame_graph_concepts;
 import vulkyrie.renderer.frame_graph.frame_graph_types;

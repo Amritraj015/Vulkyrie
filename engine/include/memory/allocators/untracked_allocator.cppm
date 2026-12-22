@@ -1,10 +1,10 @@
 module;
 
 #include <cstddef>
-#include <cstdlib>
-#include <new>
 
 export module vulkyrie.memory.allocators.untracked_allocator;
+
+import std;
 
 // NOTE: Deliberately imports no engine module. This allocator is what the memory tracker's own bookkeeping
 // runs on, so it must stay usable from the lowest layers of the memory subsystem without dragging other

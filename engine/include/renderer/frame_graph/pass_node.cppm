@@ -2,11 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <limits>
-#include <type_traits>
-
 export module vulkyrie.renderer.frame_graph.frame_graph_core:pass_node;
 
+import std;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
 import vulkyrie.types;
 import vulkyrie.core.types.static_string;
@@ -56,7 +54,7 @@ export namespace Vulkyrie {
          * @param createBegin Current end of the graph's create array, where this pass's create range starts.
          * @param readBegin Current end of the graph's read array.
          * @param writeBegin Current end of the graph's write array. */
-        inline PassNode(FrameGraphPassID passID, u32 createBegin, u32 readBegin, u32 writeBegin)
+        VE_INLINE PassNode(FrameGraphPassID passID, u32 createBegin, u32 readBegin, u32 writeBegin)
             : mPassID{ passID }
             , mCreateBegin{ createBegin }
             , mReadBegin{ readBegin }

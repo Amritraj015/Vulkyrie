@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-
 module vulkyrie.physics.world;
 
+import glm;
 import vulkyrie.types;
 import vulkyrie.core.logger;
 import vulkyrie.core.ecs.entity;

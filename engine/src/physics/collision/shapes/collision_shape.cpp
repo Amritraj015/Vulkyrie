@@ -1,10 +1,6 @@
-module;
-
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-
 module vulkyrie.physics.world;
 
+import glm;
 import vulkyrie.types;
 import vulkyrie.physics.collision.shapes.aabb;
 import vulkyrie.physics.components.transform_component_store;

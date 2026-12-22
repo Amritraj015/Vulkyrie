@@ -2,21 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
-#include <cmath>
 #include <cstddef>
-#include <filesystem>
-#include <functional>
-#include <optional>
-#include <string>
-#include <utility>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtx/norm.hpp>
 
 export module vulkyrie.core.utilities;
 
+import std;
+import glm;
 import vulkyrie.types;
 import vulkyrie.core.constants;
 import vulkyrie.core.logger;

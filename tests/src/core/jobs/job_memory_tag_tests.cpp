@@ -8,9 +8,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <atomic>
-#include <cstddef>
-
+import std;
 import vulkyrie.core.jobs.job_system;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.types;

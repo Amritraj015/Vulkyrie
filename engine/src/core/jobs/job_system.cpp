@@ -2,21 +2,6 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <bit>
-#include <chrono>
-#include <cstddef>
-#include <cstdlib>
-#include <format>
-#include <functional>
-#include <mutex>
-#include <optional>
-#include <stop_token>
-#include <thread>
-#include <vector>
-
 #if defined(VE_PLATFORM_LINUX)
 #include <pthread.h>
 #include <sched.h>
@@ -26,6 +11,7 @@ module;
 
 module vulkyrie.core.jobs.job_system;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.core.jobs.job_queue;
 import vulkyrie.types;

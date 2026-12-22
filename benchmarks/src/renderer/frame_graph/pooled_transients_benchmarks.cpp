@@ -6,8 +6,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
-#include <vector>
 
+import std;
 import benchmarks.support.benchmark_support;
 import vulkyrie.renderer.frame_graph.frame_graph;
 import vulkyrie.renderer.frame_graph.resources.frame_graph_texture;

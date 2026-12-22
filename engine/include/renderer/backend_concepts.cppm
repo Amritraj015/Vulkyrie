@@ -1,11 +1,6 @@
-module;
-
-#include <concepts>
-#include <span>
-#include <type_traits>
-
 export module vulkyrie.renderer.backend_concepts;
 
+import std;
 import vulkyrie.core.graphics_api;
 import vulkyrie.core.types.static_string;
 import vulkyrie.renderer.rhi.barrier_types;

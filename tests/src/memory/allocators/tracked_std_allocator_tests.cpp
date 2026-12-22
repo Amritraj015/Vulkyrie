@@ -2,11 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <cstddef>
 #include <cstdint>
-#include <string>
-#include <vector>
 
+import std;
 import tests.memory.memory_test_support;
 import vulkyrie.memory.allocators.tracked_std_allocator;
 import vulkyrie.memory.allocators.untracked_allocator;

@@ -3,12 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 export module vulkyrie.physics.world:collision.shapes.height_field_shape;
 
+import std;
+import glm;
 import vulkyrie.physics.types.height_field;
 import :collision.shapes.concave_shape;
 import vulkyrie.types;

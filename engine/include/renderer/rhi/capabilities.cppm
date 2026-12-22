@@ -1,10 +1,6 @@
-module;
-
-#include <string>
-#include <string_view>
-
 export module vulkyrie.renderer.rhi.capabilities;
 
+import std;
 import vulkyrie.renderer.rhi.formats;
 import vulkyrie.renderer.rhi.rhi_types;
 import vulkyrie.types;

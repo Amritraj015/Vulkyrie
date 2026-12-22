@@ -1,10 +1,10 @@
 module;
 
 #include <cstddef>
-#include <functional>
 
 export module vulkyrie.core.types.pair;
 
+import std;
 import vulkyrie.core.utilities;
 
 export namespace Vulkyrie {

@@ -7,9 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <cstddef>
-#include <optional>
-
+import std;
 import vulkyrie.core.jobs.job_queue;
 import vulkyrie.types;
 

@@ -2,12 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <string_view>
-
 export module vulkyrie.memory.memory_tag;
+
+import std;
 
 // NOTE: Most engine files import this module (directly or through `memory_scope`), so it imports nothing.
 export namespace Vulkyrie {

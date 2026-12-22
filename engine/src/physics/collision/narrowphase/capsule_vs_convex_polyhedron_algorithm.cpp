@@ -3,13 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
 
 module vulkyrie.physics.world;
 
+import std;
+import glm;
 import vulkyrie.physics.collision.narrowphase.gjk.gjk_algorithm;
 import vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
 import vulkyrie.core.utilities;

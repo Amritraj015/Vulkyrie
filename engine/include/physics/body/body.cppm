@@ -4,11 +4,9 @@ module;
 
 #include <cstddef>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-
 export module vulkyrie.physics.world:body.body;
 
+import glm;
 import vulkyrie.core.ecs.entity;
 import :physics_world;
 import :collision.shapes.collision_shape;

@@ -1,11 +1,6 @@
-module;
-
-#include <cstddef>
-#include <cstdint>
-#include <memory>
-#include <utility>
-
 export module vulkyrie.types;
+
+import std;
 
 export {
     // Unsigned int types.

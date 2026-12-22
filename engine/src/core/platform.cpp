@@ -2,12 +2,11 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <utility>
-
 #include <GLFW/glfw3.h>
 
 module vulkyrie.core.platform;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.events.application.window_closed_event;
 import vulkyrie.events.application.window_resized_event;

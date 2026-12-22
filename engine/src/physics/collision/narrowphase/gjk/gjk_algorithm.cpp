@@ -2,17 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <cmath>
 #include <cstddef>
-#include <limits>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-#include <glm/gtx/norm.hpp>
 
 module vulkyrie.physics.collision.narrowphase.gjk.gjk_algorithm;
 
+import std;
+import glm;
 import vulkyrie.core.constants;
 import vulkyrie.physics.collision.narrowphase.gjk.voronoi_simplex;
 import vulkyrie.physics.world;

@@ -3,13 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
 
 module vulkyrie.physics.world;
 
+import std;
+import glm;
 import vulkyrie.physics.types.material;
 import vulkyrie.core.logger;
 import vulkyrie.core.ecs.entity;

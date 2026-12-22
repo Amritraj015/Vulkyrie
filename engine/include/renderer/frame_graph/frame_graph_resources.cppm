@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <vector>
-
 export module vulkyrie.renderer.frame_graph.frame_graph:frame_graph_resources;
 
+import std;
 import vulkyrie.renderer.frame_graph.frame_graph_core;
 import :resource_entry;
 import vulkyrie.core.types.handle;

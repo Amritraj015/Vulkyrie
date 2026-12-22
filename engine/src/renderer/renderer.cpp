@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <utility>
-
 module vulkyrie.renderer.renderer;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.types;
 import vulkyrie.core.graphics_api;

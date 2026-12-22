@@ -1,9 +1,6 @@
-module;
-
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.types.last_frame_collision_data;
 
+import glm;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

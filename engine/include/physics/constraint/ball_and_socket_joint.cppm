@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.world:constraint.ball_and_socket_joint;
 
+import glm;
 import :constraint.joint;
 import vulkyrie.types;
 import vulkyrie.core.ecs.entity;

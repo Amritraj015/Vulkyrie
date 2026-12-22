@@ -1,12 +1,11 @@
 module;
 
-#include <glm/glm.hpp>
-
 #include <AL/al.h>
 #include <AL/alc.h>
 
 module vulkyrie.audio.audio_source;
 
+import glm;
 import vulkyrie.types;
 import vulkyrie.debug.profiler;
 

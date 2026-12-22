@@ -1,9 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include <memory>
-#include <unordered_set>
-#include <vector>
-
+import std;
 import vulkyrie;
 
 using namespace Vulkyrie;

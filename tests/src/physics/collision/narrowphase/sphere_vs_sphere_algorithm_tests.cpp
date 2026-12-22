@@ -1,9 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-
+import glm;
 import vulkyrie;
 
 using namespace Vulkyrie;

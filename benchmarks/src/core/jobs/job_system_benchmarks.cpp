@@ -7,9 +7,7 @@
 #include <catch2/benchmark/catch_chronometer.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include <atomic>
-#include <vector>
-
+import std;
 import benchmarks.support.benchmark_support;
 import vulkyrie.core.jobs.job_system;
 import vulkyrie.types;

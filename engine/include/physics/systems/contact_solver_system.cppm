@@ -3,12 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 export module vulkyrie.physics.world:systems.contact_solver_system;
 
+import std;
+import glm;
 import vulkyrie.core.time_step;
 import :components.body_component_store;
 import :components.collider_component_store;

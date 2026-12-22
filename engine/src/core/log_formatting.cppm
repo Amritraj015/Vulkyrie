@@ -1,13 +1,6 @@
-module;
-
-#include <array>
-#include <charconv>
-#include <cstddef>
-#include <format>
-#include <iterator>
-#include <string_view>
-
 export module vulkyrie.core.log_formatting;
+
+import std;
 
 // NOTE: Logging must never heap-allocate: the memory tracker's global operator new/delete override
 // logs through VASSERT/VERROR, and the shutdown memory report must not mutate the counters it is

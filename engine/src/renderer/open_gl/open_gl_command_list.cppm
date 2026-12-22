@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <span>
-
 export module vulkyrie.renderer.open_gl.open_gl_command_list;
 
+import std;
 import vulkyrie.renderer.rhi.barrier_types;
 import vulkyrie.core.types.static_string;
 

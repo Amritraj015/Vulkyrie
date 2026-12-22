@@ -3,14 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <limits>
-#include <span>
-#include <string>
-#include <utility>
-#include <vector>
 
 export module vulkyrie.renderer.frame_graph.frame_graph_core;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.core.types.static_string;
 import vulkyrie.renderer.frame_graph.frame_graph_types;

@@ -2,12 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <array>
-#include <atomic>
-#include <cstddef>
-
 export module vulkyrie.memory.memory_tracker;
 
+import std;
 import vulkyrie.memory.memory_record;
 import vulkyrie.memory.memory_tag;
 import vulkyrie.types;

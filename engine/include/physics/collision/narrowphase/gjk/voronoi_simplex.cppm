@@ -2,13 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <array>
 #include <cstddef>
-
-#include <glm/glm.hpp>
 
 export module vulkyrie.physics.collision.narrowphase.gjk.voronoi_simplex;
 
+import std;
+import glm;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

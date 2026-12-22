@@ -3,13 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <limits>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 export module vulkyrie.physics.world:collision.shapes.convex_polyhedron_shape;
 
+import std;
+import glm;
 import :collision.shapes.convex_shape;
 import vulkyrie.physics.types.half_edge_mesh;
 import vulkyrie.types;

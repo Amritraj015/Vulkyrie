@@ -3,12 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 module vulkyrie.physics.world;
 
+import std;
+import glm;
 import vulkyrie.types;
 import vulkyrie.core.logger;
 import vulkyrie.core.types.message;

@@ -3,14 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <string>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtx/string_cast.hpp>
 
 export module vulkyrie.physics.world:physics_world;
 
+import std;
+import glm;
 import vulkyrie.core.ecs.entity_manager;
 import :components.ball_and_socket_joint_component_store;
 import :components.fixed_joint_component_store;

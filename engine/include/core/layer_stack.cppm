@@ -2,14 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <concepts>
-#include <memory>
-#include <typeindex>
-#include <utility>
-#include <vector>
-
 export module vulkyrie.core.application:layer_stack;
 
+import std;
 import :layer;
 import vulkyrie.types;
 import vulkyrie.core.logger;

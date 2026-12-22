@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <unordered_map>
-
 export module vulkyrie.renderer.common.shader_module_cache;
 
+import std;
 import vulkyrie.renderer.backend_concepts;
 import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.shaders.shader_compiler;

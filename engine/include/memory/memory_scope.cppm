@@ -2,11 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <cstddef>
-#include <cstdint>
-
 export module vulkyrie.memory.memory_scope;
 
+import std;
 import vulkyrie.memory.memory_tag;
 
 // NOTE: Most engine files import this module (`VE_MEMORY_SCOPE` needs it), so it must stay lightweight: it imports
@@ -80,11 +78,11 @@ export namespace Vulkyrie {
         /** @brief Pushes `tag` onto the current thread's scope stack.
          * @param tag The subsystem tag to attribute allocations to for this scope's lifetime.
          */
-        explicit MemoryScope(MemoryTag tag) {
+        VE_INLINE explicit MemoryScope(MemoryTag tag) {
             PushMemoryTag(tag);
         }
 
-        ~MemoryScope() {
+        VE_INLINE ~MemoryScope() {
             PopMemoryTag();
         }
 

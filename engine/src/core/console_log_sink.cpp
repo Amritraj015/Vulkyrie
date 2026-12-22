@@ -1,16 +1,11 @@
 module;
 
-#include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdio>
-#include <cstring>
-#include <format>
-#include <mutex>
-#include <string_view>
 
 module vulkyrie.core.console_log_sink;
 
+import std;
 import vulkyrie.core.log_formatting;
 
 namespace Vulkyrie {

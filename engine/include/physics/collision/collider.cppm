@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.world:collision.collider;
 
+import glm;
 import vulkyrie.core.ecs.entity;
 import vulkyrie.physics.collision.shapes.aabb;
 import :collision.shapes.collision_shape;

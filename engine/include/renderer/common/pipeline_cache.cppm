@@ -3,13 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <filesystem>
-#include <span>
-#include <unordered_map>
-#include <vector>
 
 export module vulkyrie.renderer.common.pipeline_cache;
 
+import std;
 import vulkyrie.renderer.backend_concepts;
 import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.common.shader_module_cache;

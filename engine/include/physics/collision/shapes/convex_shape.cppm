@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.world:collision.shapes.convex_shape;
 
+import glm;
 import :collision.shapes.collision_shape;
 import vulkyrie.types;
 import vulkyrie.physics.physics_constants;

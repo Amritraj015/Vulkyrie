@@ -1,8 +1,6 @@
-module;
-
-#include <random>
-
 module vulkyrie.core.utilities.uuid;
+
+import std;
 
 namespace Vulkyrie {
 

@@ -3,20 +3,14 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <ios>
-#include <utility>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 #include <AL/al.h>
 #include <AL/alc.h>
 
 module vulkyrie.audio.audio_system;
 
+import std;
+import glm;
 import vulkyrie.core.logger;
 import vulkyrie.types;
 import vulkyrie.memory.memory_scope;

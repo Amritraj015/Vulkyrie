@@ -1,11 +1,7 @@
-module;
-
-#include <span>
-
-#include <glm/glm.hpp>
-
 export module vulkyrie.renderer.rhi.frame_packet;
 
+import std;
+import glm;
 import vulkyrie.core.time_step;
 import vulkyrie.renderer.rhi.constants;
 import vulkyrie.types;

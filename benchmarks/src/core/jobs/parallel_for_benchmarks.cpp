@@ -6,10 +6,7 @@
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include <array>
-#include <atomic>
-#include <string>
-
+import std;
 import benchmarks.support.benchmark_support;
 import vulkyrie.core.jobs.parallel_for;
 import vulkyrie.types;

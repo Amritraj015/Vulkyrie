@@ -2,12 +2,11 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
 #include <cstddef>
-#include <vector>
 
 module vulkyrie.physics.world;
 
+import std;
 import vulkyrie.types;
 import vulkyrie.core.logger;
 import vulkyrie.core.ecs.entity;

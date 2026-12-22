@@ -3,13 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtx/norm.hpp>
 
 export module vulkyrie.physics.world:collision.narrowphase.narrow_phase_data_batch;
 
+import std;
+import glm;
 import :types.narrow_phase_data;
 import vulkyrie.types;
 import vulkyrie.core.logger;

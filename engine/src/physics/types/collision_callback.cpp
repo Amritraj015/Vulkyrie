@@ -3,10 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
 
 module vulkyrie.physics.world;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.physics.types.contact_pair;
 import vulkyrie.physics.types.contact_point;

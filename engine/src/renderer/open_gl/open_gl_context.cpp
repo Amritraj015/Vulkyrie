@@ -2,13 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <string_view>
-
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
 module vulkyrie.renderer.open_gl.open_gl_context;
 
+import std;
 import vulkyrie.types;
 import vulkyrie.core.logger;
 import vulkyrie.core.status_codes;

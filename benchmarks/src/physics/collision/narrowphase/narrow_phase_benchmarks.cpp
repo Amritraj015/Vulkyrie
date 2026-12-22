@@ -3,11 +3,8 @@
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-
+import std;
+import glm;
 import benchmarks.support.benchmark_support;
 import vulkyrie.physics.world;
 import vulkyrie.physics.types.last_frame_collision_data;

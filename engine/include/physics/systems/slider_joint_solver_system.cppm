@@ -3,10 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
 
 export module vulkyrie.physics.world:systems.slider_joint_solver_system;
 
+import std;
 import :components.joint_component_store;
 import :components.rigid_body_component_store;
 import :components.slider_joint_component_store;

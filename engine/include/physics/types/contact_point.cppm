@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.types.contact_point;
 
+import glm;
 import vulkyrie.physics.types.contact_point_data;
 import vulkyrie.types;
 

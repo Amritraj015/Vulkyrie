@@ -2,12 +2,10 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <limits>
-
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.collision.shapes.aabb;
 
+import std;
+import glm;
 import vulkyrie.core.logger;
 import vulkyrie.types;
 

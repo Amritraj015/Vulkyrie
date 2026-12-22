@@ -2,13 +2,10 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <numbers>
-
-#include <glm/glm.hpp>
-#include <glm/gtx/norm.hpp>
-
 export module vulkyrie.physics.world:collision.shapes.sphere_shape;
 
+import std;
+import glm;
 import :collision.shapes.convex_shape;
 import vulkyrie.types;
 import vulkyrie.core.logger;

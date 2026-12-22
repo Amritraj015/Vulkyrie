@@ -2,12 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-#include <glm/gtx/norm.hpp>
-
 module vulkyrie.physics.world;
 
+import glm;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.types;
 import vulkyrie.core.logger;

@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <cstddef>
-
 export module tests.memory.memory_test_support;
 
+import std;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.types;
 import vulkyrie.memory.memory_scope;

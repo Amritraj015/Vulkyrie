@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <type_traits>
-
 export module vulkyrie.renderer.frame_graph.frame_graph_core:resource_node;
 
+import std;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
 import vulkyrie.types;
 import vulkyrie.core.types.static_string;
@@ -49,7 +48,7 @@ export namespace Vulkyrie {
         /** @param resourceID This node's index in the graph, and its index into the graph's name array.
          * @param resourceEntryID The entry holding the resource this node is a version of.
          * @param producer The pass producing this version, or an invalid id when imported. */
-        inline ResourceNode(FrameGraphResourceID resourceID, FrameGraphResourceEntryID resourceEntryID, FrameGraphPassID producer)
+        VE_INLINE ResourceNode(FrameGraphResourceID resourceID, FrameGraphResourceEntryID resourceEntryID, FrameGraphPassID producer)
             : mResourceID(resourceID)
             , mResourceEntryID(resourceEntryID)
             , mProducer{ producer } {

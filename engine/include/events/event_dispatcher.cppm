@@ -1,10 +1,6 @@
-module;
-
-#include <concepts>
-#include <type_traits>
-
 export module vulkyrie.events.event_dispatcher;
 
+import std;
 import vulkyrie.events.event;
 
 export namespace Vulkyrie {

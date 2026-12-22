@@ -3,14 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <numbers>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
 
 export module vulkyrie.physics.world:systems.hinge_joint_solver_system;
 
+import std;
+import glm;
 import vulkyrie.core.ecs.entity;
 import :components.hinge_joint_component_store;
 import :components.joint_component_store;

@@ -3,13 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtx/norm.hpp>
 
 export module vulkyrie.physics.world:collision.shapes.triangle_shape;
 
+import std;
+import glm;
 import vulkyrie.core.constants;
 import :collision.shapes.convex_polyhedron_shape;
 import vulkyrie.physics.types.half_edge_mesh;

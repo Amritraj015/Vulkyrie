@@ -2,12 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <format>
-#include <string>
-#include <utility>
-
 export module vulkyrie.events.mouse.mouse_button_released_event;
 
+import std;
 import vulkyrie.events.mouse.mouse_button_event;
 import vulkyrie.events.enums.event_type;
 import vulkyrie.events.enums.mouse_button;

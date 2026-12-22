@@ -2,13 +2,10 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <cmath>
-
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-
 export module vulkyrie.renderer.camera;
 
+import std;
+import glm;
 import vulkyrie.events.enums.key_code;
 import vulkyrie.core.time_step;
 import vulkyrie.input.inputs;

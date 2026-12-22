@@ -1,13 +1,10 @@
 module;
 
-#include <atomic>
 #include <cstddef>
-#include <string>
-#include <utility>
-#include <vector>
 
 export module tests.renderer.frame_graph.frame_graph_test_support;
 
+import std;
 import vulkyrie;
 import tests.renderer.support.mock_backend;
 

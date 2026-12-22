@@ -3,14 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <filesystem>
-#include <unordered_map>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 export module vulkyrie.audio.audio_system;
 
+import std;
+import glm;
 import vulkyrie.audio.audio_clip;
 import vulkyrie.audio.audio_source;
 import vulkyrie.debug.profiler;

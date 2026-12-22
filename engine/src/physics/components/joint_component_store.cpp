@@ -3,10 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <utility>
 
 module vulkyrie.physics.world;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.core.ecs.entity;
 import vulkyrie.physics.components.component_store;

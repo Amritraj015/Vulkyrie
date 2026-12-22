@@ -1,9 +1,6 @@
-module;
-
-#include <span>
-
 export module vulkyrie.renderer.open_gl.open_gl_queue;
 
+import std;
 import vulkyrie.renderer.open_gl.open_gl_command_list;
 import vulkyrie.renderer.rhi.rhi_types;
 import vulkyrie.types;

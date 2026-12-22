@@ -2,14 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 module vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;
 
+import std;
+import glm;
 import vulkyrie.types;
 import vulkyrie.core.logger;
 import vulkyrie.core.types.pair;

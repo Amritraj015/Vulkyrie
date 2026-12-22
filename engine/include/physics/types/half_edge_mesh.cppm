@@ -3,10 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
 
 export module vulkyrie.physics.types.half_edge_mesh;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.core.types.pair;
 

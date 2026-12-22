@@ -2,12 +2,11 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
 #include <cstddef>
-#include <vector>
 
 export module vulkyrie.physics.world:components.body_component_store;
 
+import std;
 import vulkyrie.physics.components.component_store;
 import vulkyrie.types;
 import vulkyrie.core.logger;

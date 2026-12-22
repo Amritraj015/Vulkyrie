@@ -2,11 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-#include <glm/gtx/norm.hpp>
-
 module vulkyrie.physics.types.contact_point;
 
+import glm;
 import vulkyrie.core.logger;
 import vulkyrie.types;
 import vulkyrie.physics.types.contact_point_data;

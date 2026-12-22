@@ -2,13 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <atomic>
-#include <bit>
-#include <cstddef>
-#include <optional>
-
 export module vulkyrie.core.jobs.job_queue;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.core.jobs.job;
 import vulkyrie.types;
@@ -47,7 +43,7 @@ export namespace Vulkyrie {
          * @param packedHandle The job to publish for execution.
          * @returns False if the deque is full (caller should run the job inline).
          */
-        [[nodiscard]] bool TryPush(u64 packedHandle) {
+        [[nodiscard]] VE_INLINE bool TryPush(u64 packedHandle) {
             const i64 bottom = _bottom.load(std::memory_order_relaxed);
             const i64 top = _top.load(std::memory_order_acquire);
 
@@ -66,7 +62,7 @@ export namespace Vulkyrie {
          * @returns The packed handle, or `std::nullopt` if the deque was empty (or the single
          * remaining element was lost to a concurrent thief).
          */
-        [[nodiscard]] std::optional<u64> TryPop() {
+        [[nodiscard]] VE_INLINE std::optional<u64> TryPop() {
             const i64 bottom = _bottom.load(std::memory_order_relaxed) - 1;
             _bottom.store(bottom, std::memory_order_relaxed);
 
@@ -101,7 +97,7 @@ export namespace Vulkyrie {
          * @returns The packed handle, or `std::nullopt` if the deque looked empty or the steal
          * lost a race.
          */
-        [[nodiscard]] std::optional<u64> TrySteal() {
+        [[nodiscard]] VE_INLINE std::optional<u64> TrySteal() {
             i64 top = _top.load(std::memory_order_acquire);
 
             // Order the top-read before the bottom-read (pairs with the fence in TryPop).
@@ -124,7 +120,7 @@ export namespace Vulkyrie {
         }
 
         /** @brief Approximate emptiness check for idle heuristics (never used for correctness). */
-        [[nodiscard]] bool LooksEmpty() const {
+        [[nodiscard]] VE_INLINE bool LooksEmpty() const {
             return _top.load(std::memory_order_acquire) >= _bottom.load(std::memory_order_acquire);
         }
 

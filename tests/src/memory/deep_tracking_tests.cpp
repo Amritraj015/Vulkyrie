@@ -2,13 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <algorithm>
-#include <atomic>
-#include <cstddef>
-#include <optional>
-#include <thread>
-#include <vector>
-
+import std;
 import tests.memory.memory_test_support;
 import vulkyrie.memory.callstack;
 import vulkyrie.memory.memory_tracker;

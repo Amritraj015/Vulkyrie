@@ -4,12 +4,9 @@ module;
 
 #include <cstddef>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-#include <glm/gtx/norm.hpp>
-
 module vulkyrie.physics.world;
 
+import glm;
 import vulkyrie.core.constants;
 import vulkyrie.types;
 import vulkyrie.core.logger;

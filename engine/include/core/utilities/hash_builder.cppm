@@ -1,15 +1,6 @@
-module;
-
-#include <bit>
-#include <concepts>
-#include <cstddef>
-#include <ranges>
-#include <span>
-#include <string_view>
-#include <type_traits>
-
 export module vulkyrie.core.utilities.hash_builder;
 
+import std;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

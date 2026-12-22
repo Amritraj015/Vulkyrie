@@ -3,12 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <memory>
-#include <utility>
-#include <vector>
+#include <cstdint>
 
 export module vulkyrie.memory.allocators.arena_allocator;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.memory.memory_tag;
 

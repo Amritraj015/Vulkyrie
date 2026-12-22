@@ -2,11 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
-#include <type_traits>
-
 export module vulkyrie.renderer.rhi.resource_types;
 
+import std;
 import vulkyrie.renderer.rhi.formats;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.utilities.hash_builder;

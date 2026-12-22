@@ -3,14 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <filesystem>
-#include <fstream>
-#include <ios>
-#include <optional>
-#include <string>
-#include <vector>
 
 module vulkyrie.core.utilities;
+
+import std;
 
 namespace Vulkyrie {
 

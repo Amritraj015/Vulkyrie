@@ -2,14 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <cstddef>
-#include <filesystem>
-#include <span>
-#include <string>
-#include <vector>
-
 export module vulkyrie.renderer.shaders.shader_compiler;
 
+import std;
 import vulkyrie.renderer.rhi.rhi_types;
 import vulkyrie.renderer.rhi.shader_types;
 import vulkyrie.core.types.static_string;

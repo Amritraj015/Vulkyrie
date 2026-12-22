@@ -2,22 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
-#include <functional>
-#include <mutex>
-#include <ranges>
-#include <thread>
-#include <unordered_map>
-#include <utility>
-
 module vulkyrie.memory.memory_tracker;
 
+import std;
 import vulkyrie.memory.allocators.untracked_allocator;
 import vulkyrie.memory.callstack;
 import vulkyrie.types;

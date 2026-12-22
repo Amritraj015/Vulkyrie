@@ -2,12 +2,11 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <type_traits>
-
 #include <glad/glad.h>
 
 export module vulkyrie.renderer.open_gl.open_gl_types;
 
+import std;
 import vulkyrie.renderer.rhi.constants;
 import vulkyrie.renderer.rhi.pipeline_types;
 import vulkyrie.types;

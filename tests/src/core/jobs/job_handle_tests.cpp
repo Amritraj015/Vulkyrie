@@ -6,10 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <atomic>
-#include <cstddef>
-#include <limits>
-
+import std;
 import vulkyrie.core.jobs.job_system;
 import tests.core.jobs.jobs_test_support;
 import vulkyrie.types;

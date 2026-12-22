@@ -7,11 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <atomic>
-#include <cstddef>
-#include <thread>
-#include <vector>
-
+import std;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.types;
 import vulkyrie.memory.memory_scope;

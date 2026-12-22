@@ -2,18 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <chrono>
-#include <fstream>
-#include <iomanip>
-#include <mutex>
-#include <ratio>
-#include <sstream>
-#include <string>
-#include <string_view>
-#include <thread>
-
 export module vulkyrie.debug.profiler;
 
+import std;
 import vulkyrie.core.logger;
 
 export namespace Vulkyrie {

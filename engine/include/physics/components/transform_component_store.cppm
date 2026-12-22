@@ -3,14 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <span>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
 
 export module vulkyrie.physics.components.transform_component_store;
 
+import std;
+import glm;
 import vulkyrie.core.ecs.entity;
 import vulkyrie.physics.components.component_store;
 import vulkyrie.core.logger;

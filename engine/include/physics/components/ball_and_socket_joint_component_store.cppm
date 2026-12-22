@@ -3,12 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 export module vulkyrie.physics.world:components.ball_and_socket_joint_component_store;
 
+import std;
+import glm;
 import vulkyrie.core.logger;
 import vulkyrie.physics.components.component_store;
 import :constraint.ball_and_socket_joint;

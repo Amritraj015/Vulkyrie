@@ -1,9 +1,6 @@
-module;
-
-#include <string>
-
 export module vulkyrie.core.types.message;
 
+import std;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

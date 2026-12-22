@@ -2,15 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
 
 export module vulkyrie.physics.world:components.rigid_body_component_store;
 
+import std;
+import glm;
 import vulkyrie.physics.components.component_store;
 import vulkyrie.types;
 import vulkyrie.core.logger;

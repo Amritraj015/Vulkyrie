@@ -7,11 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <string_view>
-
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.core.log_formatting;
 import vulkyrie.memory.memory_tag;

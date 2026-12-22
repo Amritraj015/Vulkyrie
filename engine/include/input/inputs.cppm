@@ -1,9 +1,6 @@
-module;
-
-#include <utility>
-
 export module vulkyrie.input.inputs;
 
+import std;
 import vulkyrie.events.enums.key_code;
 import vulkyrie.events.enums.mouse_button;
 import vulkyrie.types;

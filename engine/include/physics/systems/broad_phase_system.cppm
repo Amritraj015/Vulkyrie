@@ -3,10 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
 
 export module vulkyrie.physics.world:systems.broad_phase_system;
 
+import std;
 import vulkyrie.core.types.pair;
 import vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;
 import :components.collider_component_store;

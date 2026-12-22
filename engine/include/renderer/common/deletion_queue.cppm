@@ -2,11 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
-#include <vector>
-
 export module vulkyrie.renderer.common.deletion_queue;
 
+import std;
 import vulkyrie.renderer.backend_concepts;
 import vulkyrie.types;
 import vulkyrie.core.types.static_string;

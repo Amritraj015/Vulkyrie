@@ -1,12 +1,11 @@
 module;
 
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 export module vulkyrie.core.noise_generator;
 
+import std;
+import glm;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

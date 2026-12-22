@@ -3,11 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <unordered_map>
-#include <vector>
 
 export module vulkyrie.physics.world:types.overlapping_pairs;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.core.ecs.entity;
 import vulkyrie.core.types.pair;

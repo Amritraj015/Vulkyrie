@@ -1,9 +1,6 @@
-module;
-
-#include <glm/glm.hpp>
-
 export module vulkyrie.materials.lighting_props;
 
+import glm;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

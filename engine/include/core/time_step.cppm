@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <compare>
-
 export module vulkyrie.core.time_step;
 
+import std;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

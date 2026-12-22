@@ -1,10 +1,6 @@
-module;
-
-#include <glm/glm.hpp>
-#include <glm/gtx/norm.hpp>
-
 module vulkyrie.physics.world;
 
+import glm;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.core.constants;
 import vulkyrie.types;

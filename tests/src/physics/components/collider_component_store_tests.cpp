@@ -1,14 +1,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <unordered_set>
-#include <vector>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-
+import std;
+import glm;
 import vulkyrie;
 
 using namespace Vulkyrie;

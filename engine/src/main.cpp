@@ -1,7 +1,6 @@
 #include "vulkyrie_macros.h"
 
-#include <utility>
-
+import std;
 import vulkyrie.core.application;
 import vulkyrie.core.jobs.job_system;
 import vulkyrie.core.logger;

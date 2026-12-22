@@ -2,12 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <cstddef>
-#include <span>
-#include <string_view>
-
 export module vulkyrie.renderer.rhi.rhi_types;
 
+import std;
 import vulkyrie.core.types.application_types;
 import vulkyrie.types;
 import vulkyrie.core.types.static_string;

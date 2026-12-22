@@ -2,15 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtx/norm.hpp>
 
 module vulkyrie.physics.world;
 
+import std;
+import glm;
 import vulkyrie.core.utilities;
 import vulkyrie.types;
 import vulkyrie.core.logger;

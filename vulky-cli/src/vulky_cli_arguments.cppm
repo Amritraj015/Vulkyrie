@@ -1,8 +1,6 @@
-module;
-
-#include <string>
-
 export module vulky.vulky_cli_arguments;
+
+import std;
 
 export namespace VCLI {
     struct VulkyCliArguments {

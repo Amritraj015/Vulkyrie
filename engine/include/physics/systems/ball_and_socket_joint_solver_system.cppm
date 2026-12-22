@@ -2,15 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
-#include <cmath>
 #include <cstddef>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 export module vulkyrie.physics.world:systems.ball_and_socket_joint_solver_system;
 
+import std;
+import glm;
 import :components.ball_and_socket_joint_component_store;
 import :components.joint_component_store;
 import :components.rigid_body_component_store;

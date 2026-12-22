@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <atomic>
-
 export module vulkyrie.renderer.common.upload_ring;
 
+import std;
 import vulkyrie.renderer.backend_concepts;
 import vulkyrie.types;
 import vulkyrie.core.types.static_string;

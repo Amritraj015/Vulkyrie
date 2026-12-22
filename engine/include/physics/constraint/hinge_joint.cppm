@@ -2,11 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-
 export module vulkyrie.physics.world:constraint.hinge_joint;
 
+import glm;
 import :constraint.joint;
 import vulkyrie.types;
 import vulkyrie.core.ecs.entity;

@@ -8,8 +8,10 @@ standard library brought in by `import std;`. Each step leaves the build green a
 The toolchain is ready: Clang 23.1.8, GCC 16.2, CMake 4.3, Ninja 1.13. CMake 4.3 ships module and
 `import std` support for Clang with libstdc++ (`/usr/share/cmake/Modules/Compiler/Clang-CXX-CXXImportStd.cmake`).
 `import std` is still behind CMake's `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` flag
-(`/usr/share/cmake/Help/prop_tgt/CXX_MODULE_STD.rst`). glm 1.0.3's own `glm.cppm` doesn't export the
-`gtx` extensions (`length2` and others), so glm stays a header include.
+(`/usr/share/cmake/Help/prop_tgt/CXX_MODULE_STD.rst`). glm 1.0.3 ships its own module, `glm/glm.cppm`. It
+exports the `gtc` and `gtx` extensions (`length2`, `to_string`) as `glm::` when `GLM_GTC_INLINE_NAMESPACE`
+and `GLM_GTX_INLINE_NAMESPACE` are defined, and as `glm::gtc::`/`glm::gtx::` otherwise. Step 11 moves the
+project to it.
 
 Scale: about 390 files and 74k lines. Out of scope: `renderer/backup/` (outside the build) and Windows
 verification (MSVC/MinGW presets stay, but nobody builds them here).
@@ -81,8 +83,9 @@ verification (MSVC/MinGW presets stay, but nobody builds them here).
    during the migration, and step 11 replaces them all with `import std;`. Step 1 proves `import std`
    works before any repo change.
 
-7. **Third-party headers (glm, volk, VMA, GLFW, glad, ImGui, Catch2, assimp, OpenAL) stay `#include`s**,
-   in each module's preamble and, in consumers, before any `import`. In a plain file this order is
+7. **Third-party headers (volk, VMA, GLFW, glad, ImGui, Catch2, assimp, OpenAL) stay `#include`s**,
+   in each module's preamble and, in consumers, before any `import`. glm does too until step 11, which
+   imports glm's own module instead. In a plain file this order is
    required, not style: after an import, Clang treats a `#pragma once` header that the imported
    module's preamble included as not yet included, so a later `#include` re-enters it and fails with
    redefinitions. glm guards itself with `#pragma once` (step 3 hit this in `collision_system.cpp`).
@@ -195,7 +198,10 @@ export namespace Vulkyrie { … }              // drop #pragma once
 - Step 11:
   - set `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` to `451f2fe2-a8a2-47c3-bc32-94786d8fc91b` (CMake 4.3's ID,
     found in step 1) before `project()` in the root `CMakeLists.txt`;
-  - set `CMAKE_CXX_MODULE_STD ON`.
+  - set `CMAKE_CXX_MODULE_STD ON`;
+  - build `glm/glm.cppm` as a `glm_module` library in `Dependencies.cmake` (public definitions
+    `GLM_ENABLE_EXPERIMENTAL`, `GLM_GTC_INLINE_NAMESPACE`, `GLM_GTX_INLINE_NAMESPACE`), linked by the
+    engine in place of `glm::glm`.
 
   The ID changes with each CMake release, so a CMake upgrade breaks configure until it's updated.
 
@@ -455,7 +461,42 @@ reviews the change, and it is committed only once he approves it: one commit per
     - `clang-all-debug` and `gcc-all-debug` build, 965 tests pass on both, `operator new` is `T` in both,
       and `clang-benchmarks-release` builds.
 11. **`import std;`.** Enable the CMake flag, then replace the std `#include`s in every module preamble
-    and consumer with `import std;`. Third-party includes stay before it.
+    and consumer with `import std;`. Third-party includes stay before it. glm moves to its own module in
+    the same step. **Done (2026-12-21).**
+    - The root `CMakeLists.txt` sets CMake 4.3's `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` ID before `project()`
+      and `CMAKE_CXX_MODULE_STD ON`. An existing build folder needs one `cmake --fresh`: CMake caches its
+      toolchain check from before the gate was set.
+    - 256 files `import std;`. It carries no macros and no unqualified C names, so C headers stay where a
+      file uses them: `<cstddef>` in 143 files (bare `size_t`), `<cstdint>` in 9 (`uintptr_t`, and
+      `SIZE_MAX` in the four allocators, which got it from another std header), `<cstdio>` in 2 (`stdout`,
+      `FILE`).
+    - glm comes from its own module: `Dependencies.cmake` builds `glm/glm.cppm` as `glm_module` and the
+      engine links it. 113 files `import glm;` and none includes a glm header. glm's module exports all 38
+      glm names the project uses.
+    - Why glm moved: a module that included glm while importing modules that also include it spent most
+      of its compile writing its module file, 15–20 s each for the physics modules
+      (`sat_algorithm.cppm`: 15.2 of 15.9 s in `WriteAST`, for an 18 MB file). A test module with
+      `sat_algorithm`'s imports took 0.1 s with no glm include, 0.6 s with glm and no imports, and 31 s
+      with both: Clang merges every glm declaration with each imported copy. The clean Debug build took
+      101 s with `import std;` and glm included (133 s at step 10), and 20.5 s after the move.
+    - `collision_system.cpp` used POSIX `uint`, which reached it from `<sys/types.h>` through glm's
+      headers; it is `u32`, the element type it reads.
+    - Benchmarks against the baseline commit (`a344e35`, built side by side) found functions defined in
+      their class that a module doesn't inline across files: the job queue's `TryPush`, `TryPop`,
+      `TrySteal` and `LooksEmpty`, called from `job_system.cpp`, and `MemoryScope`'s constructor and
+      destructor, which every `VE_MEMORY_SCOPE` runs. Declaring 41 passes into a warm graph ran 12% over
+      the baseline. All six are `VE_INLINE`, as are the step 7 and step 9 fixes (`PassNode`/`ResourceNode`
+      constructors, `MockSilentCommandList`'s `Begin`/`End`/`EmitBarriers`).
+    - Benchmark method: `bench_ab.py` runs both binaries from paths of equal length. The launch path's
+      length shifts the main thread's stack, and alone moved the job dispatch benchmarks by up to 35%; the
+      comparisons in steps 6–10 ran the older build from the longer path. Code placement moves results
+      too: a 16-byte shift of `FrameGraphCore::Compile`, with identical code, moved the frame graph
+      compile rows by 4–8%, and padding it back removed the difference.
+    - `CLAUDE.md`: CMake 4.3, the `import std;` and `import glm;` rules, `VE_INLINE` for hot functions.
+    - Verified: `clang-all-debug`, `gcc-all-debug` and `clang-all-release` build from clean; 965 tests
+      pass on both compilers, through Catch2 and `ctest`; `operator new` is `T` in both; the editor and
+      sandbox reach their main loop; Fedora's clangd 23.1.8 builds the modules and passes `--check` on a
+      converted file with 0 errors.
 
 ---
 
@@ -519,12 +560,14 @@ reviews the change, and it is committed only once he approves it: one commit per
   (step 1). After step 10 no shims remain.
 - Every engine module interface compiles once more for the other targets (CMake's synthetic targets).
   All five consumers share one copy (`engine@synth_…`), so each public module compiles twice in total.
-- **Clean Debug builds are slower mid-migration**: 33.7 s after step 3, against 28.1 s at baseline and
-  24.2 s after step 2. Module files can't use the precompiled prelude, so each one parses its standard
-  headers from scratch; step 11's `import std;` replaces that with one prebuilt `std` module. Compare
-  again after step 11 before judging the migration's build-time cost.
+- **A glm header included in any module brings back the merge cost** (15–30 s per file, step 11).
+  `CLAUDE.md` states the rule; nothing enforces it.
+- **clangd must come from the compiler's LLVM build.** Mason's clangd (23.1.0, another build) fails to
+  build `std`, and VS Code's bundled clangd is 21.1.8; Fedora's `clang-tools-extra` installs the matching
+  `/usr/bin/clangd`.
 - Windows presets go unbuilt until someone builds on Windows.
-- clang-tidy isn't installed, so how its checks handle modules is unknown.
+- clang-tidy 23.1.8 is installed (`clang-tools-extra`) but hasn't been run on the modules, so how its
+  checks handle them is unknown.
 
 ## Results
 
@@ -532,12 +575,14 @@ Baseline taken 2026-12-21 on 16 threads, after the mock stubs and the two exclus
 
 | Measure | Baseline | After |
 |---|---|---|
-| Clean `clang-all-debug` build | 28.1 s (329 steps) | |
-| Incremental (touch `rigid_body.h`) | 19.7 s (86 steps) | |
-| Incremental (touch `logger.h`) | 28.0 s (324 steps) | |
-| Tests (`clang-all-debug`) | 965 cases, 18 771 assertions, all pass | |
-| Engine `operator new` in `tests` | defined (`T`) | |
-| Benchmarks (`clang-benchmarks-release`) | 44 results, below (physics rows last) | |
+| Clean `clang-all-debug` build | 28.1 s (329 steps) | 20.5 s (1172 steps) |
+| Clean `gcc-all-debug` build | not measured | 47.1 s |
+| Clean `clang-all-release` build | not measured | 20.0 s |
+| Incremental (touch `rigid_body.h` / `.cppm`) | 19.7 s (86 steps) | 8.8 s (103 steps) |
+| Incremental (touch `logger.h` / `.cppm`) | 28.0 s (324 steps) | 14.2 s (381 steps) |
+| Tests (`clang-all-debug`) | 965 cases, 18 771 assertions, all pass | the same, and on `gcc-all-debug` |
+| Engine `operator new` in `tests` | defined (`T`) | defined (`T`) |
+| Benchmarks (`clang-benchmarks-release`) | 44 results, below (physics rows last) | within 5% of `a344e35` run side by side, except rows that move with code placement alone (step 11): the frame graph compile rows by up to 8%, and the queue's push + pop (+0.5 ns) and `TryPop` drain (+0.3 µs), which match the baseline when padded to its code offset |
 
 ### Benchmark baseline (`clang-benchmarks-release`, mean of Catch2's samples)
 

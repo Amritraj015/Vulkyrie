@@ -2,13 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
-#include <string>
-#include <thread>
-#include <vector>
-
 export module benchmarks.support.benchmark_support;
 
+import std;
 import vulkyrie.core.jobs.job_system;
 import vulkyrie.types;
 

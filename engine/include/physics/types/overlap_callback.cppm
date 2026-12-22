@@ -3,10 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
 
 export module vulkyrie.physics.types.overlap_callback;
 
+import std;
 import vulkyrie.physics.types.contact_pair;
 
 export namespace Vulkyrie {

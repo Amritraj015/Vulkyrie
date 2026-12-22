@@ -1,9 +1,6 @@
-module;
-
-#include <utility>
-
 export module vulkyrie.core.jobs.job_system;
 
+import std;
 import vulkyrie.core.jobs.job;
 import vulkyrie.core.status_codes;
 import vulkyrie.types;

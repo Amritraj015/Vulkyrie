@@ -3,10 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <vector>
 
 export module vulkyrie.physics.collision.narrowphase.gjk.gjk_algorithm;
 
+import std;
 import vulkyrie.physics.world;
 import vulkyrie.types;
 

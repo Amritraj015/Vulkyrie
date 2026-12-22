@@ -2,20 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
 #include <cstddef>
-#include <limits>
-#include <unordered_map>
-#include <unordered_set>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-#include <glm/gtx/norm.hpp>
-#include <glm/matrix.hpp>
 
 module vulkyrie.physics.world;
 
+import std;
+import glm;
 import vulkyrie.types;
 import vulkyrie.core.logger;
 import vulkyrie.core.ecs.entity;
@@ -1162,7 +1154,7 @@ namespace Vulkyrie {
 
                                 if (contactManifoldData.TotalPotentialContactPoints < MAX_CONTACT_POINTS_IN_POTENTIAL_MANIFOLD) {
                                     // Get the first contact point of the current manifold.
-                                    const uint manifoldContactPointIndex = contactManifoldData.PotentialContactPointsIndices[0];
+                                    const u32 manifoldContactPointIndex = contactManifoldData.PotentialContactPointsIndices[0];
                                     const ContactPointData &manifoldContactPoint = potentialContactPoints[manifoldContactPointIndex];
 
                                     // If we have found a corresponding manifold for the new contact point

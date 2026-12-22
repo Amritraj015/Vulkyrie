@@ -1,5 +1,4 @@
-#include <iostream>
-
+import std;
 import vulky.vulky_cli_arguments;
 
 int main(int argc, char **argv) {

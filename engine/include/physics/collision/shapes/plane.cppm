@@ -1,9 +1,6 @@
-module;
-
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.collision.shapes.plane;
 
+import glm;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

@@ -48,7 +48,7 @@ target_link_libraries(engine
         volk::volk_headers
         GPUOpen::VulkanMemoryAllocator
         unofficial::spirv-reflect
-        glm::glm
+        glm_module
         assimp::assimp
         OpenAL::OpenAL
         # slang::slang
@@ -64,7 +64,6 @@ target_compile_definitions(engine
         VE_LOG_LEVEL=${VE_LOG_LEVEL}
         VE_VK_ENABLE_VALIDATION
         VK_NO_PROTOTYPES
-        GLM_ENABLE_EXPERIMENTAL
         GLFW_INCLUDE_NONE
 )
 

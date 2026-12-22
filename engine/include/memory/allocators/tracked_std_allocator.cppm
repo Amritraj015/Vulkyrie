@@ -3,15 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <functional>
-#include <new>
-#include <string>
-#include <unordered_map>
-#include <utility>
-#include <vector>
 
 export module vulkyrie.memory.allocators.tracked_std_allocator;
 
+import std;
 import vulkyrie.memory.memory_scope;
 import vulkyrie.memory.memory_tag;
 

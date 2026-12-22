@@ -3,11 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <unordered_map>
-#include <vector>
 
 export module vulkyrie.renderer.common.transient_registry;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.renderer.backend_concepts;
 import vulkyrie.renderer.rhi.resource_types;

@@ -2,12 +2,11 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <utility>
-
 #include <GLFW/glfw3.h>
 
 module vulkyrie.input.inputs;
 
+import std;
 import vulkyrie.core.application;
 
 namespace Vulkyrie {

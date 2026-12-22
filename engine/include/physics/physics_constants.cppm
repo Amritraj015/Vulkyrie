@@ -1,10 +1,10 @@
 module;
 
 #include <cstddef>
-#include <limits>
 
 export module vulkyrie.physics.physics_constants;
 
+import std;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

@@ -2,12 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <concepts>
-#include <memory>
-#include <utility>
-
 export module vulkyrie.core.application;
 
+import std;
 import vulkyrie.core.platform;
 import vulkyrie.core.types.application_types;
 import vulkyrie.events.application.window_created_event;

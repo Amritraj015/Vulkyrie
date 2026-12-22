@@ -1,9 +1,6 @@
-module;
-
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.types.contact_point_data;
 
+import glm;
 import vulkyrie.types;
 
 export namespace Vulkyrie {

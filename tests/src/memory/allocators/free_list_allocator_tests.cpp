@@ -1,12 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <set>
-#include <vector>
 
+import std;
 import vulkyrie.memory.allocators.free_list_allocator;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.types;

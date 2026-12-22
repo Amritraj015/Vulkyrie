@@ -7,10 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <atomic>
-#include <thread>
-#include <vector>
-
+import std;
 import vulkyrie.core.jobs.job_queue;
 import vulkyrie.types;
 

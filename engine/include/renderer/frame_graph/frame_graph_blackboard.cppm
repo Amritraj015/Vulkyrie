@@ -3,13 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <memory>
-#include <type_traits>
-#include <utility>
-#include <vector>
 
 export module vulkyrie.renderer.frame_graph.frame_graph_blackboard;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.memory.allocators.arena_allocator;
 import vulkyrie.renderer.frame_graph.frame_graph_types;

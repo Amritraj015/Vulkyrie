@@ -1,12 +1,10 @@
 module;
 
 #include <cstdio>
-#include <format>
-#include <mutex>
-#include <string_view>
 
 export module vulkyrie.core.file_log_sink;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.core.status_codes;
 

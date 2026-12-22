@@ -4,10 +4,9 @@ module;
 
 #include <cstddef>
 
-#include <glm/glm.hpp>
-
 module vulkyrie.physics.world;
 
+import glm;
 import vulkyrie.core.constants;
 import vulkyrie.core.utilities;
 import vulkyrie.types;

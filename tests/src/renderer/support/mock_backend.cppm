@@ -1,13 +1,10 @@
 module;
 
-#include <span>
-#include <string>
-#include <type_traits>
-#include <utility>
-#include <vector>
+#include "vulkyrie_macros.h"
 
 export module tests.renderer.support.mock_backend;
 
+import std;
 import vulkyrie.core.graphics_api;
 import vulkyrie.core.types.static_string;
 import vulkyrie.renderer.backend_concepts;
@@ -289,14 +286,14 @@ export namespace Vulkyrie::RendererTests {
      * useful there, but it makes the mock the dominant cost in anything measuring the graph. */
     class MockSilentCommandList final {
     public:
-        // `inline` so the graph's calls fold away, as a free backend's would: a module doesn't inline these otherwise.
-        inline void Begin() {
+        // `VE_INLINE` so the graph's calls fold away, as a free backend's would: a module doesn't inline these otherwise.
+        VE_INLINE void Begin() {
         }
 
-        inline void End() {
+        VE_INLINE void End() {
         }
 
-        inline void EmitBarriers(std::span<const ResourceBarrier> barriers) {
+        VE_INLINE void EmitBarriers(std::span<const ResourceBarrier> barriers) {
             (void)barriers;
         }
     };

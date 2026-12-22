@@ -2,13 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <array>
-
 #include <volk.h>
 #include <vk_mem_alloc.h>
 
 export module vulkyrie.renderer.vulkan.vulkan_context;
 
+import std;
 import vulkyrie.renderer.rhi.barrier_types;
 import vulkyrie.renderer.rhi.capabilities;
 import vulkyrie.renderer.rhi.pipeline_types;

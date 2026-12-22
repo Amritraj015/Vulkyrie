@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-
 export module vulkyrie.physics.world:constraint.slider_joint;
 
+import glm;
 import vulkyrie.core.ecs.entity;
 import :constraint.joint;
 import vulkyrie.types;

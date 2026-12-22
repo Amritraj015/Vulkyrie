@@ -2,18 +2,12 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <algorithm>
-#include <array>
 #include <cstddef>
-#include <limits>
-#include <vector>
-
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-#include <glm/gtx/norm.hpp>
 
 module vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
 
+import std;
+import glm;
 import vulkyrie.core.utilities;
 import vulkyrie.physics.world;
 import vulkyrie.types;

@@ -1,12 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cstddef>
-#include <thread>
-#include <vector>
-
+import std;
 import vulkyrie.core.jobs.job_system;
 import vulkyrie.types;
 import vulkyrie.core.jobs.job;

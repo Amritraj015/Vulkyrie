@@ -3,11 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <memory>
-#include <utility>
+#include <cstdint>
 
 export module vulkyrie.memory.allocators.free_list_allocator;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.types;
 import vulkyrie.memory.memory_tag;

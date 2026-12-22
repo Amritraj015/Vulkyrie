@@ -1,10 +1,8 @@
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include <vector>
-
-#include <glm/glm.hpp>
-
+import std;
+import glm;
 import benchmarks.support.benchmark_support;
 import vulkyrie.core.types.pair;
 import vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;

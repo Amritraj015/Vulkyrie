@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <cmath>
-
 export module vulkyrie.physics.types.material;
 
+import std;
 import vulkyrie.core.logger;
 import vulkyrie.types;
 

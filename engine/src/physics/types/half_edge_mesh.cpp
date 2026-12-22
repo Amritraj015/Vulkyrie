@@ -3,11 +3,10 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <unordered_map>
-#include <vector>
 
 module vulkyrie.physics.types.half_edge_mesh;
 
+import std;
 import vulkyrie.core.logger;
 
 namespace Vulkyrie {

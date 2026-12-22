@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <functional>
-
 export module vulkyrie.core.platform;
 
+import std;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.status_codes;
 import vulkyrie.events.event;

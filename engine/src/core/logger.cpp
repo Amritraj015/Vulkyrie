@@ -2,10 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <memory>
-
 module vulkyrie.core.logger;
 
+import std;
 import vulkyrie.types;
 import vulkyrie.core.console_log_sink;
 import vulkyrie.core.file_log_sink;

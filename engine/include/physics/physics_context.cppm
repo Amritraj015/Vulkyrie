@@ -3,13 +3,11 @@ module;
 #include "vulkyrie_macros.h"
 
 #include <cstddef>
-#include <unordered_set>
-#include <vector>
-
-#include <glm/glm.hpp>
 
 export module vulkyrie.physics.world:physics_context;
 
+import std;
+import glm;
 import :collision.shapes.capsule_shape;
 import :collision.shapes.concave_mesh_shape;
 import :collision.shapes.convex_mesh_shape;

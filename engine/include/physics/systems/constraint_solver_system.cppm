@@ -2,11 +2,9 @@ module;
 
 #include "vulkyrie_macros.h"
 
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-
 export module vulkyrie.physics.world:systems.constraint_solver_system;
 
+import glm;
 import vulkyrie.core.time_step;
 import :systems.ball_and_socket_joint_solver_system;
 import :systems.fixed_joint_solver_system;
