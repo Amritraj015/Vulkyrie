@@ -607,6 +607,68 @@ After step 6, once:
 - `clangd --check` on one moved file (e.g. `engine/jobs/job_system.cpp`) with Fedora's clangd 23.1.8: 0 errors.
 - `clang-format --dry-run --Werror` on every touched `.cpp`/`.cppm`.
 
+**Done (2026-12-21)**, on `a775e0d`.
+- **Builds.** `clang-all-debug`, `gcc-all-debug` and `clang-all-release` configure fresh and build. `cmake --fresh`
+  redoes only the configuration, and Ninja keeps every output that is still up to date (a fresh build ran 651 of
+  1346 steps), so each clean build ran the `clean` target first. GCC prints 8 `-Wexpose-global-module-tu-local`
+  warnings, all from glm's own module (`string_cast.inl`), whose build this plan doesn't change. Clang Release prints
+  the known unused `-c` warnings from module scanning and 3 "'std' is a reserved name for a module".
+- **Tests.** On `clang-all-debug` and `gcc-all-debug`, the `tests` binary passes 965 test cases (18 771 assertions)
+  and CTest passes 965 of 965. The CTest command is `ctest --test-dir build/<preset>/tests`, not
+  `ctest --preset <preset>`: `CMakePresets.json` defines no test presets, and `enable_testing()` is in
+  `tests/CMakeLists.txt`, so CTest finds no tests from `build/<preset>`. `CLAUDE.md` gave the same
+  `ctest --preset` command and now gives the `--test-dir` one.
+- **`operator new`** is `T` in `tests` on both compilers.
+- **`main`**: on all three presets, only `libvulkyrie_main.a` defines it.
+- **Negative check**, on both compilers: Clang stops with "module 'vulkyrie.renderer.renderer' not found" and GCC
+  with "unknown compiled module interface: no such module". Reverted, and both presets rebuilt.
+- **Apps.** `editor` and `sandbox` each ran 5 s under `timeout` from their build folders and were still running when
+  stopped, with no error or warning in their logs. The editor starts on OpenGL and the sandbox on Vulkan, so both
+  factories ran.
+- **clangd** 23.1.8, `--check` on `engine/jobs/job_system.cpp` with the root `compile_commands.json` (from
+  `clang-all-debug`): no diagnostics. The check ends with "6 errors", and the pre-split tree (`c3b0198`; both trees
+  on `clang-benchmarks-release` for this comparison) prints the same lines:
+  - the six are clangd testing its own refactoring actions at every token (four `ExtractFunction`, two
+    `DefineOutline`), not problems in the code;
+  - it also logs "Failed to build module std": clangd looks up the compile command of
+    `/usr/include/c++/16/bits/std.cc` from that file's folder and finds none;
+  - pointed at the build's database with `--compile-commands-dir`, clangd builds `std` itself and then crashes with
+    a segmentation fault in its module reader, on the pre-split tree too: a clangd bug outside this plan.
+
+  `engine/physics/collision/shapes/aabb.cpp`, the file the migration checked, gives 0 errors, as it did then.
+- **clang-format**: step 6's note.
+- **Build times**: in Results, one run each, measured like step 0.
+- **Benchmarks.** `clang-benchmarks-release` built from `a775e0d` and `c3b0198` in two worktrees at equal-length
+  paths, run alternately, 5 runs each, compared by median. 10 of the 44 rows differ by more than 5%:
+  - faster by 5.6–9.7%: the six frame graph scaling rows (compile only and full frame cycle, at 60, 80 and 100
+    passes), which are the frame graph compile family that moves with code placement, and
+    `ParallelForRange, grain 4096` (8.9%);
+  - slower by 5.4–5.8%: `ParallelForRange, grain 256`, `Run + Wait, 1024 empty jobs` and
+    `10000 items of SMALL_WORK - 15 workers`, which vary by 5.6–10.3% between runs of the same binary;
+  - the code is the same: of the 319 object files both builds have, 315 have byte-identical code sections. The other
+    four (`application.cpp`, `platform.cpp`, `inputs.cpp`, `vulkan_context.cpp`) hold no benchmarked code, nor do
+    the files only one build has (the umbrella modules, the deleted `renderer.cpp`, and the two `constants` modules,
+    which moved folders and so weren't paired). Every difference comes from code placement and run-to-run noise.
+- **The Clang `benchmarks` binary linked the Vulkan backend** at `a775e0d`: 5.02 MB against 4.18 MB before the
+  split, with 39 `VulkanContext` symbols against none. `tests` didn't link it, nor did any GCC build. How it got in:
+  - in C++26 mode, libstdc++ 16 declares `std::exception`'s virtual functions inline
+    (`/usr/include/c++/16/bits/exception.h:64-83`), so the class has no key function and Clang emits a weak copy of
+    its type info in every file that can throw one. `vulkan_context.cpp` gets one through `std::optional`'s
+    `bad_optional_access`; GCC's object only references it.
+  - Catch2's `catch_run_for_at_least.cpp.o` references that type info.
+  - GNU ld includes an archive member that defines a symbol still undefined when it scans the archive
+    ([ld, `-l`](https://sourceware.org/binutils/docs/ld/Options.html#index-archive-files_002c-from-cmd-line)).
+    `libvulkyrie_vulkan.a` is the first archive after `libCatch2.a` with such a member, ahead of
+    `libvulkyrie_memory.a`. The linker map shows `vulkan_context.cpp.o` pulled in by `catch_run_for_at_least.cpp.o`
+    for `typeinfo for std::exception`, and it brings the rest of the Vulkan library, volk and VMA.
+  - Fix, approved by Raj: `benchmarks` links the seven libraries it imports (`Core`, `Memory`, `Jobs`, `ECS`, `RHI`,
+    `Renderer`, `Physics`) instead of `Vulkyrie::Engine`, with a comment on why. On the four presets that build it
+    (`clang-benchmarks-release`, `clang-all-release`, `clang-all-debug`, `gcc-all-debug`), the binary has no Vulkan
+    code and `operator new` stays `T`. The `clang-benchmarks-release` binary is 2.09 MB, with no OpenAL or fmt code
+    either (the pre-split binary carried 306 OpenAL and 153 fmt functions), and all 13 benchmark cases run. Tests and
+    CTest pass again on both compilers, 965 of 965. `tests` imports the `vulkyrie` umbrella, so it keeps
+    `Vulkyrie::Engine`.
+
 ---
 
 ## Risks
@@ -627,9 +689,10 @@ After step 6, once:
 
 | Measure | Before (step 0) | After |
 |---|---|---|
-| Clean `clang-all-debug` build | 21.9 s (1172 steps) | |
-| Incremental (touch `rigid_body.cppm`) | 9.0 s (103 steps) | |
-| Incremental (touch `logger.cppm`) | 15.2 s (381 steps) | |
-| Engine synthetic targets | 1 (`engine@synth_…`) | |
-| Tests (`clang-all-debug`, `gcc-all-debug`) | 965 cases, 18 771 assertions | |
-| Engine `operator new` in `tests` | `T` | |
+| Clean `clang-all-debug` build | 21.9 s (1172 steps) | 22.5 s (1346 steps) |
+| Incremental (touch `rigid_body.cppm`) | 9.0 s (103 steps) | 9.3 s (104 steps) |
+| Incremental (touch `logger.cppm`) | 15.2 s (381 steps) | 16.0 s (398 steps) |
+| Engine synthetic targets | 1 (`engine@synth_…`) | 15 (one per library with modules, plus `vulkyrie_engine`) |
+| Tests (`clang-all-debug`, `gcc-all-debug`) | 965 cases, 18 771 assertions | 965 cases, 18 771 assertions |
+| Engine `operator new` in `tests` | `T` | `T` |
+| `benchmarks` binary (`clang-benchmarks-release`) | 4.18 MB | 2.09 MB (5.02 MB before the link fix in Verification) |

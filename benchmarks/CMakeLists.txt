@@ -16,9 +16,17 @@ add_executable(benchmarks ${VULKYRIE_BENCHMARK_SOURCES})
 # ---------------------------
 target_compile_features(benchmarks PRIVATE cxx_std_26)
 
+# The libraries the benchmarks import, not Vulkyrie::Engine: with the backends on the link line, Clang builds pull
+# in vulkan_context.cpp and everything it references, to supply a weak copy of std::exception's type info.
 target_link_libraries(benchmarks PRIVATE
     Catch2::Catch2WithMain
-    Vulkyrie::Engine
+    Vulkyrie::Core
+    Vulkyrie::Memory
+    Vulkyrie::Jobs
+    Vulkyrie::ECS
+    Vulkyrie::RHI
+    Vulkyrie::Renderer
+    Vulkyrie::Physics
 )
 
 # The mock RendererBackend lives with the tests and is shared rather than duplicated: it is the only complete

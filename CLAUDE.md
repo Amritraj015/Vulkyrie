@@ -74,7 +74,7 @@ Executables land under `build/<preset-name>/...` (add `.exe` on Windows):
 Tests use Catch2 and are integrated with CTest (`catch_discover_tests`).
 
 ```bash
-ctest --preset <preset-name>                      # run all tests via CTest
+ctest --test-dir build/<preset>/tests             # run all tests via CTest
 build/<preset>/tests/tests                        # run the Catch2 binary directly
 build/<preset>/tests/tests "Test case name"        # run a single test case by name
 build/<preset>/tests/tests "[tag]"                 # run tests by tag
