@@ -1,4 +1,4 @@
-// For apps and tests: engine files import the specific module, or any edit under engine/rhi/ recompiles them.
+// Apps and tests only: engine libraries don't link `Vulkyrie::Engine`.
 // Every public module under engine/rhi/ is listed here.
 export module vulkyrie.rhi;
 

@@ -10,7 +10,7 @@ add_executable(editor ${VULKYRIE_EDITOR_SOURCES})
 target_compile_features(editor PRIVATE cxx_std_26)
 
 # Link engine and other dependencies
-target_link_libraries(editor PRIVATE engine imgui::imgui)
+target_link_libraries(editor PRIVATE Vulkyrie::Engine Vulkyrie::Main imgui::imgui glad::glad)
 
 file(GLOB_RECURSE VULKYRIE_EDITOR_MODULES
     CONFIGURE_DEPENDS

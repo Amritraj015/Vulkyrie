@@ -433,8 +433,8 @@ committed once he approves: one commit per step. The test suite runs once, after
    **Done (2026-12-21).**
    - 376 files moved and 64 modules renamed. The script rewrote 300 files, and git sees 372 renames.
    - The umbrellas got their final contents here, not in step 4. Their comment keeps today's wording with the new
-     paths ("engine files import the specific module, or any edit under engine/<lib>/ recompiles them"), which
-     stays true once step 4 makes the rule a build error.
+     paths ("engine files import the specific module, or any edit under engine/<lib>/ recompiles them") until step
+     4 rewords it.
    - `job_queue` is imported by tests and benchmarks, so the jobs umbrella says so.
    - Five test and benchmark comments that named `engine/src` were rewritten: the job queue is "a public module
      only so tests and benchmarks can import it", and Catch2's `main` replaces `engine/main/main.cpp`.
@@ -465,6 +465,21 @@ committed once he approves: one commit per step. The test suite runs once, after
      fails because the module can't be found, then revert.
    - Record the engine's synthetic target count (expected 15: the 14 libraries with public modules, everything
      but `main`, plus `vulkyrie_engine`) and the clean build time.
+
+   **Done (2026-12-21).**
+   - The 15 `CMakeLists.txt` files match decision 1's tables, and the consumers link as in decision 6. Both
+     compilers built on the first try.
+   - A script compared every engine import with the declared dependencies:
+     - every library that a file imports is listed directly, PUBLIC exactly when a public module imports it;
+     - no listed dependency goes unused;
+     - each library's third-party headers match its third-party links;
+     - only implementation files and `internal/` modules include them.
+   - The umbrella comment now reads "Apps and tests only: engine libraries don't link `Vulkyrie::Engine`."
+   - Negative check: `import vulkyrie.renderer.renderer;` in `physics/world.cppm` fails with "module
+     'vulkyrie.renderer.renderer' not found". Reverted.
+   - Engine synthetic targets: 15, one per library with modules plus `vulkyrie_engine`.
+   - Clean `clang-all-debug` build, measured like step 0 (the `clean` target, then a timed build): 23.4 s (1346
+     steps), against 21.9 s (1172 steps). One run each; Verification measures again.
 
 5. **Tests and benchmarks folders** (decision 9). `git mv` the two `core/jobs/` folders, rename the support
    module, and update its importers and the `docs/jobs/job_system.md` links to them.
@@ -513,6 +528,9 @@ committed once he approves: one commit per step. The test suite runs once, after
    - **`docs/jobs/job_system.md` and `docs/renderer/frame_graph/frame_graph.md`:** relative links to the new
      paths. They're broken today: they assume the documents sit in `engine/include/…`.
    - **`benchmarks/README.md`:** the layout block (`jobs/` instead of `core/jobs/`).
+   - **`.claude/plans/roadmap.md`:** its two links to `engine/include/core/jobs/README.md` and
+     `engine/include/renderer/frame_graph/README.md`, broken since those files became `docs/jobs/job_system.md` and
+     `docs/renderer/frame_graph/frame_graph.md`.
    - **`.claude/plans/vulkan-renderer-architecture.md`:** its 12 engine paths and the two `Renderer::Create`
      mentions. `CLAUDE.md` names it as the renderer's current state.
    - The completed plans (`cpp-modules-migration-plan.md`, the memory, job-system and physics plans,

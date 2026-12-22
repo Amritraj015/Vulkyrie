@@ -9,7 +9,7 @@ add_executable(vulky ${VULKY_CLI_SOURCES})
 target_compile_features(vulky PRIVATE cxx_std_26)
 
 # Link engine
-target_link_libraries(vulky PRIVATE engine)
+target_link_libraries(vulky PRIVATE Vulkyrie::Engine)
 
 file(GLOB_RECURSE VULKY_CLI_MODULES
     CONFIGURE_DEPENDS

@@ -1,101 +1,53 @@
 # ---------------------------
-# Sources
+# Libraries, each after the ones it imports (docs/architecture.md)
 # ---------------------------
-file(GLOB_RECURSE ENGINE_SOURCES
-    CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp
-)
-
-add_library(engine STATIC ${ENGINE_SOURCES})
-
-# ---------------------------
-# C++ Standard
-# ---------------------------
-target_compile_features(engine PUBLIC cxx_std_26)
-
-# ---------------------------
-# Engine Version Constants (Generated)
-# ---------------------------
-# Generated as the module `vulkyrie.core.version`, added to the public module set below.
-configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/version.cppm.in
-    ${CMAKE_CURRENT_BINARY_DIR}/generated/core/version.cppm
-    @ONLY
-)
+add_subdirectory(core)
+add_subdirectory(memory)
+add_subdirectory(jobs)
+add_subdirectory(ecs)
+add_subdirectory(platform)
+add_subdirectory(rhi)
+add_subdirectory(renderer)
+add_subdirectory(vulkan)
+add_subdirectory(open_gl)
+add_subdirectory(physics)
+add_subdirectory(audio)
+add_subdirectory(networking)
+add_subdirectory(scene)
+add_subdirectory(application)
+add_subdirectory(main)
 
 # ---------------------------
-# Include Paths
+# Umbrella modules (engine/*.cppm), for apps and tests
 # ---------------------------
-target_include_directories(engine
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/core>
-    PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/vulkan/internal
-        # ${Stb_INCLUDE_DIR}
-        ${STB_INCLUDE_DIRS} # Defined in cmake/Dependencies.cmake.
-)
+# No engine library links this target, so engine code can't import an umbrella.
+file(GLOB VULKYRIE_UMBRELLA_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cppm)
 
-# ---------------------------
-# Dependencies
-# ---------------------------
-target_link_libraries(engine
-    PUBLIC
-        Threads::Threads
-        vulkyrie_glfw
-        glad::glad
-        vulkyrie_vulkan_sdk
-        unofficial::spirv-reflect
-        glm_module
-        assimp::assimp
-        OpenAL::OpenAL
-        # slang::slang
-)
+add_library(vulkyrie_engine STATIC)
+add_library(Vulkyrie::Engine ALIAS vulkyrie_engine)
+target_compile_features(vulkyrie_engine PUBLIC cxx_std_26)
 
-# ---------------------------
-# Compile Definitions (Propagate to all dependents)
-# ---------------------------
-target_compile_definitions(engine
-    PUBLIC
-        VE_EXPORTS
-        $<$<CONFIG:Debug>:VE_DEBUG>
-        VE_LOG_LEVEL=${VE_LOG_LEVEL}
-        VE_VK_ENABLE_VALIDATION
-)
-
-# ---------------------------
-# Modules
-# ---------------------------
-file(GLOB_RECURSE ENGINE_PUBLIC_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cppm)
-
-# Modules under a library's internal/ folder are private.
-set(ENGINE_PRIVATE_MODULES ${ENGINE_PUBLIC_MODULES})
-list(FILTER ENGINE_PRIVATE_MODULES INCLUDE REGEX "^${CMAKE_CURRENT_SOURCE_DIR}/[^/]+/internal/")
-list(REMOVE_ITEM ENGINE_PUBLIC_MODULES ${ENGINE_PRIVATE_MODULES})
-
-target_sources(engine
+target_sources(vulkyrie_engine
     PUBLIC
         FILE_SET CXX_MODULES
-        BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/generated
-        FILES ${ENGINE_PUBLIC_MODULES} ${CMAKE_CURRENT_BINARY_DIR}/generated/core/version.cppm
-)
-
-target_sources(engine
-    PRIVATE
-        FILE_SET engine_private_modules
-        TYPE CXX_MODULES
         BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}
-        FILES ${ENGINE_PRIVATE_MODULES}
+        FILES ${VULKYRIE_UMBRELLA_MODULES}
 )
 
-# ---------------------------
-# Compile shaders, use ${SLANG_EXECUTABLE}
-# ---------------------------
+target_link_libraries(vulkyrie_engine
+    PUBLIC
+        Vulkyrie::Core
+        Vulkyrie::Memory
+        Vulkyrie::Jobs
+        Vulkyrie::ECS
+        Vulkyrie::Platform
+        Vulkyrie::RHI
+        Vulkyrie::Renderer
+        Vulkyrie::Physics
+        Vulkyrie::Audio
+        Vulkyrie::Networking
+        Vulkyrie::Scene
+        Vulkyrie::Application
+)
 
-# ---------------------------
-# Warnings & Errors
-# ---------------------------
-vulkyrie_set_warnings(engine)
-
-if(MSVC)
-    target_compile_options(engine PUBLIC /Zc:preprocessor /EHsc)
-endif()
+vulkyrie_set_warnings(vulkyrie_engine)

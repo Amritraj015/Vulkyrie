@@ -23,7 +23,7 @@ target_compile_features(tests PRIVATE cxx_std_26)
 
 target_link_libraries(tests PRIVATE
     Catch2::Catch2WithMain
-    engine
+    Vulkyrie::Engine
 )
 
 file(GLOB_RECURSE VULKYRIE_TEST_MODULES

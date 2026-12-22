@@ -18,7 +18,7 @@ target_compile_features(benchmarks PRIVATE cxx_std_26)
 
 target_link_libraries(benchmarks PRIVATE
     Catch2::Catch2WithMain
-    engine
+    Vulkyrie::Engine
 )
 
 # The mock RendererBackend lives with the tests and is shared rather than duplicated: it is the only complete
