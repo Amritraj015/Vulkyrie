@@ -41,3 +41,18 @@ target_compile_definitions(glm_module
         GLM_GTC_INLINE_NAMESPACE
         GLM_GTX_INLINE_NAMESPACE
 )
+
+# GLFW without the OpenGL or Vulkan header it otherwise includes, which must not come before glad or volk.
+add_library(vulkyrie_glfw INTERFACE)
+target_link_libraries(vulkyrie_glfw INTERFACE glfw)
+target_compile_definitions(vulkyrie_glfw INTERFACE GLFW_INCLUDE_NONE)
+
+# volk and VMA. volk loads every Vulkan function at run time, so no file may declare the Vulkan prototypes.
+add_library(vulkyrie_vulkan_sdk INTERFACE)
+target_link_libraries(vulkyrie_vulkan_sdk
+    INTERFACE
+        volk::volk
+        volk::volk_headers
+        GPUOpen::VulkanMemoryAllocator
+)
+target_compile_definitions(vulkyrie_vulkan_sdk INTERFACE VK_NO_PROTOTYPES)

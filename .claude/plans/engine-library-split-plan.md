@@ -402,6 +402,9 @@ committed once he approves: one commit per step. The test suite runs once, after
      library.
    - Add `cmake/VulkyrieLibrary.cmake` (decision 6), not used yet.
 
+   **Done (2026-12-21).** Both compilers build, and every compile line has the same definitions and flags as
+   before. The engine already calls `vulkyrie_set_warnings`; `vulkyrie_add_library` waits for step 4.
+
 3. **Move and rename, still one library.** A script in the scratchpad (not committed) does the mechanical part.
    1. Builds the file mapping above and the module rename map: it reads every `export module` declaration and
       applies decision 3's rules to the whole name. It prints both maps and stops on any clash.

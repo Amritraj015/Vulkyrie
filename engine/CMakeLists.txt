@@ -42,11 +42,9 @@ target_include_directories(engine
 target_link_libraries(engine
     PUBLIC
         Threads::Threads
-        glfw
+        vulkyrie_glfw
         glad::glad
-        volk::volk
-        volk::volk_headers
-        GPUOpen::VulkanMemoryAllocator
+        vulkyrie_vulkan_sdk
         unofficial::spirv-reflect
         glm_module
         assimp::assimp
@@ -63,8 +61,6 @@ target_compile_definitions(engine
         $<$<CONFIG:Debug>:VE_DEBUG>
         VE_LOG_LEVEL=${VE_LOG_LEVEL}
         VE_VK_ENABLE_VALIDATION
-        VK_NO_PROTOTYPES
-        GLFW_INCLUDE_NONE
 )
 
 # ---------------------------
@@ -105,27 +101,10 @@ endif()
 # ---------------------------
 
 # ---------------------------
-# Warnings & Errors (Propagate)
+# Warnings & Errors
 # ---------------------------
-if (MSVC)
-    target_compile_options(engine
-       PRIVATE 
-            /W4
-            /WX
-       PUBLIC
-            /Zc:preprocessor
-            /EHsc
-    )
-else()
-    target_compile_options(engine
-        PRIVATE
-            -Wall
-            -Wextra
-            -Wconversion 
-            -Wsign-conversion 
-            -Wpedantic
-            -Werror
-            # CMake recompiles each module interface for every importing target and passes Clang an unused -c.
-            $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-unused-command-line-argument>
-    )
+vulkyrie_set_warnings(engine)
+
+if(MSVC)
+    target_compile_options(engine PUBLIC /Zc:preprocessor /EHsc)
 endif()
