@@ -1,8 +1,16 @@
-#include "physics/constraint/ball_and_socket_joint.h"
-#include "physics/physics_world.h"
-#include "physics/systems/ball_and_socket_joint_solver_system.h"
-#include "physics/body/rigid_body.h"
-#include "core/constants.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+module vulkyrie.physics.world;
+
+import glm;
+import vulkyrie.core.constants;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.core.time_step;
+import vulkyrie.physics.components.transform_component_store;
 
 namespace Vulkyrie {
 
@@ -84,14 +92,14 @@ namespace Vulkyrie {
     }
 
     glm::vec3 BallAndSocketJoint::GetReactionForce(Timestep timestep) const {
-        VASSERT(timestep.GetSeconds() > VE_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
+        VASSERT(timestep.GetSeconds() > VE_K_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
 
         // Convert the accumulated translational impulse (N·s) to a force (N) by dividing by dt.
         return _physicsWorld.GetBallAndSocketJointComponentStore().GetImpulse(_entity) / timestep.GetSeconds();
     }
 
     glm::vec3 BallAndSocketJoint::GetReactionTorque([[maybe_unused]] Timestep timestep) const {
-        VASSERT(timestep.GetSeconds() > VE_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
+        VASSERT(timestep.GetSeconds() > VE_K_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
 
         // A ball-and-socket joint constrains only translation, so it produces no reaction torque.
         return glm::vec3(0.0f, 0.0f, 0.0f);

@@ -1,6 +1,19 @@
-#include "physics/collision/shapes/convex_mesh_shape.h"
-#include "core/constants.h"
-#include "core/utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import glm;
+import vulkyrie.core.constants;
+import vulkyrie.core.utilities;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.convex_mesh;
+import vulkyrie.physics.types.half_edge_mesh;
 
 namespace Vulkyrie {
 
@@ -15,7 +28,7 @@ namespace Vulkyrie {
     }
 
     glm::vec3 ConvexMeshShape::GetLocalSupportPointWithoutMargin(const glm::vec3 &direction) const {
-        f32 maxDotProduct = VE_DECIMAL_MIN;
+        f32 maxDotProduct = VE_K_DECIMAL_MIN;
         size_t indexMaxDotProduct = 0;
 
         for (size_t i = 0; i < _convexMesh->GetVerticesCount(); i++) {
@@ -58,7 +71,7 @@ namespace Vulkyrie {
             normal = (f32(1.0) / _scale) * normal;
 
             const f32 normalLength = glm::length(normal);
-            VASSERT(VE_MACHINE_EPSILON < normalLength, "Normal length must be greater than VE_MACHINE_EPSILON.");
+            VASSERT(VE_K_MACHINE_EPSILON < normalLength, "Normal length must be greater than VE_MACHINE_EPSILON.");
 
             normal /= normalLength;
 

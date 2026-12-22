@@ -1,7 +1,19 @@
-#include "physics/collision/narrowphase/sphere_vs_capsule_algorithm.h"
-#include "physics/collision/shapes/sphere_shape.h"
-#include "physics/collision/shapes/capsule_shape.h"
-#include "core/utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import std;
+import glm;
+import vulkyrie.core.utilities;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.constants;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.physics_constants;
 
 namespace Vulkyrie {
 
@@ -55,7 +67,7 @@ namespace Vulkyrie {
                     glm::vec3 contactPointSphereLocal;
                     glm::vec3 contactPointCapsuleLocal;
 
-                    if (distanceSquared > VE_MACHINE_EPSILON) {
+                    if (distanceSquared > VE_K_MACHINE_EPSILON) {
                         // General case: sphere center is not on the capsule inner segment.
                         const f32 distance = glm::sqrt(distanceSquared);
                         vectorBetweenSphereAndCapsule = glm::normalize(vectorBetweenSphereAndCapsule);

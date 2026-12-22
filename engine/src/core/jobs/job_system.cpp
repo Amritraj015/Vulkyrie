@@ -1,16 +1,6 @@
-#include "core/jobs/job_system.h"
+module;
 
-#include "core/asserts.h"
-#include "core/jobs/job_queue.h"
-
-#include <atomic>
-#include <bit>
-#include <chrono>
-#include <cstdlib>
-#include <mutex>
-#include <optional>
-#include <stop_token>
-#include <thread>
+#include "vulkyrie_macros.h"
 
 #if defined(VE_PLATFORM_LINUX)
 #include <pthread.h>
@@ -18,6 +8,17 @@
 #elif defined(VE_PLATFORM_WINDOWS)
 #include <windows.h>
 #endif
+
+module vulkyrie.core.jobs.job_system;
+
+import std;
+import vulkyrie.core.logger;
+import vulkyrie.core.jobs.job_queue;
+import vulkyrie.types;
+import vulkyrie.core.status_codes;
+import vulkyrie.memory.memory_scope;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.debug.profiler;
 
 namespace Vulkyrie {
 
@@ -41,12 +42,20 @@ namespace Vulkyrie {
          * the stall timeout elapses — a diagnosable failure instead of a silent livelock. */
         class ExhaustionStallGuard {
         public:
-            void OnProgress() {
+            /** @brief Reports that the pool made — or could still make — progress, clearing any
+             * streak so the abort countdown restarts from zero at the next failure. */
+            VE_INLINE void OnProgress() {
                 _stalled = false;
             }
 
+            /** @brief Reports another failed attempt to drain the pool. The first one only starts
+             * the clock; the process aborts once `EXHAUSTION_STALL_TIMEOUT` has elapsed with no
+             * intervening `OnProgress`, so a momentary exhaustion is never mistaken for a stall.
+             * @param poolName The exhausted pool, named in the fatal diagnosis.
+             */
             void OnNoProgress(const char *poolName) {
                 const auto now = std::chrono::steady_clock::now();
+
                 if (!_stalled) {
                     _stalled = true;
                     _stallStart = now;
@@ -60,7 +69,7 @@ namespace Vulkyrie {
                     VFATAL("JobSystem: {} exhausted and no job was dispatched (queued or executing) for {} seconds - "
                            "nothing can drain the pool (jobs were created but never scheduled, or the pool is smaller "
                            "than the graph being built). Raise the pool size in JobSystemConfig or schedule the graph "
-                           "as it is built. Aborting instead of livelocking.",
+                           "as it is built. Aborting to prevent livelock.",
                            poolName,
                            EXHAUSTION_STALL_TIMEOUT.count());
                     std::abort();
@@ -133,30 +142,52 @@ namespace Vulkyrie {
          * inside one of its own jobs can never count that job as proof of system liveness. */
         thread_local u32 tExecutingDepth = 0;
 
+        /** @brief Draws this thread's next xorshift32 value, used to choose a steal victim. The
+         * seed is lazily derived from the thread id (and forced odd), so every thread starts its
+         * scan at a different queue — uncoordinated victim choice is what keeps idle workers from
+         * all piling onto queue 0. Since xorshift maps non-zero states to non-zero states, the
+         * generator can never collapse to its zero fixed point.
+         * @returns A non-zero pseudo-random value; callers reduce it modulo the queue count.
+         */
         [[nodiscard]] u32 NextStealRandom() {
             u32 x = tStealSeed;
-            if (x == 0) {
+
+            if (0 == x) {
                 x = static_cast<u32>(std::hash<std::thread::id>{}(std::this_thread::get_id()) & LOW_32_BITS) | 1U;
             }
+
             x ^= x << 13U;
             x ^= x >> 17U;
             x ^= x << 5U;
             tStealSeed = x;
+
             return x;
         }
 
+        /** @brief Packs a handle into the single `u64` the queues and edges carry:
+         * `{generation:32, index:32}`. Moving one word instead of a `JobHandle` keeps publishing a
+         * queue slot to a single relaxed atomic store, and carrying the generation along is what
+         * lets a dequeued entry be validated against its slot before it runs.
+         * @param handle The handle to pack.
+         * @returns The packed pair; unpack the index with `& JobIndexMask` and the generation with
+         * `>> 32`.
+         */
         [[nodiscard]] VE_INLINE u64 PackJobHandle(const JobHandle &handle) {
             return (static_cast<u64>(handle.Generation) << 32U) | (static_cast<u64>(handle.Index) & LOW_32_BITS);
         }
 
+        /** @brief Defined below; declared here because completion is mutually recursive
+         * (`ExecutePackedJob` -> `FinishJob` -> `OnJobReady` -> `ExecutePackedJob`). */
         void ExecutePackedJob(JobSystemState &state, u64 packedHandle);
 
         /** @brief Pushes a freed edge onto the ABA-tagged free list. */
         void FreeEdge(JobSystemState &state, u32 edgeIndex) {
             u64 head = state.EdgeFreeListHead.load(std::memory_order_relaxed);
+
             for (;;) {
                 state.Edges[edgeIndex].Next.store(static_cast<u32>(head & LOW_32_BITS), std::memory_order_relaxed);
                 const u64 newHead = (((head >> 32U) + 1U) << 32U) | static_cast<u64>(edgeIndex);
+
                 if (state.EdgeFreeListHead.compare_exchange_weak(head, newHead, std::memory_order_release, std::memory_order_relaxed)) {
                     return;
                 }
@@ -167,20 +198,25 @@ namespace Vulkyrie {
          * @returns False if no work was available anywhere. */
         bool AssistOne(JobSystemState &state) {
             const i32 own = tQueueIndex;
+
             if (own >= 0 && static_cast<u32>(own) < state.QueueCount) {
                 if (const auto handle = state.Queues[static_cast<std::size_t>(own)]->TryPop()) {
                     ExecutePackedJob(state, *handle);
+
                     return true;
                 }
             }
 
             const u32 queueCount = state.QueueCount;
             const u32 start = NextStealRandom() % queueCount;
+
             for (u32 i = 0; i < queueCount; ++i) {
                 const u32 victim = (start + i) % queueCount;
+
                 if (own >= 0 && victim == static_cast<u32>(own)) {
                     continue;
                 }
+
                 if (const auto handle = state.Queues[victim]->TrySteal()) {
                     ExecutePackedJob(state, *handle);
                     return true;
@@ -211,14 +247,17 @@ namespace Vulkyrie {
          * guard quiet without ever freeing an edge. */
         [[nodiscard]] bool AnyJobDispatchedElsewhere(const JobSystemState &state) {
             u32 dispatched = 0;
+
             for (u32 i = 0; i < state.MaxJobs; ++i) {
                 const Job &job = state.Jobs[i];
+
                 if (!job.Finished.load(std::memory_order_acquire) && job.PendingDependencies.load(std::memory_order_relaxed) == 0) {
                     if (++dispatched > tExecutingDepth) {
                         return true;
                     }
                 }
             }
+
             return false;
         }
 
@@ -226,8 +265,10 @@ namespace Vulkyrie {
          * which frees edges) until one is available — always correct, loud in debug. */
         [[nodiscard]] u32 AllocateEdge(JobSystemState &state) {
             ExhaustionStallGuard stallGuard;
+
             for (;;) {
                 u64 head = state.EdgeFreeListHead.load(std::memory_order_acquire);
+
                 while (static_cast<u32>(head & LOW_32_BITS) != INVALID_JOB_EDGE) {
                     const auto edgeIndex = static_cast<u32>(head & LOW_32_BITS);
                     const u32 next = state.Edges[edgeIndex].Next.load(std::memory_order_relaxed);
@@ -238,9 +279,11 @@ namespace Vulkyrie {
                 }
 
                 const u64 fresh = state.NextEdge.fetch_add(1, std::memory_order_relaxed);
+
                 if (fresh < state.MaxEdges) {
                     return static_cast<u32>(fresh);
                 }
+
                 state.NextEdge.store(state.MaxEdges, std::memory_order_relaxed);
 
                 // Edges only recycle when a *finished* predecessor walks its successor list, so —
@@ -250,12 +293,15 @@ namespace Vulkyrie {
                 // stack for the whole stall window aborts (see AnyJobDispatchedElsewhere for the
                 // accepted blind spot at this site).
                 VASSERT(false, "Job edge pool exhausted ({} edges) - raise JobSystemConfig::MaxEdges.", state.MaxEdges);
+
                 const bool assisted = AssistOne(state);
+
                 if (assisted || AnyJobDispatchedElsewhere(state)) {
                     stallGuard.OnProgress();
                 } else {
                     stallGuard.OnNoProgress("dependency-edge pool (MaxEdges)");
                 }
+
                 if (!assisted) {
                     std::this_thread::yield();
                 }
@@ -283,6 +329,7 @@ namespace Vulkyrie {
             }
 
             const i32 own = tQueueIndex;
+
             if (own >= 0 && static_cast<u32>(own) < state.QueueCount && state.Queues[static_cast<std::size_t>(own)]->TryPush(packedHandle)) {
                 WakeOne(state);
                 return;
@@ -305,6 +352,7 @@ namespace Vulkyrie {
             // upstream contract violation (e.g. AddDependency after the successor was dispatched).
             // Without the loop guard the sentinel would be used as a pool index (wild OOB read).
             VASSERT(edgeIndex != JOB_EDGE_LIST_CLOSED, "FinishJob on an already-finished job - the job ran twice.");
+
             while (edgeIndex != INVALID_JOB_EDGE && edgeIndex != JOB_EDGE_LIST_CLOSED) {
                 JobEdge &edge = state.Edges[edgeIndex];
                 const u32 next = edge.Next.load(std::memory_order_relaxed);
@@ -329,6 +377,13 @@ namespace Vulkyrie {
             }
         }
 
+        /** @brief Runs one dispatched job to completion — the single place a job body executes,
+         * on whichever thread claimed it. Validates the packed handle against the slot, invokes
+         * the payload under the memory tag captured at submission, destroys the capture, then
+         * finishes the job, which frees the slot and releases its successors.
+         * @param state The state object of the job system.
+         * @param packedHandle The job to run, as produced by `PackJobHandle`.
+         */
         void ExecutePackedJob(JobSystemState &state, u64 packedHandle) {
             Job &job = state.Jobs[packedHandle & state.JobIndexMask];
 
@@ -350,7 +405,7 @@ namespace Vulkyrie {
                 job.Invoke(job.Payload);
             }
 
-            if (job.Destroy != nullptr) {
+            if (nullptr != job.Destroy) {
                 job.Destroy(job.Payload);
             }
 
@@ -363,12 +418,20 @@ namespace Vulkyrie {
             FinishJob(state, job);
         }
 
+        /** @brief Scans every queue for work an idle worker could still pick up. Deliberately
+         * approximate — it reads each deque's `LooksEmpty` heuristic — because the answer only
+         * ever avoids a needless sleep: the eventcount, never this scan, is what makes a missed
+         * wakeup impossible.
+         * @param state The state object of the job system.
+         * @returns True if any queue looked non-empty during the scan.
+         */
         [[nodiscard]] bool HasPendingWork(JobSystemState &state) {
             for (u32 i = 0; i < state.QueueCount; ++i) {
                 if (!state.Queues[i]->LooksEmpty()) {
                     return true;
                 }
             }
+
             return false;
         }
 
@@ -377,6 +440,7 @@ namespace Vulkyrie {
          * bumps it too via the callback, so shutdown can never hang here. */
         void IdleWait(JobSystemState &state, const std::stop_token &stopToken) {
             const u32 seen = state.WorkSignal.load(std::memory_order_acquire);
+
             if (HasPendingWork(state) || stopToken.stop_requested()) {
                 return;
             }
@@ -389,13 +453,20 @@ namespace Vulkyrie {
             state.WorkSignal.wait(seen, std::memory_order_acquire);
         }
 
+        /** @brief Pins the calling worker to one core so its deque and the data its jobs touch
+         * stay in that core's caches. The index wraps at the machine's core count, so an
+         * oversubscribed pool shares cores instead of failing. Failure is a warning, never fatal —
+         * a restricted affinity mask (container, cgroup) is a normal deployment, not an error —
+         * and platforms with no affinity API simply run unpinned.
+         * @param core The core to pin to, taken modulo the core count.
+         */
         void PinCurrentThreadToCore(u32 core) {
             const u32 coreCount = std::max(std::thread::hardware_concurrency(), 1U);
 
 #if defined(VE_PLATFORM_LINUX)
             cpu_set_t cpuSet;
             CPU_ZERO(&cpuSet);
-            CPU_SET(static_cast<int>(core % coreCount), &cpuSet);
+            CPU_SET(static_cast<std::size_t>(core % coreCount), &cpuSet);
             if (pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t), &cpuSet) != 0) {
                 VWARN("JobSystem: failed to pin worker to core {}.", core % coreCount);
             }
@@ -411,24 +482,51 @@ namespace Vulkyrie {
 #endif
         }
 
-        void NameCurrentThread([[maybe_unused]] u32 workerIndex) {
+        /** @brief Gives the calling worker a debugger-visible name (`VlkyJob<index>`). Purely
+         * diagnostic, so naming is best-effort and failures are ignored — unlike core pinning,
+         * which warns — and a platform (or an OS build) without the API simply keeps the thread's
+         * default name.
+         * @param workerIndex The worker's queue index; becomes the name's suffix. */
+        void NameCurrentThread(u32 workerIndex) {
 #if defined(VE_PLATFORM_LINUX)
+
+            // pthread caps the name at 16 bytes *including* the terminator: at most 15 characters
+            // go into a value-initialized buffer, which keeps the NUL whatever the index is.
             std::array<char, 16> name{};
             std::format_to_n(name.data(), static_cast<std::ptrdiff_t>(name.size() - 1U), "VlkyJob{}", workerIndex);
             pthread_setname_np(pthread_self(), name.data());
+
+#elif defined(VE_PLATFORM_WINDOWS) && defined(NTDDI_VERSION) && defined(NTDDI_WIN10_RS1) && (NTDDI_VERSION >= NTDDI_WIN10_RS1)
+
+            // Windows imposes no length limit; the buffer mirrors the Linux branch so both stay
+            // allocation-free. MAX_WORKER_THREADS is 128, so "VlkyJob128" fits with room to spare.
+            std::array<wchar_t, 16> name{};
+            std::format_to_n(name.data(), static_cast<std::ptrdiff_t>(name.size() - 1U), L"VlkyJob{}", workerIndex);
+            SetThreadDescription(GetCurrentThread(), name.data());
+
 #endif
         }
 
+        /** @brief A pool worker's entire life. Claims its queue index, names and (optionally) pins
+         * the thread, then loops: run whatever job it finds in any queue, and when a search comes
+         * up empty, yield-spin for `SPIN_ROUNDS_BEFORE_SLEEP` rounds before futex-sleeping on the
+         * eventcount — cheap to wake for bursty work, free to leave idle. Returns (ending the
+         * thread) once `DestroyState` signals the stop token.
+         * @param stopToken Cancellation signal delivered at shutdown.
+         * @param workerIndex This worker's queue index (1..N; index 0 belongs to the main thread).
+         */
         void WorkerMain(const std::stop_token &stopToken, u32 workerIndex) {
             JobSystemState &state = *gState.load(std::memory_order_acquire);
 
             tQueueIndex = static_cast<i32>(workerIndex);
             NameCurrentThread(workerIndex);
+
             if (state.Config.PinToCores) {
                 PinCurrentThreadToCore(workerIndex);
             }
 
             u32 failedRounds = 0;
+
             while (!stopToken.stop_requested()) {
                 if (AssistOne(state)) {
                     failedRounds = 0;
@@ -467,6 +565,7 @@ namespace Vulkyrie {
             state->Edges = CreateScope<JobEdge[]>(state->MaxEdges);
 
             state->Queues.reserve(state->QueueCount);
+
             for (u32 i = 0; i < state->QueueCount; ++i) {
                 // Each queue holds the whole pool, so TryPush can only fail on a logic error.
                 state->Queues.push_back(CreateScope<JobQueue>(static_cast<std::size_t>(state->MaxJobs)));
@@ -478,6 +577,7 @@ namespace Vulkyrie {
             gState.store(state, std::memory_order_release);
 
             state->Workers.reserve(workerCount);
+
             for (u32 i = 1; i <= workerCount; ++i) {
                 state->Workers.emplace_back([i](const std::stop_token &stopToken) { WorkerMain(stopToken, i); });
             }
@@ -487,21 +587,25 @@ namespace Vulkyrie {
          * Caller must hold the lifecycle mutex. */
         void DestroyState() {
             JobSystemState *state = gState.load(std::memory_order_acquire);
-            if (state == nullptr) {
+
+            if (nullptr == state) {
                 return;
             }
 
             for (std::jthread &worker : state->Workers) {
                 worker.request_stop();
             }
+
             state->WorkSignal.fetch_add(1, std::memory_order_release);
             state->WorkSignal.notify_all();
+
             for (std::jthread &worker : state->Workers) {
                 worker.join();
             }
+
             state->Workers.clear();
 
-#if defined(VULKYRIE_DEBUG)
+#if defined(VE_DEBUG)
             for (u32 i = 0; i < state->MaxJobs; ++i) {
                 VASSERT(state->Jobs[i].Finished.load(std::memory_order_acquire),
                         "JobSystem::Shutdown with unfinished job in slot {} - a created job was never scheduled or never waited on.",
@@ -523,11 +627,13 @@ namespace Vulkyrie {
             }
 
             const std::lock_guard<std::mutex> lock(gLifecycleMutex);
+
             if (JobSystemState *state = gState.load(std::memory_order_acquire)) {
                 return *state;
             }
 
             CreateState(JobSystemConfig{}, 0, true);
+
             return *gState.load(std::memory_order_acquire);
         }
 
@@ -539,6 +645,7 @@ namespace Vulkyrie {
             }
 
             Job &job = state.Jobs[handle.Index];
+
             if (job.Generation.load(std::memory_order_acquire) != handle.Generation) {
                 return nullptr;
             }
@@ -556,19 +663,22 @@ namespace Vulkyrie {
                 VWARN("JobSystem::Initialize called while already initialized - call Shutdown first.");
                 return StatusCode::JobSystemAlreadyInitialized;
             }
+
             // An implicit synchronous instance is a bootstrap convenience; replace it silently.
             DestroyState();
         }
 
         u32 workerCount = config.WorkerCount;
-        if (workerCount == 0) {
+
+        if (0 == workerCount) {
             workerCount = std::max(std::thread::hardware_concurrency(), 1U) - 1U;
         }
+
         workerCount = std::min(workerCount, MAX_WORKER_THREADS);
 
         CreateState(config, workerCount, false);
 
-#if defined(VULKYRIE_DEBUG)
+#if defined(VE_DEBUG)
         const JobSystemState &state = *gState.load(std::memory_order_acquire);
         VINFO("Job system initialized: {} worker thread(s) + main, {} job slots, {} dependency edges.", workerCount, state.MaxJobs, state.MaxEdges);
 #endif
@@ -579,6 +689,8 @@ namespace Vulkyrie {
     void JobSystem::Shutdown() {
         const std::lock_guard<std::mutex> lock(gLifecycleMutex);
         DestroyState();
+
+        VINFO("Job system shutdown successfully.");
     }
 
     bool JobSystem::IsInitialized() {
@@ -587,7 +699,7 @@ namespace Vulkyrie {
 
     u32 JobSystem::WorkerCount() {
         const JobSystemState *state = gState.load(std::memory_order_acquire);
-        return state != nullptr ? state->QueueCount : 1U;
+        return nullptr != state ? state->QueueCount : 1U;
     }
 
     u32 JobSystem::CurrentWorkerIndex() {
@@ -605,6 +717,7 @@ namespace Vulkyrie {
                 Job &job = state.Jobs[index];
 
                 bool expected = true;
+
                 if (!job.Finished.compare_exchange_strong(expected, false, std::memory_order_acquire, std::memory_order_relaxed)) {
                     continue;
                 }
@@ -615,6 +728,7 @@ namespace Vulkyrie {
                 job.Tag = CurrentMemoryTag();
                 job.Invoke = nullptr;
                 job.Destroy = nullptr;
+
                 return JobHandle{ index, generation };
             }
 
@@ -628,12 +742,15 @@ namespace Vulkyrie {
             // a pool with nothing dispatched beyond this thread's own blocked stack for the whole
             // stall window aborts.
             VASSERT(false, "Job pool exhausted ({} slots) - raise JobSystemConfig::MaxJobs.", state.MaxJobs);
+
             const bool assisted = AssistOne(state);
+
             if (assisted || AnyJobDispatchedElsewhere(state)) {
                 stallGuard.OnProgress();
             } else {
                 stallGuard.OnNoProgress("job pool (MaxJobs)");
             }
+
             if (!assisted) {
                 std::this_thread::yield();
             }
@@ -646,15 +763,18 @@ namespace Vulkyrie {
 
     void JobSystem::AddDependency(JobHandle job, JobHandle dependsOn) {
         JobSystemState *state = gState.load(std::memory_order_acquire);
-        if (state == nullptr) {
+
+        if (nullptr == state) {
             return;
         }
 
         Job *successor = ResolveJob(*state, job);
-        VASSERT(successor != nullptr, "AddDependency: successor handle is stale or invalid.");
-        if (successor == nullptr) {
+        VASSERT(nullptr != successor, "AddDependency: successor handle is stale or invalid.");
+
+        if (nullptr == successor) {
             return;
         }
+
         // An unscheduled successor always holds Create's +1, so pending >= 1. Pending == 0 means
         // it was already dispatched — including the scheduled-but-still-running case a Finished
         // check would miss. Violations in release are contained (not fixed) by the generation
@@ -663,6 +783,7 @@ namespace Vulkyrie {
                 "AddDependency must be called before the successor is scheduled (the successor was already dispatched).");
 
         Job *predecessor = ResolveJob(*state, dependsOn);
+
         if (predecessor == nullptr || predecessor->Finished.load(std::memory_order_acquire)) {
             return; // Already satisfied (finished or recycled): nothing to record.
         }
@@ -674,6 +795,7 @@ namespace Vulkyrie {
         edge.PackedSuccessor = PackJobHandle(job);
 
         u64 head = predecessor->FirstEdge.load(std::memory_order_acquire);
+
         for (;;) {
             // The generation tag makes this push atomic with "is this still the incarnation the
             // handle refers to, and is its successor list still open".
@@ -681,14 +803,17 @@ namespace Vulkyrie {
                 // The predecessor finished (and possibly got recycled) while we prepared the edge:
                 // the dependency is satisfied. Roll back our pending increment.
                 FreeEdge(*state, edgeIndex);
+
                 if (successor->PendingDependencies.fetch_sub(1, std::memory_order_acq_rel) == 1) {
                     OnJobReady(*state, PackJobHandle(job));
                 }
+
                 return;
             }
 
             edge.Next.store(static_cast<u32>(head & LOW_32_BITS), std::memory_order_relaxed);
             const u64 newHead = PackEdgeHead(dependsOn.Generation, edgeIndex);
+
             if (predecessor->FirstEdge.compare_exchange_weak(head, newHead, std::memory_order_release, std::memory_order_acquire)) {
                 return;
             }
@@ -697,13 +822,15 @@ namespace Vulkyrie {
 
     void JobSystem::Schedule(JobHandle job) {
         JobSystemState *state = gState.load(std::memory_order_acquire);
-        if (state == nullptr || !job.IsValid()) {
+
+        if (nullptr == state || !job.IsValid()) {
             return;
         }
 
         Job *slot = ResolveJob(*state, job);
-        VASSERT(slot != nullptr, "Schedule: job handle is stale or invalid.");
-        if (slot == nullptr) {
+        VASSERT(nullptr != slot, "Schedule: job handle is stale or invalid.");
+
+        if (nullptr == slot) {
             return;
         }
 
@@ -715,7 +842,8 @@ namespace Vulkyrie {
 
     void JobSystem::Wait(JobHandle job) {
         JobSystemState *state = gState.load(std::memory_order_acquire);
-        if (state == nullptr) {
+
+        if (nullptr == state) {
             return;
         }
 
@@ -729,7 +857,8 @@ namespace Vulkyrie {
 
     bool JobSystem::IsComplete(JobHandle job) {
         JobSystemState *state = gState.load(std::memory_order_acquire);
-        if (state == nullptr || !job.IsValid() || job.Index >= state->MaxJobs) {
+
+        if (nullptr == state || !job.IsValid() || job.Index >= state->MaxJobs) {
             return true;
         }
 
@@ -740,6 +869,7 @@ namespace Vulkyrie {
         // this incarnation finished.
         const bool finished = slot.Finished.load(std::memory_order_acquire);
         const u32 generation = slot.Generation.load(std::memory_order_acquire);
+
         if (generation != job.Generation) {
             return true;
         }

@@ -1,4 +1,11 @@
-#include "physics/collision/shapes/height_field_shape.h"
+module vulkyrie.physics.world;
+
+import std;
+import glm;
+import vulkyrie.types;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.height_field;
 
 namespace Vulkyrie {
 

@@ -1,4 +1,11 @@
-#include "physics/types/overlap_callback.h"
+module;
+
+#include <cstddef>
+
+module vulkyrie.physics.types.overlap_callback;
+
+import std;
+import vulkyrie.physics.types.contact_pair;
 
 namespace Vulkyrie {
 

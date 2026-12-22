@@ -1,5 +1,10 @@
-#include "physics/collision/shapes/collision_shape.h"
-#include "physics/collision/collider.h"
+module vulkyrie.physics.world;
+
+import glm;
+import vulkyrie.types;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.physics_constants;
 
 namespace Vulkyrie {
 

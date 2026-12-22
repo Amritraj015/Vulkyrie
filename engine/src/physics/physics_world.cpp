@@ -1,5 +1,27 @@
-#include "physics/physics_world.h"
-#include "physics/body/rigid_body.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import std;
+import glm;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.memory.memory_scope;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.core.constants;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.core.ecs.entity_manager;
+import vulkyrie.core.time_step;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.physics_world_settings;
+import vulkyrie.physics.types.contact_pair;
+import vulkyrie.physics.types.height_field;
+import vulkyrie.physics.types.islands;
 
 namespace Vulkyrie {
 
@@ -575,7 +597,7 @@ namespace Vulkyrie {
         // For each island, we track the smallest amount of time any of its bodies has been at rest. A whole
         // island can only go to sleep once every one of its bodies has been still long enough.
         for (size_t i = 0; i < _islands.GetTotalIslands(); ++i) {
-            f32 minSleepTime = VE_DECIMAL_MAX;
+            f32 minSleepTime = VE_K_DECIMAL_MAX;
 
             // Compute the minimum resting time over all the (non-static) bodies of the island.
             for (size_t b = 0; b < _islands.TotalBodiesInIsland[i]; ++b) {

@@ -4,13 +4,12 @@
 // clean TSan run is weak evidence for the deque specifically. This test checks the contract that
 // actually matters: every pushed value is taken exactly once, by the owner or by a thief, with
 // none lost and none duplicated.
-#include "core/jobs/job_queue.h"
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <atomic>
-#include <thread>
-#include <vector>
+import std;
+import vulkyrie.core.jobs.job_queue;
+import vulkyrie.types;
 
 using namespace Vulkyrie;
 

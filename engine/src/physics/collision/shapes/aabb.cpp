@@ -1,4 +1,11 @@
-#include "physics/collision/shapes/aabb.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+module vulkyrie.physics.collision.shapes.aabb;
+
+import glm;
+import vulkyrie.core.logger;
 
 namespace Vulkyrie {
 

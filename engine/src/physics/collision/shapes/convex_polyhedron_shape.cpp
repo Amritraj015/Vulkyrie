@@ -1,4 +1,7 @@
-#include "physics/collision/shapes/convex_polyhedron_shape.h"
+module vulkyrie.physics.world;
+
+import vulkyrie.types;
+import vulkyrie.physics.physics_constants;
 
 namespace Vulkyrie {
 

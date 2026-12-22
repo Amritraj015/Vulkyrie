@@ -1,6 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
-#include <vulkyrie.h>
+
+import std;
+import glm;
+import vulkyrie;
 
 using namespace Vulkyrie;
 using Catch::Approx;
@@ -12,7 +15,6 @@ TransformComponent MakeTransform(glm::vec3 position, glm::quat rotation = glm::q
     t.Rotation = rotation;
     return t;
 }
-
 
 // ============================================================================
 // Basic Separation Tests

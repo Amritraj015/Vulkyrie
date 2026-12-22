@@ -1,7 +1,21 @@
-#include "physics/collision/narrowphase/sat/sat_algorithm.h"
-#include "core/utilities.h"
-#include "physics/collision/shapes/triangle_shape.h"
-#include <limits>
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
+
+import std;
+import glm;
+import vulkyrie.core.utilities;
+import vulkyrie.physics.world;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.half_edge_mesh;
+import vulkyrie.physics.types.last_frame_collision_data;
 
 namespace Vulkyrie {
 

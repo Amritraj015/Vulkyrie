@@ -1,5 +1,16 @@
-#include "physics/collision/collider.h"
-#include "physics/body/rigid_body.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+module vulkyrie.physics.world;
+
+import glm;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.types.material;
 
 namespace Vulkyrie {
 

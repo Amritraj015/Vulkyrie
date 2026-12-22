@@ -1,76 +1,130 @@
-#include "vlkypch.h"
-#include "core/status_codes.h"
-#include "core/application.h"
-#include "core/vulkyrie_glfw_platform.h"
-#include "events/application/window_closed_event.h"
-#include "events/event_dispatcher.h"
-#include "renderer/renderer.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <vulkyrie_version.h>
+
+module vulkyrie.core.application;
+
+import std;
+import vulkyrie.core.status_codes;
+import vulkyrie.core.platform;
+import vulkyrie.events.application.window_closed_event;
+import vulkyrie.events.event_dispatcher;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.debug.profiler;
+import vulkyrie.core.graphics_api;
+import vulkyrie.core.time_step;
+import vulkyrie.core.types.application_types;
+import vulkyrie.core.types.static_string;
+import vulkyrie.events.application.window_created_event;
+import vulkyrie.events.application.window_resized_event;
+import vulkyrie.events.event;
+import vulkyrie.renderer.renderer;
+import vulkyrie.renderer.rhi.capabilities;
+import vulkyrie.renderer.rhi.rhi_types;
 
 namespace Vulkyrie {
 
-    Application *Application::_instance = nullptr;
+    namespace {
 
-    Application::Application(WindowProps windowProps)
-        : _platform(CreateRef<VulkyrieGLFWPlatform>(this->_windowProps, [this](Event &event) { this->OnEvent(event); }))
-        , _windowProps(std::move(windowProps))
-        , _running(false) {
-        _instance = this;
+        WindowProps ConvertToWindowProps(const ApplicationSettings &settings) {
+            return WindowProps{
+                .Dimensions = settings.GraphicsSettings.WindowDimensions,
+                .Title = settings.GeneralSettings.Name,
+                .EnableVSync = settings.GraphicsSettings.EnableVSync,
+                .GraphicsAPI = settings.GraphicsSettings.API,
+            };
+        }
+
+    } // namespace
+
+    Application *Application::sInstance = nullptr;
+
+    Application::Application(const ApplicationSettings &appSettings)
+        : mAppSettings(appSettings)
+        , mPlatform(CreateScope<Platform>(ConvertToWindowProps(mAppSettings), [this](Event &event) { this->OnEvent(event); }))
+        , mRunning(false) {
+        sInstance = this;
     }
 
     StatusCode Application::Run() {
         // Try to create the application window, if it fails, return the status code.
-        RETURN_ON_FAILURE(_platform->CreateWindow());
+        VE_RETURN_ON_FAILURE(mPlatform->CreateWindow());
 
-        VINFO("*****************************************************************************************");
-        VINFO("Application details");
-        VINFO("*****************************************************************************************");
-        VINFO("Name                          | {}", _windowProps.Title);
-        VINFO("Window Height requested       | {}", _windowProps.Height);
-        VINFO("Window Width requested        | {}", _windowProps.Width);
-        VINFO("Enable V-Sync                 | {}", _windowProps.EnableVSync);
-        VINFO("*****************************************************************************************");
+        const auto &graphicsSettings = mAppSettings.GraphicsSettings;
 
-        // Try to initialize the renderer with the specified graphics API, if it fails, return the status code.
-        RETURN_ON_FAILURE(Initialize(_windowProps.GraphicsAPI));
+        VINFO("Application          | {} ({})", mAppSettings.GeneralSettings.Name, mAppSettings.GeneralSettings.Version.ToString());
+        VINFO("Engine               | {} (v{})", kEngineName.Data(), kEngineVersionString.Data());
+        VINFO("Window Dimensions    | {} x {}", graphicsSettings.WindowDimensions.Width, graphicsSettings.WindowDimensions.Height);
+        VINFO("Enable V-Sync        | {}", graphicsSettings.EnableVSync);
+
+        const DeviceCreationInfo info = {
+            mAppSettings.GeneralSettings,
+            WindowHandle{ mPlatform->GetWindowHandle(), nullptr },
+            graphicsSettings,
+        };
+
+        // Try to initialzed the renderer.
+        mRenderer = Renderer::Create(graphicsSettings.API, info);
+
+        // Initialize the renderer context.
+        VE_RETURN_ON_FAILURE(mRenderer->InitializeContext());
+
+        // TODO: This probably can be removed because the line above will return on context initialization failure.
+        // Return an error status code if the renderer context failed to initialized.
+        if (!mRenderer->ContextCreated()) {
+            return StatusCode::FailedToInitializeRendererContext;
+        }
 
         // Mark the application as running.
-        _running = true;
+        mRunning = true;
         f32 lastFrameTime = 0.0F;
 
         // Raise the window created event.
-        WindowCreatedEvent event(_windowProps.Width, _windowProps.Height);
+        WindowCreatedEvent event(graphicsSettings.WindowDimensions);
         OnInit(event);
 
         // Main application loop.
-        while (_running) {
+        while (mRunning) {
             VLKY_PROFILE_SCOPE("MainApplicationLoop");
 
             {
                 VLKY_PROFILE_SCOPE("ApplicationLayerProcessQueuedOperations");
 
                 // Process any pending layer operations.
-                _layers.ProcessQueuedOperations();
+                mLayers.ProcessQueuedOperations();
             }
 
             {
                 VLKY_PROFILE_SCOPE("ApplicationLayerUpdate");
 
                 // Calculate the time since the last frame.
-                const f32 time = _platform->GetTime();
+                const f32 time = mPlatform->GetTime();
                 Timestep deltaTime(std::min(time - lastFrameTime, 0.1F)); // clamp MAX delta (100 ms)
                 lastFrameTime = time;
 
                 // Update each layer.
-                for (const auto &layer : _layers) {
+                for (const auto &layer : mLayers) {
                     layer->OnUpdate(deltaTime);
                 }
             }
 
             {
+                VLKY_PROFILE_SCOPE("ApplicationRender");
+
+                // Render the application.
+                mRenderer->Render();
+            }
+
+            {
+                // TODO: May need to remove this.
+                // TODO: Probably not needed for Vulkan.
                 VLKY_PROFILE_SCOPE("ApplicationWindowUpdate");
 
                 // Update the application window.
-                _platform->OnUpdate();
+                mPlatform->OnUpdate();
             }
         }
 
@@ -78,17 +132,13 @@ namespace Vulkyrie {
         return StatusCode::Successful;
     }
 
-    void Application::Stop() {
-        _running = false;
-    }
-
     void Application::OnEvent(Event &event) {
         EventDispatcher dispatcher(event);
 
         // Propagate the event through the layers in reverse order (from top to bottom).
-        for (const auto &layer : std::ranges::reverse_view(_layers)) {
+        for (const auto &layer : std::ranges::reverse_view(mLayers)) {
             // If the event has been handled, stop propagating.
-            if (event.handled) {
+            if (event.Handled) {
                 break;
             }
 
@@ -106,8 +156,10 @@ namespace Vulkyrie {
     }
 
     bool Application::OnWindowResized(const WindowResizedEvent &event) {
-        _windowProps.Height = event.Height;
-        _windowProps.Width = event.Width;
+        mRenderer->OnWindowResize(event.Width, event.Height);
+
+        mAppSettings.GraphicsSettings.WindowDimensions.Height = event.Height;
+        mAppSettings.GraphicsSettings.WindowDimensions.Width = event.Width;
 
         return false;
     }

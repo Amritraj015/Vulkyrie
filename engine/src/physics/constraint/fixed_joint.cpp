@@ -1,8 +1,15 @@
-#include "physics/constraint/fixed_joint.h"
-#include "physics/body/rigid_body.h"
-#include "core/asserts.h"
-#include "core/constants.h"
-#include "physics/physics_world.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+module vulkyrie.physics.world;
+
+import glm;
+import vulkyrie.core.logger;
+import vulkyrie.core.constants;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.core.time_step;
+import vulkyrie.physics.components.transform_component_store;
 
 namespace Vulkyrie {
 
@@ -40,14 +47,14 @@ namespace Vulkyrie {
     }
 
     glm::vec3 FixedJoint::GetReactionForce(Timestep timestep) const {
-        VASSERT(timestep.GetSeconds() > VE_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
+        VASSERT(timestep.GetSeconds() > VE_K_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
 
         // Convert the accumulated translational impulse (N·s) to a force (N) by dividing by dt.
         return _physicsWorld.GetFixedJointComponentStore().GetImpulseTranslation(_entity) / timestep.GetSeconds();
     }
 
     glm::vec3 FixedJoint::GetReactionTorque(Timestep timestep) const {
-        VASSERT(timestep.GetSeconds() > VE_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
+        VASSERT(timestep.GetSeconds() > VE_K_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
 
         // Convert the accumulated rotational impulse (N·m·s) to a torque (N·m) by dividing by dt.
         return _physicsWorld.GetFixedJointComponentStore().GetImpulseRotation(_entity) / timestep.GetSeconds();

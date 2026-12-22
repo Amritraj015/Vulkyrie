@@ -1,9 +1,32 @@
-#include "physics/systems/collision_system.h"
-#include "physics/collision/shapes/concave_shape.h"
-#include "physics/collision/shapes/convex_shape.h"
-#include "physics/physics_world.h"
-#include "physics/body/body.h"
-#include <glm/matrix.hpp>
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import std;
+import glm;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.core.types.pair;
+import vulkyrie.core.utilities;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.contact_manifold;
+import vulkyrie.physics.types.contact_manifold_data;
+import vulkyrie.physics.types.contact_pair;
+import vulkyrie.physics.types.contact_point;
+import vulkyrie.physics.types.contact_point_data;
+import vulkyrie.physics.types.half_edge_mesh;
+import vulkyrie.physics.types.height_field;
+import vulkyrie.physics.types.last_frame_collision_data;
+import vulkyrie.physics.types.narrow_phase_algorithm;
+import vulkyrie.physics.types.overlap_callback;
 
 namespace Vulkyrie {
 
@@ -1131,7 +1154,7 @@ namespace Vulkyrie {
 
                                 if (contactManifoldData.TotalPotentialContactPoints < MAX_CONTACT_POINTS_IN_POTENTIAL_MANIFOLD) {
                                     // Get the first contact point of the current manifold.
-                                    const uint manifoldContactPointIndex = contactManifoldData.PotentialContactPointsIndices[0];
+                                    const u32 manifoldContactPointIndex = contactManifoldData.PotentialContactPointsIndices[0];
                                     const ContactPointData &manifoldContactPoint = potentialContactPoints[manifoldContactPointIndex];
 
                                     // If we have found a corresponding manifold for the new contact point
@@ -1270,7 +1293,8 @@ namespace Vulkyrie {
                     }
                 }
 
-                VASSERT(minDepthManifoldIndex >= 0, "Minimum depth manifold index should be valid when trying to reduce potential contact manifolds.");
+                VASSERT(minDepthManifoldIndex != std::numeric_limits<u32>::max(),
+                        "Minimum depth manifold index should be valid when trying to reduce potential contact manifolds.");
 
                 // Remove the potential contact manifold with the smallest depth from this contact pair.
                 pair.RemovePotentialManifoldAtIndex(minDepthManifoldIndex);

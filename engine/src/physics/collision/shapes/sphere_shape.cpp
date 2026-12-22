@@ -1,4 +1,12 @@
-#include "physics/collision/shapes/sphere_shape.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+module vulkyrie.physics.world;
+
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.physics.physics_constants;
 
 namespace Vulkyrie {
 

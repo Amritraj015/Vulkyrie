@@ -1,4 +1,13 @@
-#include "physics/types/half_edge_mesh.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.types.half_edge_mesh;
+
+import std;
+import vulkyrie.core.logger;
 
 namespace Vulkyrie {
 

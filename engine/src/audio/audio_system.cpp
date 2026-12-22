@@ -1,7 +1,23 @@
-#include "audio/audio_system.h"
-#include "core/asserts.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
 #include <AL/al.h>
 #include <AL/alc.h>
+
+module vulkyrie.audio.audio_system;
+
+import std;
+import glm;
+import vulkyrie.core.logger;
+import vulkyrie.types;
+import vulkyrie.memory.memory_scope;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.audio.audio_clip;
+import vulkyrie.audio.audio_source;
+import vulkyrie.debug.profiler;
 
 namespace Vulkyrie {
 

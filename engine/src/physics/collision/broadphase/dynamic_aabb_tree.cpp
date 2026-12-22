@@ -1,4 +1,18 @@
-#include "physics/collision/broadphase/dynamic_aabb_tree.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;
+
+import std;
+import glm;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.types.pair;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.physics_constants;
 
 namespace Vulkyrie {
 

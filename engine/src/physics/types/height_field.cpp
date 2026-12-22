@@ -1,4 +1,18 @@
-#include "physics/types/height_field.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.types.height_field;
+
+import std;
+import glm;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.types.message;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.types.half_edge_mesh;
 
 namespace Vulkyrie {
 
@@ -10,7 +24,7 @@ namespace Vulkyrie {
         size_t totalColumns, size_t totalRows, const void *heightFieldData, HeightDataType dataType, std::vector<Message> &messages, f32 integerHeightScale) {
 
         if (totalColumns < 2 || totalRows < 2) {
-            messages.push_back(Message("The number of grid columns and grid rows must be at least two", Message::Type::Error));
+            messages.push_back(Message("The number of grid columns and grid rows must be at least two", Message::MessageType::Error));
 
             return false;
         }

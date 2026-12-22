@@ -1,4 +1,9 @@
-#include "physics/collision/shapes/concave_shape.h"
+module vulkyrie.physics.world;
+
+import glm;
+import vulkyrie.types;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.physics_constants;
 
 namespace Vulkyrie {
 

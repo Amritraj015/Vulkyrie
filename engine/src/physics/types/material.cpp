@@ -1,4 +1,12 @@
-#include "physics/types/material.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+module vulkyrie.physics.types.material;
+
+import std;
+import vulkyrie.types;
+import vulkyrie.core.logger;
 
 namespace Vulkyrie {
 

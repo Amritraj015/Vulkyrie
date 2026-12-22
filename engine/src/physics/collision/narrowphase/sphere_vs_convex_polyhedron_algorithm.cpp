@@ -1,6 +1,17 @@
-#include "physics/collision/narrowphase/sphere_vs_convex_polyhedron_algorithm.h"
-#include "physics/collision/narrowphase/gjk/gjk_algorithm.h"
-#include "physics/collision/narrowphase/sat/sat_algorithm.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import std;
+import vulkyrie.physics.collision.narrowphase.gjk.gjk_algorithm;
+import vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
+import vulkyrie.core.logger;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.last_frame_collision_data;
 
 namespace Vulkyrie {
 

@@ -1,4 +1,13 @@
-#include "physics/types/collision_dispatch.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+module vulkyrie.physics.world;
+
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.narrow_phase_algorithm;
 
 namespace Vulkyrie {
 

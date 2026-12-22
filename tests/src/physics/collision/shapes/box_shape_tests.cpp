@@ -1,11 +1,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <set>
-#include <tuple>
-#include <vector>
-#include <vulkyrie.h>
+#include <cstddef>
 
-#include "physics/collision/shapes/box_shape.h"
+import std;
+import glm;
+import vulkyrie;
 
 using namespace Vulkyrie;
 

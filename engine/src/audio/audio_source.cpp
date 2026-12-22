@@ -1,6 +1,13 @@
-#include "audio/audio_source.h"
+module;
+
 #include <AL/al.h>
 #include <AL/alc.h>
+
+module vulkyrie.audio.audio_source;
+
+import glm;
+import vulkyrie.types;
+import vulkyrie.debug.profiler;
 
 namespace Vulkyrie {
 

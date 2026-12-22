@@ -1,5 +1,11 @@
-#include "core/noise_generator.h"
-#include "glm/gtc/noise.hpp"
+module;
+
+#include <cstddef>
+
+module vulkyrie.core.noise_generator;
+
+import std;
+import glm;
 
 namespace Vulkyrie {
     std::vector<f32> GeneratePerlinNoiseMap(const NoiseMapSpecification &specification) {

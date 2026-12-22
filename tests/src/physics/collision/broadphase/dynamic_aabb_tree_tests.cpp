@@ -1,7 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
-#include <algorithm>
-#include <vulkyrie.h>
+#include <cstddef>
+
+import std;
+import glm;
+import vulkyrie;
 
 using namespace Vulkyrie;
 

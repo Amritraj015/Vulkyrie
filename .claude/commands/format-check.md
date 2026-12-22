@@ -7,8 +7,8 @@ Check code style and static-analysis compliance for the current changes, without
 
 Base ref to diff against: $ARGUMENTS (default to `main` if not given).
 
-1. Get the changed C/C++ files: `git diff --name-only <base-ref>...HEAD -- '*.cpp' '*.h'`, plus
-   `git diff --name-only HEAD -- '*.cpp' '*.h'` for uncommitted changes. De-duplicate the list.
+1. Get the changed C/C++ files: `git diff --name-only <base-ref>...HEAD -- '*.cpp' '*.cppm' '*.h'`, plus
+   `git diff --name-only HEAD -- '*.cpp' '*.cppm' '*.h'` for uncommitted changes. De-duplicate the list.
 2. For each file, run `clang-format --dry-run --Werror <file>` (uses the repo's `.clang-format`) and report which
    files would be reformatted. Do not run `clang-format -i` to auto-fix without the user's explicit go-ahead, since
    it rewrites files in place.

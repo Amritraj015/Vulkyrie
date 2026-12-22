@@ -1,5 +1,18 @@
-#include "physics/systems/dynamics_system.h"
-#include "physics/physics_world.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import glm;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.core.time_step;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component_store;
 
 namespace Vulkyrie {
 

@@ -1,6 +1,19 @@
-#include "physics/constraint/slider_joint.h"
-#include "physics/body/rigid_body.h"
-#include "physics/physics_world.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import glm;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.constants;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.core.time_step;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component_store;
 
 namespace Vulkyrie {
 
@@ -173,7 +186,7 @@ namespace Vulkyrie {
     }
 
     glm::vec3 SliderJoint::GetReactionForce(Timestep timestep) const {
-        VASSERT(VE_MACHINE_EPSILON <= timestep.GetSeconds(), "timestep must be greater than machine epsilon.");
+        VASSERT(VE_K_MACHINE_EPSILON <= timestep.GetSeconds(), "timestep must be greater than machine epsilon.");
 
         SliderJointComponentStore &sliderJointStore = _physicsWorld.GetSliderJointComponentStore();
 
@@ -198,7 +211,7 @@ namespace Vulkyrie {
     }
 
     glm::vec3 SliderJoint::GetReactionTorque(Timestep timestep) const {
-        VASSERT(VE_MACHINE_EPSILON <= timestep.GetSeconds(), "timestep must be greater than machine epsilon.");
+        VASSERT(VE_K_MACHINE_EPSILON <= timestep.GetSeconds(), "timestep must be greater than machine epsilon.");
 
         return _physicsWorld.GetSliderJointComponentStore().GetImpulseRotation(_entity) / timestep.GetSeconds();
     }

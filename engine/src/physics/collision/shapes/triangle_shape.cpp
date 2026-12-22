@@ -1,5 +1,17 @@
-#include "physics/collision/shapes/triangle_shape.h"
-#include "physics/physics_constants.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+module vulkyrie.physics.world;
+
+import glm;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.constants;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.types.half_edge_mesh;
 
 namespace Vulkyrie {
 
@@ -14,7 +26,7 @@ namespace Vulkyrie {
         // Compute the face normal from the two edge vectors using the right-hand rule (CCW winding).
         _normal = glm::cross(vertices[1] - vertices[0], vertices[2] - vertices[0]);
 
-        VASSERT(glm::length2(_normal) > VE_MACHINE_EPSILON * VE_MACHINE_EPSILON, "Triangle has zero-length normal — it may be degenerate (zero area).");
+        VASSERT(glm::length2(_normal) > VE_K_MACHINE_EPSILON * VE_K_MACHINE_EPSILON, "Triangle has zero-length normal — it may be degenerate (zero area).");
 
         _normal = glm::normalize(_normal);
 

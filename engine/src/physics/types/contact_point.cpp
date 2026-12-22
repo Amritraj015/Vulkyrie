@@ -1,5 +1,13 @@
-#include "physics/types/contact_point.h"
-#include "core/asserts.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+module vulkyrie.physics.types.contact_point;
+
+import glm;
+import vulkyrie.core.logger;
+import vulkyrie.types;
+import vulkyrie.physics.types.contact_point_data;
 
 namespace Vulkyrie {
 

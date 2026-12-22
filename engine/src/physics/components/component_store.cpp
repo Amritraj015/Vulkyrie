@@ -1,5 +1,13 @@
-#include "physics/components/component_store.h"
-#include "core/asserts.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.components.component_store;
+
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
 
 namespace Vulkyrie {
 

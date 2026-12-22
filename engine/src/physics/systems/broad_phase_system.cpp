@@ -1,6 +1,21 @@
-#include "physics/systems/broad_phase_system.h"
-#include "physics/physics_world.h"
-#include "physics/physics_constants.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import std;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.core.types.pair;
+import vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component_store;
 
 namespace Vulkyrie {
 

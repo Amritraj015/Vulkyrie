@@ -1,9 +1,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <numbers>
-#include <vulkyrie.h>
 
-#include "physics/collision/shapes/capsule_shape.h"
+import std;
+import glm;
+import vulkyrie;
 
 using namespace Vulkyrie;
 

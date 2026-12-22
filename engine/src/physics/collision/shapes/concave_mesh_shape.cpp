@@ -1,4 +1,20 @@
-#include "physics/collision/shapes/concave_mesh_shape.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import std;
+import glm;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.constants;
+import vulkyrie.physics.collision.shapes.aabb;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.physics.types.half_edge_mesh;
+import vulkyrie.physics.types.triangle_mesh;
 
 namespace Vulkyrie {
 
@@ -94,7 +110,7 @@ namespace Vulkyrie {
 
             const f32 normalLength = glm::length(normal);
 
-            VASSERT(VE_MACHINE_EPSILON < normalLength, "Normal length be greater than VE_MACHINE_EPSILON.");
+            VASSERT(VE_K_MACHINE_EPSILON < normalLength, "Normal length be greater than VE_MACHINE_EPSILON.");
 
             normal /= normalLength;
 

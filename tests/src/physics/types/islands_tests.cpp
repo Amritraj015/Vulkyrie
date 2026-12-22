@@ -1,5 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
-#include <vulkyrie.h>
+
+#include <cstddef>
+
+import std;
+import vulkyrie;
 
 using namespace Vulkyrie;
 

@@ -1,15 +1,23 @@
-#include "sandbox_application.h"
+import vulkyrie;
+import sandbox.sandbox_application;
 
 using namespace Vulkyrie;
 
 Application *CreateApplication() {
-    WindowProps windowProps = {
-        .Height = 800,
-        .Width = 1500,
-        .Title = "Sandbox (Powered by The Vulkyrie Game Engine)",
-        .EnableVSync = false,
-        .GraphicsAPI = GraphicsAPI::OpenGL,
+    const Vulkyrie::ApplicationInfo appInfo{
+        .Name = "Sandbox",
+        .Version = { 1, 0, 0 },
     };
 
-    return new Sandbox::SandboxApplication(windowProps);
+    const Vulkyrie::ApplicationSettings settings = {
+        .GeneralSettings = appInfo,
+        .GraphicsSettings = {
+            .ValidationSettings = {},
+            .WindowDimensions = { 1500, 800 },
+            .API = GraphicsAPI::Vulkan,
+            .EnableVSync = false,
+        },
+    };
+
+    return new Sandbox::SandboxApplication(settings);
 }

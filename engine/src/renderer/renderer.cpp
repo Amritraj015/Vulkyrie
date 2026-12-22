@@ -1,53 +1,32 @@
-#include "vlkypch.h"
-#include "renderer/renderer.h"
-#include "renderer/renderer_context.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+module vulkyrie.renderer.renderer;
+
+import std;
+import vulkyrie.core.logger;
+import vulkyrie.types;
+import vulkyrie.core.graphics_api;
+import vulkyrie.core.types.static_string;
+import vulkyrie.renderer.rhi.rhi_types;
 
 namespace Vulkyrie {
-    GraphicsAPI RendererAPI = GraphicsAPI::None;
-    Scope<RendererContext> _graphicsContext = nullptr;
 
-    GraphicsAPI GetCurrentGraphicsAPI() {
-        return RendererAPI;
-    }
+    extern Scope<Renderer> CreateVulkanRenderer(const DeviceCreationInfo &);
+    extern Scope<Renderer> CreateOpenGLRenderer(const DeviceCreationInfo &);
 
-    StatusCode Initialize(GraphicsAPI api) {
-        RendererAPI = api;
-
-        // Create the graphics context.
-        _graphicsContext = RendererContext::Create();
-
-        // Check if graphics context creation failed.
-        if (nullptr == _graphicsContext) {
-            VFATAL("Failed to create graphics context for the specified graphics API: {}.", GetCurrentGraphicsAPIName());
-            return StatusCode::UnsupportedGraphicsAPI;
-        }
-
-        // Try to initialize the graphics context.
-        RETURN_ON_FAILURE(_graphicsContext->Initialize());
-
-        // Create the renderer based on the specified graphics API.
-        switch (RendererAPI) {
-            case GraphicsAPI::OpenGL:
-                break;
+    Scope<Renderer> Renderer::Create(const GraphicsAPI api, const DeviceCreationInfo &info) {
+        switch (api) {
             case GraphicsAPI::Vulkan:
-            default:
-                VFATAL("Unsupported graphics API specified for renderer initialization.");
-                return StatusCode::UnsupportedGraphicsAPI;
-        }
-
-        // Return success.
-        return StatusCode::Successful;
-    }
-
-    std::string_view GetCurrentGraphicsAPIName() {
-        switch (GetCurrentGraphicsAPI()) {
+                return CreateVulkanRenderer(info);
             case GraphicsAPI::OpenGL:
-                return "OpenGL";
-            case GraphicsAPI::Vulkan:
-                return "Vulkan";
+                return CreateOpenGLRenderer(info);
             default:
-                return "Unknown";
-        }
+                VASSERT(false, "Invalid Renderer Type");
+        };
+
+        std::unreachable();
     }
 
 } // namespace Vulkyrie

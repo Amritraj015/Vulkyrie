@@ -1,6 +1,9 @@
-#include "physics/collision/shapes/convex_shape.h"
-#include "physics/physics_constants.h"
-#include "core/constants.h"
+module vulkyrie.physics.world;
+
+import glm;
+import vulkyrie.physics.physics_constants;
+import vulkyrie.core.constants;
+import vulkyrie.types;
 
 namespace Vulkyrie {
 
@@ -15,7 +18,7 @@ namespace Vulkyrie {
         if (_margin != f32(0.0)) {
             glm::vec3 unitVector(0.0f, -1.0f, 0.0f);
 
-            if (glm::length2(unitVector) > VE_MACHINE_EPSILON * VE_MACHINE_EPSILON) {
+            if (glm::length2(unitVector) > VE_K_MACHINE_EPSILON * VE_K_MACHINE_EPSILON) {
                 unitVector = glm::normalize(direction);
             }
 

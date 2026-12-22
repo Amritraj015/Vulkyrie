@@ -1,6 +1,9 @@
-#include "audio/audio_clip.h"
+module;
+
 #include <AL/al.h>
 #include <AL/alc.h>
+
+module vulkyrie.audio.audio_clip;
 
 namespace Vulkyrie {
 

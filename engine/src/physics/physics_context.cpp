@@ -1,6 +1,21 @@
-#include "physics/physics_context.h"
-#include "physics/collision/shapes/box_shape.h"
-#include "physics/physics_world.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import std;
+import glm;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.core.types.message;
+import vulkyrie.physics.physics_world_settings;
+import vulkyrie.physics.types.convex_mesh;
+import vulkyrie.physics.types.half_edge_mesh;
+import vulkyrie.physics.types.height_field;
+import vulkyrie.physics.types.triangle_mesh;
 
 namespace Vulkyrie {
 

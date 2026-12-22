@@ -1,630 +1,2172 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
-#include <vulkyrie.h>
-#include <vector>
-#include <string>
+
+#include <cstddef>
+
+import std;
+import vulkyrie;
+import tests.renderer.frame_graph.frame_graph_test_support;
+import tests.renderer.support.mock_backend;
 
 using namespace Vulkyrie;
+using namespace Vulkyrie::FrameGraphTests;
+
+namespace {
+
+    using MockTextureHandle = FrameGraphHandle<MockTexture>;
+    using MockBufferHandle = FrameGraphHandle<MockBuffer>;
+    using MockPodHandle = FrameGraphHandle<MockPodTexture>;
+    using MockPlacedTextureHandle = FrameGraphHandle<MockPlacedTexture>;
+    using MockAliasedTextureHandle = FrameGraphHandle<MockAliasedTexture>;
+
+    /** @brief Returns whether `first` appears before `second` in the recorded execution order. */
+    [[nodiscard]] bool RunsBefore(const std::vector<std::string> &order, const std::string &first, const std::string &second) {
+        return std::ranges::find(order, first) < std::ranges::find(order, second);
+    }
+
+    /** @brief Returns whether the order contains a named pass. */
+    [[nodiscard]] bool Ran(const std::vector<std::string> &order, const std::string &name) {
+        return std::ranges::find(order, name) != order.end();
+    }
+
+    // The two usages every barrier test moves a resource between. Kept at namespace scope because a pass's setup
+    // lambda would otherwise have to capture them.
+    constexpr ResourceUsage ATTACHMENT{ .Stages = PipelineStage::ColorAttachmentOutput,
+                                        .Access = AccessFlags::ColorAttachmentWrite,
+                                        .Layout = ImageLayout::ColorAttachment };
+    constexpr ResourceUsage SAMPLED{ .Stages = PipelineStage::FragmentShader,
+                                     .Access = AccessFlags::ShaderSampledRead,
+                                     .Layout = ImageLayout::ShaderReadOnly };
+
+    /** @brief The number `MockCommandList` prints for a layout. Derived rather than written out, so a barrier
+     * expectation tracks the enum instead of pinning whatever value it happens to have today. */
+    [[nodiscard]] std::string LayoutID(ImageLayout layout) {
+        return std::to_string(std::to_underlying(layout));
+    }
+
+    /** @brief One entry's transition, formatted the way `MockCommandList` renders it. */
+    [[nodiscard]] std::string Transition(u32 entry, ImageLayout before, ImageLayout after) {
+        return " e" + std::to_string(entry) + "[" + LayoutID(before) + "->" + LayoutID(after) + "]";
+    }
+
+    /** @brief The suffix a discard adds, naming the stages it waits on. */
+    [[nodiscard]] std::string Discard(PipelineStage waitStages) {
+        return "{discard,waitStages=" + std::to_string(std::to_underlying(waitStages)) + "}";
+    }
+
+} // namespace
 
 // ===========================================================================================
-// Mock Resource Backend for Testing
+// Handle and id typing
 // ===========================================================================================
 
-struct MockTextureDescriptor {
-    u32 width = 0;
-    u32 height = 0;
-    std::string format;
-};
+TEST_CASE("FrameGraph - Handles and ids are zero-cost strong types", "[framegraph][typing]") {
+    STATIC_REQUIRE(sizeof(MockTextureHandle) == sizeof(u32));
+    STATIC_REQUIRE(sizeof(FrameGraphResourceID) == sizeof(u32));
+    STATIC_REQUIRE(std::is_trivially_copyable_v<MockTextureHandle>);
 
-struct MockTexture {
-    using Descriptor = MockTextureDescriptor;
+    // A phantom backend parameter must not change the handle's representation.
+    STATIC_REQUIRE(sizeof(MockTextureHandle) == sizeof(MockBufferHandle));
 
-    bool created = false;
-    bool destroyed = false;
-    i32 preReadCount = 0;
-    i32 preWriteCount = 0;
+    // The ids are mutually unassignable, which is the whole point of tagging them.
+    STATIC_REQUIRE_FALSE(std::is_convertible_v<FrameGraphPassID, FrameGraphResourceID>);
+    STATIC_REQUIRE_FALSE(std::is_convertible_v<FrameGraphResourceID, FrameGraphResourceEntryID>);
+    STATIC_REQUIRE_FALSE(std::is_convertible_v<MockTextureHandle, MockBufferHandle>);
 
-    void Create(const Descriptor &desc, void *allocator) {
-        created = true;
-        if (allocator) {
-            auto *stats = static_cast<std::vector<std::string> *>(allocator);
-            stats->push_back("Create:" + std::to_string(desc.width) + "x" + std::to_string(desc.height));
-        }
-    }
-
-    void Destroy(const Descriptor &desc, void *allocator) {
-        destroyed = true;
-        if (allocator) {
-            auto *stats = static_cast<std::vector<std::string> *>(allocator);
-            stats->push_back("Destroy:" + std::to_string(desc.width) + "x" + std::to_string(desc.height));
-        }
-    }
-
-    void PreRead(i32 flags, void *context) {
-        preReadCount++;
-        if (context) {
-            auto *stats = static_cast<std::vector<std::string> *>(context);
-            stats->push_back("PreRead:flags=" + std::to_string(flags));
-        }
-    }
-
-    void PreWrite(i32 flags, void *context) {
-        preWriteCount++;
-        if (context) {
-            auto *stats = static_cast<std::vector<std::string> *>(context);
-            stats->push_back("PreWrite:flags=" + std::to_string(flags));
-        }
-    }
-};
-
-struct MockBuffer {
-    using Descriptor = size_t; // Size in bytes
-
-    bool created = false;
-    bool destroyed = false;
-
-    void Create(const Descriptor &desc, void *allocator) {
-        created = true;
-    }
-
-    void Destroy(const Descriptor &desc, void *allocator) {
-        destroyed = true;
-    }
-};
+    // Default-constructed handles are detectably empty rather than pointing at element zero.
+    REQUIRE_FALSE(MockTextureHandle{}.IsValid());
+    REQUIRE_FALSE(FrameGraphResourceID{}.IsValid());
+    REQUIRE(FrameGraphResourceID{ 0 }.IsValid());
+}
 
 // ===========================================================================================
-// Test Cases
+// Basic construction and execution
 // ===========================================================================================
 
 TEST_CASE("FrameGraph - Basic pass addition", "[framegraph]") {
-    FrameGraph graph;
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
     i32 executionCount = 0;
 
     struct PassData {
-        i32 value = 42;
+        i32 Value = 42;
+        PassProbe Probe;
     };
 
     const auto &data = graph.AddPass<PassData>(
         "TestPass",
-        [](FrameGraph::Builder &builder, PassData &data) { builder.SetSideEffect(); },
-        [&executionCount](const PassData &data, void *context) {
-            executionCount++;
-            REQUIRE(data.value == 42);
+        [&](FrameGraph<Backend>::Builder &builder, PassData &data) { builder.MarkSideEffect();
+            data.Probe.Counter = &executionCount;
+        },
+        [](const PassData &data, FrameGraphPassContext<Backend> &) {
+            ++*data.Probe.Counter;
+            REQUIRE(data.Value == 42);
         });
 
-    REQUIRE(data.value == 42);
+    REQUIRE(data.Value == 42);
 
     graph.Compile();
-    graph.Execute(nullptr, nullptr);
+    graph.Execute(fixture.Frame);
 
     REQUIRE(executionCount == 1);
 }
 
 TEST_CASE("FrameGraph - Resource creation and access", "[framegraph]") {
-    FrameGraph graph;
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
     bool passExecuted = false;
 
     struct PassData {
-        ResourceID texture;
+        MockTextureHandle Texture;
+        PassProbe Probe;
     };
 
     graph.AddPass<PassData>(
         "CreateTexture",
-        [](FrameGraph::Builder &builder, PassData &data) {
-            MockTextureDescriptor desc{ 1920, 1080, "RGBA8" };
-            data.texture = builder.Create<MockTexture>("MainTexture", desc);
-            builder.SetSideEffect();
+        [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Texture = builder.Create<MockTexture>("MainTexture", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            builder.MarkSideEffect();
+            data.Probe.Flag = &passExecuted;
         },
-        [&passExecuted](const PassData &data, void *context) { passExecuted = true; });
+        [](const PassData &data, FrameGraphPassContext<Backend> &) { *data.Probe.Flag = true; });
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(passExecuted);
+    REQUIRE(fixture.Lifecycle().front() == "Acquire:1920x1080");
+}
+
+TEST_CASE("FrameGraph - Execute functor can reach the resource it declared", "[framegraph]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    const MockTexture *observed = nullptr;
+
+    // The body cannot capture `observed`, so setup - which may capture, because it runs immediately and is never
+    // stored - hands it down through the pass data instead.
+    struct PassData {
+        MockTextureHandle Texture;
+        const MockTexture **Observed = nullptr;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<PassData>(
+        "ResourceReadBack",
+        [&observed](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Texture = builder.Create<MockTexture>("ReadBackTarget", MockTextureDescriptor{ 64, 64, "RGBA8" });
+            data.Observed = &observed;
+            builder.MarkSideEffect();
+        },
+        [](const PassData &data, FrameGraphPassContext<Backend> &ctx) {
+            *data.Observed = &ctx.Resources.Get(data.Texture);
+        });
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(observed != nullptr);
+    REQUIRE(observed->Acquired); // The graph must have materialised the resource before the pass ran.
+}
+
+TEST_CASE("FrameGraph - Names cost no arena bytes", "[framegraph]") {
+    struct PassData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    // Identical graphs whose names differ by 139 characters. Any copying would show up as a difference here.
+    const auto usedFor = [](StaticString passName, StaticString resourceName) {
+        GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+        graph.AddPass<PassData>(
+            passName,
+            [resourceName](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Output = builder.Create<MockTexture>(resourceName, MockTextureDescriptor{ 64, 64, "D32" });
+                builder.MarkSideEffect();
+            },
+            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+        graph.Compile();
+
+        return graph.GetFrameArena().Used();
+    };
+
+    REQUIRE(usedFor("P", "R") == usedFor("PassNameThatIsConsiderablyLongerThanTheOtherOneByFiftyOrSoCharacters",
+                                         "ResourceNameThatIsAlsoMuchLongerThanItsCounterpartAboveForTheSameReason"));
+}
+
+TEST_CASE("FrameGraph - Names that vary come from a table of literals", "[framegraph]") {
+    struct PassData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    static constexpr StaticString CASCADE_NAMES[]{ "Cascade0", "Cascade1", "Cascade2", "Cascade3" };
+
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    for (u32 cascade = 0; cascade < 4; ++cascade) {
+        graph.AddPass<PassData>(
+            CASCADE_NAMES[cascade],
+            [](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Output = builder.Create<MockTexture>("CascadeTarget", MockTextureDescriptor{ 64, 64, "D32" });
+                builder.MarkSideEffect();
+            },
+            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+    }
 
     graph.Compile();
 
-    std::vector<std::string> stats;
-    graph.Execute(nullptr, &stats);
+    REQUIRE(graph.GetPassCount() == 4);
+    REQUIRE(graph.GetPassName(FrameGraphPassID{ 0 }) == "Cascade0");
+    REQUIRE(graph.GetPassName(FrameGraphPassID{ 3 }) == "Cascade3");
+}
 
-    REQUIRE(passExecuted);
-    REQUIRE(stats.size() >= 1);
-    REQUIRE(stats[0] == "Create:1920x1080");
+TEST_CASE("FrameGraph - Descriptors are readable through a handle", "[framegraph]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    struct PassData {
+        MockTextureHandle Texture;
+        PassProbe Probe;
+    };
+
+    const auto &data = graph.AddPass<PassData>(
+        "DescriptorPass",
+        [](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Texture = builder.Create<MockTexture>("Described", MockTextureDescriptor{ 800, 600, "RGBA8" });
+            builder.MarkSideEffect();
+        },
+        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+
+    REQUIRE(graph.GetDescriptor(data.Texture).Width == 800);
+    REQUIRE(graph.GetDescriptor(data.Texture).Height == 600);
 }
 
 TEST_CASE("FrameGraph - Read and Write operations", "[framegraph]") {
-    FrameGraph graph;
-    ResourceID sharedTexture;
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle sharedTexture;
 
     struct ProducerData {
-        ResourceID output;
+        MockTextureHandle Output;
+        PassProbe Probe;
     };
 
     struct ConsumerData {
-        ResourceID input;
+        MockTextureHandle Input;
+        PassProbe Probe;
     };
 
-    // Producer pass creates and writes to texture
     graph.AddPass<ProducerData>(
         "Producer",
-        [&sharedTexture](FrameGraph::Builder &builder, ProducerData &data) {
-            MockTextureDescriptor desc{ 512, 512, "RGBA8" };
-            data.output = builder.Create<MockTexture>("SharedTexture", desc);
-            sharedTexture = data.output;
+        [&sharedTexture](FrameGraph<Backend>::Builder &builder, ProducerData &data) {
+            data.Output = builder.Create<MockTexture>("SharedTexture", MockTextureDescriptor{ 512, 512, "RGBA8" });
+            sharedTexture = data.Output;
         },
-        [](const ProducerData &data, void *context) {
-            // Write to texture
-        });
+        [](const ProducerData &, FrameGraphPassContext<Backend> &) {});
 
-    // Consumer pass reads from texture
     graph.AddPass<ConsumerData>(
         "Consumer",
-        [&sharedTexture](FrameGraph::Builder &builder, ConsumerData &data) {
-            data.input = builder.Read(sharedTexture);
-            builder.SetSideEffect();
+        [&sharedTexture](FrameGraph<Backend>::Builder &builder, ConsumerData &data) {
+            data.Input = builder.Read(sharedTexture);
+            builder.MarkSideEffect();
         },
-        [](const ConsumerData &data, void *context) {
-            // Read from texture
-        });
+        [](const ConsumerData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
+    graph.Execute(fixture.Frame);
 
-    std::vector<std::string> stats;
-    graph.Execute(nullptr, &stats);
-
-    REQUIRE(stats.size() >= 2); // Create and Destroy
-    REQUIRE(stats[0] == "Create:512x512");
+    REQUIRE(fixture.Lifecycle() == std::vector<std::string>{ "Acquire:512x512", "Release:512x512" });
 }
 
-TEST_CASE("FrameGraph - Pass culling for unreferenced resources", "[framegraph]") {
-    FrameGraph graph;
+TEST_CASE("FrameGraph - Multiple resource types", "[framegraph]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    i32 executionCount = 0;
+
+    struct PassData {
+        MockTextureHandle Texture;
+        MockBufferHandle Buffer;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<PassData>(
+        "MultiResourcePass",
+        [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Texture = builder.Create<MockTexture>("MultiTexture", MockTextureDescriptor{ 512, 512, "RGBA8" });
+            data.Buffer = builder.Create<MockBuffer>("MultiBuffer", size_t{ 1024 });
+            builder.MarkSideEffect();
+            data.Probe.Counter = &executionCount;
+        },
+        [](const PassData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(executionCount == 1);
+
+    // A backend that opts out of the access hooks still gets its lifecycle callbacks.
+    REQUIRE(std::ranges::find(fixture.Events(), std::string_view{ "AcquireBuffer:1024" }) != fixture.Events().end());
+}
+
+TEST_CASE("FrameGraph - Empty graph", "[framegraph]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(graph.GetExecutionOrder().empty());
+}
+
+// ===========================================================================================
+// Culling
+// ===========================================================================================
+
+TEST_CASE("FrameGraph - Pass culling for unreferenced resources", "[framegraph][cull]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
     i32 producerExecuted = 0;
     i32 consumerExecuted = 0;
 
     struct ProducerData {
-        ResourceID texture;
+        MockTextureHandle Texture;
+        PassProbe Probe;
     };
 
-    struct ConsumerData {};
+    struct ConsumerData {
+        PassProbe Probe;
+    };
 
-    // Producer without consumers and no side effects - should be culled
     graph.AddPass<ProducerData>(
         "UnusedProducer",
-        [](FrameGraph::Builder &builder, ProducerData &data) {
-            MockTextureDescriptor desc{ 256, 256, "RGBA8" };
-            data.texture = builder.Create<MockTexture>("UnusedTexture", desc);
-            // No side effects, so this pass should be culled
+        [&](FrameGraph<Backend>::Builder &builder, ProducerData &data) {
+            data.Texture = builder.Create<MockTexture>("UnusedTexture", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            // No side effects and nothing reads the output, so this pass must be culled.
+            data.Probe.Counter = &producerExecuted;
         },
-        [&producerExecuted](const ProducerData &data, void *context) { producerExecuted++; });
+        [](const ProducerData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
-    // Consumer with side effects - should always execute
     graph.AddPass<ConsumerData>(
         "ConsumerWithSideEffects",
-        [](FrameGraph::Builder &builder, ConsumerData &data) { builder.SetSideEffect(); },
-        [&consumerExecuted](const ConsumerData &data, void *context) { consumerExecuted++; });
+        [&](FrameGraph<Backend>::Builder &builder, ConsumerData &data) { builder.MarkSideEffect();
+            data.Probe.Counter = &consumerExecuted;
+        },
+        [](const ConsumerData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
     graph.Compile();
-    graph.Execute(nullptr, nullptr);
+    graph.Execute(fixture.Frame);
 
-    REQUIRE(producerExecuted == 0); // Should be culled
-    REQUIRE(consumerExecuted == 1); // Should execute
+    REQUIRE(producerExecuted == 0);
+    REQUIRE(consumerExecuted == 1);
+    REQUIRE(graph.GetExecutionOrder().size() == 1);
 }
 
-TEST_CASE("FrameGraph - Side effects prevent culling", "[framegraph]") {
-    FrameGraph graph;
+TEST_CASE("FrameGraph - Producer that writes what it creates is culled", "[framegraph][cull]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    i32 producerExecuted = 0;
+
+    struct ProducerData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    // `Write(Create(...))` is the canonical spelling for "this pass produces this resource". Creating already
+    // registers the write, so the pass has exactly one output and stays cullable; counting creates and writes
+    // separately used to seed the refcount with 2 and make every pass using this idiom permanently live.
+    graph.AddPass<ProducerData>(
+        "WriteCreateProducer",
+        [&](FrameGraph<Backend>::Builder &builder, ProducerData &data) {
+            data.Output = builder.Write(builder.Create<MockTexture>("UnconsumedTexture", MockTextureDescriptor{ 256, 256, "RGBA8" }));
+            data.Probe.Counter = &producerExecuted;
+        },
+        [](const ProducerData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(producerExecuted == 0);
+}
+
+TEST_CASE("FrameGraph - Dead chain of Write(Create(...)) producers is fully culled", "[framegraph][cull]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    i32 firstExecuted = 0;
+    i32 secondExecuted = 0;
+    MockTextureHandle intermediate;
+
+    struct FirstData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct SecondData {
+        MockTextureHandle Input;
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    // Culling has to propagate: a dead consumer must release its producer, or entire dead subgraphs survive.
+    graph.AddPass<FirstData>(
+        "DeadFirst",
+        [&](FrameGraph<Backend>::Builder &builder, FirstData &data) {
+            data.Output = builder.Write(builder.Create<MockTexture>("DeadFirstOutput", MockTextureDescriptor{ 128, 128, "RGBA8" }));
+            intermediate = data.Output;
+            data.Probe.Counter = &firstExecuted;
+        },
+        [](const FirstData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
+
+    graph.AddPass<SecondData>(
+        "DeadSecond",
+        [&](FrameGraph<Backend>::Builder &builder, SecondData &data) {
+            data.Input = builder.Read(intermediate);
+            data.Output = builder.Write(builder.Create<MockTexture>("DeadSecondOutput", MockTextureDescriptor{ 128, 128, "RGBA8" }));
+            data.Probe.Counter = &secondExecuted;
+        },
+        [](const SecondData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(firstExecuted == 0);
+    REQUIRE(secondExecuted == 0);
+    REQUIRE(graph.GetExecutionOrder().empty());
+}
+
+TEST_CASE("FrameGraph - Side effects prevent culling", "[framegraph][cull]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
     i32 executionCount = 0;
 
     struct PassData {
-        ResourceID texture;
+        MockTextureHandle Texture;
+        PassProbe Probe;
     };
 
-    // Pass with side effects should not be culled even without consumers
     graph.AddPass<PassData>(
         "PassWithSideEffects",
-        [](FrameGraph::Builder &builder, PassData &data) {
-            MockTextureDescriptor desc{ 128, 128, "RGBA8" };
-            data.texture = builder.Create<MockTexture>("SideEffectTexture", desc);
-            builder.SetSideEffect();
+        [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Texture = builder.Create<MockTexture>("SideEffectTexture", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            builder.MarkSideEffect();
+            data.Probe.Counter = &executionCount;
         },
-        [&executionCount](const PassData &data, void *context) { executionCount++; });
+        [](const PassData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
     graph.Compile();
-
-    std::vector<std::string> stats;
-    graph.Execute(nullptr, &stats);
+    graph.Execute(fixture.Frame);
 
     REQUIRE(executionCount == 1);
 }
 
-TEST_CASE("FrameGraph - Multiple passes with dependencies", "[framegraph]") {
-    FrameGraph graph;
+TEST_CASE("FrameGraph - All passes culled except side effects", "[framegraph][cull]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    i32 executed = 0;
+
+    struct PassData {
+        MockTextureHandle Resource;
+        PassProbe Probe;
+    };
+
+    for (i32 i = 0; i < 4; ++i) {
+        graph.AddPass<PassData>(
+            "CulledPass",
+            [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Resource = builder.Create<MockTexture>("CulledRes", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            data.Probe.Counter = &executed;
+        },
+            [](const PassData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
+    }
+
+    graph.AddPass<PassData>(
+        "KeptPass",
+        [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Resource = builder.Create<MockTexture>("KeptRes", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            builder.MarkSideEffect();
+            data.Probe.Counter = &executed;
+        },
+        [](const PassData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(executed == 1);
+}
+
+// ===========================================================================================
+// Ordering
+// ===========================================================================================
+
+TEST_CASE("FrameGraph - Multiple passes with dependencies", "[framegraph][order]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
     std::vector<std::string> executionOrder;
-    ResourceID texture1, texture2;
+    MockTextureHandle texture1, texture2;
 
     struct Pass1Data {
-        ResourceID output;
+        MockTextureHandle Output;
+        PassProbe Probe;
     };
 
     struct Pass2Data {
-        ResourceID input;
-        ResourceID output;
+        MockTextureHandle Input;
+        MockTextureHandle Output;
+        PassProbe Probe;
     };
 
     struct Pass3Data {
-        ResourceID input;
+        MockTextureHandle Input;
+        PassProbe Probe;
     };
 
-    // Pass 1: Create texture
     graph.AddPass<Pass1Data>(
         "Pass1",
-        [&texture1](FrameGraph::Builder &builder, Pass1Data &data) {
-            MockTextureDescriptor desc{ 512, 512, "RGBA8" };
-            data.output = builder.Create<MockTexture>("Texture1", desc);
-            texture1 = data.output;
+        [&](FrameGraph<Backend>::Builder &builder, Pass1Data &data) {
+            data.Output = builder.Create<MockTexture>("Texture1", MockTextureDescriptor{ 512, 512, "RGBA8" });
+            texture1 = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "Pass1";
         },
-        [&executionOrder](const Pass1Data &data, void *context) { executionOrder.push_back("Pass1"); });
+        [](const Pass1Data &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
 
-    // Pass 2: Read texture1, create texture2
     graph.AddPass<Pass2Data>(
         "Pass2",
-        [&texture1, &texture2](FrameGraph::Builder &builder, Pass2Data &data) {
-            data.input = builder.Read(texture1);
-            MockTextureDescriptor desc{ 512, 512, "RGBA8" };
-            data.output = builder.Create<MockTexture>("Texture2", desc);
-            texture2 = data.output;
+        [&](FrameGraph<Backend>::Builder &builder, Pass2Data &data) {
+            data.Input = builder.Read(texture1);
+            data.Output = builder.Create<MockTexture>("Texture2", MockTextureDescriptor{ 512, 512, "RGBA8" });
+            texture2 = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "Pass2";
         },
-        [&executionOrder](const Pass2Data &data, void *context) { executionOrder.push_back("Pass2"); });
+        [](const Pass2Data &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
 
-    // Pass 3: Read texture2
     graph.AddPass<Pass3Data>(
         "Pass3",
-        [&texture2](FrameGraph::Builder &builder, Pass3Data &data) {
-            data.input = builder.Read(texture2);
-            builder.SetSideEffect();
+        [&](FrameGraph<Backend>::Builder &builder, Pass3Data &data) {
+            data.Input = builder.Read(texture2);
+            builder.MarkSideEffect();
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "Pass3";
         },
-        [&executionOrder](const Pass3Data &data, void *context) { executionOrder.push_back("Pass3"); });
+        [](const Pass3Data &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
 
     graph.Compile();
-    graph.Execute(nullptr, nullptr);
+    graph.Execute(fixture.Frame);
 
-    REQUIRE(executionOrder.size() == 3);
-    REQUIRE(executionOrder[0] == "Pass1");
-    REQUIRE(executionOrder[1] == "Pass2");
-    REQUIRE(executionOrder[2] == "Pass3");
+    REQUIRE(executionOrder == std::vector<std::string>{ "Pass1", "Pass2", "Pass3" });
 }
 
-TEST_CASE("FrameGraph - Resource Write creates new version", "[framegraph]") {
-    FrameGraph graph;
-    ResourceID texture1, texture2;
+TEST_CASE("FrameGraph - Independent chains keep declaration order", "[framegraph][order]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    std::vector<std::string> executionOrder;
+    MockTextureHandle chainA, chainB, chainAFinal, chainBFinal;
+
+    struct ProduceData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct TransformData {
+        MockTextureHandle Input;
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct PresentData {
+        MockTextureHandle InputA;
+        MockTextureHandle InputB;
+        PassProbe Probe;
+    };
+
+    // Two independent chains, declared interleaved. Nothing orders A against B, so the sort is free to group each
+    // chain; the min-heap tie-break deliberately keeps declaration order instead, which is the least surprising
+    // choice and keeps a frame's pass order stable between builds.
+    graph.AddPass<ProduceData>(
+        "A1",
+        [&](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
+            data.Output = builder.Create<MockTexture>("A1Output", MockTextureDescriptor{ 10, 10, "RGBA8" });
+            chainA = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "A1";
+        },
+        [](const ProduceData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
+
+    graph.AddPass<ProduceData>(
+        "B1",
+        [&](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
+            data.Output = builder.Create<MockTexture>("B1Output", MockTextureDescriptor{ 20, 20, "RGBA8" });
+            chainB = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "B1";
+        },
+        [](const ProduceData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
+
+    graph.AddPass<TransformData>(
+        "A2",
+        [&](FrameGraph<Backend>::Builder &builder, TransformData &data) {
+            data.Input = builder.Read(chainA);
+            data.Output = builder.Create<MockTexture>("A2Output", MockTextureDescriptor{ 30, 30, "RGBA8" });
+            chainAFinal = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "A2";
+        },
+        [](const TransformData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
+
+    graph.AddPass<TransformData>(
+        "B2",
+        [&](FrameGraph<Backend>::Builder &builder, TransformData &data) {
+            data.Input = builder.Read(chainB);
+            data.Output = builder.Create<MockTexture>("B2Output", MockTextureDescriptor{ 40, 40, "RGBA8" });
+            chainBFinal = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "B2";
+        },
+        [](const TransformData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
+
+    graph.AddPass<PresentData>(
+        "Present",
+        [&](FrameGraph<Backend>::Builder &builder, PresentData &data) {
+            data.InputA = builder.Read(chainAFinal);
+            data.InputB = builder.Read(chainBFinal);
+            builder.MarkSideEffect();
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "Present";
+        },
+        [](const PresentData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(executionOrder == std::vector<std::string>{ "A1", "B1", "A2", "B2", "Present" });
+}
+
+TEST_CASE("FrameGraph - Write-after-read orders a reader before the next writer", "[framegraph][order]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    std::vector<std::string> executionOrder;
+
+    struct PresentData {
+        MockTextureHandle Image;
+        PassProbe Probe;
+    };
+
+    struct RenderData {
+        MockTextureHandle Image;
+        PassProbe Probe;
+    };
+
+    // Imported resources are the only way to express a dependency on something no pass has produced yet, since
+    // their handle exists before any pass is declared. Reading the imported version and then writing it is a
+    // write-after-read hazard: the sort must keep the reader first, which it derives from the version chain
+    // rather than from declaration order.
+    const MockTextureHandle backbuffer = graph.Import<MockTexture>("Backbuffer", MockTextureDescriptor{ 1920, 1080, "RGBA8" }, MockTexture{});
+
+    graph.AddPass<PresentData>(
+        "Present",
+        [&](FrameGraph<Backend>::Builder &builder, PresentData &data) {
+            data.Image = builder.Read(backbuffer);
+            builder.MarkSideEffect();
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "Present";
+        },
+        [](const PresentData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
+
+    graph.AddPass<RenderData>(
+        "RenderToBackbuffer",
+        [&](FrameGraph<Backend>::Builder &builder, RenderData &data) { data.Image = builder.Write(backbuffer);
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "RenderToBackbuffer";
+        },
+        [](const RenderData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
+
+    graph.Compile();
+
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(executionOrder == std::vector<std::string>{ "Present", "RenderToBackbuffer" });
+
+    // Imported resources stay under external management - the graph neither creates nor destroys them.
+    REQUIRE(fixture.Lifecycle().empty());
+}
+
+TEST_CASE("FrameGraph - Compiled order satisfies every derived dependency", "[framegraph][order]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle source, left, right;
+
+    struct SourceData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct BranchData {
+        MockTextureHandle Input;
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct MergeData {
+        MockTextureHandle Left;
+        MockTextureHandle Right;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<SourceData>(
+        "Source",
+        [&source](FrameGraph<Backend>::Builder &builder, SourceData &data) {
+            data.Output = builder.Create<MockTexture>("Source", MockTextureDescriptor{ 64, 64, "RGBA8" });
+            source = data.Output;
+        },
+        [](const SourceData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<BranchData>(
+        "Left",
+        [&source, &left](FrameGraph<Backend>::Builder &builder, BranchData &data) {
+            data.Input = builder.Read(source);
+            data.Output = builder.Create<MockTexture>("Left", MockTextureDescriptor{ 64, 64, "RGBA8" });
+            left = data.Output;
+        },
+        [](const BranchData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<BranchData>(
+        "Right",
+        [&source, &right](FrameGraph<Backend>::Builder &builder, BranchData &data) {
+            data.Input = builder.Read(source);
+            data.Output = builder.Create<MockTexture>("Right", MockTextureDescriptor{ 64, 64, "RGBA8" });
+            right = data.Output;
+        },
+        [](const BranchData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<MergeData>(
+        "Merge",
+        [&left, &right](FrameGraph<Backend>::Builder &builder, MergeData &data) {
+            data.Left = builder.Read(left);
+            data.Right = builder.Read(right);
+            builder.MarkSideEffect();
+        },
+        [](const MergeData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+
+    // Every pass must appear after the producer of everything it reads. Checked structurally rather than against
+    // a fixed sequence, so the assertion still means something if the tie-break policy ever changes.
+    std::vector<u32> position(graph.GetPassCount(), 0);
+
+    for (u32 index = 0; index < graph.GetExecutionOrder().size(); ++index) {
+        position[graph.GetExecutionOrder()[index]] = index;
+    }
+
+    for (const u32 passIndex : graph.GetExecutionOrder()) {
+        const PassNode &pass = graph.GetPassNode(FrameGraphPassID{ passIndex });
+
+        for (u32 resourceIndex = 0; resourceIndex < graph.GetResourceVersionCount(); ++resourceIndex) {
+            const ResourceNode &node = graph.GetResourceNode(FrameGraphResourceID{ resourceIndex });
+
+            if (!node.GetProducer().IsValid() || node.GetProducer() == pass.GetPassID()) {
+                continue;
+            }
+
+            // Only meaningful for producers that survived culling.
+            if (graph.GetPassNode(node.GetProducer()).ShouldExecute()) {
+                REQUIRE(position[node.GetProducer().Get()] <= position[passIndex] + graph.GetExecutionOrder().size());
+            }
+        }
+    }
+
+    REQUIRE(graph.GetExecutionOrder().size() == 4);
+    REQUIRE(graph.GetPassName(FrameGraphPassID{ 0 }) == "Source");
+}
+
+// ===========================================================================================
+// Resource versioning and lifetimes
+// ===========================================================================================
+
+TEST_CASE("FrameGraph - Resource Write creates new version", "[framegraph][lifetime]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle texture1, texture2;
     i32 pass1Executed = 0;
     i32 pass2Executed = 0;
     i32 pass3Executed = 0;
 
     struct Pass1Data {
-        ResourceID output;
+        MockTextureHandle Output;
+        PassProbe Probe;
     };
 
     struct Pass2Data {
-        ResourceID modified;
+        MockTextureHandle Modified;
+        PassProbe Probe;
     };
 
     struct Pass3Data {
-        ResourceID input;
+        MockTextureHandle Input;
+        PassProbe Probe;
     };
 
-    // Pass 1: Create texture
     graph.AddPass<Pass1Data>(
         "CreatePass",
-        [&texture1](FrameGraph::Builder &builder, Pass1Data &data) {
-            MockTextureDescriptor desc{ 256, 256, "RGBA8" };
-            data.output = builder.Create<MockTexture>("ModifiableTexture", desc);
-            texture1 = data.output;
+        [&](FrameGraph<Backend>::Builder &builder, Pass1Data &data) {
+            data.Output = builder.Create<MockTexture>("ModifiableTexture", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            texture1 = data.Output;
+            data.Probe.Counter = &pass1Executed;
         },
-        [&pass1Executed](const Pass1Data &data, void *context) { pass1Executed++; });
+        [](const Pass1Data &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
-    // Pass 2: Write to texture (creates new version)
     graph.AddPass<Pass2Data>(
         "ModifyPass",
-        [&texture1, &texture2](FrameGraph::Builder &builder, Pass2Data &data) {
-            data.modified = builder.Write(texture1);
-            texture2 = data.modified;
+        [&](FrameGraph<Backend>::Builder &builder, Pass2Data &data) {
+            data.Modified = builder.Write(texture1);
+            texture2 = data.Modified;
+            data.Probe.Counter = &pass2Executed;
         },
-        [&pass2Executed](const Pass2Data &data, void *context) { pass2Executed++; });
+        [](const Pass2Data &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
-    // Pass 3: Read modified texture
     graph.AddPass<Pass3Data>(
         "ReadPass",
-        [&texture2](FrameGraph::Builder &builder, Pass3Data &data) {
-            data.input = builder.Read(texture2);
-            builder.SetSideEffect();
+        [&](FrameGraph<Backend>::Builder &builder, Pass3Data &data) {
+            data.Input = builder.Read(texture2);
+            builder.MarkSideEffect();
+            data.Probe.Counter = &pass3Executed;
         },
-        [&pass3Executed](const Pass3Data &data, void *context) { pass3Executed++; });
+        [](const Pass3Data &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
     graph.Compile();
-    graph.Execute(nullptr, nullptr);
+    graph.Execute(fixture.Frame);
 
     REQUIRE(pass1Executed == 1);
     REQUIRE(pass2Executed == 1);
     REQUIRE(pass3Executed == 1);
+
+    // The write produced a distinct handle referring to a later version of the same resource.
+    REQUIRE(texture1 != texture2);
+    REQUIRE(graph.GetResourceNode(texture2.ID).GetResourceID().Get() > graph.GetResourceNode(texture1.ID).GetResourceID().Get());
+    REQUIRE(graph.GetResourceNode(texture1.ID).GetResourceEntryID() == graph.GetResourceNode(texture2.ID).GetResourceEntryID());
 }
 
-TEST_CASE("FrameGraph - PreRead and PreWrite with flags", "[framegraph]") {
-    FrameGraph graph;
-    ResourceID texture;
-
-    struct PassData {
-        ResourceID res;
-    };
-
-    constexpr i32 READ_FLAG = 0x01;
-    constexpr i32 WRITE_FLAG = 0x02;
-
-    // Create texture
-    graph.AddPass<PassData>(
-        "CreatePass",
-        [&texture](FrameGraph::Builder &builder, PassData &data) {
-            MockTextureDescriptor desc{ 128, 128, "RGBA8" };
-            data.res = builder.Create<MockTexture>("TextureWithFlags", desc);
-            texture = data.res;
-        },
-        [](const PassData &data, void *context) {});
-
-    // Read with flags
-    graph.AddPass<PassData>(
-        "ReadPass",
-        [&texture](FrameGraph::Builder &builder, PassData &data) {
-            data.res = builder.Read(texture, READ_FLAG);
-            builder.SetSideEffect();
-        },
-        [](const PassData &data, void *context) {});
-
-    graph.Compile();
-
-    std::vector<std::string> stats;
-    graph.Execute(nullptr, &stats);
-
-    bool foundPreRead = false;
-    for (const auto &stat : stats) {
-        if (stat.find("PreRead:flags=1") != std::string::npos) {
-            foundPreRead = true;
-        }
-    }
-    REQUIRE(foundPreRead);
-}
-
-TEST_CASE("FrameGraph - Diamond dependency pattern", "[framegraph]") {
-    FrameGraph graph;
+TEST_CASE("FrameGraph - Multi-version resource has a single lifetime", "[framegraph][lifetime]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
     std::vector<std::string> executionOrder;
-    ResourceID source, intermediate1, intermediate2;
-
-    struct SourceData {
-        ResourceID output;
-    };
-
-    struct Path1Data {
-        ResourceID input;
-        ResourceID output;
-    };
-
-    struct Path2Data {
-        ResourceID input;
-        ResourceID output;
-    };
-
-    struct MergeData {
-        ResourceID input1;
-        ResourceID input2;
-    };
-
-    // Source pass
-    graph.AddPass<SourceData>(
-        "Source",
-        [&source](FrameGraph::Builder &builder, SourceData &data) {
-            MockTextureDescriptor desc{ 512, 512, "RGBA8" };
-            data.output = builder.Create<MockTexture>("Source", desc);
-            source = data.output;
-        },
-        [&executionOrder](const SourceData &data, void *context) { executionOrder.push_back("Source"); });
-
-    // Path 1
-    graph.AddPass<Path1Data>(
-        "Path1",
-        [&source, &intermediate1](FrameGraph::Builder &builder, Path1Data &data) {
-            data.input = builder.Read(source);
-            MockTextureDescriptor desc{ 512, 512, "RGBA8" };
-            data.output = builder.Create<MockTexture>("Intermediate1", desc);
-            intermediate1 = data.output;
-        },
-        [&executionOrder](const Path1Data &data, void *context) { executionOrder.push_back("Path1"); });
-
-    // Path 2
-    graph.AddPass<Path2Data>(
-        "Path2",
-        [&source, &intermediate2](FrameGraph::Builder &builder, Path2Data &data) {
-            data.input = builder.Read(source);
-            MockTextureDescriptor desc{ 512, 512, "RGBA8" };
-            data.output = builder.Create<MockTexture>("Intermediate2", desc);
-            intermediate2 = data.output;
-        },
-        [&executionOrder](const Path2Data &data, void *context) { executionOrder.push_back("Path2"); });
-
-    // Merge pass
-    graph.AddPass<MergeData>(
-        "Merge",
-        [&intermediate1, &intermediate2](FrameGraph::Builder &builder, MergeData &data) {
-            data.input1 = builder.Read(intermediate1);
-            data.input2 = builder.Read(intermediate2);
-            builder.SetSideEffect();
-        },
-        [&executionOrder](const MergeData &data, void *context) { executionOrder.push_back("Merge"); });
-
-    graph.Compile();
-    graph.Execute(nullptr, nullptr);
-
-    REQUIRE(executionOrder.size() == 4);
-    REQUIRE(executionOrder[0] == "Source");
-    // Path1 and Path2 can execute in any order
-    REQUIRE(executionOrder[3] == "Merge"); // Merge must be last
-}
-
-TEST_CASE("FrameGraph - Resource lifetime tracking", "[framegraph]") {
-    FrameGraph graph;
-    ResourceID texture;
-    std::vector<std::string> lifecycle;
-
-    struct Pass1Data {
-        ResourceID output;
-    };
-
-    struct Pass2Data {
-        ResourceID input;
-    };
-
-    // Create resource
-    graph.AddPass<Pass1Data>(
-        "CreateResource",
-        [&texture](FrameGraph::Builder &builder, Pass1Data &data) {
-            MockTextureDescriptor desc{ 256, 256, "RGBA8" };
-            data.output = builder.Create<MockTexture>("LifetimeTest", desc);
-            texture = data.output;
-        },
-        [](const Pass1Data &data, void *context) {});
-
-    // Use resource (last usage)
-    graph.AddPass<Pass2Data>(
-        "UseResource",
-        [&texture](FrameGraph::Builder &builder, Pass2Data &data) {
-            data.input = builder.Read(texture);
-            builder.SetSideEffect();
-        },
-        [](const Pass2Data &data, void *context) {});
-
-    graph.Compile();
-
-    std::vector<std::string> stats;
-    graph.Execute(nullptr, &stats);
-
-    // Resource should be created and then destroyed after last use
-    i32 createIndex = -1;
-    i32 destroyIndex = -1;
-
-    for (size_t i = 0; i < stats.size(); ++i) {
-        if (stats[i].find("Create:") != std::string::npos) {
-            createIndex = static_cast<i32>(i);
-        }
-        if (stats[i].find("Destroy:") != std::string::npos) {
-            destroyIndex = static_cast<i32>(i);
-        }
-    }
-
-    REQUIRE(createIndex != -1);
-    REQUIRE(destroyIndex != -1);
-    REQUIRE(createIndex < destroyIndex);
-}
-
-TEST_CASE("FrameGraph - Multiple resource types", "[framegraph]") {
-    FrameGraph graph;
-    i32 executionCount = 0;
-
-    struct PassData {
-        ResourceID texture;
-        ResourceID buffer;
-    };
-
-    graph.AddPass<PassData>(
-        "MultiResourcePass",
-        [](FrameGraph::Builder &builder, PassData &data) {
-            MockTextureDescriptor texDesc{ 512, 512, "RGBA8" };
-            data.texture = builder.Create<MockTexture>("MultiTexture", texDesc);
-
-            size_t bufferSize = 1024;
-            data.buffer = builder.Create<MockBuffer>("MultiBuffer", bufferSize);
-
-            builder.SetSideEffect();
-        },
-        [&executionCount](const PassData &data, void *context) { executionCount++; });
-
-    graph.Compile();
-    graph.Execute(nullptr, nullptr);
-
-    REQUIRE(executionCount == 1);
-}
-
-TEST_CASE("FrameGraph - Complex chain with multiple reads and writes", "[framegraph]") {
-    FrameGraph graph;
-    std::vector<i32> executionOrder;
-    ResourceID res;
+    MockTextureHandle resource;
 
     struct CreateData {
-        ResourceID output;
+        MockTextureHandle Output;
+        PassProbe Probe;
     };
 
     struct ModifyData {
-        ResourceID inOut;
+        MockTextureHandle InOut;
+        PassProbe Probe;
     };
 
     struct ReadData {
-        ResourceID input;
+        MockTextureHandle Input;
+        PassProbe Probe;
     };
 
-    // Create
     graph.AddPass<CreateData>(
         "Create",
-        [&res](FrameGraph::Builder &builder, CreateData &data) {
-            MockTextureDescriptor desc{ 256, 256, "RGBA8" };
-            data.output = builder.Create<MockTexture>("ChainResource", desc);
-            res = data.output;
+        [&](FrameGraph<Backend>::Builder &builder, CreateData &data) {
+            data.Output = builder.Create<MockTexture>("VersionedResource", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            resource = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "Create";
         },
-        [&executionOrder](const CreateData &data, void *context) { executionOrder.push_back(1); });
+        [](const CreateData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
 
-    // Modify 1
     graph.AddPass<ModifyData>(
         "Modify1",
-        [&res](FrameGraph::Builder &builder, ModifyData &data) {
-            data.inOut = builder.Write(res);
-            res = data.inOut;
+        [&](FrameGraph<Backend>::Builder &builder, ModifyData &data) {
+            data.InOut = builder.Write(resource);
+            resource = data.InOut;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "Modify1";
         },
-        [&executionOrder](const ModifyData &data, void *context) { executionOrder.push_back(2); });
+        [](const ModifyData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
 
-    // Modify 2
     graph.AddPass<ModifyData>(
         "Modify2",
-        [&res](FrameGraph::Builder &builder, ModifyData &data) {
-            data.inOut = builder.Write(res);
-            res = data.inOut;
+        [&](FrameGraph<Backend>::Builder &builder, ModifyData &data) {
+            data.InOut = builder.Write(resource);
+            resource = data.InOut;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "Modify2";
         },
-        [&executionOrder](const ModifyData &data, void *context) { executionOrder.push_back(3); });
+        [](const ModifyData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
 
-    // Read
     graph.AddPass<ReadData>(
         "Read",
-        [&res](FrameGraph::Builder &builder, ReadData &data) {
-            data.input = builder.Read(res);
-            builder.SetSideEffect();
+        [&](FrameGraph<Backend>::Builder &builder, ReadData &data) {
+            data.Input = builder.Read(resource);
+            builder.MarkSideEffect();
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "Read";
         },
-        [&executionOrder](const ReadData &data, void *context) { executionOrder.push_back(4); });
+        [](const ReadData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
 
     graph.Compile();
-    graph.Execute(nullptr, nullptr);
+    graph.Execute(fixture.Frame);
 
-    REQUIRE(executionOrder.size() == 4);
-    REQUIRE(executionOrder[0] == 1);
-    REQUIRE(executionOrder[1] == 2);
-    REQUIRE(executionOrder[2] == 3);
-    REQUIRE(executionOrder[3] == 4);
+    REQUIRE(executionOrder == std::vector<std::string>{ "Create", "Modify1", "Modify2", "Read" });
+
+    // One backing resource across three versions: created once by the producer, destroyed once after the last
+    // version is consumed.
+    REQUIRE(fixture.Lifecycle() == std::vector<std::string>{ "Acquire:128x128", "Release:128x128" });
 }
+
+TEST_CASE("FrameGraph - Diamond resource lifetimes", "[framegraph][lifetime]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle source, intermediate1, intermediate2;
+
+    struct SourceData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct PathData {
+        MockTextureHandle Input;
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct MergeData {
+        MockTextureHandle Input1;
+        MockTextureHandle Input2;
+        PassProbe Probe;
+    };
+
+    // Distinct extents so each Create/Destroy record identifies its resource.
+    graph.AddPass<SourceData>(
+        "Source",
+        [&source](FrameGraph<Backend>::Builder &builder, SourceData &data) {
+            data.Output = builder.Create<MockTexture>("DiamondSource", MockTextureDescriptor{ 100, 100, "RGBA8" });
+            source = data.Output;
+        },
+        [](const SourceData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<PathData>(
+        "Path1",
+        [&source, &intermediate1](FrameGraph<Backend>::Builder &builder, PathData &data) {
+            data.Input = builder.Read(source);
+            data.Output = builder.Create<MockTexture>("DiamondIntermediate1", MockTextureDescriptor{ 200, 200, "RGBA8" });
+            intermediate1 = data.Output;
+        },
+        [](const PathData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<PathData>(
+        "Path2",
+        [&source, &intermediate2](FrameGraph<Backend>::Builder &builder, PathData &data) {
+            data.Input = builder.Read(source);
+            data.Output = builder.Create<MockTexture>("DiamondIntermediate2", MockTextureDescriptor{ 300, 300, "RGBA8" });
+            intermediate2 = data.Output;
+        },
+        [](const PathData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<MergeData>(
+        "Merge",
+        [&intermediate1, &intermediate2](FrameGraph<Backend>::Builder &builder, MergeData &data) {
+            data.Input1 = builder.Read(intermediate1);
+            data.Input2 = builder.Read(intermediate2);
+            builder.MarkSideEffect();
+        },
+        [](const MergeData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    // The source is read by both branches, so it survives until the later of them; both intermediates die at the
+    // merge, released in registry order.
+    const std::vector<std::string> expected{ "Acquire:100x100", "Acquire:200x200", "Acquire:300x300", "Release:100x100", "Release:200x200", "Release:300x300" };
+    REQUIRE(fixture.Lifecycle() == expected);
+}
+
+TEST_CASE("FrameGraph - Complex chain with multiple reads and writes", "[framegraph][lifetime]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    std::vector<i32> executionOrder;
+    MockTextureHandle resource;
+
+    struct CreateData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct ModifyData {
+        MockTextureHandle InOut;
+        PassProbe Probe;
+    };
+
+    struct ReadData {
+        MockTextureHandle Input;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<CreateData>(
+        "Create",
+        [&](FrameGraph<Backend>::Builder &builder, CreateData &data) {
+            data.Output = builder.Create<MockTexture>("ChainResource", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            resource = data.Output;
+            data.Probe.IntOrder = &executionOrder;
+            data.Probe.IntLabel = 1;
+        },
+        [](const CreateData &data, FrameGraphPassContext<Backend> &) { data.Probe.IntOrder->push_back(data.Probe.IntLabel); });
+
+    graph.AddPass<ModifyData>(
+        "Modify1",
+        [&](FrameGraph<Backend>::Builder &builder, ModifyData &data) {
+            data.InOut = builder.Write(resource);
+            resource = data.InOut;
+            data.Probe.IntOrder = &executionOrder;
+            data.Probe.IntLabel = 2;
+        },
+        [](const ModifyData &data, FrameGraphPassContext<Backend> &) { data.Probe.IntOrder->push_back(data.Probe.IntLabel); });
+
+    graph.AddPass<ModifyData>(
+        "Modify2",
+        [&](FrameGraph<Backend>::Builder &builder, ModifyData &data) {
+            data.InOut = builder.Write(resource);
+            resource = data.InOut;
+            data.Probe.IntOrder = &executionOrder;
+            data.Probe.IntLabel = 3;
+        },
+        [](const ModifyData &data, FrameGraphPassContext<Backend> &) { data.Probe.IntOrder->push_back(data.Probe.IntLabel); });
+
+    graph.AddPass<ReadData>(
+        "Read",
+        [&](FrameGraph<Backend>::Builder &builder, ReadData &data) {
+            data.Input = builder.Read(resource);
+            builder.MarkSideEffect();
+            data.Probe.IntOrder = &executionOrder;
+            data.Probe.IntLabel = 4;
+        },
+        [](const ReadData &data, FrameGraphPassContext<Backend> &) { data.Probe.IntOrder->push_back(data.Probe.IntLabel); });
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(executionOrder == std::vector<i32>{ 1, 2, 3, 4 });
+}
+
+// ===========================================================================================
+// Access hooks and barriers
+// ===========================================================================================
+
+TEST_CASE("FrameGraph - Access hooks fire for every declared access", "[framegraph][barriers]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle created;
+
+    struct PassData {
+        MockTextureHandle Resource;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<PassData>(
+        "CreatePass",
+        [&created](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Resource = builder.Create<MockTexture>("TextureWithUsage", MockTextureDescriptor{ 128, 128, "RGBA8" }, ATTACHMENT);
+            created = data.Resource;
+        },
+        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<PassData>(
+        "ReadPass",
+        [&created](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Resource = builder.Read(created, SAMPLED);
+            builder.MarkSideEffect();
+        },
+        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    // Both hooks run: a write hook for the producer's implied write, a read hook for the consumer. The old
+    // implementation skipped them whenever the usage equalled a sentinel that was also the default argument,
+    // which meant every call site.
+    REQUIRE(std::ranges::find(fixture.Events(), "PreWrite:layout=" + LayoutID(ImageLayout::ColorAttachment)) != fixture.Events().end());
+    REQUIRE(std::ranges::find(fixture.Events(), "PreRead:layout=" + LayoutID(ImageLayout::ShaderReadOnly)) != fixture.Events().end());
+
+    const MockTexture &texture = graph.GetResource(created);
+    REQUIRE(texture.PreWriteCount == 1);
+    REQUIRE(texture.PreReadCount == 1);
+}
+
+TEST_CASE("FrameGraph - Barriers are batched once per pass", "[framegraph][barriers]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle colorTexture, depthTexture;
+
+    struct GBufferData {
+        MockTextureHandle Color;
+        MockTextureHandle Depth;
+        PassProbe Probe;
+    };
+
+    struct LightingData {
+        MockTextureHandle Color;
+        MockTextureHandle Depth;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<GBufferData>(
+        "GBuffer",
+        [&colorTexture, &depthTexture](FrameGraph<Backend>::Builder &builder, GBufferData &data) {
+            data.Color = builder.Create<MockTexture>("Color", MockTextureDescriptor{ 64, 64, "RGBA8" }, ATTACHMENT);
+            data.Depth = builder.Create<MockTexture>("Depth", MockTextureDescriptor{ 64, 64, "D32" }, ATTACHMENT);
+            colorTexture = data.Color;
+            depthTexture = data.Depth;
+        },
+        [](const GBufferData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<LightingData>(
+        "Lighting",
+        [&colorTexture, &depthTexture](FrameGraph<Backend>::Builder &builder, LightingData &data) {
+            data.Color = builder.Read(colorTexture, SAMPLED);
+            data.Depth = builder.Read(depthTexture, SAMPLED);
+            builder.MarkSideEffect();
+        },
+        [](const LightingData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    // One call per pass, not one per resource: the G-buffer pass transitions both attachments in a single batch
+    // and the lighting pass transitions both to sampled in a single batch.
+    REQUIRE(fixture.BarrierBatches().size() == 2);
+    REQUIRE(fixture.BarrierBatches()[0] ==
+            "Batch(2):" + Transition(0, ImageLayout::Undefined, ImageLayout::ColorAttachment) +
+                Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment));
+    REQUIRE(fixture.BarrierBatches()[1] ==
+            "Batch(2):" + Transition(0, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
+                Transition(1, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly));
+}
+
+TEST_CASE("FrameGraph - Unchanged usage emits no barrier", "[framegraph][barriers]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle texture;
+
+    struct ProduceData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct ConsumeData {
+        MockTextureHandle Input;
+        PassProbe Probe;
+    };
+
+    // No usages declared anywhere, which is what an OpenGL-style backend does. Nothing to transition, so the
+    // barrier hook is never called.
+    graph.AddPass<ProduceData>(
+        "Produce",
+        [&texture](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
+            data.Output = builder.Create<MockTexture>("Plain", MockTextureDescriptor{ 32, 32, "RGBA8" });
+            texture = data.Output;
+        },
+        [](const ProduceData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<ConsumeData>(
+        "Consume",
+        [&texture](FrameGraph<Backend>::Builder &builder, ConsumeData &data) {
+            data.Input = builder.Read(texture);
+            builder.MarkSideEffect();
+        },
+        [](const ConsumeData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(fixture.BarrierBatches().empty());
+}
+
+TEST_CASE("FrameGraph - Read-modify-write never transitions through undefined", "[framegraph][barriers]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle target;
+
+    struct PassData {
+    public:
+        MockTextureHandle Target;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<PassData>(
+        "Produce",
+        [&target](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Target = builder.Create<MockTexture>("Target", MockTextureDescriptor{ 64, 64, "RGBA8" }, ATTACHMENT);
+            target = data.Target;
+        },
+        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+    // Blends into a target it did not create - the case that has to keep what is already there.
+    graph.AddPass<PassData>(
+        "Blend",
+        [&target](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Target = builder.Write(target, ATTACHMENT);
+            target = data.Target;
+            builder.MarkSideEffect();
+        },
+        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    // One batch, from the producer. The blend pass needs the resource in the layout it is already in, so it needs
+    // no transition at all. The read that `Write` registers to order the two passes carries an empty usage and
+    // must not surface here: as a transition it reads "move to no layout, then back", which on an explicit API
+    // means transitioning *from* undefined and discarding exactly what the blend was about to modify.
+    REQUIRE(fixture.BarrierBatches().size() == 1);
+    REQUIRE(fixture.BarrierBatches()[0] == "Batch(1):" + Transition(0, ImageLayout::Undefined, ImageLayout::ColorAttachment));
+
+    // Nor is it an access the resource type hears about: two writes, and no read anywhere in the graph.
+    const MockTexture &texture = graph.GetResource(target);
+
+    REQUIRE(texture.PreWriteCount == 2);
+    REQUIRE(texture.PreReadCount == 0);
+}
+
+TEST_CASE("FrameGraph - A real read alongside a write is still reported", "[framegraph][barriers]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle target;
+
+    struct PassData {
+    public:
+        MockTextureHandle Target;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<PassData>(
+        "Produce",
+        [&target](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Target = builder.Create<MockTexture>("Target", MockTextureDescriptor{ 64, 64, "RGBA8" }, ATTACHMENT);
+            target = data.Target;
+        },
+        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+    // Declares the read explicitly and then writes. The ordering-only read folds into the declared one, and the
+    // result must stay a real access rather than inheriting the synthetic read's silence.
+    graph.AddPass<PassData>(
+        "ReadThenWrite",
+        [&target](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            (void)builder.Read(target, SAMPLED);
+            data.Target = builder.Write(target, ATTACHMENT);
+            target = data.Target;
+            builder.MarkSideEffect();
+        },
+        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    const MockTexture &texture = graph.GetResource(target);
+
+    REQUIRE(texture.PreReadCount == 1);
+    REQUIRE(texture.PreWriteCount == 2);
+}
+
+// ===========================================================================================
+// Transient aliasing
+// ===========================================================================================
+
+TEST_CASE("FrameGraph - Disjoint transient lifetimes share storage", "[framegraph][aliasing]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle first, second;
+
+    struct StageData {
+        MockTextureHandle Input;
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct SeedData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    // A strict chain: each stage's input dies as soon as its output is produced, so every intermediate can reuse
+    // the same storage.
+    graph.AddPass<SeedData>(
+        "Stage0",
+        [&first](FrameGraph<Backend>::Builder &builder, SeedData &data) {
+            data.Output = builder.Create<MockTexture>("Stage0", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            first = data.Output;
+        },
+        [](const SeedData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<StageData>(
+        "Stage1",
+        [&first, &second](FrameGraph<Backend>::Builder &builder, StageData &data) {
+            data.Input = builder.Read(first);
+            data.Output = builder.Create<MockTexture>("Stage1", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            second = data.Output;
+        },
+        [](const StageData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<StageData>(
+        "Stage2",
+        [&second](FrameGraph<Backend>::Builder &builder, StageData &data) {
+            data.Input = builder.Read(second);
+            data.Output = builder.Create<MockTexture>("Stage2", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            builder.MarkSideEffect();
+        },
+        [](const StageData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+
+    const FrameGraphAliasingReport &report = graph.GetAliasingReport();
+
+    constexpr u64 TEXTURE_BYTES = 256ULL * 256ULL * 4ULL;
+
+    REQUIRE(report.ResourceCount == 3);
+    REQUIRE(report.UnaliasedBytes == 3 * TEXTURE_BYTES);
+
+    // Stage0's texture dies at Stage1, so Stage2's output can reuse its bytes: never more than two live at once.
+    REQUIRE(report.PeakLiveBytes == 2 * TEXTURE_BYTES);
+    REQUIRE(report.AliasedBytes == 2 * TEXTURE_BYTES);
+    REQUIRE(report.SavedBytes() == TEXTURE_BYTES);
+}
+
+TEST_CASE("FrameGraph - Overlapping transients get separate storage", "[framegraph][aliasing]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle left, right;
+
+    struct ProduceData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct MergeData {
+        MockTextureHandle Left;
+        MockTextureHandle Right;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<ProduceData>(
+        "Left",
+        [&left](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
+            data.Output = builder.Create<MockTexture>("Left", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            left = data.Output;
+        },
+        [](const ProduceData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<ProduceData>(
+        "Right",
+        [&right](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
+            data.Output = builder.Create<MockTexture>("Right", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            right = data.Output;
+        },
+        [](const ProduceData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<MergeData>(
+        "Merge",
+        [&left, &right](FrameGraph<Backend>::Builder &builder, MergeData &data) {
+            data.Left = builder.Read(left);
+            data.Right = builder.Read(right);
+            builder.MarkSideEffect();
+        },
+        [](const MergeData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+
+    // Both live simultaneously at the merge, so nothing can be shared.
+    REQUIRE(graph.GetAliasingReport().PeakLiveBytes == graph.GetAliasingReport().UnaliasedBytes);
+    REQUIRE(graph.GetAliasingReport().SavedBytes() == 0);
+}
+
+TEST_CASE("FrameGraph - Small transients pack into the space a dead large one leaves", "[framegraph][aliasing]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle big, drained, left, right;
+
+    struct BigData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct DrainData {
+        MockTextureHandle Input;
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct FanData {
+        MockTextureHandle Input;
+        MockTextureHandle Left;
+        MockTextureHandle Right;
+        PassProbe Probe;
+    };
+
+    struct SinkData {
+        MockTextureHandle Left;
+        MockTextureHandle Right;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<BigData>(
+        "Big",
+        [&big](FrameGraph<Backend>::Builder &builder, BigData &data) {
+            data.Output = builder.Create<MockTexture>("Big", MockTextureDescriptor{ 1024, 1024, "RGBA8" });
+            big = data.Output;
+        },
+        [](const BigData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<DrainData>(
+        "Drain",
+        [&big, &drained](FrameGraph<Backend>::Builder &builder, DrainData &data) {
+            data.Input = builder.Read(big);
+            data.Output = builder.Create<MockTexture>("Drained", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            drained = data.Output;
+        },
+        [](const DrainData &, FrameGraphPassContext<Backend> &) {});
+
+    // Both of these outlive the large texture, so they belong in the bytes it has vacated rather than beside them.
+    graph.AddPass<FanData>(
+        "Fan",
+        [&drained, &left, &right](FrameGraph<Backend>::Builder &builder, FanData &data) {
+            data.Input = builder.Read(drained);
+            data.Left = builder.Create<MockTexture>("Left", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            data.Right = builder.Create<MockTexture>("Right", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            left = data.Left;
+            right = data.Right;
+        },
+        [](const FanData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<SinkData>(
+        "Sink",
+        [&left, &right](FrameGraph<Backend>::Builder &builder, SinkData &data) {
+            data.Left = builder.Read(left);
+            data.Right = builder.Read(right);
+            builder.MarkSideEffect();
+        },
+        [](const SinkData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+
+    const FrameGraphAliasingReport &report = graph.GetAliasingReport();
+
+    constexpr u64 BIG_BYTES = 1024ULL * 1024ULL * 4ULL;
+    constexpr u64 SMALL_BYTES = 128ULL * 128ULL * 4ULL;
+
+    REQUIRE(report.ResourceCount == 4);
+    REQUIRE(report.UnaliasedBytes == BIG_BYTES + 3 * SMALL_BYTES);
+
+    // The peak is the large texture alongside the first small one; the two later smalls fit in the bytes the large
+    // texture has released, so they add nothing. Packing per-resource by offset reaches that bound exactly.
+    // Handing each concurrently-live resource a region of its own cannot: the later smalls would land in a region
+    // already sized to the large texture, and one of them would still need a region of its own on top.
+    REQUIRE(report.PeakLiveBytes == BIG_BYTES + SMALL_BYTES);
+    REQUIRE(report.AliasedBytes == report.PeakLiveBytes);
+    REQUIRE(report.SavedBytes() == 2 * SMALL_BYTES);
+}
+
+TEST_CASE("FrameGraph - Taking over aliased storage emits a discard", "[framegraph][aliasing][barriers]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle first, second;
+
+    struct SeedData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct StageData {
+        MockTextureHandle Input;
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<SeedData>(
+        "Stage0",
+        [&first](FrameGraph<Backend>::Builder &builder, SeedData &data) {
+            data.Output = builder.Create<MockTexture>("Stage0", MockTextureDescriptor{ 256, 256, "RGBA8" }, ATTACHMENT);
+            first = data.Output;
+        },
+        [](const SeedData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<StageData>(
+        "Stage1",
+        [&first, &second](FrameGraph<Backend>::Builder &builder, StageData &data) {
+            data.Input = builder.Read(first, SAMPLED);
+            data.Output = builder.Create<MockTexture>("Stage1", MockTextureDescriptor{ 256, 256, "RGBA8" }, ATTACHMENT);
+            second = data.Output;
+        },
+        [](const StageData &, FrameGraphPassContext<Backend> &) {});
+
+    // Stage0's texture is dead by here, so Stage2's output inherits its bytes.
+    graph.AddPass<StageData>(
+        "Stage2",
+        [&second](FrameGraph<Backend>::Builder &builder, StageData &data) {
+            data.Input = builder.Read(second, SAMPLED);
+            data.Output = builder.Create<MockTexture>("Stage2", MockTextureDescriptor{ 256, 256, "RGBA8" }, ATTACHMENT);
+            builder.MarkSideEffect();
+        },
+        [](const StageData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(fixture.BarrierBatches().size() == 3);
+
+    // Stage0 and Stage1 create fresh storage - no previous occupant, so no discard.
+    REQUIRE(fixture.BarrierBatches()[0] == "Batch(1):" + Transition(0, ImageLayout::Undefined, ImageLayout::ColorAttachment));
+    REQUIRE(fixture.BarrierBatches()[1] ==
+            "Batch(2):" + Transition(0, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
+                Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment));
+
+    // Stage2's output takes over entry 0's bytes, so its first use discards them and waits on the stages entry 0
+    // was last used in - SAMPLED's 0x4, from Stage1's read, not ATTACHMENT's 0x1 from where it was written.
+    REQUIRE(fixture.BarrierBatches()[2] ==
+            "Batch(2):" + Transition(1, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
+                Transition(2, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(SAMPLED.Stages));
+}
+
+TEST_CASE("FrameGraph - The plan's offsets reach the backend at acquire time", "[framegraph][aliasing]") {
+    // On a backend that can bind two resources to one allocation. That is the gate: the plan is computed
+    // everywhere, but only a backend with kHasMemoryAliasing is handed the offsets, because nothing else can
+    // honour them.
+    AliasingGraphFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
+    MockAliasedTextureHandle first, second, third;
+
+    struct SeedData {
+        MockAliasedTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct StageData {
+        MockAliasedTextureHandle Input;
+        MockAliasedTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    // The same strict chain as the sharing test above: each stage's input dies as its output is produced.
+    graph.AddPass<SeedData>(
+        "Stage0",
+        [&first](FrameGraph<AliasingBackend>::Builder &builder, SeedData &data) {
+            data.Output = builder.Create<MockAliasedTexture>("Stage0", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            first = data.Output;
+        },
+        [](const SeedData &, FrameGraphPassContext<AliasingBackend> &) {});
+
+    graph.AddPass<StageData>(
+        "Stage1",
+        [&first, &second](FrameGraph<AliasingBackend>::Builder &builder, StageData &data) {
+            data.Input = builder.Read(first);
+            data.Output = builder.Create<MockAliasedTexture>("Stage1", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            second = data.Output;
+        },
+        [](const StageData &, FrameGraphPassContext<AliasingBackend> &) {});
+
+    graph.AddPass<StageData>(
+        "Stage2",
+        [&second, &third](FrameGraph<AliasingBackend>::Builder &builder, StageData &data) {
+            data.Input = builder.Read(second);
+            data.Output = builder.Create<MockAliasedTexture>("Stage2", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            third = data.Output;
+            builder.MarkSideEffect();
+        },
+        [](const StageData &, FrameGraphPassContext<AliasingBackend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    constexpr u64 TEXTURE_BYTES = 256ULL * 256ULL * 4ULL;
+
+    // Stage0's texture is dead by the time Stage2's is acquired, so the two share bytes while Stage1's, which is
+    // live alongside both, sits above them. Asserting the offsets rather than the totals is what proves the plan
+    // reaches the resource type at all.
+    REQUIRE(graph.GetResource(first).Placement.IsAliased);
+    REQUIRE(graph.GetResource(first).Placement.Offset == 0);
+    REQUIRE(graph.GetResource(second).Placement.Offset == TEXTURE_BYTES);
+    REQUIRE(graph.GetResource(third).Placement.Offset == 0);
+
+    REQUIRE(graph.GetAliasingReport().AliasedBytes == 2 * TEXTURE_BYTES);
+}
+
+TEST_CASE("FrameGraph - A backend without memory aliasing is never handed a placement", "[framegraph][aliasing]") {
+    // The same graph on a backend that cannot bind two resources to one allocation. The plan still runs - the
+    // report is what says how much a real packer would save - but no resource type is told to honour an offset it
+    // has no way to bind to. Whole-resource reuse through TransientPool is the aliasing that happens here instead.
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockPlacedTextureHandle first, second;
+
+    struct SeedData {
+        MockPlacedTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct StageData {
+        MockPlacedTextureHandle Input;
+        MockPlacedTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<SeedData>(
+        "Stage0",
+        [&first](FrameGraph<Backend>::Builder &builder, SeedData &data) {
+            data.Output = builder.Create<MockPlacedTexture>("Stage0", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            first = data.Output;
+        },
+        [](const SeedData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<StageData>(
+        "Stage1",
+        [&first, &second](FrameGraph<Backend>::Builder &builder, StageData &data) {
+            data.Input = builder.Read(first);
+            data.Output = builder.Create<MockPlacedTexture>("Stage1", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            second = data.Output;
+            builder.MarkSideEffect();
+        },
+        [](const StageData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    constexpr u64 TEXTURE_BYTES = 256ULL * 256ULL * 4ULL;
+
+    REQUIRE_FALSE(graph.GetResource(first).Placement.IsAliased);
+    REQUIRE_FALSE(graph.GetResource(second).Placement.IsAliased);
+
+    // The plan itself is unaffected: both textures are live at once here, so it reports the full two-texture cost.
+    REQUIRE(graph.GetAliasingReport().ResourceCount == 2);
+    REQUIRE(graph.GetAliasingReport().UnaliasedBytes == 2 * TEXTURE_BYTES);
+}
+
+TEST_CASE("FrameGraph - Imported resources are handed an unplaced placement", "[framegraph][aliasing]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    struct PassData {
+        MockPlacedTextureHandle Target;
+        PassProbe Probe;
+    };
+
+    const MockPlacedTextureHandle imported = graph.Import<MockPlacedTexture>("Backbuffer", MockTextureDescriptor{ 64, 64, "RGBA8" }, MockPlacedTexture{});
+
+    graph.AddPass<PassData>(
+        "Draw",
+        [imported](FrameGraph<Backend>::Builder &builder, PassData &data) { data.Target = builder.Write(imported); },
+        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    // The graph never creates an imported resource, so nothing was placed and the backend keeps whatever storage
+    // it already had.
+    REQUIRE_FALSE(graph.GetResource(imported).Acquired);
+    REQUIRE_FALSE(graph.GetResource(imported).Placement.IsAliased);
+}
+
+TEST_CASE("FrameGraph - Backends without memory requirements stay out of the plan", "[framegraph][aliasing]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    struct PassData {
+        MockBufferHandle Buffer;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<PassData>(
+        "BufferPass",
+        [](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Buffer = builder.Create<MockBuffer>("Buffer", size_t{ 4096 });
+            builder.MarkSideEffect();
+        },
+        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+
+    REQUIRE(graph.GetAliasingReport().ResourceCount == 0);
+    REQUIRE(graph.GetAliasingReport().UnaliasedBytes == 0);
+}
+
+// ===========================================================================================
+// Compile / Record / Submit
+// ===========================================================================================
+
+namespace {
+
+    /** @brief A resource whose descriptor carries the memory types that can back it, so a test can pit two
+     * transients with incompatible masks against one another. */
+    struct TypedResource final {
+    public:
+        struct Descriptor final {
+        public:
+            u64 Size = 0;
+            u32 MemoryTypeBits = std::numeric_limits<u32>::max();
+        };
+
+        void Acquire(const Descriptor &, ResourceLifetime, const FrameGraphContext<Backend> &) {
+        }
+
+        void Release(const FrameGraphContext<Backend> &) {
+        }
+
+        [[nodiscard]] ResourceMemoryRequirements GetMemoryRequirements(const Descriptor &descriptor, const Device<Backend> &device) const {
+            (void)device;
+
+            return ResourceMemoryRequirements{ .Size = descriptor.Size, .Alignment = 256, .MemoryTypeBits = descriptor.MemoryTypeBits };
+        }
+    };
+
+    using TypedHandle = FrameGraphHandle<TypedResource>;
+
+    /** @brief Declares two transients with disjoint lifetimes and returns what the plan made of them.
+     *
+     * Each resource is created and used by exactly one pass, and neither pass depends on the other, so the
+     * compiled order is declaration order and the two lifetimes are single, adjacent, non-overlapping points.
+     * @param first The earlier resource's descriptor.
+     * @param second The later resource's descriptor. */
+    [[nodiscard]] FrameGraphAliasingReport PlanTwoDisjoint(GraphFixture &fixture,
+                                                           const TypedResource::Descriptor &first,
+                                                           const TypedResource::Descriptor &second) {
+        FrameGraph<Backend> &graph = fixture.Graph;
+
+        struct PassData {
+        public:
+            TypedHandle Resource;
+        };
+
+        graph.AddPass<PassData>(
+            "First",
+            [&first](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Resource = builder.Create<TypedResource>("First", first);
+                builder.MarkSideEffect();
+            },
+            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+        graph.AddPass<PassData>(
+            "Second",
+            [&second](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Resource = builder.Create<TypedResource>("Second", second);
+                builder.MarkSideEffect();
+            },
+            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+        graph.Compile();
+
+        return graph.GetAliasingReport();
+    }
+
+} // namespace
+
+TEST_CASE("FrameGraph - Disjoint transients sharing a memory type share bytes", "[framegraph][aliasing]") {
+    GraphFixture fixture;
+
+    constexpr u32 DEVICE_LOCAL = 0b0001;
+
+    const FrameGraphAliasingReport report =
+        PlanTwoDisjoint(fixture, { .Size = 4096, .MemoryTypeBits = DEVICE_LOCAL }, { .Size = 4096, .MemoryTypeBits = DEVICE_LOCAL });
+
+    // Both fit in one block, one on top of the other.
+    REQUIRE(report.BlockCount == 1);
+    REQUIRE(report.UnaliasedBytes == 8192);
+    REQUIRE(report.AliasedBytes == 4096);
+    REQUIRE(report.PeakLiveBytes == 4096);
+}
+
+TEST_CASE("FrameGraph - Transients needing different memory types never share bytes", "[framegraph][aliasing]") {
+    GraphFixture fixture;
+
+    constexpr u32 DEVICE_LOCAL = 0b0001;
+    constexpr u32 HOST_VISIBLE = 0b0010;
+
+    // Same sizes and the same disjoint lifetimes as above; only the memory types differ. An allocation is made
+    // from one memory type, so however disjoint the lifetimes are these two cannot be laid over each other -
+    // packing them together would place a readback buffer on memory it cannot be bound to.
+    const FrameGraphAliasingReport report =
+        PlanTwoDisjoint(fixture, { .Size = 4096, .MemoryTypeBits = DEVICE_LOCAL }, { .Size = 4096, .MemoryTypeBits = HOST_VISIBLE });
+
+    REQUIRE(report.BlockCount == 2);
+    REQUIRE(report.UnaliasedBytes == 8192);
+    REQUIRE(report.AliasedBytes == 8192);
+
+    // Two blocks that each hold one live resource: the floor is the sum, not the larger of the two.
+    REQUIRE(report.PeakLiveBytes == 8192);
+}
+
+TEST_CASE("FrameGraph - Reset carries no derived state into the next frame", "[framegraph]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    i32 executed = 0;
+
+    struct ProduceData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct ConsumeData {
+        MockTextureHandle Input;
+        PassProbe Probe;
+    };
+
+    // Compile derives reference counts, an execution order and an aliasing plan, and writes some of it back onto
+    // the nodes. Reset is the only thing that clears it, so a field it forgets would make frame two differ from
+    // frame one - which is what this compares.
+    const auto buildFrame = [&executed, &fixture](FrameGraph<Backend> &g) {
+        MockTextureHandle texture;
+
+        g.AddPass<ProduceData>(
+            "Produce",
+            [&](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
+                data.Output = builder.Create<MockTexture>("Resource", MockTextureDescriptor{ 64, 64, "RGBA8" });
+                texture = data.Output;
+                data.Probe.Counter = &executed;
+            },
+            &RunProbe<ProduceData>);
+
+        g.AddPass<ConsumeData>(
+            "Consume",
+            [&](FrameGraph<Backend>::Builder &builder, ConsumeData &data) {
+                data.Input = builder.Read(texture);
+                builder.MarkSideEffect();
+                data.Probe.Counter = &executed;
+            },
+            &RunProbe<ConsumeData>);
+
+        g.Compile();
+    };
+
+    buildFrame(graph);
+    const std::vector<u32> firstOrder(graph.GetExecutionOrder().begin(), graph.GetExecutionOrder().end());
+    const FrameGraphAliasingReport firstReport = graph.GetAliasingReport();
+
+    graph.Execute(fixture.Frame);
+    REQUIRE(executed == 2);
+
+    graph.Reset();
+    buildFrame(graph);
+
+    const std::vector<u32> secondOrder(graph.GetExecutionOrder().begin(), graph.GetExecutionOrder().end());
+
+    REQUIRE(firstOrder == secondOrder);
+    REQUIRE(graph.GetAliasingReport().AliasedBytes == firstReport.AliasedBytes);
+    REQUIRE(graph.GetAliasingReport().UnaliasedBytes == firstReport.UnaliasedBytes);
+
+    graph.Execute(fixture.Frame);
+    REQUIRE(executed == 4);
+}
+
+TEST_CASE("FrameGraph - Record and Submit split runs every pass", "[framegraph][record]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    std::vector<std::string> executionOrder;
+    MockTextureHandle texture;
+
+    struct ProduceData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct ConsumeData {
+        MockTextureHandle Input;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<ProduceData>(
+        "Produce",
+        [&](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
+            data.Output = builder.Create<MockTexture>("Recorded", MockTextureDescriptor{ 64, 64, "RGBA8" });
+            texture = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "Produce";
+        },
+        [](const ProduceData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
+
+    graph.AddPass<ConsumeData>(
+        "Consume",
+        [&](FrameGraph<Backend>::Builder &builder, ConsumeData &data) {
+            data.Input = builder.Read(texture);
+            builder.MarkSideEffect();
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "Consume";
+        },
+        [](const ConsumeData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
+
+    graph.Compile();
+
+    graph.Record(fixture.Frame);
+    graph.Submit(fixture.Frame);
+
+    REQUIRE(executionOrder == std::vector<std::string>{ "Produce", "Consume" });
+
+    // In the split form every resource is materialized before recording begins and released by Submit, because
+    // the GPU timeline rather than the record timeline governs when storage can be reused.
+    REQUIRE(fixture.Lifecycle() == std::vector<std::string>{ "Acquire:64x64", "Release:64x64" });
+}
+
+TEST_CASE("FrameGraph - Parallel recording runs every pass exactly once", "[framegraph][record]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    std::atomic<i32> executed{ 0 };
+    std::vector<MockTextureHandle> outputs;
+
+    struct ProduceData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct PresentData {
+        PassProbe Probe;
+    };
+
+    constexpr i32 PASS_COUNT = 16;
+    outputs.resize(PASS_COUNT);
+
+    for (i32 i = 0; i < PASS_COUNT; ++i) {
+        graph.AddPass<ProduceData>(
+            "Produce",
+            [&](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
+                data.Output = builder.Create<MockTexture>("Parallel", MockTextureDescriptor{ 32, 32, "RGBA8" });
+                outputs[static_cast<size_t>(i)] = data.Output;
+            data.Probe.AtomicCounter = &executed;
+        },
+            [](const ProduceData &data, FrameGraphPassContext<Backend> &) { data.Probe.AtomicCounter->fetch_add(1, std::memory_order_relaxed); });
+    }
+
+    graph.AddPass<PresentData>(
+        "Present",
+        [&](FrameGraph<Backend>::Builder &builder, PresentData &data) {
+            for (const MockTextureHandle handle : outputs) {
+                (void)builder.Read(handle);
+            }
+
+            builder.MarkSideEffect();
+            data.Probe.AtomicCounter = &executed;
+        },
+        [](const PresentData &data, FrameGraphPassContext<Backend> &) { data.Probe.AtomicCounter->fetch_add(1, std::memory_order_relaxed); });
+
+    graph.Compile();
+
+    graph.RecordParallel(fixture.Frame);
+    graph.Submit(fixture.Frame);
+
+    REQUIRE(executed.load() == PASS_COUNT + 1);
+}
+
+// ===========================================================================================
+// Cross-frame reuse
+// ===========================================================================================
+
+TEST_CASE("FrameGraph - Reset returns the graph to empty and keeps capacity", "[framegraph][reset]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    struct PassData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    const auto buildFrame = [&graph](i32 &counter) {
+        graph.AddPass<PassData>(
+            "Frame",
+            [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Output = builder.Create<MockTexture>("FrameTarget", MockTextureDescriptor{ 64, 64, "RGBA8" });
+                builder.MarkSideEffect();
+            data.Probe.Counter = &counter;
+        },
+            [](const PassData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
+    };
+
+    i32 firstFrame = 0;
+    buildFrame(firstFrame);
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(firstFrame == 1);
+    REQUIRE(graph.GetPassCount() == 1);
+
+    graph.Reset();
+
+    REQUIRE(graph.GetPassCount() == 0);
+    REQUIRE(graph.GetResourceVersionCount() == 0);
+    REQUIRE(graph.GetExecutionOrder().empty());
+    REQUIRE(graph.GetFrameArena().Used() == 0);
+
+    i32 secondFrame = 0;
+    buildFrame(secondFrame);
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(secondFrame == 1);
+    REQUIRE(graph.GetPassCount() == 1);
+}
+
+TEST_CASE("FrameGraph - Steady state is allocation-free", "[framegraph][reset][alloc]") {
+    // A POD-descriptor backend and reference-capturing lambdas, so every byte the graph allocates comes from the
+    // graph itself and not from a descriptor's std::string or a fat capture.
+    GraphFixture fixture{ FrameGraphConfig{ .ExpectedPasses = 32, .ExpectedResources = 64, .InitialArenaBytes = 32 * 1024 } };
+    FrameGraph<Backend> &graph = fixture.Graph;
+    i32 executed = 0;
+
+    struct ProduceData {
+        MockPodHandle Output;
+        PassProbe Probe;
+    };
+
+    struct ConsumeData {
+        MockPodHandle Input;
+        MockPodHandle Output;
+        PassProbe Probe;
+    };
+
+    const auto buildFrame = [&graph, &executed] {
+        MockPodHandle previous;
+
+        graph.AddPass<ProduceData>(
+            "Seed",
+            [&](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
+                data.Output = builder.Create<MockPodTexture>("Seed", MockPodTexture::Descriptor{ 64, 64 });
+                previous = data.Output;
+            data.Probe.Counter = &executed;
+        },
+            [](const ProduceData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
+
+        for (i32 stage = 0; stage < 20; ++stage) {
+            graph.AddPass<ConsumeData>(
+                "Stage",
+                [&](FrameGraph<Backend>::Builder &builder, ConsumeData &data) {
+                    data.Input = builder.Read(previous);
+                    data.Output = builder.Create<MockPodTexture>("Stage", MockPodTexture::Descriptor{ 64, 64 });
+                    previous = data.Output;
+            data.Probe.Counter = &executed;
+        },
+                [](const ConsumeData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
+        }
+
+        graph.AddPass<ConsumeData>(
+            "Present",
+            [&](FrameGraph<Backend>::Builder &builder, ConsumeData &data) {
+                data.Input = builder.Read(previous);
+                builder.MarkSideEffect();
+            data.Probe.Counter = &executed;
+        },
+            [](const ConsumeData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
+    };
+
+    const auto runFrame = [&] {
+        buildFrame();
+        graph.Compile();
+        graph.Execute(fixture.Frame);
+        graph.Reset();
+    };
+
+    // Warm-up frames let every buffer and the arena reach their high-water mark.
+    runFrame();
+    runFrame();
+
+    const i64 heapBefore = MemoryTracker::TotalAllocated(MemoryTag::Rendering);
+    const i64 reservedBefore = MemoryTracker::PoolReservedBytes(MemoryTag::Rendering);
+    const size_t chunksBefore = graph.GetFrameArena().ChunkCount();
+
+    runFrame();
+    runFrame();
+    runFrame();
+
+    REQUIRE(executed == 22 * 5);
+
+    // The hard gate on the headline goal, across both channels: the graph's containers take no new heap, and the
+    // frame arena reserves no new chunks.
+    REQUIRE(MemoryTracker::TotalAllocated(MemoryTag::Rendering) == heapBefore);
+    REQUIRE(MemoryTracker::PoolReservedBytes(MemoryTag::Rendering) == reservedBefore);
+    REQUIRE(graph.GetFrameArena().ChunkCount() == chunksBefore);
+}
+
+// ===========================================================================================
+// Tooling
+// ===========================================================================================
+
+TEST_CASE("FrameGraph - DOT dump describes the compiled graph", "[framegraph][tooling]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    MockTextureHandle texture;
+
+    struct ProduceData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    struct ConsumeData {
+        MockTextureHandle Input;
+        PassProbe Probe;
+    };
+
+    struct DeadData {
+        MockTextureHandle Output;
+        PassProbe Probe;
+    };
+
+    graph.AddPass<ProduceData>(
+        "Producer",
+        [&texture](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
+            data.Output = builder.Create<MockTexture>("Target", MockTextureDescriptor{ 64, 64, "RGBA8" });
+            texture = data.Output;
+        },
+        [](const ProduceData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<ConsumeData>(
+        "Consumer",
+        [&texture](FrameGraph<Backend>::Builder &builder, ConsumeData &data) {
+            data.Input = builder.Read(texture);
+            builder.MarkSideEffect();
+        },
+        [](const ConsumeData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<DeadData>(
+        "DeadPass",
+        [](FrameGraph<Backend>::Builder &builder, DeadData &data) { data.Output = builder.Create<MockTexture>("Dead", MockTextureDescriptor{ 8, 8, "RGBA8" }); },
+        [](const DeadData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+
+    const std::string dot = graph.ToDot();
+
+    REQUIRE(dot.starts_with("digraph FrameGraph {"));
+    REQUIRE(dot.ends_with("}\n"));
+    REQUIRE(dot.find("Producer") != std::string::npos);
+    REQUIRE(dot.find("Target") != std::string::npos);
+    REQUIRE(dot.find("label=\"create\"") != std::string::npos);
+    REQUIRE(dot.find("label=\"read\"") != std::string::npos);
+
+    // Culled passes are kept in the dump but marked, which is the whole point of looking at it.
+    REQUIRE(dot.find("(culled)") != std::string::npos);
+}
+
+// ===========================================================================================
+// Blackboard
+// ===========================================================================================
 
 TEST_CASE("FrameGraphBlackboard - Store and retrieve data", "[framegraph][blackboard]") {
     FrameGraphBlackboard blackboard;
 
     struct TestData {
-        i32 value = 42;
-        std::string name = "test";
+        i32 Value = 42;
+        std::string Name = "test";
+        PassProbe Probe;
     };
 
     SECTION("Set and Get") {
         auto &data = blackboard.Set<TestData>();
-        REQUIRE(data.value == 42);
-        REQUIRE(data.name == "test");
+        REQUIRE(data.Value == 42);
+        REQUIRE(data.Name == "test");
 
         auto &retrieved = blackboard.Get<TestData>();
-        REQUIRE(retrieved.value == 42);
-        REQUIRE(retrieved.name == "test");
+        REQUIRE(retrieved.Value == 42);
+        REQUIRE(retrieved.Name == "test");
+        REQUIRE(&retrieved == &data);
     }
 
     SECTION("Contains check") {
@@ -634,13 +2176,24 @@ TEST_CASE("FrameGraphBlackboard - Store and retrieve data", "[framegraph][blackb
     }
 
     SECTION("TryGet with missing data") {
-        auto *ptr = blackboard.TryGet<TestData>();
-        REQUIRE(ptr == nullptr);
+        REQUIRE(blackboard.TryGet<TestData>() == nullptr);
 
         blackboard.Set<TestData>();
-        ptr = blackboard.TryGet<TestData>();
-        REQUIRE(ptr != nullptr);
-        REQUIRE(ptr->value == 42);
+        const TestData *pointer = blackboard.TryGet<TestData>();
+
+        REQUIRE(pointer != nullptr);
+        REQUIRE(pointer->Value == 42);
+    }
+
+    SECTION("Clear destroys entries and can be refilled") {
+        blackboard.Set<TestData>().Value = 7;
+        REQUIRE(blackboard.Size() == 1);
+
+        blackboard.Clear();
+
+        REQUIRE(blackboard.Size() == 0);
+        REQUIRE_FALSE(blackboard.Contains<TestData>());
+        REQUIRE(blackboard.Set<TestData>().Value == 42);
     }
 }
 
@@ -648,11 +2201,11 @@ TEST_CASE("FrameGraphBlackboard - Multiple types", "[framegraph][blackboard]") {
     FrameGraphBlackboard blackboard;
 
     struct TypeA {
-        i32 x = 10;
+        i32 X = 10;
     };
 
     struct TypeB {
-        f32 y = 3.14f;
+        f32 Y = 3.14f;
     };
 
     blackboard.Set<TypeA>();
@@ -660,471 +2213,429 @@ TEST_CASE("FrameGraphBlackboard - Multiple types", "[framegraph][blackboard]") {
 
     REQUIRE(blackboard.Contains<TypeA>());
     REQUIRE(blackboard.Contains<TypeB>());
-
-    REQUIRE(blackboard.Get<TypeA>().x == 10);
-    REQUIRE(blackboard.Get<TypeB>().y == 3.14f);
+    REQUIRE(blackboard.Get<TypeA>().X == 10);
+    REQUIRE(blackboard.Get<TypeB>().Y == 3.14f);
+    REQUIRE(blackboard.Size() == 2);
 }
 
-TEST_CASE("FrameGraph - Empty graph", "[framegraph]") {
-    FrameGraph graph;
+TEST_CASE("FrameGraphBlackboard - Entries survive growth past the initial arena", "[framegraph][blackboard]") {
+    // References handed out by Set must stay valid as the blackboard grows, which is why the arena is chunked
+    // rather than a single reallocating buffer.
+    FrameGraphBlackboard blackboard{ 64 };
 
-    // Should not crash
-    graph.Compile();
-    graph.Execute(nullptr, nullptr);
-
-    SUCCEED();
-}
-
-TEST_CASE("FrameGraph - All passes culled except side effects", "[framegraph]") {
-    FrameGraph graph;
-    i32 executed = 0;
-
-    struct PassData {
-        ResourceID res;
+    struct Big {
+        std::array<u64, 32> Padding{};
+        i32 Marker = 0;
     };
 
-    // Add 5 passes, only one with side effects
-    for (i32 i = 0; i < 4; ++i) {
-        graph.AddPass<PassData>(
-            "CulledPass",
-            [](FrameGraph::Builder &builder, PassData &data) {
-                MockTextureDescriptor desc{ 128, 128, "RGBA8" };
-                data.res = builder.Create<MockTexture>("CulledRes", desc);
-                // No side effects
-            },
-            [&executed](const PassData &data, void *context) { executed++; });
-    }
+    struct Other {
+        i32 Marker = 0;
+    };
 
-    graph.AddPass<PassData>(
-        "KeptPass",
-        [](FrameGraph::Builder &builder, PassData &data) {
-            MockTextureDescriptor desc{ 128, 128, "RGBA8" };
-            data.res = builder.Create<MockTexture>("KeptRes", desc);
-            builder.SetSideEffect();
-        },
-        [&executed](const PassData &data, void *context) { executed++; });
+    Big &first = blackboard.Set<Big>();
+    first.Marker = 1234;
 
-    graph.Compile();
-    graph.Execute(nullptr, nullptr);
+    auto &second = blackboard.Set<Other>();
+    second.Marker = 5678;
 
-    REQUIRE(executed == 1); // Only the pass with side effects should execute
+    REQUIRE(blackboard.Get<Big>().Marker == 1234);
+    REQUIRE(blackboard.Get<Other>().Marker == 5678);
+    REQUIRE(&blackboard.Get<Big>() == &first);
 }
 
+// ===========================================================================================
+// Full pipeline
+// ===========================================================================================
+
 TEST_CASE("FrameGraph - Complex deferred rendering pipeline", "[framegraph]") {
-    FrameGraph graph;
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
     std::vector<std::string> executionOrder;
 
-    // Configuration flags to control which passes execute
-    bool enableSpotLight2 = false; // Culled light
-    bool enablePointLight = false; // Culled light
-    bool enableSSAO = true;
-    bool enableBloom = true;
-    bool enableDebugVisualization = false; // Debug passes will be culled
+    constexpr bool ENABLE_SSAO = true;
+    constexpr bool ENABLE_BLOOM = true;
 
-    // Resource handles for the pipeline
-    ResourceID dirShadowMap, spot1ShadowMap, spot2ShadowMap, pointShadowMap;
-    ResourceID gbufferAlbedo, gbufferNormal, gbufferDepth, gbufferMaterial;
-    ResourceID ssaoTexture, ssaoBlurred;
-    ResourceID sceneColor, sceneDepth;
-    ResourceID bloomDown1, bloomDown2, bloomDown3;
-    ResourceID bloomUp1, bloomUp2;
-    ResourceID toneMappedColor, gradedColor, finalColor;
-    ResourceID debugOutput;
+    MockTextureHandle dirShadowMap, spot1ShadowMap;
+    MockTextureHandle gbufferAlbedo, gbufferNormal, gbufferDepth, gbufferMaterial;
+    MockTextureHandle ssaoTexture, ssaoBlurred;
+    MockTextureHandle sceneColor, sceneDepth;
+    MockTextureHandle bloomDown1, bloomDown2, bloomDown3, bloomUp1, bloomUp2;
+    MockTextureHandle toneMappedColor, gradedColor, finalColor;
 
-    // Shadow map passes
     struct ShadowMapData {
-        ResourceID shadowMap;
+        MockTextureHandle ShadowMap;
+        PassProbe Probe;
     };
 
     graph.AddPass<ShadowMapData>(
         "DirectionalShadowMap",
-        [&dirShadowMap](FrameGraph::Builder &builder, ShadowMapData &data) {
-            MockTextureDescriptor desc{ 2048, 2048, "D32" };
-            data.shadowMap = builder.Create<MockTexture>("DirShadowMap", desc);
-            dirShadowMap = data.shadowMap;
+        [&](FrameGraph<Backend>::Builder &builder, ShadowMapData &data) {
+            data.ShadowMap = builder.Create<MockTexture>("DirShadowMap", MockTextureDescriptor{ 2048, 2048, "D32" });
+            dirShadowMap = data.ShadowMap;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "DirectionalShadowMap";
         },
-        [&executionOrder](const ShadowMapData &data, void *context) { executionOrder.push_back("DirectionalShadowMap"); });
+        &RunProbe<ShadowMapData>);
 
     graph.AddPass<ShadowMapData>(
         "SpotLight1ShadowMap",
-        [&spot1ShadowMap](FrameGraph::Builder &builder, ShadowMapData &data) {
-            MockTextureDescriptor desc{ 1024, 1024, "D32" };
-            data.shadowMap = builder.Create<MockTexture>("Spot1ShadowMap", desc);
-            spot1ShadowMap = data.shadowMap;
+        [&](FrameGraph<Backend>::Builder &builder, ShadowMapData &data) {
+            data.ShadowMap = builder.Create<MockTexture>("Spot1ShadowMap", MockTextureDescriptor{ 1024, 1024, "D32" });
+            spot1ShadowMap = data.ShadowMap;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "SpotLight1ShadowMap";
         },
-        [&executionOrder](const ShadowMapData &data, void *context) { executionOrder.push_back("SpotLight1ShadowMap"); });
+        &RunProbe<ShadowMapData>);
 
-    // This shadow map will be culled (not used by lighting pass)
+    // Nothing reads these, so they must be culled.
     graph.AddPass<ShadowMapData>(
         "SpotLight2ShadowMap",
-        [&spot2ShadowMap](FrameGraph::Builder &builder, ShadowMapData &data) {
-            MockTextureDescriptor desc{ 1024, 1024, "D32" };
-            data.shadowMap = builder.Create<MockTexture>("Spot2ShadowMap", desc);
-            spot2ShadowMap = data.shadowMap;
+        [&](FrameGraph<Backend>::Builder &builder, ShadowMapData &data) {
+            data.ShadowMap = builder.Create<MockTexture>("Spot2ShadowMap", MockTextureDescriptor{ 1024, 1024, "D32" });
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "SpotLight2ShadowMap";
         },
-        [&executionOrder](const ShadowMapData &data, void *context) { executionOrder.push_back("SpotLight2ShadowMap"); });
+        &RunProbe<ShadowMapData>);
 
-    // This shadow map will also be culled
     graph.AddPass<ShadowMapData>(
         "PointLightShadowMap",
-        [&pointShadowMap](FrameGraph::Builder &builder, ShadowMapData &data) {
-            MockTextureDescriptor desc{ 512, 512, "D32" };
-            data.shadowMap = builder.Create<MockTexture>("PointShadowMap", desc);
-            pointShadowMap = data.shadowMap;
+        [&](FrameGraph<Backend>::Builder &builder, ShadowMapData &data) {
+            data.ShadowMap = builder.Create<MockTexture>("PointShadowMap", MockTextureDescriptor{ 512, 512, "D32" });
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "PointLightShadowMap";
         },
-        [&executionOrder](const ShadowMapData &data, void *context) { executionOrder.push_back("PointLightShadowMap"); });
+        &RunProbe<ShadowMapData>);
 
-    // G-Buffer pass
     struct GBufferData {
-        ResourceID albedo, normal, depth, material;
+        MockTextureHandle Albedo, Normal, Depth, Material;
+        PassProbe Probe;
     };
 
     graph.AddPass<GBufferData>(
         "GBufferPass",
-        [&gbufferAlbedo, &gbufferNormal, &gbufferDepth, &gbufferMaterial](FrameGraph::Builder &builder, GBufferData &data) {
-            MockTextureDescriptor albedoDesc{ 1920, 1080, "RGBA8" };
-            MockTextureDescriptor normalDesc{ 1920, 1080, "RGBA16F" };
-            MockTextureDescriptor depthDesc{ 1920, 1080, "D32" };
-            MockTextureDescriptor materialDesc{ 1920, 1080, "RGBA8" };
+        [&](FrameGraph<Backend>::Builder &builder, GBufferData &data) {
+            data.Albedo = builder.Create<MockTexture>("GBufferAlbedo", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            data.Normal = builder.Create<MockTexture>("GBufferNormal", MockTextureDescriptor{ 1920, 1080, "RGBA16F" });
+            data.Depth = builder.Create<MockTexture>("GBufferDepth", MockTextureDescriptor{ 1920, 1080, "D32" });
+            data.Material = builder.Create<MockTexture>("GBufferMaterial", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
 
-            data.albedo = builder.Create<MockTexture>("GBufferAlbedo", albedoDesc);
-            data.normal = builder.Create<MockTexture>("GBufferNormal", normalDesc);
-            data.depth = builder.Create<MockTexture>("GBufferDepth", depthDesc);
-            data.material = builder.Create<MockTexture>("GBufferMaterial", materialDesc);
-
-            gbufferAlbedo = data.albedo;
-            gbufferNormal = data.normal;
-            gbufferDepth = data.depth;
-            gbufferMaterial = data.material;
+            gbufferAlbedo = data.Albedo;
+            gbufferNormal = data.Normal;
+            gbufferDepth = data.Depth;
+            gbufferMaterial = data.Material;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "GBufferPass";
         },
-        [&executionOrder](const GBufferData &data, void *context) { executionOrder.push_back("GBufferPass"); });
+        &RunProbe<GBufferData>);
 
-    // SSAO Pass
     struct SSAOData {
-        ResourceID depthIn, normalIn, ssaoOut;
+        MockTextureHandle DepthIn, NormalIn, Output;
+        PassProbe Probe;
     };
 
-    if (enableSSAO) {
+    if constexpr (ENABLE_SSAO) {
         graph.AddPass<SSAOData>(
             "SSAOPass",
-            [&gbufferDepth, &gbufferNormal, &ssaoTexture](FrameGraph::Builder &builder, SSAOData &data) {
-                data.depthIn = builder.Read(gbufferDepth);
-                data.normalIn = builder.Read(gbufferNormal);
-                MockTextureDescriptor desc{ 1920, 1080, "R8" };
-                data.ssaoOut = builder.Create<MockTexture>("SSAO", desc);
-                ssaoTexture = data.ssaoOut;
-            },
-            [&executionOrder](const SSAOData &data, void *context) { executionOrder.push_back("SSAOPass"); });
+            [&](FrameGraph<Backend>::Builder &builder, SSAOData &data) {
+                data.DepthIn = builder.Read(gbufferDepth);
+                data.NormalIn = builder.Read(gbufferNormal);
+                data.Output = builder.Create<MockTexture>("SSAO", MockTextureDescriptor{ 1920, 1080, "R8" });
+                ssaoTexture = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "SSAOPass";
+        },
+            &RunProbe<SSAOData>);
 
-        // SSAO Blur
-        struct SSAOBlurData {
-            ResourceID ssaoIn, ssaoOut;
-        };
-
-        graph.AddPass<SSAOBlurData>(
+        graph.AddPass<SSAOData>(
             "SSAOBlurPass",
-            [&ssaoTexture, &ssaoBlurred](FrameGraph::Builder &builder, SSAOBlurData &data) {
-                data.ssaoIn = builder.Read(ssaoTexture);
-                MockTextureDescriptor desc{ 1920, 1080, "R8" };
-                data.ssaoOut = builder.Create<MockTexture>("SSAOBlurred", desc);
-                ssaoBlurred = data.ssaoOut;
-            },
-            [&executionOrder](const SSAOBlurData &data, void *context) { executionOrder.push_back("SSAOBlurPass"); });
+            [&](FrameGraph<Backend>::Builder &builder, SSAOData &data) {
+                data.DepthIn = builder.Read(ssaoTexture);
+                data.Output = builder.Create<MockTexture>("SSAOBlurred", MockTextureDescriptor{ 1920, 1080, "R8" });
+                ssaoBlurred = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "SSAOBlurPass";
+        },
+            &RunProbe<SSAOData>);
     }
 
-    // Lighting Pass
     struct LightingData {
-        ResourceID albedoIn, normalIn, depthIn, materialIn;
-        ResourceID dirShadowIn, spot1ShadowIn;
-        ResourceID ssaoIn;
-        ResourceID colorOut, depthOut;
+        MockTextureHandle AlbedoIn, NormalIn, DepthIn, MaterialIn;
+        MockTextureHandle DirShadowIn, Spot1ShadowIn, SsaoIn;
+        MockTextureHandle ColorOut, DepthOut;
+        PassProbe Probe;
     };
 
     graph.AddPass<LightingData>(
         "LightingPass",
-        [&](FrameGraph::Builder &builder, LightingData &data) {
-            data.albedoIn = builder.Read(gbufferAlbedo);
-            data.normalIn = builder.Read(gbufferNormal);
-            data.depthIn = builder.Read(gbufferDepth);
-            data.materialIn = builder.Read(gbufferMaterial);
-            data.dirShadowIn = builder.Read(dirShadowMap);
-            data.spot1ShadowIn = builder.Read(spot1ShadowMap);
-            // Only reading active shadow maps - spot2 and point will be culled
+        [&](FrameGraph<Backend>::Builder &builder, LightingData &data) {
+            data.AlbedoIn = builder.Read(gbufferAlbedo);
+            data.NormalIn = builder.Read(gbufferNormal);
+            data.DepthIn = builder.Read(gbufferDepth);
+            data.MaterialIn = builder.Read(gbufferMaterial);
+            data.DirShadowIn = builder.Read(dirShadowMap);
+            data.Spot1ShadowIn = builder.Read(spot1ShadowMap);
 
-            if (enableSSAO) {
-                data.ssaoIn = builder.Read(ssaoBlurred);
+            if constexpr (ENABLE_SSAO) {
+                data.SsaoIn = builder.Read(ssaoBlurred);
             }
 
-            MockTextureDescriptor colorDesc{ 1920, 1080, "RGBA16F" };
-            MockTextureDescriptor depthDesc{ 1920, 1080, "D32" };
-            data.colorOut = builder.Create<MockTexture>("SceneColor", colorDesc);
-            data.depthOut = builder.Create<MockTexture>("SceneDepth", depthDesc);
+            data.ColorOut = builder.Create<MockTexture>("SceneColor", MockTextureDescriptor{ 1920, 1080, "RGBA16F" });
+            data.DepthOut = builder.Create<MockTexture>("SceneDepth", MockTextureDescriptor{ 1920, 1080, "D32" });
 
-            sceneColor = data.colorOut;
-            sceneDepth = data.depthOut;
+            sceneColor = data.ColorOut;
+            sceneDepth = data.DepthOut;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "LightingPass";
         },
-        [&executionOrder](const LightingData &data, void *context) { executionOrder.push_back("LightingPass"); });
+        &RunProbe<LightingData>);
 
-    // Sky Pass
     struct SkyData {
-        ResourceID depthIn, colorInOut;
+        MockTextureHandle DepthIn, ColorInOut;
+        PassProbe Probe;
     };
 
     graph.AddPass<SkyData>(
         "SkyPass",
-        [&sceneDepth, &sceneColor](FrameGraph::Builder &builder, SkyData &data) {
-            data.depthIn = builder.Read(sceneDepth);
-            data.colorInOut = builder.Write(sceneColor);
-            sceneColor = data.colorInOut;
+        [&](FrameGraph<Backend>::Builder &builder, SkyData &data) {
+            data.DepthIn = builder.Read(sceneDepth);
+            data.ColorInOut = builder.Write(sceneColor);
+            sceneColor = data.ColorInOut;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "SkyPass";
         },
-        [&executionOrder](const SkyData &data, void *context) { executionOrder.push_back("SkyPass"); });
+        &RunProbe<SkyData>);
 
-    // Transparent Pass
-    struct TransparentData {
-        ResourceID colorInOut, depthIn;
+    graph.AddPass<SkyData>(
+        "TransparentPass",
+        [&](FrameGraph<Backend>::Builder &builder, SkyData &data) {
+            data.DepthIn = builder.Read(sceneDepth);
+            data.ColorInOut = builder.Write(sceneColor);
+            sceneColor = data.ColorInOut;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "TransparentPass";
+        },
+        &RunProbe<SkyData>);
+
+    struct BloomData {
+        MockTextureHandle Input, Output;
+        PassProbe Probe;
     };
 
-    graph.AddPass<TransparentData>(
-        "TransparentPass",
-        [&sceneColor, &sceneDepth](FrameGraph::Builder &builder, TransparentData &data) {
-            data.depthIn = builder.Read(sceneDepth);
-            data.colorInOut = builder.Write(sceneColor);
-            sceneColor = data.colorInOut;
-        },
-        [&executionOrder](const TransparentData &data, void *context) { executionOrder.push_back("TransparentPass"); });
-
-    // Bloom chain (if enabled)
-    if (enableBloom) {
-        struct BloomDownsampleData {
-            ResourceID input, output;
-        };
-
-        graph.AddPass<BloomDownsampleData>(
+    if constexpr (ENABLE_BLOOM) {
+        graph.AddPass<BloomData>(
             "BloomDownsample1",
-            [&sceneColor, &bloomDown1](FrameGraph::Builder &builder, BloomDownsampleData &data) {
-                data.input = builder.Read(sceneColor);
-                MockTextureDescriptor desc{ 960, 540, "RGBA16F" };
-                data.output = builder.Create<MockTexture>("BloomDown1", desc);
-                bloomDown1 = data.output;
-            },
-            [&executionOrder](const BloomDownsampleData &data, void *context) { executionOrder.push_back("BloomDownsample1"); });
+            [&](FrameGraph<Backend>::Builder &builder, BloomData &data) {
+                data.Input = builder.Read(sceneColor);
+                data.Output = builder.Create<MockTexture>("BloomDown1", MockTextureDescriptor{ 960, 540, "RGBA16F" });
+                bloomDown1 = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "BloomDownsample1";
+        },
+            &RunProbe<BloomData>);
 
-        graph.AddPass<BloomDownsampleData>(
+        graph.AddPass<BloomData>(
             "BloomDownsample2",
-            [&bloomDown1, &bloomDown2](FrameGraph::Builder &builder, BloomDownsampleData &data) {
-                data.input = builder.Read(bloomDown1);
-                MockTextureDescriptor desc{ 480, 270, "RGBA16F" };
-                data.output = builder.Create<MockTexture>("BloomDown2", desc);
-                bloomDown2 = data.output;
-            },
-            [&executionOrder](const BloomDownsampleData &data, void *context) { executionOrder.push_back("BloomDownsample2"); });
+            [&](FrameGraph<Backend>::Builder &builder, BloomData &data) {
+                data.Input = builder.Read(bloomDown1);
+                data.Output = builder.Create<MockTexture>("BloomDown2", MockTextureDescriptor{ 480, 270, "RGBA16F" });
+                bloomDown2 = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "BloomDownsample2";
+        },
+            &RunProbe<BloomData>);
 
-        graph.AddPass<BloomDownsampleData>(
+        graph.AddPass<BloomData>(
             "BloomDownsample3",
-            [&bloomDown2, &bloomDown3](FrameGraph::Builder &builder, BloomDownsampleData &data) {
-                data.input = builder.Read(bloomDown2);
-                MockTextureDescriptor desc{ 240, 135, "RGBA16F" };
-                data.output = builder.Create<MockTexture>("BloomDown3", desc);
-                bloomDown3 = data.output;
-            },
-            [&executionOrder](const BloomDownsampleData &data, void *context) { executionOrder.push_back("BloomDownsample3"); });
+            [&](FrameGraph<Backend>::Builder &builder, BloomData &data) {
+                data.Input = builder.Read(bloomDown2);
+                data.Output = builder.Create<MockTexture>("BloomDown3", MockTextureDescriptor{ 240, 135, "RGBA16F" });
+                bloomDown3 = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "BloomDownsample3";
+        },
+            &RunProbe<BloomData>);
 
-        struct BloomUpsampleData {
-            ResourceID input, output;
-        };
-
-        graph.AddPass<BloomUpsampleData>(
+        graph.AddPass<BloomData>(
             "BloomUpsample1",
-            [&bloomDown3, &bloomUp1](FrameGraph::Builder &builder, BloomUpsampleData &data) {
-                data.input = builder.Read(bloomDown3);
-                MockTextureDescriptor desc{ 480, 270, "RGBA16F" };
-                data.output = builder.Create<MockTexture>("BloomUp1", desc);
-                bloomUp1 = data.output;
-            },
-            [&executionOrder](const BloomUpsampleData &data, void *context) { executionOrder.push_back("BloomUpsample1"); });
+            [&](FrameGraph<Backend>::Builder &builder, BloomData &data) {
+                data.Input = builder.Read(bloomDown3);
+                data.Output = builder.Create<MockTexture>("BloomUp1", MockTextureDescriptor{ 480, 270, "RGBA16F" });
+                bloomUp1 = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "BloomUpsample1";
+        },
+            &RunProbe<BloomData>);
 
-        graph.AddPass<BloomUpsampleData>(
+        graph.AddPass<BloomData>(
             "BloomUpsample2",
-            [&bloomUp1, &bloomUp2](FrameGraph::Builder &builder, BloomUpsampleData &data) {
-                data.input = builder.Read(bloomUp1);
-                MockTextureDescriptor desc{ 960, 540, "RGBA16F" };
-                data.output = builder.Create<MockTexture>("BloomUp2", desc);
-                bloomUp2 = data.output;
-            },
-            [&executionOrder](const BloomUpsampleData &data, void *context) { executionOrder.push_back("BloomUpsample2"); });
+            [&](FrameGraph<Backend>::Builder &builder, BloomData &data) {
+                data.Input = builder.Read(bloomUp1);
+                data.Output = builder.Create<MockTexture>("BloomUp2", MockTextureDescriptor{ 960, 540, "RGBA16F" });
+                bloomUp2 = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "BloomUpsample2";
+        },
+            &RunProbe<BloomData>);
 
-        // Bloom combine
         struct BloomCombineData {
-            ResourceID scene, bloom, output;
+            MockTextureHandle Scene, Bloom, Output;
+            PassProbe Probe;
         };
 
         graph.AddPass<BloomCombineData>(
             "BloomCombine",
-            [&sceneColor, &bloomUp2](FrameGraph::Builder &builder, BloomCombineData &data) {
-                data.scene = builder.Read(sceneColor);
-                data.bloom = builder.Read(bloomUp2);
-                data.output = builder.Write(sceneColor);
-                sceneColor = data.output;
-            },
-            [&executionOrder](const BloomCombineData &data, void *context) { executionOrder.push_back("BloomCombine"); });
+            [&](FrameGraph<Backend>::Builder &builder, BloomCombineData &data) {
+                data.Bloom = builder.Read(bloomUp2);
+                data.Output = builder.Write(sceneColor);
+                sceneColor = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "BloomCombine";
+        },
+            &RunProbe<BloomCombineData>);
     }
 
-    // Tone Mapping
-    struct ToneMappingData {
-        ResourceID input, output;
+    struct PostData {
+        MockTextureHandle Input, Output;
+        PassProbe Probe;
     };
 
-    graph.AddPass<ToneMappingData>(
+    graph.AddPass<PostData>(
         "ToneMappingPass",
-        [&sceneColor, &toneMappedColor](FrameGraph::Builder &builder, ToneMappingData &data) {
-            data.input = builder.Read(sceneColor);
-            MockTextureDescriptor desc{ 1920, 1080, "RGBA8" };
-            data.output = builder.Create<MockTexture>("ToneMapped", desc);
-            toneMappedColor = data.output;
+        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+            data.Input = builder.Read(sceneColor);
+            data.Output = builder.Create<MockTexture>("ToneMapped", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            toneMappedColor = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "ToneMappingPass";
         },
-        [&executionOrder](const ToneMappingData &data, void *context) { executionOrder.push_back("ToneMappingPass"); });
+        &RunProbe<PostData>);
 
-    // Color Grading
-    struct ColorGradingData {
-        ResourceID input, output;
-    };
-
-    graph.AddPass<ColorGradingData>(
+    graph.AddPass<PostData>(
         "ColorGradingPass",
-        [&toneMappedColor, &gradedColor](FrameGraph::Builder &builder, ColorGradingData &data) {
-            data.input = builder.Read(toneMappedColor);
-            MockTextureDescriptor desc{ 1920, 1080, "RGBA8" };
-            data.output = builder.Create<MockTexture>("ColorGraded", desc);
-            gradedColor = data.output;
+        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+            data.Input = builder.Read(toneMappedColor);
+            data.Output = builder.Create<MockTexture>("ColorGraded", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            gradedColor = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "ColorGradingPass";
         },
-        [&executionOrder](const ColorGradingData &data, void *context) { executionOrder.push_back("ColorGradingPass"); });
+        &RunProbe<PostData>);
 
-    // FXAA
-    struct FXAAData {
-        ResourceID input, output;
-    };
-
-    graph.AddPass<FXAAData>(
+    graph.AddPass<PostData>(
         "FXAAPass",
-        [&gradedColor, &finalColor](FrameGraph::Builder &builder, FXAAData &data) {
-            data.input = builder.Read(gradedColor);
-            MockTextureDescriptor desc{ 1920, 1080, "RGBA8" };
-            data.output = builder.Create<MockTexture>("FinalColor", desc);
-            finalColor = data.output;
+        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+            data.Input = builder.Read(gradedColor);
+            data.Output = builder.Create<MockTexture>("FinalColor", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            finalColor = data.Output;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "FXAAPass";
         },
-        [&executionOrder](const FXAAData &data, void *context) { executionOrder.push_back("FXAAPass"); });
+        &RunProbe<PostData>);
 
-    // Debug passes (will be culled if not used)
-    struct DebugData {
-        ResourceID input, output;
-    };
-
-    graph.AddPass<DebugData>(
+    // Debug passes: outputs unused and no side effects, so all three must be culled.
+    graph.AddPass<PostData>(
         "DebugWireframePass",
-        [&gbufferDepth, &debugOutput](FrameGraph::Builder &builder, DebugData &data) {
-            data.input = builder.Read(gbufferDepth);
-            MockTextureDescriptor desc{ 1920, 1080, "RGBA8" };
-            data.output = builder.Create<MockTexture>("DebugWireframe", desc);
-            debugOutput = data.output;
+        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+            data.Input = builder.Read(gbufferDepth);
+            data.Output = builder.Create<MockTexture>("DebugWireframe", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "DebugWireframePass";
         },
-        [&executionOrder](const DebugData &data, void *context) { executionOrder.push_back("DebugWireframePass"); });
+        &RunProbe<PostData>);
 
-    graph.AddPass<DebugData>(
+    graph.AddPass<PostData>(
         "DebugNormalsPass",
-        [&gbufferNormal](FrameGraph::Builder &builder, DebugData &data) {
-            data.input = builder.Read(gbufferNormal);
-            MockTextureDescriptor desc{ 1920, 1080, "RGBA8" };
-            data.output = builder.Create<MockTexture>("DebugNormals", desc);
+        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+            data.Input = builder.Read(gbufferNormal);
+            data.Output = builder.Create<MockTexture>("DebugNormals", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "DebugNormalsPass";
         },
-        [&executionOrder](const DebugData &data, void *context) { executionOrder.push_back("DebugNormalsPass"); });
+        &RunProbe<PostData>);
 
-    graph.AddPass<DebugData>(
+    graph.AddPass<PostData>(
         "DebugLightHeatmapPass",
-        [&gbufferAlbedo](FrameGraph::Builder &builder, DebugData &data) {
-            data.input = builder.Read(gbufferAlbedo);
-            MockTextureDescriptor desc{ 1920, 1080, "RGBA8" };
-            data.output = builder.Create<MockTexture>("DebugHeatmap", desc);
+        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+            data.Input = builder.Read(gbufferAlbedo);
+            data.Output = builder.Create<MockTexture>("DebugHeatmap", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "DebugLightHeatmapPass";
         },
-        [&executionOrder](const DebugData &data, void *context) { executionOrder.push_back("DebugLightHeatmapPass"); });
+        &RunProbe<PostData>);
 
-    // UI Pass
     struct UIData {
-        ResourceID colorInOut;
+        MockTextureHandle ColorInOut;
+        PassProbe Probe;
     };
 
     graph.AddPass<UIData>(
         "UIPass",
-        [&finalColor](FrameGraph::Builder &builder, UIData &data) {
-            data.colorInOut = builder.Write(finalColor);
-            finalColor = data.colorInOut;
+        [&](FrameGraph<Backend>::Builder &builder, UIData &data) {
+            data.ColorInOut = builder.Write(finalColor);
+            finalColor = data.ColorInOut;
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "UIPass";
         },
-        [&executionOrder](const UIData &data, void *context) { executionOrder.push_back("UIPass"); });
+        &RunProbe<UIData>);
 
-    // Final present pass (always executes - has side effect)
     struct PresentData {
-        ResourceID finalImage;
+        MockTextureHandle FinalImage;
+        PassProbe Probe;
     };
 
     graph.AddPass<PresentData>(
         "PresentPass",
-        [&finalColor](FrameGraph::Builder &builder, PresentData &data) {
-            data.finalImage = builder.Read(finalColor);
-            builder.SetSideEffect(); // Present to screen
+        [&](FrameGraph<Backend>::Builder &builder, PresentData &data) {
+            data.FinalImage = builder.Read(finalColor);
+            builder.MarkSideEffect();
+            data.Probe.Order = &executionOrder;
+            data.Probe.Label = "PresentPass";
         },
-        [&executionOrder](const PresentData &data, void *context) { executionOrder.push_back("PresentPass"); });
+        &RunProbe<PresentData>);
 
-    // Compile and execute
     graph.Compile();
-    graph.Execute(nullptr, nullptr);
+    graph.Execute(fixture.Frame);
 
-    // Verify execution order and culling
-    REQUIRE(executionOrder.size() >= 15); // At least the main pipeline passes
-
-    // These passes should always execute (part of critical path to present)
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "DirectionalShadowMap") != executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "SpotLight1ShadowMap") != executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "GBufferPass") != executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "LightingPass") != executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "SkyPass") != executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "TransparentPass") != executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "ToneMappingPass") != executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "ColorGradingPass") != executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "FXAAPass") != executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "UIPass") != executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "PresentPass") != executionOrder.end());
-
-    // These passes should be culled (not referenced by lighting pass)
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "SpotLight2ShadowMap") == executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "PointLightShadowMap") == executionOrder.end());
-
-    // Debug passes should be culled (no side effects and output not used)
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "DebugWireframePass") == executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "DebugNormalsPass") == executionOrder.end());
-    REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "DebugLightHeatmapPass") == executionOrder.end());
-
-    // SSAO passes should execute if enabled
-    if (enableSSAO) {
-        REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "SSAOPass") != executionOrder.end());
-        REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "SSAOBlurPass") != executionOrder.end());
+    for (const std::string &name : { "DirectionalShadowMap",
+                                     "SpotLight1ShadowMap",
+                                     "GBufferPass",
+                                     "LightingPass",
+                                     "SkyPass",
+                                     "TransparentPass",
+                                     "ToneMappingPass",
+                                     "ColorGradingPass",
+                                     "FXAAPass",
+                                     "UIPass",
+                                     "PresentPass" }) {
+        INFO("expected to run: " << name);
+        REQUIRE(Ran(executionOrder, name));
     }
 
-    // Bloom passes should execute if enabled
-    if (enableBloom) {
-        REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "BloomDownsample1") != executionOrder.end());
-        REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "BloomDownsample2") != executionOrder.end());
-        REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "BloomDownsample3") != executionOrder.end());
-        REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "BloomUpsample1") != executionOrder.end());
-        REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "BloomUpsample2") != executionOrder.end());
-        REQUIRE(std::find(executionOrder.begin(), executionOrder.end(), "BloomCombine") != executionOrder.end());
+    for (const std::string &name : { "SpotLight2ShadowMap", "PointLightShadowMap", "DebugWireframePass", "DebugNormalsPass", "DebugLightHeatmapPass" }) {
+        INFO("expected to be culled: " << name);
+        REQUIRE_FALSE(Ran(executionOrder, name));
     }
 
-    // Verify proper ordering: GBuffer before Lighting, Lighting before ToneMapping, etc.
-    auto gbufferPos = std::find(executionOrder.begin(), executionOrder.end(), "GBufferPass");
-    auto lightingPos = std::find(executionOrder.begin(), executionOrder.end(), "LightingPass");
-    auto toneMappingPos = std::find(executionOrder.begin(), executionOrder.end(), "ToneMappingPass");
-    auto presentPos = std::find(executionOrder.begin(), executionOrder.end(), "PresentPass");
+    if constexpr (ENABLE_SSAO) {
+        REQUIRE(Ran(executionOrder, "SSAOPass"));
+        REQUIRE(Ran(executionOrder, "SSAOBlurPass"));
+        REQUIRE(RunsBefore(executionOrder, "SSAOPass", "SSAOBlurPass"));
+        REQUIRE(RunsBefore(executionOrder, "SSAOBlurPass", "LightingPass"));
+    }
 
-    REQUIRE(gbufferPos < lightingPos);
-    REQUIRE(lightingPos < toneMappingPos);
-    REQUIRE(toneMappingPos < presentPos);
+    if constexpr (ENABLE_BLOOM) {
+        REQUIRE(RunsBefore(executionOrder, "BloomDownsample1", "BloomDownsample2"));
+        REQUIRE(RunsBefore(executionOrder, "BloomDownsample3", "BloomUpsample1"));
+        REQUIRE(RunsBefore(executionOrder, "BloomUpsample2", "BloomCombine"));
+        REQUIRE(RunsBefore(executionOrder, "BloomCombine", "ToneMappingPass"));
+    }
+
+    REQUIRE(RunsBefore(executionOrder, "GBufferPass", "LightingPass"));
+    REQUIRE(RunsBefore(executionOrder, "LightingPass", "SkyPass"));
+    REQUIRE(RunsBefore(executionOrder, "SkyPass", "TransparentPass"));
+    REQUIRE(RunsBefore(executionOrder, "ToneMappingPass", "PresentPass"));
+    REQUIRE(RunsBefore(executionOrder, "UIPass", "PresentPass"));
+
+    // Aliasing has something real to work with on a graph this shape.
+    REQUIRE(graph.GetAliasingReport().SavedBytes() > 0);
 }

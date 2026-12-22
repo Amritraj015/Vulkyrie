@@ -11,6 +11,18 @@ target_compile_features(sandbox PRIVATE cxx_std_26)
 # Link engine
 target_link_libraries(sandbox PRIVATE engine imgui::imgui)
 
+file(GLOB_RECURSE SANDBOX_MODULES
+    CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cppm
+)
+
+target_sources(sandbox
+    PRIVATE
+        FILE_SET CXX_MODULES
+        BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
+        FILES ${SANDBOX_MODULES}
+)
+
 # Copy assets after build
 add_custom_command(
     TARGET sandbox

@@ -1,5 +1,16 @@
-#include "physics/types/collision_callback.h"
-#include "physics/physics_world.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import std;
+import vulkyrie.core.logger;
+import vulkyrie.physics.types.contact_pair;
+import vulkyrie.physics.types.contact_point;
+import vulkyrie.physics.types.overlap_callback;
 
 namespace Vulkyrie {
 

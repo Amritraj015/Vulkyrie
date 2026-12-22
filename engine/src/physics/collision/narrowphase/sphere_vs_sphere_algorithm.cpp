@@ -1,6 +1,16 @@
-#include "physics/collision/narrowphase/sphere_vs_sphere_algorithm.h"
-#include "physics/collision/shapes/sphere_shape.h"
-#include "core/constants.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import glm;
+import vulkyrie.core.constants;
+import vulkyrie.types;
+import vulkyrie.core.logger;
+import vulkyrie.physics.components.transform_component_store;
 
 namespace Vulkyrie {
 
@@ -48,7 +58,7 @@ namespace Vulkyrie {
                         glm::vec3 contactNormal(0.0f);
 
                         // If the centers are not extremely close, compute contact normal and intersection points normally.
-                        if (distanceSquared > VE_MACHINE_EPSILON) {
+                        if (distanceSquared > VE_K_MACHINE_EPSILON) {
                             // Transform the center of each sphere into the other's local space.
                             const glm::vec3 centerSphereTwoInBodyOneLocalSpace = transformOneInverse * shapeTwoTransform.Position;
                             const glm::vec3 centerSphereOneInBodyTwoLocalSpace = transformTwoInverse * shapeOneTransform.Position;

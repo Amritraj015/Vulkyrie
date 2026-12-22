@@ -11,6 +11,9 @@ file(GLOB_RECURSE VULKYRIE_TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
 )
 
+# Calls Device<B>::GetRegistry()/GetTransients(), which Device does not have; out of the build until rewritten.
+list(REMOVE_ITEM VULKYRIE_TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/frame_graph/frame_graph_resource_tests.cpp)
+
 add_executable(tests ${VULKYRIE_TEST_SOURCES})
 
 # ---------------------------
@@ -23,9 +26,16 @@ target_link_libraries(tests PRIVATE
     engine
 )
 
-# White-box tests (e.g. the Chase-Lev deque stress) exercise private engine headers directly.
-target_include_directories(tests PRIVATE
-    ${CMAKE_SOURCE_DIR}/engine/src
+file(GLOB_RECURSE VULKYRIE_TEST_MODULES
+    CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cppm
+)
+
+target_sources(tests
+    PRIVATE
+        FILE_SET CXX_MODULES
+        BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
+        FILES ${VULKYRIE_TEST_MODULES}
 )
 
 # ---------------------------

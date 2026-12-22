@@ -1,5 +1,5 @@
-#include <iostream>
-#include "vulky_cli_arguments.h"
+import std;
+import vulky.vulky_cli_arguments;
 
 int main(int argc, char **argv) {
     VCLI::VulkyCliArguments cliArgs;

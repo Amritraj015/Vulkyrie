@@ -1,8 +1,20 @@
-#include "physics/systems/ball_and_socket_joint_solver_system.h"
-#include "physics/physics_world.h"
-#include "physics/body/rigid_body.h"
-#include "core/asserts.h"
-#include "core/utilities.h"
+module;
+
+#include "vulkyrie_macros.h"
+
+#include <cstddef>
+
+module vulkyrie.physics.world;
+
+import std;
+import glm;
+import vulkyrie.core.logger;
+import vulkyrie.core.utilities;
+import vulkyrie.types;
+import vulkyrie.core.constants;
+import vulkyrie.core.ecs.entity;
+import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component_store;
 
 namespace Vulkyrie {
 
@@ -68,7 +80,7 @@ namespace Vulkyrie {
             _basStore.SetInverseMassMatrixAtIndex(i, glm::mat3(0));
             const f32 kTranslationDet = glm::determinant(kTranslation);
 
-            if (VE_MACHINE_EPSILON < std::abs(kTranslationDet)) {
+            if (VE_K_MACHINE_EPSILON < std::abs(kTranslationDet)) {
                 if (BodyType::Dynamic == _rigidBodyStore.GetBodyTypeAtIndex(bodyOneIndex) ||
                     BodyType::Dynamic == _rigidBodyStore.GetBodyTypeAtIndex(bodyTwoIndex)) {
                     _basStore.SetInverseMassMatrixAtIndex(i, InverseMat3(kTranslation, kTranslationDet));
@@ -343,7 +355,7 @@ namespace Vulkyrie {
             // Skip correction if the mass matrix is singular (degenerate configuration — no unique solution exists).
             const f32 kTranslationDet = glm::determinant(kTranslation);
 
-            if (VE_MACHINE_EPSILON < std::abs(kTranslationDet)) {
+            if (VE_K_MACHINE_EPSILON < std::abs(kTranslationDet)) {
                 if (BodyType::Dynamic == _rigidBodyStore.GetBodyTypeAtIndex(bodyOneIndex) ||
                     BodyType::Dynamic == _rigidBodyStore.GetBodyTypeAtIndex(bodyTwoIndex)) {
 

@@ -1,15 +1,23 @@
-#include <vulkyrie.h>
-#include "vulkyrie_editor.h"
+import vulkyrie;
+import editor.vulkyrie_editor;
 
 using namespace Vulkyrie;
 
 Application *CreateApplication() {
-    WindowProps windowProps = {
-        .Height = 800,
-        .Width = 1500,
-        .Title = "Vulkyrie Editor",
-        .GraphicsAPI = GraphicsAPI::OpenGL,
+    const Vulkyrie::ApplicationInfo appInfo{
+        .Name = "Vulkyrie Editor",
+        .Version = { 1, 0, 0 },
     };
 
-    return new Vulkyrie::Editor::VulkyrieEditor(windowProps);
+    const ApplicationSettings settings = {
+        .GeneralSettings = appInfo,
+        .GraphicsSettings = {
+            .ValidationSettings = {},
+            .WindowDimensions = { 1500, 800 },
+            .API = GraphicsAPI::OpenGL,
+            .EnableVSync = false,
+        },
+    };
+
+    return new Vulkyrie::Editor::VulkyrieEditor(settings);
 }
