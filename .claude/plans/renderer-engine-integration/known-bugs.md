@@ -1,0 +1,193 @@
+# Known bugs
+
+All were found by reading the code. **None has been reproduced by running it.** Write the regression test first and see
+it fail; if it passes, the entry is wrong and should be removed.
+
+"Debug cost" is what the fix adds to a Debug build per frame.
+
+| # | Problem | Phase | Fix cost |
+|---|---|---|---|
+| [1](#1-acquiredimagevalid-is-inverted) | `AcquiredImage::Valid()` is true when acquiring failed | 1 | O(1), no allocation, no Debug cost |
+| [2](#2-deleted-objects-are-freed-before-the-wait) | Deleted objects are freed before waiting for the GPU | 1 | Same |
+| [3](#3-deletionqueue-writes-out-of-bounds) | `DeletionQueue` writes out of bounds with more than one worker | 1 | One allocation at startup |
+| [4](#4-settings-dont-reach-the-renderer) | VSync and worker count never reach the renderer; an early resize dereferences null | 1 | O(1) |
+| [5](#5-gpu-selection-misses-required-features) | GPU selection doesn't check features that device creation requires | 1 | Startup only |
+| [6](#6-a-missing-validation-layer-stops-the-app) | A missing validation layer stops the app | 1 | Startup only |
+| [7](#7-no-barrier-between-two-identical-writes) | No barrier between two passes that write the same way | 3 | O(1) per access |
+| [8](#8-reused-textures-dont-wait-for-the-previous-frame) | Reused textures don't wait for the previous frame | 3 | O(1) per transient |
+| [9](#9-barriers-name-a-graph-id-not-a-resource) | Barriers carry a graph id, not an image | 3 | One indirect call per barrier |
+| [10](#10-parallel-recording-puts-barriers-last) | Parallel recording puts every barrier after the drawing | 3 | One command list per group of passes |
+| [11](#11-memory-sharing-is-on-but-asserts) | Memory sharing is on for Vulkan but asserts when used | 3 | None |
+| [12](#12-templates-that-dont-compile-once-used) | Several templates don't compile once used | 2–4 | None |
+| [13](#13-entities-can-be-destroyed-twice) | An entity can be destroyed twice, giving two objects one id | 8 | O(1) |
+| [14](#14-new-deletions-go-into-the-wrong-bucket) | New deletions go into the wrong bucket | 1 | O(1) |
+| [15](#15-default-textures-are-estimated-at-zero-bytes) | A default texture description is estimated at 0 bytes | 2 | O(1) |
+| [16](#16-the-transient-registry-reserves-17-mb) | The transient registry reserves about 17 MB | 2 | None; it saves memory |
+| [17](#17-semaphores-are-destroyed-while-presenting) | Swapchain semaphores are destroyed while still in use | 1 | One fence per window image |
+| [18](#18-a-lost-surface-is-treated-as-a-lost-gpu) | A lost window surface is treated as a lost GPU | 1 | Rare path |
+| [19](#19-pipelinecache-trusts-the-hash) | `PipelineCache` trusts the hash and caches failures | 2 | One comparison per lookup, at load time |
+| [20](#20-presenting-on-a-queue-that-might-not-support-it) | Presenting uses the graphics queue even if it can't present | 1 | Startup only |
+
+---
+
+### 1. `AcquiredImage::Valid()` is inverted
+
+**Where:** `engine/vulkan/internal/vulkan_swapchain.cppm`. It returns `kInvalidRendererIndex == Index`. **Fix:** `!=`.
+**Test:** a default-constructed `AcquiredImage` isn't valid; one with `Index = 0` is.
+
+### 2. Deleted objects are freed before the wait
+
+**Where:** `RendererImpl<B>::Render()` calls `Collect` first; the GPU wait happens later, inside `test()`. **Fix:** wait
+→ acquire → free ([phase 1, step 8](phases/01-foundation-and-frame-loop.md)). **Test:** the mock context records events.
+Destroy a mock image in frame N, and assert its `DestroyImage` comes after the `WaitValue` for frame N's slot.
+
+### 3. `DeletionQueue` writes out of bounds
+
+**Where:** `engine/renderer/common/deletion_queue.cppm`. `mBuckets` has `kFramesInFlight` entries; `at()` reads `slot *
+mWorkerCount + worker`. **Fix:** `std::vector<Bucket>` sized `kFramesInFlight * workerCount` in the constructor. Reserve
+small and let buckets grow: today's reserve of up to 1,000 of each of five types would be multiplied by the worker
+count. **Test:** four workers push to both slots; each slot frees exactly its own objects. Run it under AddressSanitizer
+once.
+
+### 4. Settings don't reach the renderer
+
+**Where:** `engine/application/application.cpp`. `DeviceCreationInfo` gets neither worker count nor VSync, so they stay
+1 and `false`. `OnWindowResized` calls `mRenderer->` without a check, but the window exists before the renderer.
+**Fix:** pass `JobSystem::WorkerCount()` and `EnableVSync`; check for null. **Test:** the function that builds
+`DeviceCreationInfo` from settings is pure; test it. Send a resize event before `Run()`.
+
+### 5. GPU selection misses required features
+
+**Where:** `isDeviceSuitable` (`vulkan_context.cpp`) checks the API version, the swapchain extension, queues, dynamic
+rendering and synchronization2. `createLogicalDevice` also turns on descriptor indexing, buffer device address and
+timeline semaphores, so an unsuitable GPU is chosen and then device creation fails. **Fix:** one list of required
+features, used by both. `DeviceRequirements` in `vulkan_types.cppm` already describes most of it and is unused.
+**Test:** a table of capability sets, each with one feature missing. Each is rejected with a message naming it.
+
+### 6. A missing validation layer stops the app
+
+**Where:** `vulkan_context.cpp`, `StatusCode::FailedToFindRequiredVulkanInstanceLayer`. **Fix:** warn, name the remedy,
+continue without the layer. **Test:** the pure function that turns (wanted layers, available layers) into (enabled
+layers, warnings).
+
+### 7. No barrier between two identical writes
+
+**Where:** `FrameGraphCore::buildBarriers` (`frame_graph_core.cpp`): `if (!aliasing && current == desired) return;`. Two
+compute passes writing one buffer, or two passes blending into one colour target, have equal usages, so the second can
+overtake the first. **Fix:** skip only when neither access writes.
+
+```cpp
+const bool hazard = IsWriteAccess(current.Access) || IsWriteAccess(desired.Access);
+if (!aliasing && !hazard && current == desired) {
+    return;
+}
+```
+
+A graph that declares no usages still gets no barriers, because `AccessFlags::None` isn't a write. The existing test
+"Unchanged usage emits no barrier" uses empty usages and stays as it is. **Test:** write → write with the same usage
+gives one barrier; read → read with the same usage gives none.
+
+### 8. Reused textures don't wait for the previous frame
+
+**Where:** `TransientPool::acquireFrom` hands frame N the image frame N−1 used. The first barrier starts from an empty
+usage, so it waits for nothing, and both frames can write one image at the same time. The same happens within a frame
+when two transients share an image. **Fix:** the pool remembers how each image was last used and returns it on acquire;
+the graph adds it to the first barrier. A barrier also covers earlier submissions on the same queue, so no semaphore is
+needed. **Test:** two frames using one transient. The second frame's first barrier has the first frame's last stages and
+access in `Before`, layout `Undefined`, and the discard flag.
+
+### 9. Barriers name a graph id, not a resource
+
+**Where:** `ResourceBarrier::Entry` (`engine/rhi/barrier_types.cppm`). A backend can't get from the id to an image.
+**Fix:** the graph's core keeps planning in ids. `FrameGraph<B>` turns each planned barrier into an `ImageBarrier<B>` or
+`BufferBarrier<B>` that holds the real object, just before emitting. **Test:** the mock command list records the image
+id of every barrier.
+
+### 10. Parallel recording puts barriers last
+
+**Where:** `FrameGraph::Submit` (`frame_graph.cppm`) emits every pass's barriers into worker 0's list after all bodies
+have recorded, and `Execute` is the only path that interleaves them. **Fix:** split the execution order into consecutive
+groups. Each group records into its own list, each pass's barriers first. Lists are submitted in order. **Test:** with
+the parallel mock, joining the lists in submit order gives the same events as `Execute`.
+
+### 11. Memory sharing is on but asserts
+
+**Where:** `VulkanBackend::kHasMemoryAliasing = true`, but `FrameGraphTexture::Acquire` asserts if the plan placed the
+texture, because heaps don't exist. **Fix:** set it to `false`. Whole-texture reuse through `TransientPool` works
+without it. Turn it on together with heaps, if `FrameGraphAliasingReport` shows enough to gain. **Test:** a Vulkan graph
+with two disjoint, different-sized transients runs.
+
+### 12. Templates that don't compile once used
+
+A template's member functions compile only when something calls them, which hid these:
+
+| Where | Problem | Phase |
+|---|---|---|
+| `ShaderModuleCache::Invalidate` | `mDeletionQueue->Push`, but it's a reference | 2 |
+| `FrameGraphTexture`, `FrameGraphBuffer` | Call `GetTransients()` and `GetRegistry()`; `Device` has `Transients()` and `GetTransientRegistry()` | 3 |
+| `Device::Heap()` | Calls `GetHeap()`; the context has `Heap()`, which also returns a copy | 4 |
+| `UploadRing` | Initialises a pointer from a reference; its destructor has no body | 4 |
+
+**Fix:** correct them, and instantiate every renderer template explicitly for `VulkanBackend` in `vulkan_renderer.cpp`,
+so the next one fails the build. **Test:** the explicit instantiation.
+`tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp` returns to the build in phase 3.
+
+### 13. Entities can be destroyed twice
+
+**Where:** `EntityManager::DestroyEntity` (`engine/ecs/entity_manager.cpp`) doesn't check the entity is alive. The
+second call puts its index in the free list again, so two later entities share an id. `IsActive` also reads past the end
+of the array for an index it never handed out. **Fix:** `IsActive` checks bounds; `DestroyEntity` asserts and returns if
+the entity isn't active. **Test:** destroy twice, create enough entities to use the free list (more than 2,048), assert
+all ids differ.
+
+### 14. New deletions go into the wrong bucket
+
+**Where:** `DeletionQueue::Collect(completed)` empties bucket `completed % F`, then sends new deletions to `(completed +
+1) % F`. With two frames in flight, frame N empties bucket `N % 2` and writes to the other one, which frame N+1 empties
+after waiting only for frame N−1. Objects frame N uses are freed while it runs. Moving the call after the wait ([bug
+2](#2-deleted-objects-are-freed-before-the-wait)) doesn't fix this. **Fix:** replace `Collect` with `BeginSlot(slot)`,
+which empties that bucket and sends new deletions to the same one. **Test:** the same as bug 2, for three frames in a
+row, with `kFramesInFlight` of 2 and 3.
+
+### 15. Default textures are estimated at zero bytes
+
+**Where:** `EstimateTextureBytes` (`engine/rhi/resource_types.cppm`) multiplies by `d.Samples`, whose default,
+`SampleCount::None`, is 0. **Fix:** `std::max<u64>(1, samples)`. Vulkan image creation needs the same rule, because 0
+isn't a valid sample count. **Test:** a 4×4 RGBA8 texture with default samples is 64 bytes.
+
+### 16. The transient registry reserves 17 MB
+
+**Where:** `Device`'s constructor passes `MaxTextures` (262,144) and `MaxBuffers` (65,536) to `TransientRegistry` as the
+expected number of *transient* descriptions. At 56 and 40 bytes each, that's about 17 MB. **Fix:** pass
+`MaxTransientTextures` and `MaxTransientBuffers` (128 each). **Test:** the registry's reserved capacity equals the
+transient limits.
+
+### 17. Semaphores are destroyed while presenting
+
+**Where:** `VulkanSwapchain::Recreate` waits for the device to go idle, destroys the present semaphores, then destroys
+the old swapchain. Waiting for the device doesn't cover presenting: with the base extension ["there is no way to provide
+feedback as to when a semaphore used for presentation can be
+freed"](https://docs.vulkan.org/features/latest/features/proposals/VK_EXT_swapchain_maintenance1.html). **Fix:** when
+`VK_KHR_swapchain_maintenance1` or the EXT version is available (your GPU has both), give each present a fence and wait
+for it before destroying. Otherwise destroy the old swapchain first, then its semaphores. **Test:** resize 100 times in
+a run with validation on; no messages.
+
+### 18. A lost surface is treated as a lost GPU
+
+**Where:** `Acquire`, `Present` and `Recreate` call `MarkDeviceLost()` for every unexpected result, including
+`VK_ERROR_SURFACE_LOST_KHR`. `DeviceStatus::SurfaceLost` exists and is unused. **Fix:** a pure function maps a
+`VkResult` to one of: fine, dirty, surface lost, device lost. **Test:** a table of every result in [the errors
+table](architecture.md#errors).
+
+### 19. `PipelineCache` trusts the hash
+
+**Where:** `PipelineCache::Get` looks up by a 64-bit hash and never compares the descriptions, so a collision returns
+the wrong pipeline. A failed creation is stored too, and never retried. **Fix:** store the description with the pipeline
+and compare it, as `TransientRegistry` does. Don't store failures. **Test:** two different descriptions forced to one
+hash give two pipelines; a failed creation is retried.
+
+### 20. Presenting on a queue that might not support it
+
+**Where:** `Present` always uses the graphics queue, but selection accepts a GPU whose only presenting family is a
+different one. **Fix:** require one family that does both graphics and presenting. **Test:** a capability set with
+separate families is rejected with that reason.

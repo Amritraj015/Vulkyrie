@@ -1,0 +1,688 @@
+# API design
+
+Every public type and function, with an example for each area. Signatures are the target; a phase may adjust one when
+the code shows a better shape, and then updates this file.
+
+- [Principles](#principles)
+- [A complete example](#a-complete-example)
+- [Handles](#handles)
+- [Renderer](#renderer)
+- [Meshes](#meshes) · [Textures](#textures) · [Materials](#materials) · [Viewports](#viewports)
+- [Frame packet](#frame-packet)
+- [UI](#ui)
+- [Assets](#assets)
+- [Scene](#scene) · [World](#world)
+- [Application and layers](#application-and-layers)
+- [The backend interface](#the-backend-interface)
+- [What the GPU sees](#what-the-gpu-sees)
+
+## Principles
+
+1. **An app never sees a graphics API, a frame index or a barrier.**
+2. **The easy call is the safe call.** Creating returns a handle at once and loading happens in the background. Drawing
+   something that isn't ready shows a fallback, not a crash.
+3. **Reading and changing are different calls.** `Get` returns `const`. `Edit` records that something changed, which is
+   how physics and the GPU stay in step with the scene.
+4. **Parameters are structs with defaults,** built with designated initialisers. A new option doesn't break callers.
+5. **Changing an object keeps its handle.** Hot reload never has to find and fix references.
+
+## A complete example
+
+```cpp
+import vulkyrie;
+using namespace Vulkyrie;
+
+class GameLayer final : public Layer {
+public:
+    void OnAttached() override {
+        Application &app = Application::GetSingleton();
+        AssetServer &assets = app.GetAssets();
+
+        Scene scene;
+
+        const Entity camera = scene.CreateEntity("Camera");
+        scene.Add<CameraComponent>(camera, { .VerticalFieldOfView = glm::radians(60.0f) });
+        scene.SetLocalTransform(camera, { .Position = { 0.0f, 2.0f, 8.0f } });
+
+        const Entity sun = scene.CreateEntity("Sun");
+        scene.Add<DirectionalLightComponent>(sun, { .Illuminance = 100'000.0f });
+
+        const Entity crate = scene.CreateEntity("Crate");
+        scene.SetLocalTransform(crate, { .Position = { 0.0f, 5.0f, 0.0f } });
+        scene.Add<MeshComponent>(crate, { .Model = assets.Load<ModelAsset>("models/crate") });
+        scene.Add<RigidBodyComponent>(crate, { .Mass = 2.0f });
+        scene.Add<BoxColliderComponent>(crate, { .HalfExtents = glm::vec3(0.5f) });
+
+        mWorld = CreateScope<World>(std::move(scene), app.GetRenderAssets());
+        mCamera = camera;
+    }
+
+    void OnUpdate(Timestep deltaTime) override {
+        mWorld->Update(deltaTime);
+    }
+
+    void OnRender(FramePacketBuilder &frame) override {
+        mWorld->Extract(frame, ViewportHandle::MainWindow(), mCamera);
+    }
+
+private:
+    Scope<World> mWorld;
+    Entity mCamera;
+};
+```
+
+## Handles
+
+`engine/renderer/renderer_types.cppm` (new), built on `GenerationalHandle` from `engine/core/types/handle.cppm`.
+
+```cpp
+using MeshHandle     = GenerationalHandle<struct MeshTag>;
+using TextureHandle  = GenerationalHandle<struct TextureTag>;
+using MaterialHandle = GenerationalHandle<struct MaterialTag>;
+using ViewportHandle = GenerationalHandle<struct ViewportTag>;
+```
+
+- 32 bits: 20 of index (about one million live objects of each kind) and 12 of generation.
+- `HandlePool<T, Tag>` (`engine/renderer/common/handle_pool.cppm`, new) stores the objects. Insert, look up and remove
+  are O(1). Freed indices are reused oldest first.
+- **A slot whose generation reaches the maximum is retired, not wrapped.** Wrapping would make a 4,096-deletions-old
+  handle valid again.
+
+| Using a handle | Debug | Release |
+|---|---|---|
+| Never set | No assert: "nothing here yet" is normal. A mesh isn't drawn, a texture is neutral, a material is plain grey | Same |
+| Still loading | Same as never set | Same |
+| Failed to load | Draws a magenta cube or a magenta and black checkerboard | Same |
+| Destroyed | Asserts, naming the object | Same as failed |
+
+"Neutral" depends on the slot: white for base colour, flat for a normal map, black for emissive. **Fallback** in these
+documents means whichever row applies.
+
+## Renderer
+
+`engine/renderer/renderer.cppm`. The engine's only virtual interface. **Call it from the main thread.**
+
+```cpp
+/** @brief What happened to one frame. */
+enum class FrameResult : u8 {
+    Rendered,
+    Skipped,     // Nothing to draw into right now: minimised, or the swapchain is being rebuilt. Not an error.
+    DeviceLost,  // The GPU is gone. Save and stop.
+};
+
+class Renderer {
+public:
+    [[nodiscard]] virtual StatusCode Initialize() = 0;
+    [[nodiscard]] virtual FrameResult Render(const FramePacket &packet) = 0;
+    virtual void WaitIdle() = 0;
+
+    virtual void OnWindowResize(Extent2D framebufferSize) = 0;
+    virtual void SetVSync(bool enabled) = 0;
+    virtual void SetGeometryPath(GeometryPath path) = 0;   // phase 11
+
+    // Meshes, textures, materials, viewports: see the sections below.
+
+    [[nodiscard]] virtual GraphicsAPI BackendType() const noexcept = 0;
+    [[nodiscard]] virtual const DeviceCapabilities &GetCapabilities() const noexcept = 0;
+    [[nodiscard]] virtual const RendererStatistics &GetStatistics() const noexcept = 0;
+};
+```
+
+`Render` returns a result, so `DeviceLost()` and `ContextCreated()` leave the interface.
+
+**Creating never blocks and never throws.** `Create*` returns a valid handle immediately. The data is copied to the GPU
+in the background, and until then draws use the fallback. If creation fails, the error is logged with the object's name
+and the handle keeps showing the fallback.
+
+### `SharedBlob`: handing over data without copying it
+
+`engine/core/types/shared_blob.cppm` (new).
+
+```cpp
+/** @brief Bytes plus whatever keeps them alive. */
+struct SharedBlob final {
+    std::span<const std::byte> Bytes;
+    Ref<const void> Owner;
+
+    [[nodiscard]] static SharedBlob Copy(std::span<const std::byte> bytes);
+    [[nodiscard]] SharedBlob Slice(usize offset, usize size) const;
+};
+```
+
+A loaded asset file is one allocation. The mesh's positions, attributes and indices are slices of it. The upload job
+holds `Owner` until its copy finishes, so the main thread copies nothing and there's no rule to remember about how long
+the data must live.
+
+### Meshes
+
+```cpp
+struct BoundingSphere final { glm::vec3 Center{ 0.0f }; f32 Radius = 0.0f; };
+
+struct MeshDescription final {
+    std::string_view Name;
+    u32 VertexCount = 0;
+    u32 IndexCount = 0;
+    SharedBlob Positions;    // glm::vec3 per vertex
+    SharedBlob Attributes;   // VertexAttributes per vertex
+    SharedBlob Indices;      // u32 per index
+    BoundingSphere Bounds;
+    MeshletData Meshlets;    // optional; used from phase 11
+};
+
+virtual MeshHandle CreateMesh(const MeshDescription &description) = 0;
+virtual void UpdateMesh(MeshHandle mesh, const MeshDescription &description) = 0;
+virtual void DestroyMesh(MeshHandle mesh) = 0;
+[[nodiscard]] virtual bool IsReady(MeshHandle mesh) const = 0;
+```
+
+```cpp
+/** @brief Everything about a vertex except its position. 16 bytes. */
+struct VertexAttributes final {
+    u32 Normal;       // octahedral, 2 x 16-bit signed
+    u32 Tangent;      // octahedral, 16 + 15 bits; the last bit is the bitangent's sign
+    glm::vec2 UV;
+};
+static_assert(sizeof(VertexAttributes) == 16);
+```
+
+- **Positions are separate** because the depth pass reads only them.
+- A vertex is 28 bytes, against 48 for full-precision normal, tangent and UV.
+- `UpdateMesh` uploads the new version beside the old one and switches when it's ready, so nothing flickers. The old
+  memory goes through the deletion queue. Both calls are O(1) on the main thread, plus one job.
+- `PackNormal`, `PackTangent` and their inverses are in `engine/renderer/math/packing.cppm`, so tests and the importer
+  share them with the shader's version.
+
+```cpp
+const MeshHandle quad = renderer.CreateMesh({
+    .Name = "Quad",
+    .VertexCount = 4,
+    .IndexCount = 6,
+    .Positions = SharedBlob::Copy(std::as_bytes(std::span(positions))),
+    .Attributes = SharedBlob::Copy(std::as_bytes(std::span(attributes))),
+    .Indices = SharedBlob::Copy(std::as_bytes(std::span(indices))),
+    .Bounds = { .Center = glm::vec3(0.0f), .Radius = 0.71f },
+});
+```
+
+### Textures
+
+```cpp
+struct TextureDescription final {
+    std::string_view Name;
+    u32 Width = 1;
+    u32 Height = 1;
+    Vulkyrie::Format Format = Format::RGBA8Unorm;
+    SamplerPreset Sampler = SamplerPreset::LinearRepeat;
+    std::span<const SharedBlob> Mips;   // largest first, tightly packed
+};
+
+struct TextureRegion final { u32 X, Y, Width, Height; };
+
+virtual TextureHandle CreateTexture(const TextureDescription &description) = 0;
+virtual void UpdateTexture(TextureHandle texture, const TextureDescription &description) = 0;
+virtual void UpdateTextureRegion(TextureHandle texture, const TextureRegion &region, const SharedBlob &pixels) = 0;
+virtual void DestroyTexture(TextureHandle texture) = 0;
+[[nodiscard]] virtual bool IsReady(TextureHandle texture) const = 0;
+```
+
+- The renderer never generates mips. The importer does, with correct filtering for colour and for normals.
+- `UpdateTextureRegion` exists for the ImGui font texture, which grows while the program runs.
+- `SamplerPreset` is a short fixed list: linear or nearest, repeat or clamp, plus anisotropic. All of them are created
+  at startup, so choosing one costs nothing.
+
+### Materials
+
+```cpp
+enum class AlphaMode : u8 { Opaque, Cutout, Blend };
+
+struct MaterialDescription final {
+    std::string_view Name;
+    AlphaMode Alpha = AlphaMode::Opaque;
+    bool DoubleSided = false;
+
+    glm::vec4 BaseColorFactor{ 1.0f };
+    glm::vec3 EmissiveFactor{ 0.0f };
+    f32 MetallicFactor = 1.0f;
+    f32 RoughnessFactor = 1.0f;
+    f32 NormalScale = 1.0f;
+    f32 OcclusionStrength = 1.0f;
+    f32 AlphaCutoff = 0.5f;
+
+    TextureHandle BaseColor;          // sRGB; alpha in A
+    TextureHandle MetallicRoughness;  // linear; roughness in G, metallic in B
+    TextureHandle Normal;             // linear; X in R, Y in G
+    TextureHandle Occlusion;          // linear; R
+    TextureHandle Emissive;           // sRGB
+};
+
+virtual MaterialHandle CreateMaterial(const MaterialDescription &description) = 0;
+virtual void UpdateMaterial(MaterialHandle material, const MaterialDescription &description) = 0;
+virtual void DestroyMaterial(MaterialHandle material) = 0;
+```
+
+The parameters and defaults follow [glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#materials), so a
+glTF material maps field by field. `Alpha` and `DoubleSided` choose the pipeline, which is looked up here, once. The
+frame loop never hashes a pipeline description. Changing a factor writes 80 bytes and costs nothing else.
+
+### Viewports
+
+```cpp
+struct ViewportDescription final {
+    std::string_view Name;
+    Extent2D Size;
+};
+
+virtual ViewportHandle CreateViewport(const ViewportDescription &description) = 0;
+virtual void ResizeViewport(ViewportHandle viewport, Extent2D size) = 0;
+virtual void DestroyViewport(ViewportHandle viewport) = 0;
+[[nodiscard]] virtual TextureHandle GetViewportTexture(ViewportHandle viewport) const = 0;
+
+/** @brief Asks which object is under a pixel. The answer arrives a frame or two later. */
+virtual void RequestPick(ViewportHandle viewport, glm::uvec2 pixel) = 0;
+[[nodiscard]] virtual std::optional<PickResult> TakePickResult() = 0;
+
+/** @brief Copies a viewport to the CPU, for screenshots and golden-image tests. */
+virtual void RequestCapture(ViewportHandle viewport) = 0;
+[[nodiscard]] virtual std::optional<CapturedImage> TakeCapture() = 0;
+```
+
+- `ViewportHandle::MainWindow()` always exists, unless the renderer runs without a window.
+- `GetViewportTexture` returns the same handle for the viewport's whole life, even after resizing, so an editor panel
+  can store it.
+- Neither request waits for the GPU.
+
+```cpp
+const TextureHandle texture = renderer.GetViewportTexture(mViewport);
+ImGui::Image(UI::ToImGui(texture), panelSize);
+```
+
+## Frame packet
+
+`engine/renderer/frame_packet.cppm`, moved from `engine/rhi/`. It says **what** to draw. How is the renderer's business,
+so switching to mesh shaders changes nothing here.
+
+```cpp
+struct MeshInstance final {
+    MeshHandle Mesh;
+    MaterialHandle Material;
+    u32 TransformIndex = 0;                        // into SceneSnapshot::Transforms
+    u32 ObjectID = kInvalidRendererIndex;          // returned by picking
+};
+static_assert(sizeof(MeshInstance) == 16);
+
+struct PointLight final {
+    glm::vec3 Position{ 0.0f };
+    f32 Range = 10.0f;
+    glm::vec3 Color{ 1.0f };
+    f32 Intensity = 100.0f;                        // candela
+};
+
+struct DirectionalLight final {
+    glm::vec3 Direction{ 0.0f, -1.0f, 0.0f };
+    f32 Illuminance = 0.0f;                        // lux; 0 is off
+    glm::vec3 Color{ 1.0f };
+};
+
+struct ViewInfo final {
+    glm::mat4 View{ 1.0f };
+    glm::mat4 Projection{ 1.0f };                  // from MakePerspective or MakeOrthographic
+    glm::vec3 CameraPosition{ 0.0f };
+    f32 ExposureEV100 = 15.0f;
+    Vulkyrie::DebugView DebugView = DebugView::None;   // show one lighting term alone; phase 9
+};
+
+/** @brief Everything in one world. */
+struct SceneSnapshot final {
+    std::span<const glm::mat4x3> Transforms;
+    std::span<const MeshInstance> Instances;
+    std::span<const PointLight> PointLights;
+    DirectionalLight Sun;
+    glm::vec3 AmbientLuminance{ 0.0f };            // even light from all directions, in nits; about 3,000 outdoors
+};
+
+/** @brief One camera looking at one world. */
+struct ViewportRender final {
+    ViewportHandle Target;
+    ViewInfo View;
+    u32 SceneIndex = 0;                            // into FramePacket::Scenes
+};
+
+struct FramePacket final {
+    std::span<const SceneSnapshot> Scenes;
+    std::span<const ViewportRender> Viewports;
+    std::span<const DebugLine> DebugLines;
+    const UIDrawData *UI = nullptr;
+};
+```
+
+`Scenes` is a list so the editor can draw a material preview, which is a different world, beside the main one.
+
+`FramePacketBuilder` owns the arena the spans point into. A packet is valid until the builder's next `Begin`. The
+builder keeps its memory between frames, so building one stops allocating after warm-up.
+
+## UI
+
+`engine/renderer/ui_draw_data.cppm` (new) defines the format; `engine/ui/` produces it from ImGui. Anything else that
+produces it is drawn the same way, which is the hook for a game UI.
+
+```cpp
+struct UIVertex final { glm::vec2 Position; glm::vec2 UV; u32 Color; };   // 20 bytes, same layout as ImDrawVert
+static_assert(sizeof(UIVertex) == 20);
+
+struct UIDrawCommand final {
+    TextureHandle Texture;
+    glm::ivec4 ClipRect;       // x, y, width, height in framebuffer pixels
+    u32 IndexCount, FirstIndex;
+    i32 VertexOffset;
+};
+
+struct UIDrawData final {
+    std::span<const UIVertex> Vertices;
+    std::span<const u16> Indices;
+    std::span<const UIDrawCommand> Commands;
+    glm::vec2 DisplaySize;
+};
+```
+
+```cpp
+class UIContext final {
+public:
+    explicit UIContext(Platform &platform, Renderer &renderer);
+    void BeginFrame(Timestep deltaTime);
+    [[nodiscard]] const UIDrawData &EndFrame();
+    [[nodiscard]] bool WantsMouse() const;
+    [[nodiscard]] bool WantsKeyboard() const;
+
+    /** @brief Lets input through to layers. An editor sets it while the mouse is over its viewport panel, which ImGui
+     * would otherwise claim like any other panel. */
+    void SetInputPassthrough(bool enabled);
+};
+```
+
+## Assets
+
+`engine/assets/`. File layouts are in [asset-pipeline.md](asset-pipeline.md).
+
+```cpp
+/** @brief A permanent id. It survives renaming and moving the file. */
+struct AssetID final { u64 Value = 0; };
+
+/** @brief A typed reference to an asset. This is what components store and scenes save. */
+template <typename T> struct AssetRef final { AssetID ID; };
+
+enum class AssetState : u8 { NotLoaded, Loading, Ready, Failed };
+
+class AssetServer final {
+public:
+    explicit AssetServer(const AssetServerSettings &settings);
+
+    /** @brief Starts loading if needed. Returns at once. */
+    template <typename T> [[nodiscard]] AssetRef<T> Load(std::string_view path);
+    template <typename T> void Load(AssetRef<T> asset);
+
+    template <typename T> [[nodiscard]] const T *TryGet(AssetRef<T> asset) const;   // null until Ready
+    [[nodiscard]] AssetState GetState(AssetID id) const;
+
+    /** @brief Main thread, once per frame: schedules decoding and publishes finished assets. */
+    void Update();
+
+    /** @brief Blocks until everything requested so far has finished. For loading screens, tools and tests. */
+    void WaitForAll();
+
+    /** @brief What changed since the last call: loaded, reloaded, failed. */
+    [[nodiscard]] std::span<const AssetEvent> TakeEvents();
+
+    /** @brief Frees assets that `isUsed` rejects. Call at level changes. */
+    void UnloadUnused(const std::function<bool(AssetID)> &isUsed);
+};
+```
+
+**Assets aren't reference counted.** They stay loaded until `UnloadUnused`. Counting would have to follow every copy of
+a component through undo, Play and saving, and one missed release is a leak nobody notices.
+
+## Scene
+
+`engine/scene/`. Details, and how physics stays in step, are in [scene-and-physics.md](scene-and-physics.md).
+
+```cpp
+struct Transform final {
+    glm::vec3 Position{ 0.0f };
+    glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+    glm::vec3 Scale{ 1.0f };
+};
+
+class Scene final {
+public:
+    [[nodiscard]] Entity CreateEntity(std::string_view name, Entity parent = {});
+    void DestroyEntity(Entity entity);                          // and its children
+    [[nodiscard]] bool IsAlive(Entity entity) const;
+
+    template <typename T> T &Add(Entity entity, T component = {});
+    template <typename T> void Remove(Entity entity);
+    template <typename T> [[nodiscard]] bool Has(Entity entity) const;
+    template <typename T> [[nodiscard]] const T &Get(Entity entity) const;
+    template <typename T> [[nodiscard]] const T *TryGet(Entity entity) const;
+    template <typename T> [[nodiscard]] T &Edit(Entity entity);   // records the change
+
+    /** @brief Calls `fn(Entity, const T &...)` for every entity that has all of them. */
+    template <typename... T, typename TFunc> void Each(TFunc &&fn) const;
+
+    void SetParent(Entity child, Entity parent, KeepWorldTransform keep = KeepWorldTransform::Yes);
+    void SetLocalTransform(Entity entity, const Transform &transform);
+    [[nodiscard]] const Transform &GetLocalTransform(Entity entity) const;
+    [[nodiscard]] const glm::mat4x3 &GetWorldMatrix(Entity entity) const;
+
+    [[nodiscard]] Scene Clone() const;
+    [[nodiscard]] StatusCode Save(const std::filesystem::path &path) const;
+    [[nodiscard]] static std::expected<Scene, StatusCode> Load(const std::filesystem::path &path);
+};
+```
+
+Components in this plan: `MeshComponent`, `CameraComponent`, `DirectionalLightComponent`, `PointLightComponent`,
+`RigidBodyComponent`, `BoxColliderComponent`, `SphereColliderComponent`, `CapsuleColliderComponent`.
+
+**A game adds its own the same way the engine does:**
+
+```cpp
+struct HealthComponent final { f32 Current = 100.0f; f32 Maximum = 100.0f; };
+
+template <typename V> void Describe(V &visitor, HealthComponent &c) {
+    visitor.Field("current", c.Current);
+    visitor.Field("maximum", c.Maximum);
+}
+
+ComponentRegistry::Register<HealthComponent>("Health");
+```
+
+One `Describe` gives saving, loading and an inspector panel. There's no second place to update.
+
+## World
+
+`engine/world/`. A scene that's running.
+
+```cpp
+struct WorldSettings final {
+    f32 FixedTimestep = 1.0f / 60.0f;
+    u32 MaxStepsPerFrame = 4;
+    bool SimulatePhysics = true;          // false for the editor's edit world
+    glm::vec3 Gravity{ 0.0f, -9.81f, 0.0f };
+};
+
+class World final {
+public:
+    World(Scene scene, RenderAssetCache &renderAssets, const WorldSettings &settings = {});
+
+    void Update(Timestep deltaTime);
+    void Extract(FramePacketBuilder &frame, ViewportHandle target, Entity camera);
+    void Extract(FramePacketBuilder &frame, ViewportHandle target, const ViewInfo &view);   // editor camera
+
+    [[nodiscard]] Scene &GetScene();
+    [[nodiscard]] const Scene &GetScene() const;
+
+    /** @brief Moves a body, and stops it, without passing through what's between. */
+    void Teleport(Entity entity, const glm::vec3 &position, const glm::quat &rotation);
+
+    void AddForce(Entity entity, const glm::vec3 &force);
+    void SetLinearVelocity(Entity entity, const glm::vec3 &velocity);
+    [[nodiscard]] glm::vec3 GetLinearVelocity(Entity entity) const;
+
+    [[nodiscard]] std::span<const CollisionEvent> GetCollisionEvents() const;   // from this Update, in scene entities
+    [[nodiscard]] std::optional<Entity> ResolvePick(const PickResult &pick) const;
+};
+```
+
+## Application and layers
+
+```cpp
+class Layer {
+public:
+    virtual void OnAttached() {}
+    virtual void OnDetached() {}
+    virtual void OnUpdate(Timestep) {}               // always runs, even when minimised
+    virtual void OnUI() {}                           // ImGui calls are valid here
+    virtual void OnRender(FramePacketBuilder &) {}   // say what to draw
+    virtual void OnEvent(Event &) {}
+};
+
+class Application {
+public:
+    [[nodiscard]] Renderer &GetRenderer();
+    [[nodiscard]] AssetServer &GetAssets();
+    [[nodiscard]] RenderAssetCache &GetRenderAssets();
+    [[nodiscard]] UIContext &GetUI();
+};
+```
+
+Events go to ImGui first. If it uses one, layers don't see it.
+
+`Application::sInstance` stays: apps already use `GetSingleton()`. **Engine libraries must not call it;** they get what
+they need through their constructors.
+
+## The backend interface
+
+`engine/rhi/backend_concepts.cppm`. A backend is a struct of types and constants that satisfies `RendererBackend`.
+[portability.md](portability.md) shows how each function maps to Direct3D 12 and Metal.
+
+**Types.** `Context`, `Queue`, `CommandList`, `CommandPool`, `Swapchain`, `DescriptorHeap`, `TimestampPool`, and the
+trivially copyable `Image`, `Buffer`, `Sampler`, `Pipeline`, `ShaderModule`, `SemaphoreSubmit`.
+
+**Constants.**
+
+| Constant | Meaning |
+|---|---|
+| `kName`, `kType`, `kFramesInFlight` | |
+| `kHasExplicitBarriers` | False if the API tracks hazards itself |
+| `kHasMemoryAliasing` | Two resources can share bytes |
+| `kRecordsInParallel` | Lists can be recorded on several threads |
+| `kTextureRowAlignment`, `kTextureOffsetAlignment` | For texture uploads: 1 and 16 on Vulkan, [256 and 512](https://learn.microsoft.com/en-us/windows/win32/direct3d12/upload-and-readback-of-texture-data) on Direct3D 12 |
+| `kShaderTarget` | Which compiled shader format it loads |
+
+`kUsesBindlessHeap` and `kHasTimelineSync` go away with OpenGL: Vulkan, Direct3D 12 and Metal all have both.
+
+**Functions.**
+
+```cpp
+// Context
+StatusCode Initialize();
+void WaitIdle() const;
+const DeviceCapabilities &GetCapabilities() const;
+bool DeviceLost() const;   void MarkDeviceLost();
+Queue &GraphicsQueue();    Queue &ComputeQueue();   Queue &TransferQueue();
+DescriptorHeap &Heap();
+
+Image        CreateImage(const TextureDescriptor &, StaticString name);
+Buffer       CreateBuffer(const BufferDescriptor &, StaticString name);
+Sampler      CreateSampler(const SamplerDescriptor &);
+ShaderModule CreateShaderModule(const ShaderBlob &);
+Pipeline     CreateGraphicsPipeline(const GraphicsPipelineDescriptor &, std::span<const ShaderModule>);
+Pipeline     CreateComputePipeline(const ComputePipelineDescriptor &, const ShaderModule &);
+void         DestroyImage(const Image &);           // and one for each type above
+
+ResourceMemoryRequirements GetImageMemoryRequirements(const TextureDescriptor &) const;
+ResourceMemoryRequirements GetBufferMemoryRequirements(const BufferDescriptor &) const;
+std::byte  *MappedPointer(const Buffer &) const;    // null unless the CPU can write it
+GpuPointer  GetGpuPointer(const Buffer &, u64 offset) const;
+MemoryUsage QueryMemoryUsage() const;
+
+// Queue
+u64  Submit(std::span<const CommandList *const>, std::span<const SemaphoreSubmit> waits, std::span<const SemaphoreSubmit> signals);
+void WaitValue(u64) const;
+u64  CompletedValue() const;
+SemaphoreSubmit TimelineWait(u64 value) const;      // lets another queue wait for this one
+
+// CommandPool: one per worker, queue type and frame slot
+static std::expected<CommandPool, StatusCode> Create(Context &, QueueType, u32 capacity);
+CommandList *Acquire();
+void ResetAll();
+
+// Swapchain
+static std::expected<Swapchain, StatusCode> Create(Context &, Extent2D, bool vsync);
+AcquiredImage Acquire();                            // .Valid(), .Image, .AcquireWait(), .PresentSignal(), .SubOptimal
+bool          Present(const AcquiredImage &);       // false: recreate soon
+StatusCode    Recreate(Extent2D, bool vsync);
+Extent2D Extent() const;   Format ImageFormat() const;
+
+// CommandList
+void Begin();   void End();
+void EmitBarriers(std::span<const ImageBarrier<B>>, std::span<const BufferBarrier<B>>);
+void BeginRendering(const RenderingInfo<B> &);      void EndRendering();
+void SetViewport(const ViewportRect &);             void SetScissor(const ScissorRect &);
+void BindHeap(const DescriptorHeap &);              // once per list
+void BindPipeline(const Pipeline &);
+void BindIndexBuffer(const Buffer &, u64 offset, IndexType);
+void PushConstants(std::span<const std::byte>);     // at most kMaxPushConstantBytes = 128
+void Draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance);
+void DrawIndexed(u32 indexCount, u32 instanceCount, u32 firstIndex, i32 vertexOffset, u32 firstInstance);
+void DrawIndexedIndirect(const Buffer &commands, u64 offset, u32 drawCount);
+void DrawIndexedIndirectCount(const Buffer &commands, u64 offset, const Buffer &count, u64 countOffset, u32 maxDraws);
+void Dispatch(u32 x, u32 y, u32 z);
+void DrawMeshTasksIndirect(const Buffer &commands, u64 offset, u32 drawCount);   // phase 11, only if MeshShaders is supported
+void CopyBuffer(const Buffer &from, u64, const Buffer &to, u64, u64 size);
+void CopyBufferToImage(const Buffer &, const Image &, std::span<const BufferImageCopy>);
+void CopyImageToBuffer(const Image &, const Buffer &, const BufferImageCopy &);
+void WriteTimestamp(TimestampPool &, u32 index, TimestampStage);
+void BeginLabel(StaticString);   void EndLabel();
+```
+
+`GpuPointer` is an opaque 8-byte value. On Vulkan it's an address; on Direct3D 12 it's a table index and an offset. Only
+the shader's `GpuPtr<T>` reads it.
+
+The three mock backends in `tests/src/renderer/support/mock_backend.cppm` satisfy the same concept. **Changing the
+concept means changing the mocks in the same commit.**
+
+## What the GPU sees
+
+Each struct exists twice: in `engine/renderer/shaders/shared/gpu_types.slang` and `engine/renderer/gpu_types.cppm`. The
+C++ one has `static_assert`s on its size and every offset, and a test compares both sides using Slang's reflection
+output.
+
+```cpp
+struct GpuInstance final {          // 64 bytes
+    glm::mat4x3 World;              // 48
+    u32 MeshIndex;
+    u32 MaterialIndex;
+    u32 ObjectID;
+    u32 Flags;
+};
+
+struct GpuMesh final {              // 48 bytes
+    GpuPointer Positions;
+    GpuPointer Attributes;
+    glm::vec4 BoundingSphere;
+    GpuPointer Meshlets;            // phase 11
+    u32 MeshletCount;
+    u32 Padding;
+};
+
+struct GpuMaterial final {          // 80 bytes
+    glm::vec4 BaseColorFactor;
+    glm::vec3 EmissiveFactor;
+    f32 MetallicFactor;
+    f32 RoughnessFactor, NormalScale, OcclusionStrength, AlphaCutoff;
+    u32 BaseColorTexture, MetallicRoughnessTexture, NormalTexture, OcclusionTexture;
+    u32 EmissiveTexture;
+    u32 SamplerIndex;
+    u32 Flags;
+    u32 Padding;
+};
+```

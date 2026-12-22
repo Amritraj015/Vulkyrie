@@ -1,86 +1,48 @@
-# Vulkyrie — Cross-Plan Roadmap
+# Vulkyrie: roadmap
 
-Sequencing for the architecture plans in this directory. They are deliberately interlocked: two shared
-foundations underpin the rest, and after those the two big tracks are largely independent and can be
-reordered by priority.
-
-**Both shared foundations are now built.** Memory Phase 0 and the shared job system — the two hard
-cross-dependencies this roadmap was originally written to sequence — are done, so the critical path
-below is history rather than guidance. What remains is a straight choice between the two tracks.
+Which plan to follow, and where the plans depend on each other.
 
 ## The plans
 
-- [Physics performance & parallelism](physics-performance-parallelism-architecture.md) — optimize the
-  existing rigid-body engine (fixed-step + determinism, job system, parallel collision/solver, SIMD).
-- [Memory subsystem](memory-subsystem-architecture.md) — per-subsystem memory tracking, allocator
-  toolkit, budgets, leak detection, HUD. **Phase 0 done.**
-- [Vulkan renderer](vulkan-renderer-architecture.md) — multi-threaded Vulkan RHI behind a
-  concepts-checked, compile-time-polymorphic backend seam; frame graph, render thread, stats/metrics.
-  Scaffolding built, no Vulkan yet — see
-  [phase-0 bring-up](vulkan-renderer-phase-0-bring-up.md).
-- [Shared job system](shared-job-system-implementation-plan.md) — **done**; see
-  [docs/jobs/job_system.md](../../docs/jobs/job_system.md).
-- [Frame graph](frame-graph-performance-and-correctness-plan.md) — **done**; see
-  [docs/renderer/frame_graph/frame_graph.md](../../docs/renderer/frame_graph/frame_graph.md).
+| Plan | Covers | Status |
+|---|---|---|
+| [Renderer and engine integration](renderer-engine-integration/README.md) | Vulkan frame loop, frame graph, bindless, UI layer, model loading, scene, physics sync, lighting, editor | **Next.** Its README has the status of each phase |
+| [Physics performance and parallelism](physics-performance-parallelism-architecture.md) | Fixed steps, parallel collision and solving, SIMD | Its Phase 2, the job system, is done |
+| [Memory subsystem](memory-subsystem-architecture.md) | Tracking, allocators, budgets, leak detection | Phase 0 done |
+| [Shared job system](shared-job-system-implementation-plan.md) | Engine-wide jobs | Done: [docs/jobs/job_system.md](../../docs/jobs/job_system.md) |
+| [Library split](engine-library-split-plan.md), [physics module split](physics-module-split-plan.md), [C++ modules](cpp-modules-migration-plan.md) | How the code is organised | [docs/architecture.md](../../docs/architecture.md) describes the result |
 
-## The two cross-dependencies (both satisfied)
+The frame graph has no plan here: [its document](../../docs/renderer/frame_graph/frame_graph.md) is the reference, and
+[phase 3](renderer-engine-integration/phases/03-frame-graph-on-vulkan.md) of the renderer plan connects it to Vulkan.
 
-These were the shared foundations everything else waited on. Both are now built, and are recorded here
-because they still explain *why* the tracks are shaped the way they are.
-
-1. **Shared job system** (`core/jobs/`) — required by physics parallelism (physics Phase 3+) **and** the
-   renderer's threaded command recording (renderer Phase 4). **Built.** `FrameGraph::RecordParallel`
-   already fans pass bodies across it; what it now waits on is a backend to record into.
-2. **Memory tracker + `GpuVram` bucket** — the renderer's VMA allocator reports into it (renderer Phase
-   1) and physics' per-frame arenas come from its allocator toolkit (physics Phase 5). **Phase 0 built.**
+## How they depend on each other
 
 ```mermaid
 graph TD
-    M0["Memory Phase 0 ✔<br/>tracker + global new/delete + GpuVram"] --> RP1[Renderer P1: RHI + VMA→GpuVram]
-    JOBS["Shared job system ✔<br/>core/jobs/"] --> PP3[Physics P3+: parallel collision/solver]
-    JOBS --> RP4[Renderer P4: threaded recording]
-    FG["Frame graph ✔<br/>renderer/frame_graph/"] --> RP3[Renderer P3: frame graph on Vulkan]
-    M2[Memory P2: allocator toolkit] --> PP5[Physics P5: SIMD + arenas]
-    PP0[Physics P0–1: measure + fixed-step<br/>determinism, single-threaded] -.independent, cheap wins.-> PP3
+    M0["Memory P0: tracker ✔"] --> R2["Renderer P2: GPU objects"]
+    JOBS["Job system ✔"] --> R3["Renderer P3: frame graph on Vulkan"]
+    JOBS --> PP3["Physics P3: parallel collision"]
+    FG["Frame graph ✔"] --> R3
+    R3 --> R5["Renderer P5: UI layer"]
+    R5 --> M5["Memory P5: memory panel"]
+    R5 --> R8["Renderer P8: scene, world, physics"]
+    PP1["Physics P1: fixed steps"] -.overlaps.-> R8
+    M2["Memory P2: allocators"] --> PP5["Physics P5: SIMD and arenas"]
 
     classDef done fill:#d7f2d7,stroke:#40a040,color:#1a1a1a
     class M0,JOBS,FG done
 ```
 
-## Recommended order
+- **Physics Phase 1 and renderer phase 8 overlap.** Both need the simulation to run in fixed steps. Phase 8 does that outside `PhysicsWorld`, in `World::Update`.
+  Whichever comes first, the other reuses it.
+- **Physics Phase 3 can call collision listeners from several threads.** Phase 8's bridge implements one, so check it if physics is parallelised later.
+- **Renderer phase 8 renames `Entity` in 59 physics files.** Don't have large physics changes open at the same time.
 
-Steps 1 and 2 of the original plan — Memory Phase 0, then the shared job system — are **done**. What
-follows is the remaining sequence.
+## Order
 
-1. ~~**Memory — Phase 0**~~ (tracker + global `new`/`delete` override + `GpuVram` bucket enum). **Done.**
-2. ~~**Shared job system**~~ (`core/jobs/`). **Done**, and independently load-tested by the frame graph's
-   `RecordParallel` path.
-3. **Physics track** — Phase 0 (measure) → Phase 1 (fixed-step / determinism / data-layout cleanup) →
-   Phase 3 (parallel collision) → Phase 4 (modern solver) → Phase 5 (SIMD + adopt memory arenas). Ahead
-   of the renderer because it is an **existing, working system**: lower risk, faster wins, and it
-   **load-tests the job system and memory tracking on a contained workload**. *Physics Phases 0–1 are
-   single-threaded and independent — pull them forward as cheap stability wins anytime.*
-4. **Renderer track** — Phase 0 (Vulkan bring-up) → 1 (RHI real) → 2 (shaders) → 3 (frame graph on
-   Vulkan) → 4 (threading) → 5 (stats) → 6+ (bindless, GPU-driven, PBR/shadows/post). The largest and
-   highest-uncertainty effort. It needs the job system at Phase 4 and the `GpuVram` bucket at Phase 1 —
-   both now available, so it is unblocked at every phase.
-5. **Memory — Phases 2–5** (allocator toolkit, third-party hooks, budgets, HUD). Slot in incrementally as
-   physics and the renderer start wanting arenas. Not on anyone's critical path.
+1. **Renderer phases 1–5.** They end with timings and memory on screen, which the other plans can use too.
+2. **Renderer phases 6–10.** They end with a working editor.
+3. **Physics from Phase 3, or renderer phase 11.** By then real scenes show whether physics or drawing is the slower one.
+4. **Memory Phases 1–5** as they become useful. Nothing waits for them, apart from physics Phase 5.
 
-## What would reorder this
-
-The default (**physics before renderer**) is the lower-risk path. If the near-term goal is instead a
-**visible, demoable modern engine**, swap steps 3 and 4 — the renderer track is unblocked at every phase,
-so nothing structural prevents taking it first.
-
-One consideration that did not exist when this roadmap was written: **the engine currently draws
-nothing.** The pre-pivot OpenGL renderer is in `backup/`, both backend `Context` implementations are
-stubs, and `RendererImpl<B>::Render()` is a no-op — every target builds and runs, but there is no render
-path. If having a picture on screen matters in the near term, that argues for the renderer track, and
-for treating "restore a working render path for editor/sandbox" as its own scheduled item rather than
-something a renderer phase will pick up for free.
-
-## Where things stand, in one line
-
-**Both shared foundations are built; physics and renderer are independent tracks, sequenced by
-priority.**
+Physics Phases 0 and 1 are single-threaded and small, so they fit anywhere.

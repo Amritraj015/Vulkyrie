@@ -4,8 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-Vulkyrie is a C++26 game engine (work in progress) with its own ECS, a custom rigid-body physics engine, and an
-OpenGL renderer (Vulkan backend planned). The engine is a set of static libraries, one per folder under `engine/`
+Vulkyrie is a C++26 game engine (work in progress) with its own ECS, a custom rigid-body physics engine, and a
+Vulkan renderer (in progress). The engine is a set of static libraries, one per folder under `engine/`
 (`docs/architecture.md`), and the repo builds several targets on top of them: `editor` (ImGui-based),
 `examples/sandbox`, `vulky-cli`, `tests` (Catch2), and `benchmarks` (Catch2 microbenchmarks).
 
@@ -205,10 +205,10 @@ and `JointsPositionCorrectionTechnique`.
 
 ### Renderer (`engine/{rhi,renderer,vulkan,open_gl}/`)
 
-**The renderer is mid-rewrite and currently draws nothing.** Every target builds and runs, but both backends
-are stubs and `RendererImpl<B>::Render()` is a no-op — a green build proves the templates instantiate, not
-that anything renders. The pre-pivot OpenGL renderer is parked under `renderer/backup/` as `.hbak`/`.cppbak`
-files, out of the build.
+**The renderer draws one triangle, on Vulkan.** `VulkanContext::test()` runs that whole frame: `RendererImpl<B>::Render()`
+compiles and executes a frame graph with no passes in it, then calls `test()`. Many of the classes meant to do the work are
+stubs. A green build proves the templates instantiate, not that anything renders. `renderer/backup/` holds the old
+OpenGL renderer as `.hbak`/`.cppbak` files, out of the build. The editor draws ImGui through OpenGL.
 
 The RHI is **compile-time polymorphic**. `Renderer` (`renderer/renderer.cppm`) is the only virtual
 dispatch boundary, chosen once at startup from `GraphicsAPI` by `CreateRenderer` in `application/application.cpp`,
@@ -218,10 +218,8 @@ templates over a backend trait struct, constrained by the `RendererBackend` conc
 (`rhi/backend_concepts.cppm`). The two trait structs — `VulkanBackend` and `OpenGLBackend`,
 under `{vulkan,open_gl}/internal/` — are each `static_assert`ed against the concept next to the
 explicit `template class RendererImpl<…>;` instantiation in their `*_renderer.cpp`. Vulkan is the target
-backend; OpenGL is a conformance stub. `vcpkg.json` pulls in `volk`, `vulkan-memory-allocator`,
-`vulkan-validationlayers`, `spirv-reflect`, and `directx-dxc`; `VulkanContext` (`vulkan/internal/`) already
-initializes volk and creates the instance, physical/logical device, and queues, but nothing beyond that is wired
-into `RendererImpl<VulkanBackend>` yet.
+backend; OpenGL is a conformance stub that phase 1 of the renderer plan deletes. `vcpkg.json` pulls in `volk`,
+`vulkan-memory-allocator`, `vulkan-validationlayers` and `spirv-reflect`. Shaders are written in Slang.
 
 Two mature, independent subsystems the renderer reuses rather than rebuilds, each with its own document that is
 the source of truth for its area (`docs/renderer/frame_graph/frame_graph.md`, `docs/jobs/job_system.md`): the **frame graph** (`renderer/frame_graph/`, resource types under
@@ -230,9 +228,11 @@ backend trait struct (`FrameGraph<B>`); its backend-agnostic half — culling, o
 plan, barriers — lives in a non-template `detail::FrameGraphCore` compiled once, in
 `renderer/frame_graph/frame_graph_core.cpp`. Graph-owned resources are **acquired and released** against
 `TransientPool<B>`, never created and destroyed, and pass execute functions **must not capture** (they have to
-convert to a plain function pointer). Nothing yet drives the graph from `RendererImpl<B>::Render()`.
+convert to a plain function pointer).
 
-Plans and current state live in `.claude/plans/vulkan-renderer-architecture.md`.
+**The renderer's plan is `.claude/plans/renderer-engine-integration/`; start with its `README.md`.** It has the phase order and
+status, the target architecture and public API, and `known-bugs.md`, which lists bugs in the current code. Read the phase
+document before working on that phase.
 
 ### Code style
 

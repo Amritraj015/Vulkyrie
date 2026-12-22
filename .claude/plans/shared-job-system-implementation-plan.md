@@ -14,7 +14,7 @@
 > **The dependency direction has flipped.** This plan was written with the renderer blocking on the job
 > system. The job system is now done and the renderer is the laggard: parallel command-buffer recording
 > waits on a Vulkan backend to record *into*, not on scheduling infrastructure. See
-> [vulkan-renderer-architecture.md](vulkan-renderer-architecture.md) §4.
+> [phase 3 of the renderer plan](renderer-engine-integration/phases/03-frame-graph-on-vulkan.md), step 9.
 
 ---
 
@@ -28,7 +28,7 @@ job system was the next keystone.
 
 It is **the** shared foundation: the [physics plan](physics-performance-parallelism-architecture.md)
 defines it as Phase 2 and blocks Phases 3–5 (parallel broadphase/narrowphase, island + graph-colored
-solve, SIMD) on it; the [renderer plan](vulkan-renderer-architecture.md) blocks Phase 4 (parallel
+solve, SIMD) on it; the [renderer plan](renderer-engine-integration/README.md) blocks its phases 3 and 11 (parallel
 command-buffer recording) on it. Both plans explicitly call it *engine-wide infra, not physics-specific*.
 
 Confirmed by grep across the repo: **there is no threading anywhere in `engine/`** — the only

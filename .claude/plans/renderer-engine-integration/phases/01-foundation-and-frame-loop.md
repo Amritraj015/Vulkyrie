@@ -1,0 +1,314 @@
+# Phase 1: Clean foundation and frame loop
+
+**Goal:** `VulkanContext` creates and destroys things and knows nothing about frames. The frame loop is generic code
+that survives resizing, minimising and errors.
+
+**You'll see:** the same triangle, in the sandbox and the editor. Resize, minimise and restore the window as fast as you
+like: no crash, no validation message.
+
+**Needs first:** nothing.
+
+**Bugs fixed:** [1](../known-bugs.md#1-acquiredimagevalid-is-inverted),
+[2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait),
+[3](../known-bugs.md#3-deletionqueue-writes-out-of-bounds), [4](../known-bugs.md#4-settings-dont-reach-the-renderer),
+[5](../known-bugs.md#5-gpu-selection-misses-required-features),
+[6](../known-bugs.md#6-a-missing-validation-layer-stops-the-app),
+[14](../known-bugs.md#14-new-deletions-go-into-the-wrong-bucket),
+[17](../known-bugs.md#17-semaphores-are-destroyed-while-presenting),
+[18](../known-bugs.md#18-a-lost-surface-is-treated-as-a-lost-gpu),
+[20](../known-bugs.md#20-presenting-on-a-queue-that-might-not-support-it).
+
+## Files
+
+| Action | Files |
+|---|---|
+| Delete | `engine/open_gl/`, `engine/renderer/backup/`, `examples/sandbox/src/sandbox_layer_*.h`, `sandbox_void_layer.h`, the old `.glsl` files in `examples/sandbox/src/assets/shaders/` |
+| Add | `engine/vulkan/internal/vulkan_device_selection.{cppm,cpp}`, `engine/vulkan/internal/vulkan_results.{cppm,cpp}`, `tests/src/support/gpu_test_fixture.{cppm,cpp}` (one shared windowless renderer that collects validation messages) |
+| Change | `engine/vulkan/internal/vulkan_{context,queue,swapchain,command_pool,command_list,backend,types}.*`, `engine/vulkan/vulkan_renderer.cpp`, `engine/renderer/renderer.cppm`, `renderer_impl.cppm`, `common/{frame_context,deletion_queue,device}.cppm`, `engine/rhi/backend_concepts.cppm`, `rhi_types.cppm`, `engine/application/application.{cppm,cpp}`, `engine/platform/platform.{cppm,cpp}`, `engine/core/graphics_api.cppm`, `tests/src/renderer/support/mock_backend.cppm`, `vcpkg.json`, `cmake/Dependencies.cmake`, the CMake files that name OpenGL |
+
+## Steps
+
+### 1. Delete OpenGL
+
+- Remove the library, its `add_subdirectory`, its links, `GraphicsAPI::OpenGL`, and `CreateRenderer`'s case for it.
+- In `platform.cpp`, keep only `glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API)`. Remove `glfwSwapInterval`; VSync is a
+  swapchain setting.
+- Remove `glad` and ImGui's `opengl3-binding` from `vcpkg.json`, and `find_package(glad)` from
+  `cmake/Dependencies.cmake`.
+- **Editor:** set `GraphicsAPI::Vulkan` and make `VulkyrieLayerUI` empty except for its Escape handler. It shows the
+  triangle until phase 5. It only shows ImGui's demo window today, so nothing useful is lost.
+- Update `docs/architecture.md` (table, graph, seam), `CLAUDE.md`, and comments that explain a design by contrast with
+  OpenGL.
+
+Do this first. Every later step would otherwise need a second, empty version for OpenGL.
+
+### 2. Connect the settings, and the application loop
+
+- Build `DeviceCreationInfo` in one pure function from `ApplicationSettings` and `JobSystem::WorkerCount()`, including
+  VSync and the framebuffer size.
+- `OnWindowResized` returns if `mRenderer` is null.
+- Take the first size from the framebuffer, not from the requested window size. They differ on high-DPI screens.
+- **Keep `Application`'s members in creation order:** platform, renderer, then everything that uses the renderer, and
+  layers last. C++ destroys them in reverse, so the window outlives the GPU's surface. Later phases insert
+  `AssetServer`, `RenderAssetCache` and `UIContext` between the renderer and the layers.
+- Add `Platform::GetFramebufferSize()` and `Platform::WaitEvents(f32 timeoutSeconds)`.
+- `Render` returns `FrameResult`. The loop becomes:
+
+```cpp
+while (mRunning) {
+    mPlatform->PollEvents();
+    mLayers.ProcessQueuedOperations();
+
+    const Timestep deltaTime = nextDeltaTime();
+    for (const auto &layer : mLayers) {
+        layer->OnUpdate(deltaTime);              // always, even when nothing can be drawn
+    }
+
+    switch (mRenderer->Render()) {
+        case FrameResult::Rendered:
+            break;
+        case FrameResult::Skipped:
+            mPlatform->WaitEvents(0.01f);        // don't spin a core while minimised
+            break;
+        case FrameResult::DeviceLost:
+            VFATAL("The GPU stopped responding.");
+            Stop();
+            break;
+    }
+}
+```
+
+`WaitEvents` has a timeout so layers keep updating while minimised. Physics, networking and audio must not freeze
+because the window is hidden.
+
+### 3. Split out GPU selection
+
+Move `selectSuitablePhysicalDevice()` and its helpers (about 600 lines) into `vulkan_device_selection.cpp`, in two
+halves:
+
+```cpp
+// Asks the driver. Needs Vulkan.
+[[nodiscard]] VulkanDeviceCapabilities QueryDevice(VkPhysicalDevice device, VkSurfaceKHR surface);
+
+// Decide. Pure, so testable.
+[[nodiscard]] std::vector<std::string> MissingRequirements(const VulkanDeviceCapabilities &, const DeviceRequirements &);
+[[nodiscard]] i64 ScoreDevice(const VulkanDeviceCapabilities &);
+```
+
+- `MissingRequirements` returns names (`"timelineSemaphore"`), so the log says why each GPU was rejected.
+- **One table drives both checking and enabling features**, so they can't disagree. Each row has a name, a check on the
+  capabilities, and the pointer to the `VkBool32` to turn on.
+- Use a separate feature structure chain for querying and for creating the device. Passing the query's local structs to
+  `vkCreateDevice` leaves dangling pointers.
+- Require one queue family with both graphics and presenting.
+- Enable `maintenance4`: `GetImageMemoryRequirements` uses functions that came with it, and Vulkan 1.3 requires support.
+- `VULKYRIE_DEVICE=<part of a name>` overrides the choice, for testing on the software driver.
+- Validation: enumerate layers; if it's missing, warn and continue.
+
+Phases 4, 6 and 11 add rows to the table.
+
+### 4. Implement `VulkanQueue::Submit`
+
+There's one submit function for every case. A plain `u64` can't name another queue's semaphore, and it can't carry the
+swapchain's semaphores, which are on/off and have no value.
+
+```cpp
+/** @brief One semaphore to wait on or signal. */
+struct VulkanSemaphoreSubmit final {
+    VkSemaphore Semaphore{ VK_NULL_HANDLE };  // binary or timeline; null entries are skipped
+    u64 Value{ 0 };                           // ignored for binary semaphores
+    VkPipelineStageFlags2 Stage{ VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT };
+};
+
+/** @brief Submits the lists, then signals this queue's timeline.
+ * @returns The timeline value this submit signals. */
+[[nodiscard]] u64 Submit(std::span<const VulkanCommandList *const> lists,
+                         std::span<const VulkanSemaphoreSubmit> waits,
+                         std::span<const VulkanSemaphoreSubmit> signals);
+```
+
+- **It always signals the queue's own timeline** with the next value, added after `signals`, and returns that value. The
+  caller stores it as the frame slot's wait target.
+- **`NextSignalValue()` becomes private.** Taking a value and submitting it must be one step. If they're separate, two
+  values can reach the GPU out of order, and signalling a timeline below its current value is invalid.
+- **Null semaphores are skipped, and it submits even with no lists.** That lets a windowless frame, or a backend whose
+  swapchain has no semaphores, use the same call.
+- **The submit info lives in fixed arrays on the stack**: 128 lists, 16 waits, 16 signals, with a `VASSERT` on overflow.
+  No allocation.
+- **The wait stage defaults to `ALL_COMMANDS`.** `COLOR_ATTACHMENT_OUTPUT` breaks as soon as a compute or copy operation
+  touches the window image. Narrow it only after measuring.
+- **If `vkQueueSubmit2` fails, call `MarkDeviceLost()`** and still return the value. `WaitValue` returns on device loss,
+  so nothing hangs.
+- **Only one thread submits to a queue.** Debug asserts it's always the same one.
+- **The start values stay paired.** The semaphore starts at `kFramesInFlight` and the first signal is `kFramesInFlight +
+  1`. Change one and you must change the other.
+
+### 5. Command pools in `FrameContext`
+
+Give `FrameContext<B>` one `B::CommandPool` per (worker, queue type). `BeginFrame` calls `ResetAll()` on each and takes
+lists from them. `Lists(queue)` returns this frame's lists for one queue. Pools need a live device, so create them in a
+new `Initialize()`, called from `RendererImpl::Initialize`.
+
+Use `VulkanCommandPool`, which is written and unused. Remove `FrameResources` from the context.
+
+A pool belongs to one queue family. Reset the whole pool; resetting single command buffers is slower and needs an extra
+flag.
+
+### 6. Rework `DeletionQueue`
+
+```cpp
+/** @brief Frees everything deleted while `slot` was last current, and directs new deletions to it.
+ * Call exactly once per submitted frame, after waiting for `slot`. */
+void BeginSlot(u32 slot);
+
+template <typename TResource> void Push(TResource resource);   // uses JobSystem::CurrentWorkerIndex()
+```
+
+Buckets become one `std::vector<Bucket>` of `kFramesInFlight * WorkerCount`. Read [Lifetimes on the
+GPU](../architecture.md#lifetimes-on-the-gpu) first; both existing bugs here come from breaking those rules.
+
+### 7. Move the swapchain and depth image into `RendererImpl`
+
+- `std::optional<typename B::Swapchain> mSwapchain`, created in `Initialize` unless running without a window.
+- The depth image moves too, as a plain member. Phase 3 turns it into a frame graph texture.
+- `AcquiredImage` gets `AcquireWait()` and `PresentSignal()`, which return ready-made `SemaphoreSubmit` entries. The
+  renderer never sees a `VkSemaphore`.
+- Keep `VulkanSwapchain`'s semaphore scheme: acquire semaphores cycle on their own counter, one more than there are
+  images, and present semaphores are chosen by image. It satisfies the [Khronos
+  rule](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html), which only asks that a semaphore isn't
+  reused while something still waits on it.
+- Drop `STORAGE` from the required image usage. Nothing writes the window image from a compute shader, and requiring it
+  rejects surfaces that would work.
+
+### 8. Write the frame loop
+
+```cpp
+FrameResult RendererImpl<B>::Render() {
+    if (mDevice.DeviceLost()) return FrameResult::DeviceLost;
+    if (!updateSwapchain()) return resultForSkippedFrame();              // step 9
+
+    const u32 slot = static_cast<u32>(mFrameIndex % B::kFramesInFlight);
+    auto &queue = mDevice.GraphicsQueue();
+    queue.WaitValue(mSlotTarget[slot]);
+
+    const auto image = mSwapchain->Acquire();
+    if (!image.Valid()) {
+        mSwapchainDirty = true;
+        return resultForSkippedFrame();                                  // nothing has changed yet
+    }
+
+    // From here on this frame is submitted, whatever happens.
+    mDevice.GetDeletionQueue().BeginSlot(slot);
+    FrameContext<B> &frame = mFrames[slot];
+    frame.BeginFrame(mFrameIndex);
+
+    record(frame, image);
+
+    const std::array waits{ image.AcquireWait() };
+    const std::array signals{ image.PresentSignal() };
+    mSlotTarget[slot] = queue.Submit(frame.Lists(QueueType::Graphics), waits, signals);
+
+    if (!mSwapchain->Present(image) || image.SubOptimal) mSwapchainDirty = true;
+    ++mFrameIndex;
+    return mDevice.DeviceLost() ? FrameResult::DeviceLost : FrameResult::Rendered;
+}
+```
+
+- **Acquire comes before `BeginSlot`**, so a skipped frame changes nothing. `mSlotTarget` keeps a value that's already
+  reached, so the next attempt doesn't wait forever.
+- **`SubOptimal` still draws.** See [Errors](../architecture.md#errors).
+- `mSlotTarget` starts at 0, which the timeline has already passed.
+- Move the drawing half of `test()` into a temporary `RecordTriangle(VulkanCommandList &, ...)` in
+  `vulkan_renderer.cpp`, called behind `if constexpr (B::kType == GraphicsAPI::Vulkan)`. Phase 3 deletes it.
+- Replace the two per-frame `RendererVector`s with `std::array`.
+
+### 9. Resize, minimise and errors
+
+```mermaid
+stateDiagram-v2
+    [*] --> Ready
+    Ready --> Dirty: resize, out of date, suboptimal, VSync changed
+    Dirty --> Hidden: size is 0 x 0
+    Hidden --> Dirty: size is not 0 x 0
+    Dirty --> Ready: recreate
+    Ready --> SurfaceLost: surface lost
+    SurfaceLost --> Dirty: new surface
+```
+
+- **`OnWindowResize` stores the size and sets a flag.** Nothing else. GLFW calls it in the middle of event handling.
+- **Recreating happens in one place**, `updateSwapchain()`, at the top of `Render`. It waits for the graphics queue,
+  calls `Recreate`, and recreates the depth image at the size the swapchain **actually** got.
+- If the surface reports its own size, that wins over what GLFW says. `Recreate` already does this.
+- `InvalidSizeForVulkanSwapchain` means hidden: return `Skipped` and try again next frame.
+- Use `mSwapchain->Extent()` and `ImageFormat()` everywhere. `test()` uses the window size, and the pipeline assumes
+  `Format::BGRA8Unorm`.
+- `vulkan_results.cppm` holds one pure function from `VkResult` to `{ Ok, Dirty, SurfaceLost, DeviceLost, Fatal }`.
+  Acquire, present and recreate all use it.
+- Fix [bug 17](../known-bugs.md#17-semaphores-are-destroyed-while-presenting): with swapchain maintenance, give each
+  present a fence. Otherwise destroy the old swapchain before its semaphores.
+
+### 10. Run without a window
+
+- `DeviceCreationInfo::Headless`: no surface extensions, no swapchain extension, and selection doesn't require
+  presenting.
+- `Render` draws into an image of the configured size, and submits with no waits and no signals.
+- Add `CapturedImage ReadBackForTest()` for now: copy to a CPU-visible buffer, wait, return the pixels. Phase 6 replaces
+  it with `RequestCapture`.
+
+### 11. Redesign `RendererBackend`
+
+- Add the queue, pool, swapchain and context functions from [api-design.md](../api-design.md#the-backend-interface) that
+  exist after steps 4–8. Command functions arrive in phase 3 with the passes that need them.
+- `Submit` returns `u64`. Remove `NextSignalValue`, `test()`, `kUsesBindlessHeap` and `kHasTimelineSync`.
+- Update the three mocks to match. The mock queue counts values and records `Submit(n)` and `Wait(n)` events.
+- In `vulkan_renderer.cpp`, add `template class` lines for `Device`, `FrameContext`, `DeletionQueue`, `TransientPool`
+  and `TransientRegistry` with `VulkanBackend`.
+- Delete from the context: `test()`, `mFrameResources`, `createCommandBuffers`, `createSynchronizationResources`,
+  `frameIndex`, `nextSignalValue`, `MaxFramesInFlight`, `mSwapchain`, the depth image.
+
+## Common mistakes
+
+| Mistake | Result |
+|---|---|
+| Freeing deleted objects before the wait, or on a skipped frame | Rare crashes and wrong textures |
+| Returning early after a **suboptimal** acquire | A semaphore stays signalled, and a later acquire fails validation |
+| Recreating the swapchain inside the resize callback | Destroys images the GPU is drawing |
+| Wrapping acquire or present in `VE_VK_CHECK` | Resizing becomes a fatal error |
+| Creating command pools in a constructor | The device doesn't exist yet |
+| Using the window size instead of the swapchain's | Out-of-range viewport on high-DPI screens and Wayland |
+
+## Cost
+
+| Change | Per frame | Allocates | Debug cost |
+|---|---|---|---|
+| Frame loop | O(1) | No | None |
+| `Submit` | O(lists) | No | One thread-id comparison |
+| Resetting pools | O(workers × queues) | No | None |
+| `BeginSlot` | O(freed objects) | No | None |
+| Recreating the swapchain | Only on change | Yes | — |
+
+## Tests
+
+| File | Covers |
+|---|---|
+| `tests/src/vulkan/device_selection_tests.cpp` | One missing feature at a time; scoring order; separate present family; headless requirements |
+| `tests/src/vulkan/result_mapping_tests.cpp` | Every result in the errors table |
+| `tests/src/renderer/common/deletion_queue_tests.cpp` | Bugs 2, 3 and 14, with 2 and 3 frames in flight and 1, 4 and 16 workers; push after a skipped frame |
+| `tests/src/renderer/renderer_impl_tests.cpp` | Order of events; failed acquire changes nothing; suboptimal still presents; dirty flag; hidden window; device lost |
+| `tests/src/renderer/common/frame_context_tests.cpp` | Pools reset once per frame; every (worker, queue) pair gets its own list |
+| `tests/src/application/device_creation_info_tests.cpp` | Settings reach the renderer; resize before start |
+| `tests/src/vulkan/headless_tests.cpp` `[gpu]` | Starts, draws the triangle, reads it back, shuts down, zero messages |
+
+`tests` can't import the Vulkan library's private modules. [Testing private
+modules](../testing.md#testing-private-modules) says what to do.
+
+By hand: resize continuously for 30 seconds; minimise and restore ten times; start with the validation layer hidden;
+start with `VULKYRIE_DEVICE=llvmpipe`.
+
+## Done when
+
+- [ ] `vulkan_context.cppm` has no per-frame members and no `test()`
+- [ ] Resizing, minimising and restoring give zero validation messages
+- [ ] No file in the repo mentions OpenGL or glad, apart from past plans
+- [ ] The triangle is drawn and read back without a window, on both drivers
+- [ ] Every bug listed at the top has a test that failed before its fix

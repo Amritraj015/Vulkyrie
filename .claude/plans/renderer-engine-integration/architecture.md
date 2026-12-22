@@ -1,0 +1,261 @@
+# Architecture
+
+How the finished system is divided, who owns what, and what happens in one frame. The public functions are in
+[api-design.md](api-design.md). Terms are explained in [glossary.md](glossary.md).
+
+- [Libraries](#libraries)
+- [Ownership](#ownership)
+- [Inside the renderer](#inside-the-renderer)
+- [One frame](#one-frame)
+- [Lifetimes on the GPU](#lifetimes-on-the-gpu)
+- [Threads](#threads)
+- [Errors](#errors)
+- [Conventions](#conventions)
+- [Rules](#rules)
+- [Where later features attach](#where-later-features-attach)
+
+## Libraries
+
+Five are new: `assets`, `asset_import`, `shader_compiler`, `world`, `ui`. One is removed: `open_gl`.
+
+| Library | Holds | PUBLIC deps | PRIVATE deps | Third-party | Phase |
+|---|---|---|---|---|---|
+| `rhi` | Formats, descriptors, barriers, the `RendererBackend` concept | Core | — | — | 1 |
+| `renderer` | `Renderer`, `RendererImpl<B>`, `Device<B>`, frame graph, passes, `FramePacket` | Memory, Jobs, RHI | — | — | 1–6 |
+| `vulkan` | The Vulkan backend and `CreateVulkanRenderer` | RHI, Renderer | Memory | volk, VMA, GLFW | 1–4 |
+| `shader_compiler` | Slang source → `ShaderBlob`, for hot reload | RHI | — | Slang | 7 |
+| `ui` | ImGui context, window input, `UIDrawData` output | Platform, Renderer | — | ImGui, GLFW | 5 |
+| `assets` | Asset ids, file formats, background loading | Jobs | Memory | zstd | 7 |
+| `asset_import` | OBJ/glTF/images → engine files | Assets | Jobs | assimp, meshoptimizer, mikktspace, basisu, stb, nlohmann-json | 7 |
+| `ecs` | Entity ids, `ComponentPool<T>` | Core | — | — | 8 |
+| `scene` | Entities, transforms, components, save and load | ECS, Assets | — | nlohmann-json | 8 |
+| `world` | A running scene: `PhysicsWorld`, `PhysicsBridge`, `RenderAssetCache`, frame extraction | Scene, Physics, Renderer | Jobs | — | 7, 8 |
+| `application` | `Application`, layers, the frame loop, `CameraController` | World, UI, Renderer, Platform | Vulkan, RHI | — | 1, 5, 8 |
+
+```mermaid
+graph BT
+    renderer --> rhi
+    renderer --> jobs
+    vulkan --> renderer
+    assets --> jobs
+    asset_import --> assets
+    shader_compiler --> rhi
+    scene --> ecs
+    scene --> assets
+    physics --> ecs
+    world --> scene
+    world --> physics
+    world --> renderer
+    ui --> platform
+    ui --> renderer
+    application --> world
+    application --> ui
+    application --> vulkan
+```
+
+**What the arrows guarantee.** CMake refuses an import from a library that isn't linked, so these hold without review:
+
+- `renderer` can't see entities, asset files or physics.
+- `scene` can't see the GPU or the physics engine. It loads and saves in a tool that has no window.
+- `physics` can't see the scene.
+- A game that doesn't link `asset_import` or `shader_compiler` contains neither. Only the editor and `vulky-cli` link
+  them.
+
+## Ownership
+
+**The scene owns descriptions. Each subsystem owns the runtime copy it builds from them.** A runtime copy can always be
+deleted and rebuilt from the scene. The scene is never rebuilt from a runtime copy.
+
+| Description (saved to disk) | Runtime copy (never saved) | Who builds it |
+|---|---|---|
+| `RigidBodyComponent`, collider components | A body and colliders in `PhysicsWorld` | `PhysicsBridge` |
+| `MeshComponent` (an asset reference) | `MeshHandle`, `MaterialHandle`, `TextureHandle` | `RenderAssetCache` |
+| `LocalTransform` | World matrix | `Scene::UpdateWorldTransforms` |
+| `.slang` source | Shader modules and pipelines | `ShaderModuleCache`, `PipelineCache` |
+
+One value flows back: the position of a moving body. The bridge writes it to the scene once per physics step.
+[scene-and-physics.md](scene-and-physics.md#who-owns-a-position) has the exact rule.
+
+```
+Application
+ ├─ Platform                 the window; outlives the renderer
+ ├─ Renderer                 the GPU
+ ├─ AssetServer              files → decoded assets
+ ├─ RenderAssetCache         decoded assets → GPU handles; shared by every World
+ ├─ UIContext                ImGui
+ └─ LayerStack
+     └─ your layer
+         └─ World            one running scene; the editor has an edit World and, while playing, a play World
+             ├─ Scene
+             └─ PhysicsBridge ─ PhysicsWorld
+```
+
+`RenderAssetCache` belongs to the application, not to `World`. Pressing Play creates a second `World` from a copy of the
+scene, and both must share the same GPU meshes or Play would upload everything again.
+
+## Inside the renderer
+
+```
+RendererImpl<B>          the frame loop, the frame index, the swapchain, the handle tables
+  FrameGraph<B>          order, barriers, transient textures, pass timing
+  Passes                 depth → lighting → tonemap → UI, each a function that adds one pass
+  Device<B>              shader, pipeline and transient caches; deletion queue; uploads; bindless table
+    B::Context           creates and destroys GPU objects. Nothing else.
+```
+
+**Each layer calls only the one below it.** `volk.h` appears only under `engine/vulkan/internal/`.
+
+- `Renderer` is the only class with virtual functions. An app makes a handful of virtual calls per frame, whatever the
+  scene size.
+- Everything below it is a template over the backend and is checked by the `RendererBackend` concept.
+- A pass is a free function template, `AddDepthPass(FrameGraph<B> &, const SceneResources &, ...)`, in
+  `engine/renderer/passes/`. Adding a feature means adding a pass file and one call in `RendererImpl::buildGraph`.
+
+**Why a concept instead of virtual functions below `Renderer`.** Recording a draw is a direct call, handles are plain
+values with their size checked at compile time, and a missing backend function fails the build. The costs: every
+template compiles once per backend, and the concept only protects what it lists. A template that calls something the
+concept doesn't require compiles until first use, so **every backend function `renderer` calls must be in the concept**,
+and every template is instantiated explicitly in the backend's `*_renderer.cpp`.
+
+## One frame
+
+| # | Step | Where | Cost |
+|---|---|---|---|
+| 1 | Poll window events | `Platform::PollEvents` | |
+| 2 | Finish loaded assets: hand GPU data to the renderer, publish handles | `AssetServer::Update`, `RenderAssetCache::Update` | O(finished), capped per frame |
+| 3 | Update layers: input, gameplay, editor tools | `Layer::OnUpdate` | |
+| 4 | Physics in fixed steps, then world matrices | `World::Update` | O(awake bodies + changed transforms) |
+| 5 | Build the UI | `Layer::OnUI` | |
+| 6 | Build the snapshot | `World::Extract` → `FramePacket` | O(visible components), in an arena |
+| 7 | Recreate the swapchain if the window changed | `RendererImpl::Render` | rare |
+| 8 | Wait until the GPU has finished this frame slot | `Queue::WaitValue` | the only place the CPU waits |
+| 9 | Acquire the window image. On failure, return `Skipped` | `Swapchain::Acquire` | |
+| 10 | Free objects this slot's old frame was using | `DeletionQueue::BeginSlot` | O(freed) |
+| 11 | Read last results of this slot: pass timings, picks, captures | `GpuProfiler`, readback buffers | never waits |
+| 12 | Cull, sort and batch instances; write per-frame buffers | `ParallelFor`, `UploadRing` | O(instances), no allocation |
+| 13 | Declare passes, compile the graph | `FrameGraph::Compile` | O(passes + accesses) |
+| 14 | Record | `FrameGraph::Execute`, or `RecordParallel` from phase 11 | |
+| 15 | Submit, then present | `Queue::Submit`, `Swapchain::Present` | |
+
+Steps 8–10 must stay in this order. [Lifetimes on the GPU](#lifetimes-on-the-gpu) says why.
+
+**The snapshot is the boundary.** The renderer reads `FramePacket` and its own handle tables, never the scene. After
+step 6 nothing the renderer needs can change under it, which is what lets a render thread be added later.
+
+## Lifetimes on the GPU
+
+The CPU prepares frame N while the GPU may still draw frame N−1. `kFramesInFlight = 2` frames can be alive, and each
+uses one **slot** (`N % 2`): its command pools, upload memory and deletion bucket.
+
+**An object may be freed only when every frame that could use it has finished.** The scheme:
+
+1. Every submit signals the queue's timeline (a counter that only goes up) and returns the value. The slot stores it.
+2. Before a slot is reused, the CPU waits for its stored value.
+3. Deleting anything puts it in the current slot's bucket. The bucket is emptied when that slot is next reused.
+
+The invariants, each of which breaks something if it's violated:
+
+| Invariant | What breaks otherwise |
+|---|---|
+| Empty a slot's bucket **after** waiting for that slot | Frees objects the GPU is reading |
+| Empty it **exactly once per submitted frame**, so only after `Acquire` succeeds | A skipped frame would empty it twice, freeing objects deleted since the last frame, which the previous frame may still use |
+| New deletions go into the slot **being started**, not the next one | They would be freed one frame too early ([bug 14](known-bugs.md)) |
+| A freed bindless slot goes through the same bucket | A frame in flight would sample another texture |
+| The timeline's start value is `kFramesInFlight` and its first signal is `kFramesInFlight + 1` | The first frames would wait forever |
+
+A frame that returns `Skipped` changes nothing: no frame index, no bucket, no slot value. The next `Render` finds the
+slot's value already reached.
+
+## Threads
+
+| Work | Thread |
+|---|---|
+| Window events, layers, scene edits, UI, every `Renderer` call | Main |
+| Submitting to a queue | Main. Vulkan requires one thread at a time per queue; Debug builds assert it's always the same one |
+| Reading files | One I/O thread in `AssetServer` |
+| Decompressing, copying into upload memory, culling, recording passes | Job workers |
+
+- **The I/O thread never schedules jobs.** The job system runs a job inline when it's submitted from a thread it doesn't
+  own (`engine/jobs/job_system.cppm`, "Foreign threads"), so decoding would run on the I/O thread one file at a time.
+  The thread puts finished reads in a queue; the main thread schedules the decode jobs.
+- **Per-worker storage** is indexed by `JobSystem::CurrentWorkerIndex()`: 0 is the main thread, 1 to N the pool. Arrays
+  are sized by `JobSystem::WorkerCount()`.
+- **A render thread isn't built, but nothing blocks one.** `FramePacket` is self-contained, resource calls are already
+  recorded as requests, and `Render` is one function. Adding it means keeping two or three packets instead of one and
+  moving steps 7–15 to that thread.
+
+## Errors
+
+| Kind | How it's reported | Example |
+|---|---|---|
+| Startup fails | `StatusCode`, which becomes the exit code of `main`. Append new values; inserting one renumbers the rest | No GPU with the needed features |
+| A frame can't be drawn right now | `FrameResult::Skipped`. Normal, not logged | Window minimised |
+| The GPU is lost | `FrameResult::DeviceLost`. The application saves and stops | Driver reset |
+| A resource can't be created | An error in the log with its name, and an invalid handle. Draws use a visible fallback | A corrupt texture |
+| An import fails | The old version stays loaded and the error shows in the editor | A half-saved file |
+| Misuse | `VASSERT` in Debug. Release uses the fallback | Drawing a destroyed mesh |
+
+**`VE_VK_CHECK` must not wrap `vkAcquireNextImageKHR` or `vkQueuePresentKHR`.** Their "error" results are normal:
+
+| Result | Semaphore | Do |
+|---|---|---|
+| Acquire: `VK_SUCCESS` | Signalled | Draw |
+| Acquire: `VK_SUBOPTIMAL_KHR` | **Signalled** | Mark the swapchain dirty, but draw and present this frame. Returning early would leave a signalled semaphore that nothing waits on |
+| Acquire: `VK_ERROR_OUT_OF_DATE_KHR` | Not signalled | Mark dirty, return `Skipped` |
+| Present: `VK_SUBOPTIMAL_KHR`, `VK_ERROR_OUT_OF_DATE_KHR` | Consumed | Mark dirty |
+| Either: `VK_ERROR_SURFACE_LOST_KHR` | Not signalled | Recreate the surface and the swapchain, not the device |
+| Either: `VK_ERROR_DEVICE_LOST` | — | `MarkDeviceLost()`, return `DeviceLost` |
+
+**Validation layers warn; they never stop the app.** A missing layer logs a warning that names the fix (install the
+layer, or set `VK_ADD_LAYER_PATH`, which a shell may export but an app started from an IDE doesn't see). Object names
+and pass labels use `VK_EXT_debug_utils`, which works without the layer.
+
+## Conventions
+
+| Topic | Convention |
+|---|---|
+| Units | Metres, kilograms, seconds, radians |
+| Axes | Right-handed, Y up. The camera looks down −Z. glTF uses [the same axes and units](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#coordinate-system-and-units), so its data is stored unchanged |
+| Front faces | Counter-clockwise |
+| Matrices | Column-major, column vectors: `clip = Projection * View * World * position`. World matrices are `glm::mat4x3` (48 bytes), which is `float3x4` in Slang |
+| Clip space | Y up, depth 0 to 1. The Vulkan backend flips Y with a negative viewport height; nothing above it knows |
+| Depth | Reversed: 1 at the near plane, 0 at infinity. Clear to 0, compare `GreaterEqual`. It keeps precision far from the camera. Don't use `glm::perspective`, which builds neither reversed nor 0-to-1 depth by default; use `MakePerspective` (`renderer/math/projection.cppm`) |
+| Colour | Lighting is linear. Base colour and emissive textures use sRGB formats, so the GPU converts on read. Normal, metal/roughness and occlusion textures are linear, as [glTF requires](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#materials) |
+| Window image | A UNORM format. **The tonemap shader does the final sRGB encoding**, and the UI, whose colours are already encoded, draws after it |
+| Light units | Sun in lux, point lights in candela, exposure in EV100 (glTF's light extension uses the same light units) |
+| Shader and C++ structs | Scalar layout on both sides (`-fvk-use-scalar-layout`). Every shared struct has a `static_assert` on its size and offsets |
+
+## Rules
+
+Checked in review for every phase.
+
+1. **Nothing in the frame loop allocates.** Use fixed arrays, the frame arena, or a vector that keeps its capacity. A
+   test counts allocations after warm-up.
+2. **Above the backend, pass handles and indices**, never API pointers.
+3. **Only `RendererImpl` knows the frame index.** Everything else receives it.
+4. **Every `VkResult` in the frame loop is checked.**
+5. **Every GPU object gets a name when it's created.**
+6. **No barrier is written by hand.** Passes declare what they read and write.
+7. **No pipeline is created during a frame.** They're built when a material loads.
+8. **Per-frame work on the CPU is at most O(visible instances)**; lookups are O(1).
+9. **Backend differences are `constexpr` constants or capabilities**, never `if (api == Vulkan)`.
+10. **A green build proves the templates compile.** Only a run with validation on proves they work.
+
+## Where later features attach
+
+None of these are in this plan. Each has a place that doesn't require a redesign.
+
+| Feature | Attaches at |
+|---|---|
+| Shadows | A new pass before lighting, with its own view. `ViewInfo` is already per pass, and the culling function takes any view. The light loop gains one factor |
+| Sky lighting and reflections | Textures in the bindless table and one more term in `EvaluateLighting` (`shaders/shared/lighting.slang`) |
+| Skeletal animation | A compute pass that writes skinned vertices to a transient buffer. `GpuInstance` points at that buffer instead of the mesh, because shaders reach vertices by pointer |
+| Texture streaming | `RenderAssetCache` chooses which mips to load. The file format already stores each mip separately |
+| More lights | Replace the loop in `EvaluateLighting` with a lookup by screen area |
+| Render thread | `FramePacket` queue between steps 6 and 7 |
+| Async compute | `ResourceUsage::Queue` already exists; the graph needs to schedule passes onto queues and signal between them |
+| Ray tracing | Acceleration structures built from `GeometryPool` buffers; `VulkanDeviceCapabilities` already records support |
+| Memory sharing by byte offset | `FrameGraph` already plans it. `Context` needs a heap object ([phase 3, step 5](phases/03-frame-graph-on-vulkan.md)) |
+| Smoother edges (anti-aliasing), bloom, ambient occlusion | Passes between lighting and tonemap, or after it. Methods that blend frames over time also need last frame's matrices, which phase 11 keeps |
+| Game UI toolkit | Produces `UIDrawData`, like ImGui does |
+| Another backend | [portability.md](portability.md) |
