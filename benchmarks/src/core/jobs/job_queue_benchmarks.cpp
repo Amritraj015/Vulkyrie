@@ -1,5 +1,5 @@
-// The Chase-Lev deque on its own, with the scheduler stripped away (hence the engine/src include
-// path in benchmarks/CMakeLists.txt — the deque is a private header). These numbers are the floor
+// The Chase-Lev deque on its own, with the scheduler stripped away (a public module only so tests and benchmarks can
+// import it). These numbers are the floor
 // under every job-system number: whatever a push/pop pair costs here is paid by every job that is
 // ever queued, so a regression that shows up in dispatch overhead can be attributed here or ruled
 // out from here.
@@ -10,8 +10,8 @@
 
 import std;
 import benchmarks.support.benchmark_support;
-import vulkyrie.core.jobs.job_queue;
-import vulkyrie.types;
+import vulkyrie.jobs.job_queue;
+import vulkyrie.core.types;
 
 using namespace Vulkyrie;
 

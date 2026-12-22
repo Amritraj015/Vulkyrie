@@ -9,12 +9,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 import std;
-import vulkyrie.core.jobs.job_system;
+import vulkyrie.jobs.job_system;
 import vulkyrie.memory.memory_tracker;
-import vulkyrie.types;
+import vulkyrie.core.types;
 import vulkyrie.memory.memory_scope;
 import vulkyrie.memory.memory_tag;
-import vulkyrie.core.jobs.job;
+import vulkyrie.jobs.job;
 
 using namespace Vulkyrie;
 

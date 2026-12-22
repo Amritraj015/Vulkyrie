@@ -4,7 +4,7 @@ module;
 
 export module tests.core.jobs.jobs_test_support;
 
-import vulkyrie.core.jobs.job_system;
+import vulkyrie.jobs.job_system;
 
 // Shared support for the job tests that rebuild the job system around a custom configuration.
 // Restoration is RAII rather than a call at the end of the test body because a failed assertion

@@ -7,7 +7,7 @@ import benchmarks.support.benchmark_support;
 import vulkyrie.core.types.pair;
 import vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;
 import vulkyrie.physics.collision.shapes.aabb;
-import vulkyrie.types;
+import vulkyrie.core.types;
 
 using namespace Vulkyrie;
 

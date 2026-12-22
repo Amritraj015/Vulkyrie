@@ -3,7 +3,7 @@
 # ---------------------------
 file(GLOB_RECURSE ENGINE_SOURCES
     CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp
 )
 
 add_library(engine STATIC ${ENGINE_SOURCES})
@@ -18,7 +18,7 @@ target_compile_features(engine PUBLIC cxx_std_26)
 # ---------------------------
 # Generated as the module `vulkyrie.core.version`, added to the public module set below.
 configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/include/core/version.cppm.in
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/version.cppm.in
     ${CMAKE_CURRENT_BINARY_DIR}/generated/core/version.cppm
     @ONLY
 )
@@ -28,12 +28,11 @@ configure_file(
 # ---------------------------
 target_include_directories(engine
     PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/core>
     PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/vulkan/internal
         # ${Stb_INCLUDE_DIR}
-        ${STB_INCLUDE_DIRS} # Defined in Dependencies.cmake in the root directory.
+        ${STB_INCLUDE_DIRS} # Defined in cmake/Dependencies.cmake.
 )
 
 # ---------------------------
@@ -66,35 +65,27 @@ target_compile_definitions(engine
 # ---------------------------
 # Modules
 # ---------------------------
-file(GLOB_RECURSE ENGINE_PUBLIC_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/include/*.cppm)
-file(GLOB_RECURSE ENGINE_PRIVATE_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cppm)
+file(GLOB_RECURSE ENGINE_PUBLIC_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cppm)
 
-# Private modules the tests import directly, so they go in the public set.
-set(ENGINE_TEST_VISIBLE_MODULES_REGEX "/src/core/(jobs/job_queue|log_formatting)\\.cppm$")
-set(ENGINE_TEST_VISIBLE_MODULES ${ENGINE_PRIVATE_MODULES})
-list(FILTER ENGINE_TEST_VISIBLE_MODULES INCLUDE REGEX ${ENGINE_TEST_VISIBLE_MODULES_REGEX})
-list(FILTER ENGINE_PRIVATE_MODULES EXCLUDE REGEX ${ENGINE_TEST_VISIBLE_MODULES_REGEX})
+# Modules under a library's internal/ folder are private.
+set(ENGINE_PRIVATE_MODULES ${ENGINE_PUBLIC_MODULES})
+list(FILTER ENGINE_PRIVATE_MODULES INCLUDE REGEX "^${CMAKE_CURRENT_SOURCE_DIR}/[^/]+/internal/")
+list(REMOVE_ITEM ENGINE_PUBLIC_MODULES ${ENGINE_PRIVATE_MODULES})
 
-# Each set only when non-empty: CMake builds the engine's modules again for each importing target, and generation fails
-# when that copy has no sources.
-if(ENGINE_PUBLIC_MODULES OR ENGINE_TEST_VISIBLE_MODULES)
-    target_sources(engine
-        PUBLIC
-            FILE_SET CXX_MODULES
-            BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR}/generated
-            FILES ${ENGINE_PUBLIC_MODULES} ${ENGINE_TEST_VISIBLE_MODULES} ${CMAKE_CURRENT_BINARY_DIR}/generated/core/version.cppm
-    )
-endif()
+target_sources(engine
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/generated
+        FILES ${ENGINE_PUBLIC_MODULES} ${CMAKE_CURRENT_BINARY_DIR}/generated/core/version.cppm
+)
 
-if(ENGINE_PRIVATE_MODULES)
-    target_sources(engine
-        PRIVATE
-            FILE_SET engine_private_modules
-            TYPE CXX_MODULES
-            BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
-            FILES ${ENGINE_PRIVATE_MODULES}
-    )
-endif()
+target_sources(engine
+    PRIVATE
+        FILE_SET engine_private_modules
+        TYPE CXX_MODULES
+        BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}
+        FILES ${ENGINE_PRIVATE_MODULES}
+)
 
 # ---------------------------
 # Compile shaders, use ${SLANG_EXECUTABLE}

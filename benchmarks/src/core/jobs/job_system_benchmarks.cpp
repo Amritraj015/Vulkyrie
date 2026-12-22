@@ -9,9 +9,9 @@
 
 import std;
 import benchmarks.support.benchmark_support;
-import vulkyrie.core.jobs.job_system;
-import vulkyrie.types;
-import vulkyrie.core.jobs.job;
+import vulkyrie.jobs.job_system;
+import vulkyrie.core.types;
+import vulkyrie.jobs.job;
 
 using namespace Vulkyrie;
 

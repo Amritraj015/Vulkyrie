@@ -6,7 +6,7 @@
 import std;
 import vulkyrie.memory.allocators.arena_allocator;
 import vulkyrie.memory.memory_tracker;
-import vulkyrie.types;
+import vulkyrie.core.types;
 import vulkyrie.memory.memory_tag;
 
 using namespace Vulkyrie;

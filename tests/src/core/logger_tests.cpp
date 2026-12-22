@@ -12,7 +12,7 @@ import vulkyrie.core.logger;
 import vulkyrie.core.log_formatting;
 import vulkyrie.memory.memory_tag;
 import vulkyrie.memory.memory_tracker;
-import vulkyrie.types;
+import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
 
 using namespace Vulkyrie;

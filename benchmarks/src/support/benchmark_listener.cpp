@@ -1,4 +1,4 @@
-// The benchmark binary gets its `main` from Catch2, not from `engine/src/main.cpp`, so engine
+// The benchmark binary gets its `main` from Catch2, not from `engine/main/main.cpp`, so engine
 // subsystems with an explicit lifecycle are brought up here — once per run, before the first
 // benchmark, and torn down after the last one. A benchmark for any subsystem can therefore assume
 // the engine is in its normal running state; add subsystems here as they grow benchmarks.
@@ -6,7 +6,7 @@
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
 
-import vulkyrie.core.jobs.job_system;
+import vulkyrie.jobs.job_system;
 import vulkyrie.core.logger;
 
 namespace {

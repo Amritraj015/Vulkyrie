@@ -6,8 +6,8 @@ import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.renderer.common.transient_registry;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.static_string;
-import vulkyrie.renderer.rhi.resource_types;
-import vulkyrie.renderer.rhi.rhi_types;
+import vulkyrie.rhi.resource_types;
+import vulkyrie.rhi.rhi_types;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::RendererTests;

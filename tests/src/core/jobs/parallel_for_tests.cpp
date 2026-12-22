@@ -1,9 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 import std;
-import vulkyrie.core.jobs.parallel_for;
-import vulkyrie.types;
-import vulkyrie.core.jobs.job_system;
+import vulkyrie.jobs.parallel_for;
+import vulkyrie.core.types;
+import vulkyrie.jobs.job_system;
 
 using namespace Vulkyrie;
 

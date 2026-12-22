@@ -1,5 +1,5 @@
-// Single-threaded semantics of the private Chase-Lev deque (hence the engine/src include path in
-// tests/CMakeLists.txt). The contention stress in job_queue_stress_tests.cpp proves nothing is lost
+// Single-threaded semantics of the job system's Chase-Lev deque, a public module only so tests and benchmarks can import
+// it. The contention stress in job_queue_stress_tests.cpp proves nothing is lost
 // or duplicated, but it deliberately ignores *which* end a value came out of — so the properties
 // the scheduler actually leans on are unchecked: the owner pops newest-first (cache-hot), thieves
 // take oldest-first (the long tail of work), a push is rejected only at full capacity (the cue to
@@ -8,8 +8,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 import std;
-import vulkyrie.core.jobs.job_queue;
-import vulkyrie.types;
+import vulkyrie.jobs.job_queue;
+import vulkyrie.core.types;
 
 using namespace Vulkyrie;
 

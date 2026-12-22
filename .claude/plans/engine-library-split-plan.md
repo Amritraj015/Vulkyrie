@@ -430,12 +430,22 @@ committed once he approves: one commit per step. The test suite runs once, after
    over `engine/`, `tests/`, `benchmarks/`, `editor/`, `examples/` (code and comments) finds nothing outside
    `renderer/backup/` and the sandbox layer demos.
 
+   **Done (2026-12-21).**
+   - 376 files moved and 64 modules renamed. The script rewrote 300 files, and git sees 372 renames.
+   - The umbrellas got their final contents here, not in step 4. Their comment keeps today's wording with the new
+     paths ("engine files import the specific module, or any edit under engine/<lib>/ recompiles them"), which
+     stays true once step 4 makes the rule a build error.
+   - `job_queue` is imported by tests and benchmarks, so the jobs umbrella says so.
+   - Five test and benchmark comments that named `engine/src` were rewritten: the job queue is "a public module
+     only so tests and benchmarks can import it", and Catch2's `main` replaces `engine/main/main.cpp`.
+   - `clang-all-debug` and `gcc-all-debug` build, and `clang-format` passes on all 357 touched files.
+
 4. **Split into libraries.**
    - Write `engine/<lib>/CMakeLists.txt` for the 14 libraries and `main/`, using decision 1's tables.
      `engine/CMakeLists.txt` becomes the `add_subdirectory` list in dependency order (core, memory, jobs, ecs,
      platform, rhi, renderer, vulkan, open_gl, physics, audio, networking, scene, application, main) plus
      `Vulkyrie::Engine`.
-   - Rewrite the umbrellas, listing each library's public modules by hand:
+   - Rewrite the umbrellas (done in step 3), listing each library's public modules by hand:
      - `vulkyrie.core`: core's public modules, `version` included, `log_formatting` excluded;
      - `vulkyrie.memory`;
      - `vulkyrie.jobs`: without `job_queue`;

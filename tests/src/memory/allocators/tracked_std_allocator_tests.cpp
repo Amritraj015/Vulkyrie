@@ -9,7 +9,7 @@ import tests.memory.memory_test_support;
 import vulkyrie.memory.allocators.tracked_std_allocator;
 import vulkyrie.memory.allocators.untracked_allocator;
 import vulkyrie.memory.memory_tracker;
-import vulkyrie.types;
+import vulkyrie.core.types;
 import vulkyrie.memory.memory_scope;
 import vulkyrie.memory.memory_tag;
 

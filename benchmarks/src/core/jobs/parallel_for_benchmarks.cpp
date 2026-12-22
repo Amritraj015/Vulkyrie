@@ -8,8 +8,8 @@
 
 import std;
 import benchmarks.support.benchmark_support;
-import vulkyrie.core.jobs.parallel_for;
-import vulkyrie.types;
+import vulkyrie.jobs.parallel_for;
+import vulkyrie.core.types;
 
 using namespace Vulkyrie;
 
