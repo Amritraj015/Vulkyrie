@@ -25,7 +25,7 @@ the table. Everything links statically. A library lists every engine library it 
 | `audio/` | `Vulkyrie::Audio` | Audio clips and sources, the audio system | Core | Memory | `OpenAL::OpenAL` |
 | `networking/` | `Vulkyrie::Networking` | Client and server | Core | — | — |
 | `scene/` | `Vulkyrie::Scene` | The camera | Core, Platform | — | — |
-| `application/` | `Vulkyrie::Application` | `Application`, layers and the layer stack, the choice of renderer backend | Core, Platform, Renderer | RHI, Vulkan | — |
+| `application/` | `Vulkyrie::Application` | `Application`, layers and the layer stack, the choice of renderer backend | Core, Platform, Renderer, RHI | Jobs, Vulkan | — |
 | `main/` | `Vulkyrie::Main` | The program's `main` | Core | Memory, Jobs, Application | — |
 | `engine/*.cppm` | `Vulkyrie::Engine` | The umbrella modules | The twelve libraries the umbrellas re-export: all but `vulkan` and `main` | — | — |
 
@@ -94,11 +94,11 @@ graph BT
   ([Module Visibility](https://cmake.org/cmake/help/v4.5/manual/cmake-cxxmodules.7.html#module-visibility)): only
   its implementation files and other `internal/` modules can. The folder is `internal` because `private` is a
   keyword and can't appear in a module name.
-- **Modules that tests import are public.** `jobs/job_queue.cppm` and `core/log_formatting.cppm` are ordinary public
-  modules, public only so tests and benchmarks can import them. They stay out of the umbrellas.
+- **Modules that tests import are public.** `jobs/job_queue.cppm`, `core/log_formatting.cppm` and
+  `application/device_creation_info.cppm` are ordinary public modules, public only so tests and benchmarks can import them. They stay out of the umbrellas.
 - **Umbrella modules sit in `engine/`, next to their folder:** `engine/physics.cppm` is `vulkyrie.physics`, and
   `engine/vulkyrie.cppm` re-exports the twelve umbrellas. Each lists every public module of its library by hand,
-  except those two and `renderer/renderer_impl.cppm`, which only the backends import. The umbrellas
+  except those three and `renderer/renderer_impl.cppm`, which only the backends import. The umbrellas
   belong to `Vulkyrie::Engine`, which no engine library links, so engine code that imports one fails to build:
   engine code imports the specific modules it uses, and apps and tests import umbrellas. `vulkan`
   has none, because apps never use a backend directly, and `main` has no modules.

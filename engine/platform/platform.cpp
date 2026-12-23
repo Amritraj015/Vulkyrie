@@ -9,7 +9,7 @@ module vulkyrie.platform.platform;
 import std;
 import vulkyrie.core.logger;
 import vulkyrie.platform.events.application.window_closed_event;
-import vulkyrie.platform.events.application.window_resized_event;
+import vulkyrie.platform.events.application.frame_buffer_resized_event;
 import vulkyrie.platform.events.mouse.mouse_moved_event;
 import vulkyrie.platform.events.mouse.mouse_button_pressed_event;
 import vulkyrie.platform.events.mouse.mouse_button_released_event;
@@ -396,8 +396,8 @@ namespace Vulkyrie {
             const u32 newWidth = static_cast<u32>(width);
             const u32 newHeight = static_cast<u32>(height);
 
-            // Create the window resize event.
-            WindowResizedEvent event(newWidth, newHeight);
+            // Create the framebuffer resized event.
+            FrameBufferResizedEvent event(newWidth, newHeight);
 
             // Get the window user pointer.
             const EventCallbackFn &callbackFn = *static_cast<EventCallbackFn *>(glfwGetWindowUserPointer(window));
@@ -526,8 +526,38 @@ namespace Vulkyrie {
         return StatusCode::Successful;
     }
 
-    void Platform::OnUpdate() const {
+    void Platform::PollEvents() const {
         glfwPollEvents();
+    }
+
+    void Platform::WaitForEvents(f32 timeoutSeconds) {
+        glfwWaitEventsTimeout(timeoutSeconds);
+    }
+
+    Extent2D Platform::GetWindowSize() const {
+        if (nullptr == pWindow) {
+            return mWindowProps.Dimensions;
+        }
+
+        i32 width = 0;
+        i32 height = 0;
+
+        glfwGetWindowSize(static_cast<GLFWwindow *>(pWindow), &width, &height);
+
+        return Extent2D{ static_cast<u32>(width), static_cast<u32>(height) };
+    }
+
+    Extent2D Platform::GetFrameBufferSize() const {
+        if (nullptr == pWindow) {
+            return Extent2D(0, 0);
+        }
+
+        i32 width = 0;
+        i32 height = 0;
+
+        glfwGetFramebufferSize(static_cast<GLFWwindow *>(pWindow), &width, &height);
+
+        return Extent2D{ static_cast<u32>(width), static_cast<u32>(height) };
     }
 
     f32 Platform::GetTime() const {

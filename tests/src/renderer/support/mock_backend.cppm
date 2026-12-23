@@ -136,19 +136,24 @@ export namespace Vulkyrie::RendererTests {
             return MockPipeline{};
         }
 
-        void DestroyImage(MockImage) {
+        void DestroyImage(MockImage image) {
+            DestroyedImages.push_back(image.Id);
         }
 
         void DestroyBuffer(MockBuffer) {
+            ++OtherObjectsDestroyed;
         }
 
         void DestroySampler(MockSampler) {
+            ++OtherObjectsDestroyed;
         }
 
         void DestroyShaderModule(MockShaderModule) {
+            ++OtherObjectsDestroyed;
         }
 
         void DestroyPipeline(MockPipeline) {
+            ++OtherObjectsDestroyed;
         }
 
         void WaitIdle() const {
@@ -204,6 +209,12 @@ export namespace Vulkyrie::RendererTests {
          * sequence rather than on individual flags. Reached the same way a real resource type reaches its backend:
          * `context.Device.Context()`. */
         std::vector<std::string> Events;
+
+        /** @brief The id of every image destroyed, in order. */
+        std::vector<u32> DestroyedImages;
+
+        /** @brief How many buffers, samplers, shader modules and pipelines were destroyed. */
+        u32 OtherObjectsDestroyed = 0;
 
         /** @brief Returns only the acquire/release events, for lifetime assertions that should not be disturbed by
          * the access hooks. */

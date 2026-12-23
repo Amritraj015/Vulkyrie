@@ -12,6 +12,8 @@ import vulkyrie.core.status_codes;
 
 export namespace Vulkyrie {
 
+    enum class FrameResult : u8 { Rendered, Skipped, DeviceLost };
+
     class Renderer {
     public:
         VE_DELETE_MOVE_AND_COPY(Renderer);
@@ -23,7 +25,7 @@ export namespace Vulkyrie {
         [[nodiscard]] virtual const DeviceCapabilities &QueryCapabilities() const = 0;
 
         virtual void OnWindowResize(u32 width, u32 height) = 0;
-        virtual void Render() = 0;
+        virtual FrameResult Render() = 0;
         virtual void WaitIdle() = 0;
 
         [[nodiscard]] virtual bool ContextCreated() const noexcept = 0;

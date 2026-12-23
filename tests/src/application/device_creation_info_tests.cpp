@@ -1,0 +1,57 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+import std;
+import vulkyrie;
+import vulkyrie.application.device_creation_info;
+
+using namespace Vulkyrie;
+
+namespace {
+
+    [[nodiscard]] ApplicationSettings MakeSettings() {
+        return ApplicationSettings{
+            .GeneralSettings = { .Name = "SettingsTests", .Version = { 3, 2, 1 } },
+            .GraphicsSettings = { .WindowDimensions = { 640, 480 } },
+        };
+    }
+
+} // namespace
+
+TEST_CASE("MakeDeviceCreationInfo - passes VSync on", "[application]") {
+    const bool enableVSync = GENERATE(true, false);
+
+    ApplicationSettings settings = MakeSettings();
+    settings.GraphicsSettings.EnableVSync = enableVSync;
+
+    REQUIRE(MakeDeviceCreationInfo(settings, {}, { 640, 480 }, 1).EnableVSync == enableVSync);
+}
+
+TEST_CASE("MakeDeviceCreationInfo - passes the worker count on", "[application]") {
+    const u32 workerCount = GENERATE(1U, 4U, 16U);
+
+    REQUIRE(MakeDeviceCreationInfo(MakeSettings(), {}, { 640, 480 }, workerCount).WorkerCount == workerCount);
+}
+
+TEST_CASE("MakeDeviceCreationInfo - takes its size from the framebuffer, not the requested window size", "[application]") {
+    const DeviceCreationInfo info = MakeDeviceCreationInfo(MakeSettings(), {}, { 1280, 960 }, 1);
+
+    REQUIRE(info.FramebufferSize.Width == 1280);
+    REQUIRE(info.FramebufferSize.Height == 960);
+}
+
+TEST_CASE("MakeDeviceCreationInfo - passes the window, application info and validation features on", "[application]") {
+    i32 window = 0;
+    i32 display = 0;
+
+    ApplicationSettings settings = MakeSettings();
+    settings.GraphicsSettings.ValidationSettings.Features = { "sync" };
+
+    const DeviceCreationInfo info = MakeDeviceCreationInfo(settings, { &window, &display }, { 640, 480 }, 1);
+
+    REQUIRE(info.WindowHandle.NativeWindow == &window);
+    REQUIRE(info.WindowHandle.NativeDisplay == &display);
+    REQUIRE(std::string_view{ info.ApplicationInfo.Name.Data() } == "SettingsTests");
+    REQUIRE(info.ApplicationInfo.Version.ToString() == "v3.2.1");
+    REQUIRE(info.ValidationSettings.Features == std::unordered_set<std::string>{ "sync" });
+}

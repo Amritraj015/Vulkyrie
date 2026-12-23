@@ -43,6 +43,8 @@ Destroy a mock image in frame N, and assert its `DestroyImage` comes after the `
 
 ### 3. `DeletionQueue` writes out of bounds
 
+**Status: fixed**, 2026-12-23.
+
 **Where:** `engine/renderer/common/deletion_queue.cppm`. `mBuckets` has `kFramesInFlight` entries; `at()` reads `slot *
 mWorkerCount + worker`. **Fix:** `std::vector<Bucket>` sized `kFramesInFlight * workerCount` in the constructor. Reserve
 small and let buckets grow: today's reserve of up to 1,000 of each of five types would be multiplied by the worker
@@ -51,10 +53,13 @@ once.
 
 ### 4. Settings don't reach the renderer
 
+**Status: fixed**, 2026-12-23.
+
 **Where:** `engine/application/application.cpp`. `DeviceCreationInfo` gets neither worker count nor VSync, so they stay
-1 and `false`. `OnWindowResized` calls `mRenderer->` without a check, but the window exists before the renderer.
+1 and `false`. `OnFrameBufferResized` calls `mRenderer->` without a check, but the window exists before the renderer.
 **Fix:** pass `JobSystem::WorkerCount()` and `EnableVSync`; check for null. **Test:** the function that builds
-`DeviceCreationInfo` from settings is pure; test it. Send a resize event before `Run()`.
+`DeviceCreationInfo` from settings is pure; test it. The null check has no
+test: only the window can raise events.
 
 ### 5. GPU selection misses required features
 

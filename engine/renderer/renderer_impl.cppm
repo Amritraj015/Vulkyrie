@@ -58,7 +58,7 @@ export namespace Vulkyrie {
             (void)height;
         }
 
-        void Render() override {
+        FrameResult Render() override {
             mDevice.GetDeletionQueue().Collect(mStats.FrameIndex);
             mDevice.Transients().ResetFrame();
             mFrameGraph.Reset();
@@ -71,6 +71,8 @@ export namespace Vulkyrie {
             mDevice.Context().test();
 
             ++mStats.FrameIndex;
+
+            return FrameResult::Rendered;
         }
 
         VE_INLINE void WaitIdle() override {

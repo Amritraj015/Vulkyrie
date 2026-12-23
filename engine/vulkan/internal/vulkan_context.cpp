@@ -182,8 +182,8 @@ namespace Vulkyrie {
             };
         }
 
-        ValidationConfig createValidationConfig(const DeviceCreationInfo info) {
-            const ValidationSettings &settings = info.GraphicsSettings.ValidationSettings;
+        ValidationConfig createValidationConfig(const DeviceCreationInfo &info) {
+            const ValidationSettings &settings = info.ValidationSettings;
 
             return {
                 .Core = settings.Has("core"),
@@ -1472,8 +1472,8 @@ namespace Vulkyrie {
     }
 
     StatusCode VulkanContext::createSwapchain() {
-        const u32 swapchainWidth = mDeviceCreationInfo.GraphicsSettings.WindowDimensions.Width;
-        const u32 swapchainHeight = mDeviceCreationInfo.GraphicsSettings.WindowDimensions.Height;
+        const u32 swapchainWidth = mDeviceCreationInfo.FramebufferSize.Width;
+        const u32 swapchainHeight = mDeviceCreationInfo.FramebufferSize.Height;
 
         Extent2D swapchainExtents{ swapchainWidth, swapchainHeight };
         std::expected<VulkanSwapchain, StatusCode> swapchain =
@@ -1614,8 +1614,8 @@ namespace Vulkyrie {
         depthAttachInfo.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; // don't care after rendering
         depthAttachInfo.clearValue.depthStencil = { 1.0f, 0 };
 
-        const u32 swapchainWidth = mDeviceCreationInfo.GraphicsSettings.WindowDimensions.Width;
-        const u32 swapchainHeight = mDeviceCreationInfo.GraphicsSettings.WindowDimensions.Height;
+        const u32 swapchainWidth = mDeviceCreationInfo.FramebufferSize.Width;
+        const u32 swapchainHeight = mDeviceCreationInfo.FramebufferSize.Height;
 
         VkRenderingInfo renderingInfo{};
         renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;

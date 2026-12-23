@@ -71,48 +71,28 @@ export namespace Vulkyrie {
 
     // -------------------------------------------------------------------
 
-    struct DeviceCreationInfo {
-        DeviceCreationInfo(const Vulkyrie::ApplicationInfo &info,
-                           Vulkyrie::WindowHandle windowHandle,
-                           const Vulkyrie::GraphicsSettings &graphicsSettings = {},
-                           u32 maxBuffers = 65536,
-                           u32 maxTransientBuffers = 128,
-                           u32 maxTextures = 262144,
-                           u32 maxTransientTextures = 128,
-                           u32 maxPipelines = 16384,
-                           u32 maxSamplers = 256,
-                           u32 workerCount = 1,
-                           bool enableRendererValidation = true,
-                           bool enableVSync = false)
-            : ApplicationInfo(info)
-            , WindowHandle(windowHandle)
-            , GraphicsSettings(graphicsSettings)
-            , MaxBuffers(maxBuffers)
-            , MaxTransientBuffers(maxTransientBuffers)
-            , MaxTextures(maxTextures)
-            , MaxTransientTextures(maxTransientTextures)
-            , MaxPipelines(maxPipelines)
-            , MaxSamplers(maxSamplers)
-            , WorkerCount(workerCount)
-            , EnableRendererValidation(enableRendererValidation)
-            , EnableVSync(enableVSync) {
-        }
+    /** @brief Everything a renderer needs to start. Set members by name; the defaults suit a normal application. */
+    struct DeviceCreationInfo final {
+        Vulkyrie::ApplicationInfo ApplicationInfo{};
+        Vulkyrie::WindowHandle WindowHandle{};
 
-        Vulkyrie::ApplicationInfo ApplicationInfo;
-        Vulkyrie::WindowHandle WindowHandle;
-        Vulkyrie::GraphicsSettings GraphicsSettings;
+        /** @brief The size to draw at, in pixels. */
+        Extent2D FramebufferSize{};
 
-        u32 MaxBuffers;
-        u32 MaxTransientBuffers;
-        u32 MaxTextures;
-        u32 MaxTransientTextures;
-        u32 MaxPipelines;
-        u32 MaxSamplers;
+        /** @brief How many threads may record commands, including the main thread. Per-worker storage is sized from it. */
+        u32 WorkerCount = 1;
 
-        u32 WorkerCount;
+        bool EnableVSync = false;
 
-        bool EnableRendererValidation;
-        bool EnableVSync;
+        bool EnableRendererValidation = true;
+        Vulkyrie::ValidationSettings ValidationSettings{};
+
+        u32 MaxBuffers = 65536;
+        u32 MaxTransientBuffers = 128;
+        u32 MaxTextures = 262144;
+        u32 MaxTransientTextures = 128;
+        u32 MaxPipelines = 16384;
+        u32 MaxSamplers = 256;
     };
 
 } // namespace Vulkyrie

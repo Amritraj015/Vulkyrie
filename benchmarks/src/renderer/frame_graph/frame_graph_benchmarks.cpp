@@ -66,7 +66,13 @@ namespace {
      * backend does no work - but the graph needs a typed context to run at all. */
     struct BenchDevice {
     public:
-        DeviceCreationInfo Info{ ApplicationInfo{ "FrameGraphBenchmarks", { 1, 0, 0 } }, WindowHandle{}, {}, 64, 64, 16, 16 };
+        DeviceCreationInfo Info{
+            .ApplicationInfo = { "FrameGraphBenchmarks", { 1, 0, 0 } },
+            .MaxBuffers = 64,
+            .MaxTransientBuffers = 64,
+            .MaxTextures = 16,
+            .MaxTransientTextures = 16,
+        };
         Device<Backend> Dev{ Info };
 
         // One command list per worker, because RecordParallel asserts there are at least as many as the job system

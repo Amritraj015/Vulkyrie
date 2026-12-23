@@ -6,6 +6,7 @@ export module vulkyrie.renderer.common.deletion_queue;
 
 import std;
 import vulkyrie.rhi.backend_concepts;
+import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.rhi_types;
@@ -14,20 +15,21 @@ export namespace Vulkyrie {
 
     template <RendererBackend B> class DeletionQueue {
     public:
-        explicit DeletionQueue(typename B::Context &context, const DeviceCreationInfo &info) noexcept
+        explicit DeletionQueue(typename B::Context &context, const DeviceCreationInfo &info)
             : mContext(context)
             , mCurrentSlot(0)
-            , mWorkerCount(info.WorkerCount) {
+            , mWorkerCount(std::max(1U, info.WorkerCount))
+            , mBuckets(static_cast<usize>(B::kFramesInFlight) * mWorkerCount) {
 
-            const usize minSize = 100;
-            const usize maxSize = 1000;
+            // Per bucket, and there is one bucket per worker per frame in flight, so buckets start small and grow.
+            constexpr usize kInitialCapacity = 16;
 
             for (auto &b : mBuckets) {
-                b.Images.reserve(std::clamp(usize(info.MaxTextures), minSize, maxSize));
-                b.Buffers.reserve(std::clamp(usize(info.MaxBuffers), minSize, maxSize));
-                b.Samplers.reserve(std::clamp(usize(info.MaxSamplers), minSize, maxSize));
-                b.Pipelines.reserve(std::clamp(usize(info.MaxPipelines), minSize, maxSize));
-                b.ShaderModules.reserve(std::clamp(usize(info.MaxPipelines), minSize, maxSize));
+                b.Images.reserve(kInitialCapacity);
+                b.Buffers.reserve(kInitialCapacity);
+                b.Samplers.reserve(kInitialCapacity);
+                b.Pipelines.reserve(kInitialCapacity);
+                b.ShaderModules.reserve(kInitialCapacity);
             }
         }
 
@@ -111,11 +113,15 @@ export namespace Vulkyrie {
         };
 
         typename B::Context &mContext;
-        Bucket mBuckets[B::kFramesInFlight];
         u64 mCurrentSlot;
         u32 mWorkerCount;
 
+        /** @brief One bucket per `(slot, worker)`, flattened as `slot * mWorkerCount + worker`. Declared after `mWorkerCount`, which sizes it. */
+        std::vector<Bucket> mBuckets;
+
         [[nodiscard]] VE_INLINE Bucket &at(u64 slot, u32 worker) noexcept {
+            VASSERT(worker < mWorkerCount, "DeletionQueue: worker index {} is out of range, there are {} workers.", worker, mWorkerCount);
+
             return mBuckets[slot * mWorkerCount + worker];
         }
     };

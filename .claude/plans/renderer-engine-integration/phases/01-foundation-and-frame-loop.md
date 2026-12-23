@@ -30,6 +30,8 @@ like: no crash, no validation message.
 
 ### 1. Delete OpenGL
 
+**Status: done**, 2026-12-22.
+
 - Remove the library, its `add_subdirectory`, its links, `GraphicsAPI::OpenGL`, and `CreateRenderer`'s case for it.
 - In `platform.cpp`, keep only `glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API)`. Remove `glfwSwapInterval`; VSync is a
   swapchain setting.
@@ -48,14 +50,17 @@ Do this first. Every later step would otherwise need a second, empty version for
 
 ### 2. Connect the settings, and the application loop
 
+**Status: done**, 2026-12-23.
+
 - Build `DeviceCreationInfo` in one pure function from `ApplicationSettings` and `JobSystem::WorkerCount()`, including
   VSync and the framebuffer size.
-- `OnWindowResized` returns if `mRenderer` is null.
+- Fix [bug 3](../known-bugs.md#3-deletionqueue-writes-out-of-bounds) before passing the real worker count.
+- `OnFrameBufferResized` returns if `mRenderer` is null.
 - Take the first size from the framebuffer, not from the requested window size. They differ on high-DPI screens.
 - **Keep `Application`'s members in creation order:** platform, renderer, then everything that uses the renderer, and
   layers last. C++ destroys them in reverse, so the window outlives the GPU's surface. Later phases insert
   `AssetServer`, `RenderAssetCache` and `UIContext` between the renderer and the layers.
-- Add `Platform::GetFramebufferSize()` and `Platform::WaitEvents(f32 timeoutSeconds)`.
+- Add `Platform::GetFrameBufferSize()` and `Platform::WaitForEvents(f32 timeoutSeconds)`.
 - `Render` returns `FrameResult`. The loop becomes:
 
 ```cpp
@@ -72,7 +77,7 @@ while (mRunning) {
         case FrameResult::Rendered:
             break;
         case FrameResult::Skipped:
-            mPlatform->WaitEvents(0.01f);        // don't spin a core while minimised
+            mPlatform->WaitForEvents(0.01f);        // don't spin a core while minimised
             break;
         case FrameResult::DeviceLost:
             VFATAL("The GPU stopped responding.");
@@ -82,7 +87,7 @@ while (mRunning) {
 }
 ```
 
-`WaitEvents` has a timeout so layers keep updating while minimised. Physics, networking and audio must not freeze
+`WaitForEvents` has a timeout so layers keep updating while minimised. Physics, networking and audio must not freeze
 because the window is hidden.
 
 ### 3. Split out GPU selection
@@ -168,7 +173,8 @@ void BeginSlot(u32 slot);
 template <typename TResource> void Push(TResource resource);   // uses JobSystem::CurrentWorkerIndex()
 ```
 
-Buckets become one `std::vector<Bucket>` of `kFramesInFlight * WorkerCount`. Read [Lifetimes on the
+`mBuckets` is already one `std::vector<Bucket>` of `kFramesInFlight * WorkerCount`: step 2 needs it, because `Collect`
+visits every worker's bucket from the first frame. Read [Lifetimes on the
 GPU](../architecture.md#lifetimes-on-the-gpu) first; both existing bugs here come from breaking those rules.
 
 ### 7. Move the swapchain and depth image into `RendererImpl`
@@ -300,7 +306,7 @@ stateDiagram-v2
 | `tests/src/renderer/common/deletion_queue_tests.cpp` | Bugs 2, 3 and 14, with 2 and 3 frames in flight and 1, 4 and 16 workers; push after a skipped frame |
 | `tests/src/renderer/renderer_impl_tests.cpp` | Order of events; failed acquire changes nothing; suboptimal still presents; dirty flag; hidden window; device lost |
 | `tests/src/renderer/common/frame_context_tests.cpp` | Pools reset once per frame; every (worker, queue) pair gets its own list |
-| `tests/src/application/device_creation_info_tests.cpp` | Settings reach the renderer; resize before start |
+| `tests/src/application/device_creation_info_tests.cpp` | Settings reach the renderer |
 | `tests/src/vulkan/headless_tests.cpp` `[gpu]` | Starts, draws the triangle, reads it back, shuts down, zero messages |
 
 `tests` can't import the Vulkan library's private modules. [Testing private
@@ -313,6 +319,7 @@ start with `VULKYRIE_DEVICE=llvmpipe`.
 
 - [ ] `vulkan_context.cppm` has no per-frame members and no `test()`
 - [ ] Resizing, minimising and restoring give zero validation messages
+- [ ] The old `.glsl` files are gone from `examples/sandbox/src/assets/shaders/`
 - [ ] No file in the repo mentions OpenGL or glad, apart from past plans
 - [ ] The triangle is drawn and read back without a window, on both drivers
 - [ ] Every bug listed at the top has a test that failed before its fix

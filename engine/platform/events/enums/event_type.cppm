@@ -7,7 +7,7 @@ export namespace Vulkyrie {
         Unknown = 0,         // Unknown event.
         WindowCreated,       // Window created event.
         WindowClosed,        // Window close event.
-        WindowResized,       // Window resize event.
+        FrameBufferResized,  // Framebuffer resize event, in pixels.
         WindowFocused,       // Window focus event.
         WindowLostFocus,     // Window lost focus event.
         WindowMoved,         // Window moved event.

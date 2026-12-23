@@ -8,7 +8,7 @@ import std;
 import vulkyrie.platform.platform;
 import vulkyrie.core.types.application_types;
 import vulkyrie.platform.events.application.window_created_event;
-import vulkyrie.platform.events.application.window_resized_event;
+import vulkyrie.platform.events.application.frame_buffer_resized_event;
 import vulkyrie.renderer.renderer;
 import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
@@ -31,7 +31,7 @@ export namespace Vulkyrie {
         explicit Application(const ApplicationSettings &appSettings);
 
         /** @brief Destructor to clean up the application and its resources. */
-        virtual ~Application() = default;
+        virtual ~Application();
 
         /** @brief Gets the singleton instance of the application.
          * @returns A reference to the application instance.
@@ -126,10 +126,10 @@ export namespace Vulkyrie {
         }
 
         /** @brief Gets the dimensions of the application window.
-         * @returns The dimensions of the window in pixels.
+         * @returns The current size in screen coordinates, the units mouse positions use. On high-DPI screens it differs from the size in pixels.
          */
         [[nodiscard]] VE_INLINE Extent2D GetWindowDimensions() const {
-            return mAppSettings.GraphicsSettings.WindowDimensions;
+            return mPlatform->GetWindowSize();
         }
 
         /** @brief Gets the current time in seconds since the application started.
@@ -187,11 +187,11 @@ export namespace Vulkyrie {
          */
         void OnEvent(Event &event);
 
-        /** @brief Handles window resize events.
-         * @param event The window resized event.
+        /** @brief Handles framebuffer resize events.
+         * @param event The framebuffer resized event.
          * @returns True if the event was handled successfully, false otherwise.
          */
-        bool OnWindowResized(const WindowResizedEvent &event);
+        bool OnFrameBufferResized(const FrameBufferResizedEvent &event);
     };
 
 } // namespace Vulkyrie

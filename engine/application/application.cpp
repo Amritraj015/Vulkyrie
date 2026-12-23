@@ -5,7 +5,9 @@ module;
 module vulkyrie.application.application;
 
 import std;
+import vulkyrie.application.device_creation_info;
 import vulkyrie.core.status_codes;
+import vulkyrie.jobs.job_system;
 import vulkyrie.platform.platform;
 import vulkyrie.platform.events.application.window_closed_event;
 import vulkyrie.platform.events.event_dispatcher;
@@ -18,7 +20,7 @@ import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.core.version;
 import vulkyrie.platform.events.application.window_created_event;
-import vulkyrie.platform.events.application.window_resized_event;
+import vulkyrie.platform.events.application.frame_buffer_resized_event;
 import vulkyrie.platform.events.event;
 import vulkyrie.renderer.renderer;
 import vulkyrie.rhi.capabilities;
@@ -62,22 +64,25 @@ namespace Vulkyrie {
         sInstance = this;
     }
 
+    // Defined here because Clang 23 crashes generating it in the files that derive from Application.
+    Application::~Application() = default;
+
     StatusCode Application::Run() {
         // Try to create the application window, if it fails, return the status code.
         VE_RETURN_ON_FAILURE(mPlatform->CreateWindow());
 
         const auto &graphicsSettings = mAppSettings.GraphicsSettings;
+        const Extent2D windowSize = mPlatform->GetWindowSize();
+        const Extent2D frameBufferSize = mPlatform->GetFrameBufferSize();
 
         VINFO("Application          | {} ({})", mAppSettings.GeneralSettings.Name, mAppSettings.GeneralSettings.Version.ToString());
         VINFO("Engine               | {} (v{})", kEngineName.Data(), kEngineVersionString.Data());
-        VINFO("Window Dimensions    | {} x {}", graphicsSettings.WindowDimensions.Width, graphicsSettings.WindowDimensions.Height);
+        VINFO("Window Dimensions    | {} x {}", windowSize.Width, windowSize.Height);
+        VINFO("Framebuffer Size     | {} x {}", frameBufferSize.Width, frameBufferSize.Height);
         VINFO("Enable V-Sync        | {}", graphicsSettings.EnableVSync);
 
-        const DeviceCreationInfo info = {
-            mAppSettings.GeneralSettings,
-            WindowHandle{ mPlatform->GetWindowHandle(), nullptr },
-            graphicsSettings,
-        };
+        const DeviceCreationInfo info =
+            MakeDeviceCreationInfo(mAppSettings, WindowHandle{ mPlatform->GetWindowHandle(), nullptr }, frameBufferSize, JobSystem::WorkerCount());
 
         // Try to initialzed the renderer.
         mRenderer = CreateRenderer(graphicsSettings.API, info);
@@ -103,12 +108,19 @@ namespace Vulkyrie {
         f32 lastFrameTime = 0.0F;
 
         // Raise the window created event.
-        WindowCreatedEvent event(graphicsSettings.WindowDimensions);
+        WindowCreatedEvent event(windowSize);
         OnInit(event);
 
         // Main application loop.
         while (mRunning) {
             VLKY_PROFILE_SCOPE("MainApplicationLoop");
+
+            {
+                VLKY_PROFILE_SCOPE("ApplicationPollEvents");
+
+                // Update the application window.
+                mPlatform->PollEvents();
+            }
 
             {
                 VLKY_PROFILE_SCOPE("ApplicationLayerProcessQueuedOperations");
@@ -134,17 +146,18 @@ namespace Vulkyrie {
             {
                 VLKY_PROFILE_SCOPE("ApplicationRender");
 
-                // Render the application.
-                mRenderer->Render();
-            }
-
-            {
-                // TODO: May need to remove this.
-                // TODO: Probably not needed for Vulkan.
-                VLKY_PROFILE_SCOPE("ApplicationWindowUpdate");
-
-                // Update the application window.
-                mPlatform->OnUpdate();
+                // Try and render the application.
+                switch (mRenderer->Render()) {
+                    case FrameResult::Rendered:
+                        break;
+                    case FrameResult::Skipped:
+                        mPlatform->WaitForEvents(0.01f);
+                        break;
+                    case FrameResult::DeviceLost:
+                        VFATAL("The GPU stopped responding, terminating the application.");
+                        Stop();
+                        break;
+                }
             }
         }
 
@@ -166,7 +179,7 @@ namespace Vulkyrie {
             layer->OnEvent(event);
         }
 
-        dispatcher.Dispatch<WindowResizedEvent>([this](auto &e) -> bool { return this->OnWindowResized(e); });
+        dispatcher.Dispatch<FrameBufferResizedEvent>([this](auto &e) -> bool { return this->OnFrameBufferResized(e); });
 
         // If the window closed event is dispatched, stop the application.
         dispatcher.Dispatch<WindowClosedEvent>([this]([[maybe_unused]] auto &e) -> bool {
@@ -175,11 +188,11 @@ namespace Vulkyrie {
         });
     }
 
-    bool Application::OnWindowResized(const WindowResizedEvent &event) {
-        mRenderer->OnWindowResize(event.Width, event.Height);
-
-        mAppSettings.GraphicsSettings.WindowDimensions.Height = event.Height;
-        mAppSettings.GraphicsSettings.WindowDimensions.Width = event.Width;
+    bool Application::OnFrameBufferResized(const FrameBufferResizedEvent &event) {
+        // The window exists before the renderer does.
+        if (nullptr != mRenderer) {
+            mRenderer->OnWindowResize(event.Width, event.Height);
+        }
 
         return false;
     }

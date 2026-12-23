@@ -12,6 +12,7 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
 
 export namespace Vulkyrie {
+
     using EventCallbackFn = std::function<void(Event &)>;
 
     class Platform final {
@@ -39,8 +40,23 @@ export namespace Vulkyrie {
          * */
         [[nodiscard]] StatusCode CreateWindow();
 
-        /** @brief A callback that is called on each frame update cycle. */
-        void OnUpdate() const;
+        /** @brief Polls for pending events. */
+        void PollEvents() const;
+
+        /** @brief Waits for events.
+         * @param timeoutSeconds timeout in seconds to wait for.
+         */
+        void WaitForEvents(f32 timeoutSeconds);
+
+        /** @brief Gets the size of the window.
+         * @returns The size in screen coordinates, or the requested size before `CreateWindow`.
+         */
+        [[nodiscard]] Extent2D GetWindowSize() const;
+
+        /** @brief Gets the size of the current frame buffer.
+         * @returns The size of the current frame buffer represented as `Extend2D`.
+         */
+        [[nodiscard]] Extent2D GetFrameBufferSize() const;
 
         /** @brief Gets the current time in seconds since the window was created.
          * @returns The current time in seconds.
