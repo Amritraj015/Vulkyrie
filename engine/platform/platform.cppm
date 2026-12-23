@@ -39,11 +39,6 @@ export namespace Vulkyrie {
          * */
         [[nodiscard]] StatusCode CreateWindow();
 
-        /** @brief Enables or disables vertical synchronization (VSync) for the window.
-         * @param enable True to enable VSync, false to disable.
-         */
-        void SetVSync(bool enable);
-
         /** @brief A callback that is called on each frame update cycle. */
         void OnUpdate() const;
 

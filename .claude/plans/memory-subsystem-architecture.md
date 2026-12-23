@@ -187,9 +187,8 @@ keeps the system correct and low-contention once the physics job system lands.
 
 ## Additional enhancements & considerations (requested)
 
-- **GPU / VRAM tracking** as a first-class parallel bucket (`GpuVram`): account GL buffer/texture
-  allocations in the OpenGL backend now, and device memory via Vulkan/VMA budgets when that backend
-  matures. A renderer HUD without VRAM is only half the picture.
+- **GPU / VRAM tracking** as a first-class parallel bucket (`GpuVram`): account buffer and
+  texture allocations in the Vulkan backend, and device memory via VMA budgets. A renderer HUD without VRAM is only half the picture.
 - **Out-of-memory hooks:** a registerable OOM handler so subsystems can free caches / fail
   gracefully rather than crash.
 - **Sanitizer / external-tool interop:** the `VE_MEMORY_DISABLE_GLOBAL_NEW` escape hatch so ASan,

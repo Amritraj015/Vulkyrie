@@ -1164,8 +1164,7 @@ TEST_CASE("FrameGraph - Unchanged usage emits no barrier", "[framegraph][barrier
         PassProbe Probe;
     };
 
-    // No usages declared anywhere, which is what an OpenGL-style backend does. Nothing to transition, so the
-    // barrier hook is never called.
+    // No usages declared anywhere, so there is nothing to transition and the barrier hook is never called.
     graph.AddPass<ProduceData>(
         "Produce",
         [&texture](FrameGraph<Backend>::Builder &builder, ProduceData &data) {

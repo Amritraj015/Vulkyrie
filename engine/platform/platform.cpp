@@ -367,17 +367,7 @@ namespace Vulkyrie {
             return StatusCode::FailedToInitializeGLFW;
         }
 
-        if (mWindowProps.GraphicsAPI == GraphicsAPI::OpenGL) {
-            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
-            glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-
-#if defined(VE_DEBUG)
-            glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GLFW_TRUE);
-#endif
-        } else if (mWindowProps.GraphicsAPI == GraphicsAPI::Vulkan) {
-            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-        }
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 
         const i32 width = static_cast<i32>(mWindowProps.Dimensions.Width);
         const i32 height = static_cast<i32>(mWindowProps.Dimensions.Height);
@@ -536,12 +526,7 @@ namespace Vulkyrie {
         return StatusCode::Successful;
     }
 
-    void Platform::SetVSync(bool enable) {
-        glfwSwapInterval(static_cast<i32>(enable));
-    }
-
     void Platform::OnUpdate() const {
-        // glfwSwapBuffers(static_cast<GLFWwindow *>(pWindow));
         glfwPollEvents();
     }
 

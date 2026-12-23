@@ -169,7 +169,7 @@ These words appear throughout the code, its comments, and the rest of this docum
 | **Resource**           | Something a pass reads or writes — a texture, a buffer. Either *transient* or *imported*.                                                                         |
 | **Transient**          | Acquired and released by the graph inside a single frame. Most render targets are transient. Only transients can share memory with each other.                    |
 | **Imported**           | Owned by someone else — the swapchain image, a persistent scene buffer. The graph schedules around it but never acquires or releases it.                          |
-| **Resource type**      | The C++ type that knows how to take the thing from the transient pool (`FrameGraphTexture<B>`). Not the same as a *backend*, which means OpenGL or Vulkan.        |
+| **Resource type**      | The C++ type that knows how to take the thing from the transient pool (`FrameGraphTexture<B>`). Not the same as a *backend*, which means a graphics API: Vulkan. |
 | **Version**            | Every write to a resource produces a new version of it, as a new `ResourceNode` on the same entry. A version is identified by that node's id, not by a counter.    |
 | **Rename**             | Writing a resource you did not create. The pass consumes the current version and produces the next one. This is what puts two passes that modify the same resource in a defined order. |
 | **Culling**            | Skipping passes whose output nothing uses — and then the passes that only existed to feed *those*.                                                                |
@@ -775,15 +775,15 @@ flowchart TB
     end
 ```
 
-- **`Execute(frame)`** is what a backend without command-buffer recording wants — OpenGL, for
-  instance. Everything happens on the calling thread, one pass at a time, in order.
+- **`Execute(frame)`** is the unsplit form, for a caller with no use for parallel
+  recording. Everything happens on the calling thread, one pass at a time, in order.
 - **`Record(frame)` then `Submit(frame)`** separates recording commands from submitting them.
 - **`RecordParallel(frame)`** is `Record` with the pass bodies fanned out across the job system.
 
 Recording is order-independent — only *submission* is ordered — which is what makes the fan-out
 legal in the first place.
 
-On a backend whose contexts are thread-affine (`B::kRecordsInParallel == false`, which is OpenGL)
+On a backend that can't record on several threads (`B::kRecordsInParallel == false`)
 `RecordParallel` *is* `Record`. There is no parallel path to take, and pretending otherwise would hand
 every worker the same command list.
 
@@ -933,7 +933,7 @@ Three properties worth calling out:
   commands; that is a pass's job.
 - **Barriers go through the command list**, not a function pointer. `B::CommandList::EmitBarriers` is
   part of the `RendererBackend` concept, so dispatch is resolved at compile time. A backend without
-  barrier objects (`B::kHasExplicitBarriers == false`, i.e. OpenGL) implements it as an empty body:
+  barrier objects (`B::kHasExplicitBarriers == false`) implements it as an empty body:
   the graph still computes every transition, it simply has nowhere to send them.
 
 ### `ResourceUsage` and `ResourceBarrier`
@@ -956,7 +956,7 @@ equality and unions the two flag sets; it never interprets what a stage or an ac
 Vulkan backend maps them onto `VkPipelineStageFlags2`, `VkAccessFlags2` and `VkImageLayout`, which is
 a translation table rather than a cast — deliberately, because those types are 64 bits wide and
 sparsely populated, and a dense engine enum both packs better and survives the next time that API
-grows a bit. An OpenGL backend can leave every usage defaulted, in which case no barriers are ever
+grows a bit. A backend without barriers can leave every usage defaulted, in which case none are ever
 produced and that part of compilation costs nothing.
 
 The underlying width is an implementation detail: if the engine ever outgrows 32 stages, widening

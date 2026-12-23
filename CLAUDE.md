@@ -17,7 +17,7 @@ build, default `clang-all-debug`), `/test [preset] [name-or-tag]` (build + run t
 apply when running the underlying commands directly.
 
 Building requires **CMake 4.5** (the first release with non-experimental `import std;` support), a C++26 compiler (GCC/Clang/MSVC), **Ninja**, and **vcpkg** with `VCPKG_ROOT` set
-(presets reference `$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`). Dependencies (glfw3, glad, glm, imgui,
+(presets reference `$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`). Dependencies (glfw3, glm, imgui,
 assimp, openal-soft, stb, catch2) are resolved via `vcpkg.json`/`cmake/Dependencies.cmake`. The code is C++20 modules
 (see Architecture); it is verified with Clang 23 and GCC 16, and the MSVC/MinGW presets are unbuilt.
 
@@ -140,7 +140,7 @@ are named `<target>.<path under the target's src/>` (e.g. `tests.renderer.suppor
   `vulkyrie.<lib>` (`engine/<lib>.cppm`), belong to `Vulkyrie::Engine`, which no engine library links, so engine
   code can't import them. They list every public module by hand: add a new public module to its umbrella.
 - **A module file includes everything it uses.** Its global module fragment (`module;` … before `export module`)
-  includes `vulkyrie_macros.h` if it uses a macro and every third-party header (volk, VMA, GLFW, glad):
+  includes `vulkyrie_macros.h` if it uses a macro and every third-party header (volk, VMA, GLFW):
   neither macros nor included headers come through an import. glm comes from `import glm;` (glm's own module,
   built by `cmake/Dependencies.cmake`); never include a glm header, as a module that includes glm while importing one
   that does merges the two copies, which costs 15–30 s per file. The standard library comes from `import std;`,
@@ -203,22 +203,21 @@ Gauss-Seidel position correction for residual drift. Position correction can be 
 stabilization vs. split-impulse (contacts) or Baumgarte vs. NLGS (joints) — see `ContactsPositionCorrectionTechnique`
 and `JointsPositionCorrectionTechnique`.
 
-### Renderer (`engine/{rhi,renderer,vulkan,open_gl}/`)
+### Renderer (`engine/{rhi,renderer,vulkan}/`)
 
 **The renderer draws one triangle, on Vulkan.** `VulkanContext::test()` runs that whole frame: `RendererImpl<B>::Render()`
 compiles and executes a frame graph with no passes in it, then calls `test()`. Many of the classes meant to do the work are
-stubs. A green build proves the templates instantiate, not that anything renders. `renderer/backup/` holds the old
-OpenGL renderer as `.hbak`/`.cppbak` files, out of the build. The editor draws ImGui through OpenGL.
+stubs. A green build proves the templates instantiate, not that anything renders. The editor's
+UI layer is empty; ImGui arrives in phase 5 of the renderer plan.
 
 The RHI is **compile-time polymorphic**. `Renderer` (`renderer/renderer.cppm`) is the only virtual
 dispatch boundary, chosen once at startup from `GraphicsAPI` by `CreateRenderer` in `application/application.cpp`,
-which calls the backend library's factory (`CreateVulkanRenderer`, `CreateOpenGLRenderer`). Below it,
+which calls the backend library's factory (`CreateVulkanRenderer`). Below it,
 `RendererImpl<B>` (`renderer/renderer_impl.cppm`) and `Device<B>` (`renderer/common/device.cppm`) are
 templates over a backend trait struct, constrained by the `RendererBackend` concept
-(`rhi/backend_concepts.cppm`). The two trait structs — `VulkanBackend` and `OpenGLBackend`,
-under `{vulkan,open_gl}/internal/` — are each `static_assert`ed against the concept next to the
-explicit `template class RendererImpl<…>;` instantiation in their `*_renderer.cpp`. Vulkan is the target
-backend; OpenGL is a conformance stub that phase 1 of the renderer plan deletes. `vcpkg.json` pulls in `volk`,
+(`rhi/backend_concepts.cppm`). Vulkan is the only backend: its trait struct, `VulkanBackend`
+(`vulkan/internal/vulkan_backend.cppm`), is `static_assert`ed against the concept next to the explicit
+`template class RendererImpl<VulkanBackend>;` instantiation in `vulkan/vulkan_renderer.cpp`. `vcpkg.json` pulls in `volk`,
 `vulkan-memory-allocator`, `vulkan-validationlayers` and `spirv-reflect`. Shaders are written in Slang.
 
 Two mature, independent subsystems the renderer reuses rather than rebuilds, each with its own document that is

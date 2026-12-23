@@ -14,7 +14,7 @@ Application *CreateApplication() {
         .GraphicsSettings = {
             .ValidationSettings = {},
             .WindowDimensions = { 1500, 800 },
-            .API = GraphicsAPI::OpenGL,
+            .API = GraphicsAPI::Vulkan,
             .EnableVSync = false,
         },
     };

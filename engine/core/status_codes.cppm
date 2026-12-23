@@ -1,7 +1,5 @@
 module;
 
-#include "vulkyrie_macros.h"
-
 #include <cstdint>
 
 export module vulkyrie.core.status_codes;
@@ -18,7 +16,6 @@ export namespace Vulkyrie {
         UnsupportedGraphicsAPI,
         RendererAlreadyInitialized,
         FailedToInitializeRendererContext,
-        FailedToInitializeGLAD,
         FailedToCompileShaderProgram,
         JobSystemAlreadyInitialized,
         FailedToInitializeVolk,

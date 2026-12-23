@@ -23,7 +23,6 @@ import vulkyrie.platform.events.event;
 import vulkyrie.renderer.renderer;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.rhi_types;
-import vulkyrie.open_gl.open_gl_renderer;
 import vulkyrie.vulkan.vulkan_renderer;
 
 namespace Vulkyrie {
@@ -43,8 +42,8 @@ namespace Vulkyrie {
             switch (api) {
                 case GraphicsAPI::Vulkan:
                     return CreateVulkanRenderer(info);
-                case GraphicsAPI::OpenGL:
-                    return CreateOpenGLRenderer(info);
+                case GraphicsAPI::Direct3D:
+                    return nullptr;
                 default:
                     VASSERT(false, "Invalid Renderer Type");
             };
@@ -83,6 +82,12 @@ namespace Vulkyrie {
         // Try to initialzed the renderer.
         mRenderer = CreateRenderer(graphicsSettings.API, info);
 
+        // -----------------------------------------------------------------------------------------------------------
+        // TODO: Need to do a better job of all these checks. These are ugly.
+        if (nullptr == mRenderer) {
+            return StatusCode::UnsupportedGraphicsAPI;
+        }
+
         // Initialize the renderer context.
         VE_RETURN_ON_FAILURE(mRenderer->InitializeContext());
 
@@ -91,6 +96,7 @@ namespace Vulkyrie {
         if (!mRenderer->ContextCreated()) {
             return StatusCode::FailedToInitializeRendererContext;
         }
+        // -----------------------------------------------------------------------------------------------------------
 
         // Mark the application as running.
         mRunning = true;

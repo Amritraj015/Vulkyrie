@@ -191,7 +191,8 @@ Remove the padding a row alignment adds. Picking uses the same ring in phase 10.
 ### 12. Test content
 
 `MakeCube`, `MakeSphere`, `MakePlane` and `MakeGrid` in `engine/renderer/geometry/primitives.cppm`, returning a
-`MeshDescription`. The editor's "add cube" uses them later.
+`MeshDescription`. `MakeSphere` exists already and returns the temporary `Mesh` (`geometry/mesh.cppm`): convert it and
+delete `Mesh`. The editor's "add cube" uses them later.
 
 The sandbox gets one layer with 10,000 instances and `CameraController`.
 

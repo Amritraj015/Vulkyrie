@@ -5,5 +5,4 @@ vulkyrie_add_library(application ALIAS Application
     PRIVATE_DEPS
         Vulkyrie::RHI
         Vulkyrie::Vulkan
-        Vulkyrie::OpenGL
 )

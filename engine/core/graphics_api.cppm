@@ -4,8 +4,8 @@ export namespace Vulkyrie {
 
     enum class GraphicsAPI {
         None = 0,
-        OpenGL = 1,
-        Vulkan = 2,
+        Vulkan = 1,
+        Direct3D = 2,
     };
 
 }

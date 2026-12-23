@@ -51,14 +51,14 @@ export namespace Vulkyrie {
             // a Vulkan device without adequate descriptor indexing is rejected there,
             // because a GPU-driven meshlet renderer has no degraded path.
             { B::kUsesBindlessHeap } -> std::convertible_to<bool>;
-            // GL has GLsync fences, not monotonic u64 timeline values -- there is no
-            // value to return, so TimelineTarget() cannot exist for it.
+            // False for a backend with no monotonic u64 timeline values: it has nothing for
+            // TimelineTarget() to return.
             { B::kHasTimelineSync } -> std::convertible_to<bool>;
-            // GL has no barrier objects carrying layouts; the code shape differs.
+            // False for a backend that tracks hazards itself; its EmitBarriers has an empty body.
             { B::kHasExplicitBarriers } -> std::convertible_to<bool>;
-            // GL cannot place two textures on one allocation; the op is inexpressible.
+            // False for a backend that cannot place two textures on one allocation.
             { B::kHasMemoryAliasing } -> std::convertible_to<bool>;
-            // GL contexts are thread-affine; recording is a serial replay.
+            // False for a backend that records on one thread only.
             { B::kRecordsInParallel } -> std::convertible_to<bool>;
         };
 
@@ -115,7 +115,7 @@ export namespace Vulkyrie {
             { cl.End() } -> std::same_as<void>;
 
             // One call per pass carrying every transition, rather than one per resource. A backend without
-            // barrier objects (GL, kHasExplicitBarriers == false) implements this as an empty body -- the
+            // barrier objects (kHasExplicitBarriers == false) implements this as an empty body -- the
             // requirement is on the shape, not on the work.
             { cl.EmitBarriers(barriers) } -> std::same_as<void>;
         };

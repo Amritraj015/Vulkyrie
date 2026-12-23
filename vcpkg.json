@@ -5,16 +5,10 @@
     "assimp",
     {
       "name": "imgui",
-      "features": [
-        "docking-experimental",
-        "glfw-binding",
-        "opengl3-binding",
-        "vulkan-binding"
-      ]
+      "features": ["docking-experimental", "glfw-binding", "vulkan-binding"]
     },
     { "name": "glfw3", "features": ["wayland"], "platform": "linux" },
     { "name": "glfw3", "platform": "!linux" },
-    { "name": "glad", "features": ["gl-api-46"] },
     "glm",
     "stb",
     "openal-soft",

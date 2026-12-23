@@ -6,7 +6,6 @@ export module sandbox.sandbox_application;
 
 import vulkyrie;
 
-// #include "sandbox_void_layer.h"
 export namespace Sandbox {
     using namespace Vulkyrie;
 
@@ -21,12 +20,6 @@ export namespace Sandbox {
         }
 
         bool OnInit(WindowCreatedEvent &event) override {
-            // PushLayer<SandboxLayerShadowMapping>();
-            // PushLayer<SandboxLayerFrameBuffer>();
-            // PushLayer<SandboxLayerCubes>();
-            // PushLayer<SandboxLayerSphere>();
-            // PushOverlay<SandboxVoidLayer>();
-
             return true;
         }
     };

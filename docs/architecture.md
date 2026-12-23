@@ -21,14 +21,13 @@ the table. Everything links statically. A library lists every engine library it 
 | `rhi/` | `Vulkyrie::RHI` | Backend-neutral rendering types (handles, formats, resource, pipeline and barrier descriptions) and the `RendererBackend` concept | Core | — | — |
 | `renderer/` | `Vulkyrie::Renderer` | `Renderer`, `RendererImpl<B>`, `Device<B>` with its caches and pools, the frame graph, shader compilation, materials | Core, Memory, Jobs, RHI | — | stb, `unofficial::spirv-reflect`, `assimp::assimp` |
 | `vulkan/` | `Vulkyrie::Vulkan` | The Vulkan backend and its factory, `CreateVulkanRenderer` | Core, RHI, Renderer | Memory | `vulkyrie_vulkan_sdk`, `vulkyrie_glfw` |
-| `open_gl/` | `Vulkyrie::OpenGL` | The OpenGL backend and its factory, `CreateOpenGLRenderer` | Core, RHI, Renderer | — | `glad::glad`, `vulkyrie_glfw` |
 | `physics/` | `Vulkyrie::Physics` | `PhysicsWorld`: collision detection, islands, constraint solvers, integration | Core, ECS | Memory | — |
 | `audio/` | `Vulkyrie::Audio` | Audio clips and sources, the audio system | Core | Memory | `OpenAL::OpenAL` |
 | `networking/` | `Vulkyrie::Networking` | Client and server | Core | — | — |
 | `scene/` | `Vulkyrie::Scene` | The camera | Core, Platform | — | — |
-| `application/` | `Vulkyrie::Application` | `Application`, layers and the layer stack, the choice of renderer backend | Core, Platform, Renderer | RHI, Vulkan, OpenGL | — |
+| `application/` | `Vulkyrie::Application` | `Application`, layers and the layer stack, the choice of renderer backend | Core, Platform, Renderer | RHI, Vulkan | — |
 | `main/` | `Vulkyrie::Main` | The program's `main` | Core | Memory, Jobs, Application | — |
-| `engine/*.cppm` | `Vulkyrie::Engine` | The umbrella modules | The twelve libraries the umbrellas re-export: all but `vulkan`, `open_gl` and `main` | — | — |
+| `engine/*.cppm` | `Vulkyrie::Engine` | The umbrella modules | The twelve libraries the umbrellas re-export: all but `vulkan` and `main` | — | — |
 
 Third-party libraries are linked PRIVATE unless marked. stb is an include folder, not a target.
 
@@ -44,7 +43,6 @@ graph BT
     renderer --> jobs
     renderer --> rhi
     vulkan --> renderer
-    open_gl --> renderer
     physics --> ecs
     physics --> memory
     audio --> memory
@@ -52,7 +50,6 @@ graph BT
     scene --> platform
     application --> platform
     application --> vulkan
-    application --> open_gl
     main --> application
 ```
 
@@ -103,8 +100,8 @@ graph BT
   `engine/vulkyrie.cppm` re-exports the twelve umbrellas. Each lists every public module of its library by hand,
   except those two and `renderer/renderer_impl.cppm`, which only the backends import. The umbrellas
   belong to `Vulkyrie::Engine`, which no engine library links, so engine code that imports one fails to build:
-  engine code imports the specific modules it uses, and apps and tests import umbrellas. `vulkan` and `open_gl`
-  have none, because apps never use a backend directly, and `main` has no modules.
+  engine code imports the specific modules it uses, and apps and tests import umbrellas. `vulkan`
+  has none, because apps never use a backend directly, and `main` has no modules.
 - **Clusters.** Files whose classes forward-declare each other share one module as partitions
   (`export module X:part;`, imported as `import :part;`), and the cluster's primary interface re-exports every
   partition. A partition is named after its path below the cluster's folder: `vulkyrie.physics.world:body.rigid_body`
@@ -127,13 +124,12 @@ graph BT
 - **Each library links its third-party libraries PRIVATE.** A static library still passes its PRIVATE dependencies
   on to the executables that link it, as link dependencies without their include folders or definitions
   ([target_link_libraries(1), Linking Object Libraries](https://cmake.org/cmake/help/v4.5/command/target_link_libraries.html#linking-object-libraries)).
-- **Only implementation files and `internal/` modules include third-party headers.** That keeps Vulkan, OpenGL,
-  GLFW and OpenAL types out of every public module, so no library outside `vulkan`, `open_gl`, `platform` and
-  `audio` sees them.
+- **Only implementation files and `internal/` modules include third-party headers.** That keeps Vulkan, GLFW and
+  OpenAL types out of every public module, so no library outside `vulkan`, `platform` and `audio` sees them.
 - **Wrapper targets** in `cmake/Dependencies.cmake` pair a library with the definition every file that includes it
   needs. Link the wrapper, never the library underneath:
-  - `vulkyrie_glfw`: `glfw` with `GLFW_INCLUDE_NONE`, so `<GLFW/glfw3.h>` includes no OpenGL or Vulkan header ahead
-    of glad or volk;
+  - `vulkyrie_glfw`: `glfw` with `GLFW_INCLUDE_NONE`, so `<GLFW/glfw3.h>` includes no graphics API header ahead of
+    volk;
   - `vulkyrie_vulkan_sdk`: volk and VMA with `VK_NO_PROTOTYPES`, because volk loads every Vulkan function at run
     time.
 - **glm comes from `Vulkyrie::Core`,** which links `glm_module` PUBLIC because core's public modules import glm.
@@ -153,7 +149,7 @@ template over a backend trait struct, checked by the `RendererBackend` concept (
 | Library | Its part |
 |---|---|
 | `application` | `CreateRenderer`, in `application.cpp`, calls the factory that matches the `GraphicsAPI` setting. |
-| `vulkan`, `open_gl` | The trait structs and backend types, all in `internal/`. Each library's one public module declares its factory. |
+| `vulkan` | The trait struct `VulkanBackend` and the backend types, all in `internal/`. The library's one public module declares its factory. |
 | `renderer` | `Renderer`, `RendererImpl<B>`, `Device<B>`, `FrameGraph<B>`. |
 | `rhi` | The types every layer above shares, and the `RendererBackend` concept. |
 

@@ -730,7 +730,7 @@ namespace Vulkyrie::detail {
             }
 
             // Nothing to transition when the resource is already in the required state - which is every access in
-            // a graph that does not specify usages at all, so an OpenGL-style backend pays nothing here. A discard
+            // a graph that does not specify usages at all, so such a graph pays nothing here. A discard
             // is emitted regardless: "these bytes now hold something else" is not something the backend can derive.
             if (!aliasing && current == desired) {
                 return;

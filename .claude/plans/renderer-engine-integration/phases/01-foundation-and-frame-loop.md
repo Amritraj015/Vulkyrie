@@ -36,7 +36,11 @@ like: no crash, no validation message.
 - Remove `glad` and ImGui's `opengl3-binding` from `vcpkg.json`, and `find_package(glad)` from
   `cmake/Dependencies.cmake`.
 - **Editor:** set `GraphicsAPI::Vulkan` and make `VulkyrieLayerUI` empty except for its Escape handler. It shows the
-  triangle until phase 5. It only shows ImGui's demo window today, so nothing useful is lost.
+  triangle until phase 5.
+- **Give the editor the triangle's shaders.** `VulkanContext` reads `assets/shaders/triangle.*.spv` relative to the working
+  directory, and only the sandbox's build copies them. Without a copy the editor exits with `FailedToReadSpirvShader`
+  (46). Copy those two files next to `editor` after its build, and start each app from its own folder. Phase 2 deletes
+  the copy step.
 - Update `docs/architecture.md` (table, graph, seam), `CLAUDE.md`, and comments that explain a design by contrast with
   OpenGL.
 

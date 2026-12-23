@@ -18,7 +18,7 @@ come from a cache that survives restarts.
 |---|---|
 | Add | `cmake/Shaders.cmake`, `engine/renderer/shaders/triangle.slang`, `engine/renderer/shaders/shader_library.{cppm,cpp}`, `engine/renderer/math/projection.cppm`, `tests/src/support/golden_image.{cppm,cpp}` ([golden images](../testing.md#golden-images)) |
 | Change | `engine/vulkan/internal/vulkan_{types,context,pipeline_builder}.*`, `engine/rhi/{backend_concepts,resource_types,shader_types,pipeline_types}.cppm`, `engine/renderer/common/{shader_module_cache,pipeline_cache,device}.cppm`, the mocks, `vcpkg.json` |
-| Delete | The checked-in `.spv` files, `triangle.slang` in the sandbox, `engine/renderer/shaders/glsl/`, `shader_compiler.{cppm,cpp}` (its job moves to the `shader_compiler` library in phase 7) |
+| Delete | The checked-in `.spv` files, the shader copy step at the end of `editor/CMakeLists.txt`, `triangle.slang` in the sandbox, `engine/renderer/shaders/glsl/`, `shader_compiler.{cppm,cpp}` (its job moves to the `shader_compiler` library in phase 7) |
 
 ## Steps
 
@@ -208,5 +208,6 @@ Then delete the context's own shader modules, pipeline, `createGraphicsPipeline(
 - [ ] No `vkCreate*` or `vmaCreate*` remains outside `VulkanContext::Create*`, apart from the instance, device,
       swapchain, command pools and the pipeline builder
 - [ ] No `.spv` file is in git, and editing a shader rebuilds only what uses it
+- [ ] The temporary shader copy step is gone from `editor/CMakeLists.txt`, and the editor still starts
 - [ ] The second start loads its pipelines from the cache file
 - [ ] The log reports no live objects at shutdown

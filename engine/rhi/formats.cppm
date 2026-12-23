@@ -47,7 +47,7 @@ export namespace Vulkyrie {
         RGB10A2Unorm,
         RGB9E5Float,
 
-        // Depth / stencil. D24UnormS8Uint is the ubiquitous GL depth-stencil format and
+        // Depth / stencil. D24UnormS8Uint is the ubiquitous depth-stencil format and
         // the cheaper of the two on NVIDIA; D32FloatS8Uint is its AMD-side counterpart.
         D16Unorm,
         D32Float,

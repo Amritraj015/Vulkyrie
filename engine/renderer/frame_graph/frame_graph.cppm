@@ -254,8 +254,8 @@ export namespace Vulkyrie {
         }
 
         /** @brief Runs the compiled graph on the calling thread, interleaving resource acquisition, barriers, pass
-         * execution and resource release in topological order. This is the path a backend without command-buffer
-         * recording (OpenGL) wants; see `Record`/`Submit` for the split form.
+         * execution and resource release in topological order. See `Record`/`Submit` for the form that splits
+         * recording from submission.
          * @param frame The frame in flight to run against. */
         void Execute(FrameContext<B> &frame) {
             VASSERT(mCore.IsCompiled(), "FrameGraph::Execute called before Compile().");

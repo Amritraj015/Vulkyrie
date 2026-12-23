@@ -3,7 +3,6 @@
 # ------------------------------------------------
 find_package(Threads REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
-find_package(glad CONFIG REQUIRED)
 find_package(volk CONFIG REQUIRED)
 find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 find_package(unofficial-spirv-reflect CONFIG REQUIRED)
@@ -42,7 +41,7 @@ target_compile_definitions(glm_module
         GLM_GTX_INLINE_NAMESPACE
 )
 
-# GLFW without the OpenGL or Vulkan header it otherwise includes, which must not come before glad or volk.
+# GLFW without the Vulkan header it otherwise includes, which must not come before volk.
 add_library(vulkyrie_glfw INTERFACE)
 target_link_libraries(vulkyrie_glfw INTERFACE glfw)
 target_compile_definitions(vulkyrie_glfw INTERFACE GLFW_INCLUDE_NONE)

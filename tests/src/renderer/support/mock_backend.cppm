@@ -18,7 +18,7 @@ import vulkyrie.core.status_codes;
 import vulkyrie.core.types.handle;
 
 // A minimal RendererBackend conformant to renderer/backend_concepts.cppm, so the transient pool and the frame graph
-// can be exercised without a real GL/Vulkan device. Every create call hands out a fresh incrementing id; nothing
+// can be exercised without a real graphics device. Every create call hands out a fresh incrementing id; nothing
 // touches the GPU.
 export namespace Vulkyrie::RendererTests {
 
