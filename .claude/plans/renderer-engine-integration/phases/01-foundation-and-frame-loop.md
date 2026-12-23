@@ -92,16 +92,20 @@ because the window is hidden.
 
 ### 3. Split out GPU selection
 
+**Status: done**, 2026-12-23.
+
 Move `selectSuitablePhysicalDevice()` and its helpers (about 600 lines) into `vulkan_device_selection.cpp`, in two
 halves:
 
 ```cpp
 // Asks the driver. Needs Vulkan.
-[[nodiscard]] VulkanDeviceCapabilities QueryDevice(VkPhysicalDevice device, VkSurfaceKHR surface);
+[[nodiscard]] std::expected<VulkanDeviceCapabilities, StatusCode> QueryDevice(VkPhysicalDevice device, VkSurfaceKHR surface);
 
 // Decide. Pure, so testable.
-[[nodiscard]] std::vector<std::string> MissingRequirements(const VulkanDeviceCapabilities &, const DeviceRequirements &);
-[[nodiscard]] i64 ScoreDevice(const VulkanDeviceCapabilities &);
+[[nodiscard]] RendererVector<std::string> MissingRequirements(const VulkanDeviceCapabilities &, const DeviceRequirements &);
+[[nodiscard]] u64 ScoreDevice(const VulkanDeviceCapabilities &);
+[[nodiscard]] std::optional<usize> ChooseDevice(std::span<const VulkanDeviceCapabilities>, const DeviceRequirements &,
+                                                std::string_view nameFilter);
 ```
 
 - `MissingRequirements` returns names (`"timelineSemaphore"`), so the log says why each GPU was rejected.
@@ -111,8 +115,10 @@ halves:
   `vkCreateDevice` leaves dangling pointers.
 - Require one queue family with both graphics and presenting.
 - Enable `maintenance4`: `GetImageMemoryRequirements` uses functions that came with it, and Vulkan 1.3 requires support.
-- `VULKYRIE_DEVICE=<part of a name>` overrides the choice, for testing on the software driver.
-- Validation: enumerate layers; if it's missing, warn and continue.
+- `VULKYRIE_DEVICE=<part of a name>` overrides the choice, for testing on the software driver. If no
+  suitable GPU matches, startup fails: falling back would test the wrong driver.
+- Validation: enumerate layers; if it's missing, warn and continue (`SelectInstanceLayers` in
+  `vulkan_instance_layers.cppm`).
 
 Phases 4, 6 and 11 add rows to the table.
 

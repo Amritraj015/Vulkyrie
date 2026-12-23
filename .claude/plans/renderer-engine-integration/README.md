@@ -10,7 +10,7 @@ library, not a rewrite.
 
 | # | Phase | You can see | Status |
 |---|---|---|---|
-| 1 | [Clean foundation and frame loop](phases/01-foundation-and-frame-loop.md) | The triangle survives resizing and minimising | In progress: steps 1 and 2 of 11 done |
+| 1 | [Clean foundation and frame loop](phases/01-foundation-and-frame-loop.md) | The triangle survives resizing and minimising | In progress: steps 1 to 3 of 11 done |
 | 2 | [GPU objects, shaders, pipelines](phases/02-gpu-objects-shaders-pipelines.md) | Same triangle; a shader edit rebuilds | Not started |
 | 3 | [Frame graph on Vulkan](phases/03-frame-graph-on-vulkan.md) | Same triangle, no hand-written barriers, GPU timings | Not started |
 | 4 | [Bindless and uploads](phases/04-bindless-and-uploads.md) | A textured quad | Not started |

@@ -34,7 +34,8 @@ Add rows to phase 1's feature table:
 
 Your GPU and the software driver report all of them. A device without them is rejected by name.
 
-Also require at least 65,536 update-after-bind sampled images. `DeviceRequirements` already has that number.
+Also require at least 65,536 update-after-bind sampled images: add `MinimumBindlessTextures` to `DeviceRequirements` and
+check it against `Descriptors.MaxBindlessTextures` in `MissingRequirements`.
 
 ### 2. The descriptor heap
 

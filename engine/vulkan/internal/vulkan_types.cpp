@@ -389,6 +389,8 @@ namespace Vulkyrie {
                             ShaderDemoteToHelperInvocation,
                             PipelineStatisticsQuery);
 
+        text += std::format("  Vulkan 1.1     : shader draw parameters {}\n", ShaderDrawParameters);
+
         text += std::format("  Vulkan 1.2     : draw indirect count {}, host query reset {}, timeline semaphore {}, buffer device address {}\n",
                             DrawIndirectCount,
                             HostQueryReset,

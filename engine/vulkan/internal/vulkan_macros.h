@@ -23,6 +23,7 @@
     do {                                                                                                                                                       \
         const auto result = (expr);                                                                                                                            \
         if (VK_SUCCESS != result) {                                                                                                                            \
+            VERROR("Vulkan Error Code: {}", std::to_underlying(result));                                                                                       \
             return std::unexpected(statusCode);                                                                                                                \
         }                                                                                                                                                      \
     } while (false)

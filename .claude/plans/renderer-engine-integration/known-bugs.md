@@ -63,6 +63,8 @@ test: only the window can raise events.
 
 ### 5. GPU selection misses required features
 
+**Status: fixed**, 2026-12-23.
+
 **Where:** `isDeviceSuitable` (`vulkan_context.cpp`) checks the API version, the swapchain extension, queues, dynamic
 rendering and synchronization2. `createLogicalDevice` also turns on descriptor indexing, buffer device address and
 timeline semaphores, so an unsuitable GPU is chosen and then device creation fails. **Fix:** one list of required
@@ -70,6 +72,8 @@ features, used by both. `DeviceRequirements` in `vulkan_types.cppm` already desc
 **Test:** a table of capability sets, each with one feature missing. Each is rejected with a message naming it.
 
 ### 6. A missing validation layer stops the app
+
+**Status: fixed**, 2026-12-23.
 
 **Where:** `vulkan_context.cpp`, `StatusCode::FailedToFindRequiredVulkanInstanceLayer`. **Fix:** warn, name the remedy,
 continue without the layer. **Test:** the pure function that turns (wanted layers, available layers) into (enabled
@@ -192,6 +196,8 @@ and compare it, as `TransientRegistry` does. Don't store failures. **Test:** two
 hash give two pipelines; a failed creation is retried.
 
 ### 20. Presenting on a queue that might not support it
+
+**Status: fixed**, 2026-12-23.
 
 **Where:** `Present` always uses the graphics queue, but selection accepts a GPU whose only presenting family is a
 different one. **Fix:** require one family that does both graphics and presenting. **Test:** a capability set with

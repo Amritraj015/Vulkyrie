@@ -132,11 +132,11 @@ export namespace Vulkyrie {
 
     private:
         constexpr static VkFormat DEPTH_FORMAT{ VK_FORMAT_D32_SFLOAT };
-        constexpr static u32 VULKAN_API_VERSION{ VK_API_VERSION_1_4 };
 
         VulkanHostAllocator mHostAllocator{};
         VulkanDeviceCapabilities mCapabilities{};
         DeviceCreationInfo mDeviceCreationInfo;
+        DeviceRequirements mDeviceRequirements{};
         ValidationConfig mValidationConfig{};
 
         VkInstance mVkInstance{ VK_NULL_HANDLE };
@@ -178,7 +178,7 @@ export namespace Vulkyrie {
 
         StatusCode createInstance();
         StatusCode createSurface();
-        StatusCode selectSuitablePhysicalDevice();
+        StatusCode selectPhysicalDevice();
         StatusCode createLogicalDevice();
         StatusCode initializeVulkanMemoryAllocator();
         StatusCode createSwapchain();

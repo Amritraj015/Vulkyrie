@@ -19,6 +19,9 @@ import vulkyrie.rhi.formats;
 
 export namespace Vulkyrie {
 
+    /** @brief The Vulkan version the instance is created with, and the highest one the engine uses. */
+    inline constexpr u32 VULKAN_API_VERSION{ VK_API_VERSION_1_4 };
+
     template <typename T> using RendererVector = TrackedVector<T, MemoryTag::Rendering>;
 
     struct VulkanImage final {
@@ -369,6 +372,8 @@ export namespace Vulkyrie {
         bool TextureCompressionBC = false;
         bool PipelineStatisticsQuery = false;
 
+        bool ShaderDrawParameters = false;
+
         bool ShaderInt8 = false;
         bool ShaderFloat16 = false;
         bool DrawIndirectCount = false;
@@ -449,30 +454,22 @@ export namespace Vulkyrie {
         DeviceCapabilities mCapabilities;
     };
 
+    /** @brief What a device needs besides the features in `RequiredDeviceFeatures()`. */
     struct DeviceRequirements final {
         u32 MinimumApiVersion = VK_API_VERSION_1_3;
 
-        bool RequireBindless = true;
-        bool RequireDynamicRendering = true;
-        bool RequireSynchronization2 = true;
-        bool RequireIndirectCount = true;
-        bool RequireTimelineSemaphore = true;
-        bool RequireBufferDeviceAddress = true;
+        // False for a renderer without a window.
         bool RequirePresent = true;
 
-        u32 MinimumBindlessTextures = 65536;
-        u32 MinimumBindlessBuffers = 65536;
+        // vkGetPhysicalDeviceSurfaceSupportKHR belongs to the instance extension VK_KHR_surface, so a
+        // family that can present doesn't imply this device extension.
+        static constexpr std::array<const char *, 1> PRESENT_EXTENSIONS{ VK_KHR_SWAPCHAIN_EXTENSION_NAME };
 
-        // Checked during selection and passed verbatim to
-        // VkDeviceCreateInfo::ppEnabledExtensionNames, so the two cannot drift.
-        // A missing entry rejects the candidate here instead of failing
-        // vkCreateDevice with VK_ERROR_EXTENSION_NOT_PRESENT after the other
-        // candidates have already been discarded.
-        //
-        // VK_KHR_swapchain is a device extension and is not implied by
-        // vkGetPhysicalDeviceSurfaceSupportKHR, which comes from the
-        // VK_KHR_surface instance extension. Clear this list for headless.
-        static constexpr std::array<const char *, 1> REQUIRED_EXTENSIONS{ VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+        /** @brief Lists the device extensions to check for during selection and to enable at device creation.
+         * @returns The extension names. */
+        [[nodiscard]] std::span<const char *const> Extensions() const {
+            return RequirePresent ? std::span<const char *const>{ PRESENT_EXTENSIONS } : std::span<const char *const>{};
+        }
     };
 
 } // namespace Vulkyrie
