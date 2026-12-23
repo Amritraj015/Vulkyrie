@@ -22,8 +22,8 @@ machine. Read [`docs/renderer/frame_graph/frame_graph.md`](../../../../docs/rend
 
 | Action | Files |
 |---|---|
-| Add | `engine/rhi/rendering_types.cppm` (load and store actions, attachments, barriers with real resources), `engine/renderer/common/gpu_profiler.cppm`, `engine/renderer/passes/triangle_pass.cppm`, `engine/vulkan/internal/vulkan_conversions.{cppm,cpp}`, `engine/vulkan/internal/vulkan_timestamp_pool.{cppm,cpp}` |
-| Change | `engine/renderer/frame_graph/*`, `engine/renderer/common/{transient_pool,device,frame_context}.cppm`, `engine/rhi/{barrier_types,backend_concepts}.cppm`, `engine/vulkan/internal/vulkan_{command_list,backend}.*`, `engine/vulkan/vulkan_renderer.cpp`, `tests/CMakeLists.txt`, the mocks, `docs/renderer/frame_graph/frame_graph.md` |
+| Add | `engine/rhi/rendering_types.cppm` (load and store actions, attachments, barriers with real resources), `engine/renderer/common/gpu_profiler.cppm`, `engine/renderer/passes/triangle_pass.cppm`, `engine/vulkan/vulkan_conversions.{cppm,cpp}`, `engine/vulkan/vulkan_timestamp_pool.{cppm,cpp}` |
+| Change | `engine/renderer/frame_graph/*`, `engine/renderer/common/{transient_pool,device,frame_context}.cppm`, `engine/rhi/{barrier_types,backend_concepts}.cppm`, `engine/vulkan/vulkan_{command_list,backend}.*`, `engine/vulkan/vulkan_renderer.cpp`, `tests/CMakeLists.txt`, the mocks, `docs/renderer/frame_graph/frame_graph.md` |
 
 ## Steps
 

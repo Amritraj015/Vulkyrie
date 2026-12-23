@@ -1,19 +1,20 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
-export module vulkyrie.renderer.frame_graph.frame_graph_core:resource_node;
+export module vulkyrie.renderer.frame_graph.frame_graph:resource_node;
 
 import std;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
 
-export namespace Vulkyrie {
+// Not exported: `FrameGraphCore` is private.
+namespace Vulkyrie::detail {
+    class FrameGraphCore;
+}
 
-    namespace detail {
-        class FrameGraphCore;
-    }
+export namespace Vulkyrie {
 
     /** @brief One version of a resource as seen by the graph. Writing a resource produces a new `ResourceNode`
      * pointing at the same `ResourceEntry`, which is what lets the graph order passes that modify the same

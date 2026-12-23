@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.components.body_component_store;
+module vulkyrie.physics.world;
 
 import std;
 import vulkyrie.core.logger;

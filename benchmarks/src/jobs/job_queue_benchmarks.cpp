@@ -1,16 +1,19 @@
-// The Chase-Lev deque on its own, with the scheduler stripped away (a public module only so tests and benchmarks can
-// import it). These numbers are the floor
+// The Chase-Lev deque on its own, with the scheduler stripped away. These numbers are the floor
 // under every job-system number: whatever a push/pop pair costs here is paid by every job that is
 // ever queued, so a regression that shows up in dispatch overhead can be attributed here or ruled
 // out from here.
+
+module;
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/benchmark/catch_chronometer.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+// Part of the job system's module, so that it can import its internal `job_queue` partition.
+module vulkyrie.jobs.job_system;
+
 import std;
 import benchmarks.support.benchmark_support;
-import vulkyrie.jobs.job_queue;
 import vulkyrie.core.types;
 
 using namespace Vulkyrie;

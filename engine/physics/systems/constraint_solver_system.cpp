@@ -1,14 +1,7 @@
-module vulkyrie.physics.systems.constraint_solver_system;
+module vulkyrie.physics.world;
 
 import vulkyrie.core.time_step;
 import vulkyrie.core.types;
-import vulkyrie.physics.components.ball_and_socket_joint_component_store;
-import vulkyrie.physics.components.fixed_joint_component_store;
-import vulkyrie.physics.components.hinge_joint_component_store;
-import vulkyrie.physics.components.joint_component_store;
-import vulkyrie.physics.components.rigid_body_component_store;
-import vulkyrie.physics.components.slider_joint_component_store;
-import vulkyrie.physics.components.transform_component_store;
 
 namespace Vulkyrie {
 

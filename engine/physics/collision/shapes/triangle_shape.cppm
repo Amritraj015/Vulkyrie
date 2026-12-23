@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
@@ -14,7 +14,7 @@ import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
 import vulkyrie.physics.collision.shapes.collision_shape;
 import vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.half_edge_mesh;
 

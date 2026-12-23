@@ -1,5 +1,5 @@
 // Apps and tests only: engine libraries don't link `Vulkyrie::Engine`.
-// Every public module under engine/jobs/ is listed here except `job_queue`, public only so tests and benchmarks can import it.
+// Every public module under engine/jobs/ is listed here.
 export module vulkyrie.jobs;
 
 export import vulkyrie.jobs.job;

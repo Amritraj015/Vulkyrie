@@ -1,14 +1,17 @@
-// Single-threaded semantics of the job system's Chase-Lev deque, a public module only so tests and benchmarks can import
-// it. The contention stress in job_queue_stress_tests.cpp proves nothing is lost
-// or duplicated, but it deliberately ignores *which* end a value came out of — so the properties
-// the scheduler actually leans on are unchecked: the owner pops newest-first (cache-hot), thieves
+// Single-threaded semantics of the job system's Chase-Lev deque. The contention stress in
+// job_queue_stress_tests.cpp proves nothing is lost or duplicated, but it deliberately
+// ignores *which* end a value came out of — so the properties the scheduler actually leans on are unchecked: the owner pops newest-first (cache-hot), thieves
 // take oldest-first (the long tail of work), a push is rejected only at full capacity (the cue to
 // run a job inline), and the deque stays usable after every one of those edges.
 
+module;
+
 #include <catch2/catch_test_macros.hpp>
 
+// Part of the job system's module, so that it can import its internal `job_queue` partition.
+module vulkyrie.jobs.job_system;
+
 import std;
-import vulkyrie.jobs.job_queue;
 import vulkyrie.core.types;
 
 using namespace Vulkyrie;

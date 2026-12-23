@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module benchmarks.support.benchmark_support;
 

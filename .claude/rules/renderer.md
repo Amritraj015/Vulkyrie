@@ -1,0 +1,43 @@
+---
+paths:
+  - "engine/rhi/**"
+  - "engine/renderer/**"
+  - "engine/vulkan/**"
+  - "engine/application/**"
+  - "tests/src/renderer/**"
+  - "tests/src/vulkan/**"
+  - "tests/support/**"
+  - "benchmarks/src/renderer/**"
+---
+
+# Renderer
+
+**Read the plan first:** `.claude/plans/renderer-engine-integration/README.md` has the phase order and status. Read the phase's
+document before working on it, and check `known-bugs.md` before trusting existing code.
+
+## What works today
+
+The renderer draws one triangle. `RendererImpl<B>::Render()` compiles and runs a frame graph with no passes, then calls
+`VulkanContext::test()`, which draws the whole frame. Many classes are still stubs, and the editor's UI layer is empty. A green
+build proves the templates compile, not that anything renders: run the sandbox and the editor.
+
+## Structure
+
+- **`Renderer` is the only virtual interface between the app and a backend.** `CreateRenderer` in
+  `application/application.cpp` picks the backend once, at startup, and calls its factory (`CreateVulkanRenderer`).
+- **Below it, everything is a template over the backend:** `RendererImpl<B>`, `Device<B>`, `FrameGraph<B>`. The
+  `RendererBackend` concept (`rhi/backend_concepts.cppm`) says what a backend must provide.
+- **Vulkan is the only backend.** `VulkanBackend` (`vulkan/vulkan_backend.cppm`) is checked against the concept in
+  `vulkan/vulkan_renderer.cpp`, which also instantiates `RendererImpl<VulkanBackend>`.
+- **No Vulkan type appears outside `engine/vulkan/`.** All of that library except its factory is private, so it is one module,
+  `vulkyrie.vulkan.vulkan_renderer`. Its `VE_VK_*` macros are in `vulkan/vulkan_macros.hpp`.
+- Shaders are written in Slang.
+
+## Frame graph
+
+- `FrameGraph<B>` is the template. The part that doesn't depend on the backend (culling, ordering, lifetimes, memory sharing,
+  barriers) is `detail::FrameGraphCore`, private, compiled once in `frame_graph_core.cpp`. Put new backend-neutral logic there.
+- Graph-owned resources are **acquired from and released to** `TransientPool<B>`, never created or destroyed directly.
+- Pass execute functions **must not capture**: they convert to plain function pointers.
+
+Use the frame graph and the job system as they are; both have their own documents in `docs/`.

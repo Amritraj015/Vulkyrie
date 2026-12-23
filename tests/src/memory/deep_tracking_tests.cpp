@@ -1,10 +1,9 @@
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 import std;
 import tests.memory.memory_test_support;
-import vulkyrie.memory.callstack;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.core.types;
 import vulkyrie.memory.memory_scope;
@@ -15,6 +14,8 @@ using namespace Vulkyrie;
 using namespace Vulkyrie::MemoryTests;
 
 namespace {
+
+    constexpr bool kCallstacksEnabled = VE_MEMORY_CALLSTACKS != 0;
 
     /** @brief Returns the record for a specific address, or nullopt if the deep table does not hold it. */
     [[nodiscard]] std::optional<AllocationRecord> FindRecord(const void *address) {
@@ -33,7 +34,7 @@ namespace {
 TEST_CASE("MemoryTracker - Deep tracking is on in debug builds", "[memory][deep]") {
     // The whole deep tier is conditional, so every test below is only meaningful when it is compiled in. This
     // documents which side of the switch this build is on rather than asserting one.
-    INFO("deep tracking: " << MemoryTracker::DeepTrackingEnabled() << ", callstacks: " << CallstacksEnabled());
+    INFO("deep tracking: " << MemoryTracker::DeepTrackingEnabled() << ", callstacks: " << kCallstacksEnabled);
 
 #if defined(VE_DEBUG)
     REQUIRE(MemoryTracker::DeepTrackingEnabled());
@@ -217,7 +218,7 @@ TEST_CASE("MemoryTracker - Top allocation sites reflect the callstack build flag
 
     const UntrackedVector<AllocationSite> sites = MemoryTracker::TopAllocationSites(8);
 
-    if (CallstacksEnabled()) {
+    if (kCallstacksEnabled) {
         // With capture on, the allocation above must be attributable to some site.
         REQUIRE_FALSE(sites.empty());
         REQUIRE(sites.front().LiveBytes > 0);
@@ -233,21 +234,4 @@ TEST_CASE("MemoryTracker - Top allocation sites reflect the callstack build flag
     }
 
     delete[] block;
-}
-
-TEST_CASE("MemoryTracker - Callstack formatting is safe on an empty stack", "[memory][deep]") {
-    const Callstack empty{};
-
-    REQUIRE(FormatCallstack(empty).empty());
-
-    const Callstack captured = CaptureCallstack();
-
-    if (CallstacksEnabled()) {
-        REQUIRE(captured.FrameCount > 0);
-        REQUIRE(captured.Hash != 0);
-        REQUIRE_FALSE(FormatCallstack(captured).empty());
-    } else {
-        REQUIRE(captured.FrameCount == 0);
-        REQUIRE(captured.Hash == 0);
-    }
 }

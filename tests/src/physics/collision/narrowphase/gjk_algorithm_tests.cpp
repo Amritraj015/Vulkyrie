@@ -1,9 +1,21 @@
+module;
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
+// Part of this module, so that it can use its private code.
+module vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms;
+
 import std;
 import glm;
-import vulkyrie;
+import vulkyrie.core.types;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
+import vulkyrie.physics.collision.shapes.capsule_shape;
+import vulkyrie.physics.collision.shapes.collision_shape;
+import vulkyrie.physics.collision.shapes.sphere_shape;
+import vulkyrie.physics.components.transform_component;
+import vulkyrie.physics.types.last_frame_collision_data;
 
 using namespace Vulkyrie;
 using Catch::Approx;

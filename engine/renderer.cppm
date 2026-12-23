@@ -12,7 +12,6 @@ export import vulkyrie.renderer.common.transient_registry;
 export import vulkyrie.renderer.common.upload_ring;
 export import vulkyrie.renderer.frame_graph.frame_graph;
 export import vulkyrie.renderer.frame_graph.frame_graph_blackboard;
-export import vulkyrie.renderer.frame_graph.frame_graph_core;
 export import vulkyrie.renderer.frame_graph.frame_graph_types;
 export import vulkyrie.renderer.frame_graph.resources.frame_graph_buffer;
 export import vulkyrie.renderer.frame_graph.resources.frame_graph_texture;

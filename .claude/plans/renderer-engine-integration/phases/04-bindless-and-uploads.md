@@ -15,7 +15,7 @@ is copied to the GPU in the background.
 | Action | Files |
 |---|---|
 | Add | `engine/renderer/shaders/shared/{gpu_ptr,bindless,packing}.slang`, `engine/renderer/common/uploader.cppm`, `engine/renderer/passes/quad_pass.cppm`, `engine/rhi/gpu_pointer.cppm`, `engine/core/types/shared_blob.cppm` |
-| Change | `engine/vulkan/internal/vulkan_{descriptor_heap,context,device_selection,pipeline_builder,command_list,types}.*`, `engine/renderer/common/{upload_ring,device,deletion_queue}.cppm`, `engine/rhi/backend_concepts.cppm`, `cmake/Shaders.cmake`, the mocks |
+| Change | `engine/vulkan/vulkan_{descriptor_heap,context,device_selection,pipeline_builder,command_list,types}.*`, `engine/renderer/common/{upload_ring,device,deletion_queue}.cppm`, `engine/rhi/backend_concepts.cppm`, `cmake/Shaders.cmake`, the mocks |
 
 ## Steps
 

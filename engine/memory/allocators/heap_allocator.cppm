@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 #include <cstdint>

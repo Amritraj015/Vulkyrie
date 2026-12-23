@@ -27,21 +27,18 @@ target_link_libraries(benchmarks PRIVATE
     Vulkyrie::RHI
     Vulkyrie::Renderer
     Vulkyrie::Physics
+    vulkyrie_test_support
 )
 
-# The mock RendererBackend lives with the tests and is shared rather than duplicated: it is the only complete
-# implementation of the RendererBackend concept in the tree, so a second copy would silently drift the moment
-# the concept changes.
 file(GLOB_RECURSE VULKYRIE_BENCHMARK_MODULES
     CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cppm
-    ${CMAKE_SOURCE_DIR}/tests/src/renderer/support/*.cppm
 )
 
 target_sources(benchmarks
     PRIVATE
         FILE_SET CXX_MODULES
-        BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/tests/src
+        BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
         FILES ${VULKYRIE_BENCHMARK_MODULES}
 )
 

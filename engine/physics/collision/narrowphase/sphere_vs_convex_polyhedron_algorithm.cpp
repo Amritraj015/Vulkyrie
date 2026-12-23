@@ -1,16 +1,14 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.collision.narrowphase.sphere_vs_convex_polyhedron_algorithm;
+module vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms;
 
 import std;
 import vulkyrie.core.logger;
-import vulkyrie.physics.collision.narrowphase.gjk.gjk_algorithm;
 import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
-import vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.last_frame_collision_data;
 import vulkyrie.physics.types.narrow_phase_data;

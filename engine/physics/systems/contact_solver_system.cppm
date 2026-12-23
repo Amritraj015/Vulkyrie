@@ -1,24 +1,24 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.systems.contact_solver_system;
+export module vulkyrie.physics.world:internal.systems.contact_solver_system;
 
 import std;
 import glm;
+import :internal.components.body_component_store;
+import :internal.components.collider_component_store;
+import :internal.components.rigid_body_component_store;
 import vulkyrie.core.time_step;
 import vulkyrie.core.types;
-import vulkyrie.physics.components.body_component_store;
-import vulkyrie.physics.components.collider_component_store;
-import vulkyrie.physics.components.rigid_body_component_store;
 import vulkyrie.physics.types.contact_manifold;
 import vulkyrie.physics.types.contact_point;
 import vulkyrie.physics.types.islands;
 import vulkyrie.physics.types.material;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief Sequential-impulse solver for all contact constraints of the world.
      *

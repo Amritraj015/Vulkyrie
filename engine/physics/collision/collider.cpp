@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 module vulkyrie.physics.world;
 
@@ -10,8 +10,7 @@ import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
 import vulkyrie.physics.collision.shapes.aabb;
 import vulkyrie.physics.collision.shapes.collision_shape;
-import vulkyrie.physics.components.collider_component_store;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.types.material;
 
 namespace Vulkyrie {

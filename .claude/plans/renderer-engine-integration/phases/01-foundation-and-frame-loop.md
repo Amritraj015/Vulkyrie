@@ -23,8 +23,8 @@ like: no crash, no validation message.
 | Action | Files |
 |---|---|
 | Delete | `engine/open_gl/`, `engine/renderer/backup/`, `examples/sandbox/src/sandbox_layer_*.h`, `sandbox_void_layer.h`, the old `.glsl` files in `examples/sandbox/src/assets/shaders/` |
-| Add | `engine/vulkan/internal/vulkan_device_selection.{cppm,cpp}`, `engine/vulkan/internal/vulkan_results.{cppm,cpp}`, `tests/src/support/gpu_test_fixture.{cppm,cpp}` (one shared windowless renderer that collects validation messages) |
-| Change | `engine/vulkan/internal/vulkan_{context,queue,swapchain,command_pool,command_list,backend,types}.*`, `engine/vulkan/vulkan_renderer.cpp`, `engine/renderer/renderer.cppm`, `renderer_impl.cppm`, `common/{frame_context,deletion_queue,device}.cppm`, `engine/rhi/backend_concepts.cppm`, `rhi_types.cppm`, `engine/application/application.{cppm,cpp}`, `engine/platform/platform.{cppm,cpp}`, `engine/core/graphics_api.cppm`, `tests/src/renderer/support/mock_backend.cppm`, `vcpkg.json`, `cmake/Dependencies.cmake`, the CMake files that name OpenGL |
+| Add | `engine/vulkan/vulkan_device_selection.{cppm,cpp}`, `engine/vulkan/vulkan_results.{cppm,cpp}`, `tests/src/support/gpu_test_fixture.{cppm,cpp}` (one shared windowless renderer that collects validation messages) |
+| Change | `engine/vulkan/vulkan_{context,queue,swapchain,command_pool,command_list,backend,types}.*`, `engine/vulkan/vulkan_renderer.cpp`, `engine/renderer/renderer.cppm`, `renderer_impl.cppm`, `common/{frame_context,deletion_queue,device}.cppm`, `engine/rhi/backend_concepts.cppm`, `rhi_types.cppm`, `engine/application/application.{cppm,cpp}`, `engine/platform/platform.{cppm,cpp}`, `engine/core/graphics_api.cppm`, `tests/src/renderer/support/mock_backend.cppm`, `vcpkg.json`, `cmake/Dependencies.cmake`, the CMake files that name OpenGL |
 
 ## Steps
 
@@ -308,6 +308,8 @@ stateDiagram-v2
 | File | Covers |
 |---|---|
 | `tests/src/vulkan/device_selection_tests.cpp` | One missing feature at a time; scoring order; separate present family; headless requirements |
+| `tests/src/vulkan/instance_layers_tests.cpp` | An installed layer is enabled; a missing one is reported and skipped |
+| `tests/src/vulkan/vulkan_context_tests.cpp` | A context with no device can be destroyed |
 | `tests/src/vulkan/result_mapping_tests.cpp` | Every result in the errors table |
 | `tests/src/renderer/common/deletion_queue_tests.cpp` | Bugs 2, 3 and 14, with 2 and 3 frames in flight and 1, 4 and 16 workers; push after a skipped frame |
 | `tests/src/renderer/renderer_impl_tests.cpp` | Order of events; failed acquire changes nothing; suboptimal still presents; dirty flag; hidden window; device lost |
@@ -315,8 +317,8 @@ stateDiagram-v2
 | `tests/src/application/device_creation_info_tests.cpp` | Settings reach the renderer |
 | `tests/src/vulkan/headless_tests.cpp` `[gpu]` | Starts, draws the triangle, reads it back, shuts down, zero messages |
 
-`tests` can't import the Vulkan library's private modules. [Testing private
-modules](../testing.md#testing-private-modules) says what to do.
+The tests in `tests/src/vulkan/` join the Vulkan library's module to reach its private code: see [Testing private
+modules](../testing.md#testing-private-modules).
 
 By hand: resize continuously for 30 seconds; minimise and restore ten times; start with the validation layer hidden;
 start with `VULKYRIE_DEVICE=llvmpipe`.

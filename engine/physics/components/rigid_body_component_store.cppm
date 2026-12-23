@@ -1,22 +1,20 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.components.rigid_body_component_store;
+export module vulkyrie.physics.world:internal.components.rigid_body_component_store;
 
 import std;
 import glm;
+import :internal.components.component_store;
 import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.types.body_type;
 
-export namespace Vulkyrie {
-
-    /** @brief Body type classification used by rigid bodies. Mirrors the runtime Body semantics. */
-    enum class BodyType : i32 { Static, Kinematic, Dynamic };
+namespace Vulkyrie {
 
     /** @brief Plain-data component passed to `RigidBodyComponentStore::AddComponent`.
      *

@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
+export module vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms:internal.sat.sat_algorithm;
 
 import glm;
 import vulkyrie.core.types;
@@ -12,10 +12,10 @@ import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 import vulkyrie.physics.collision.shapes.capsule_shape;
 import vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
 import vulkyrie.physics.collision.shapes.sphere_shape;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.types.half_edge_mesh;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief Separating Axis Theorem (SAT) algorithm for narrow-phase collision detection between convex shapes.
      *

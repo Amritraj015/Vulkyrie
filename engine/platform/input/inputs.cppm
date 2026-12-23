@@ -1,4 +1,4 @@
-export module vulkyrie.platform.input.inputs;
+export module vulkyrie.platform.platform:input.inputs;
 
 import std;
 import vulkyrie.platform.events.enums.key_code;
@@ -23,15 +23,5 @@ export namespace Vulkyrie {
      * @returns A pair of floats representing the X and Y coordinates of the mouse cursor.
      */
     [[nodiscard]] std::pair<f32, f32> GetMousePosition();
-
-    namespace detail {
-
-        /** @brief Sets the window the input functions poll. `Platform` binds its window once created and unbinds it
-         * before destroying it; the input functions must not run while no window is bound.
-         * @param nativeWindow The native window handle, or null to unbind.
-         */
-        void BindInputWindow(void *nativeWindow) noexcept;
-
-    } // namespace detail
 
 } // namespace Vulkyrie

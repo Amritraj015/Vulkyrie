@@ -1,11 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 module vulkyrie.application.application;
 
 import std;
-import vulkyrie.application.device_creation_info;
 import vulkyrie.core.status_codes;
 import vulkyrie.jobs.job_system;
 import vulkyrie.platform.platform;

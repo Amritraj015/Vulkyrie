@@ -1,20 +1,20 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.systems.slider_joint_solver_system;
+export module vulkyrie.physics.world:internal.systems.slider_joint_solver_system;
 
 import std;
+import :internal.components.joint_component_store;
+import :internal.components.rigid_body_component_store;
+import :internal.components.slider_joint_component_store;
+import :internal.components.transform_component_store;
 import vulkyrie.core.time_step;
 import vulkyrie.core.types;
-import vulkyrie.physics.components.joint_component_store;
-import vulkyrie.physics.components.rigid_body_component_store;
-import vulkyrie.physics.components.slider_joint_component_store;
-import vulkyrie.physics.components.transform_component_store;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief Sequential-impulse solver for all active slider (prismatic) joints.
      *

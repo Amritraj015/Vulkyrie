@@ -2,7 +2,6 @@ module vulkyrie.vulkan.vulkan_renderer;
 
 import vulkyrie.renderer.renderer_impl;
 import vulkyrie.rhi.backend_concepts;
-import vulkyrie.vulkan.internal.vulkan_backend;
 import vulkyrie.renderer.frame_graph.frame_graph;
 import vulkyrie.renderer.frame_graph.resources.frame_graph_buffer;
 import vulkyrie.renderer.frame_graph.resources.frame_graph_texture;

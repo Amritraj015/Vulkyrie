@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module vulkyrie.renderer.common.shader_module_cache;
 

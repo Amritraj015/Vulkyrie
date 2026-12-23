@@ -1,11 +1,11 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module vulkyrie.renderer.frame_graph.frame_graph:frame_graph_resources;
 
 import std;
-import vulkyrie.renderer.frame_graph.frame_graph_core;
+import :internal.frame_graph_core;
 import :resource_entry;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;

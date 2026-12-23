@@ -1,15 +1,15 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.components.transform_component_store;
+module vulkyrie.physics.world;
 
 import std;
 import vulkyrie.core.logger;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.component_store;
+import vulkyrie.physics.components.transform_component;
 
 namespace Vulkyrie {
 

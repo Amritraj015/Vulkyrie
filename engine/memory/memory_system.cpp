@@ -1,10 +1,9 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 module vulkyrie.memory.memory_system;
 
-import vulkyrie.memory.callstack;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.core.logger;
 
@@ -13,7 +12,7 @@ namespace Vulkyrie {
     void MemorySystem::Initialize() {
         if constexpr (MemoryTracker::DeepTrackingEnabled()) {
             VINFO("Memory subsystem initialized (cheap-tier counters + deep per-allocation tracking{}).",
-                  CallstacksEnabled() ? " with callstacks" : ", callstacks off");
+                  VE_MEMORY_CALLSTACKS != 0 ? " with callstacks" : ", callstacks off");
         } else {
             VINFO("Memory subsystem initialized (per-subsystem cheap-tier tracking active).");
         }

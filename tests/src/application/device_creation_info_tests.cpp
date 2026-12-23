@@ -1,9 +1,15 @@
+module;
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+// Part of this module, so that it can use its private code.
+module vulkyrie.application.application;
+
 import std;
-import vulkyrie;
-import vulkyrie.application.device_creation_info;
+import vulkyrie.core.types;
+import vulkyrie.core.types.application_types;
+import vulkyrie.rhi.rhi_types;
 
 using namespace Vulkyrie;
 

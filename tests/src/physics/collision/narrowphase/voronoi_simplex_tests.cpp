@@ -1,11 +1,16 @@
+module;
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
 
+// Part of this module, so that it can use its private code.
+module vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms;
+
 import std;
 import glm;
-import vulkyrie;
+import vulkyrie.core.types;
 
 using namespace Vulkyrie;
 using Catch::Approx;

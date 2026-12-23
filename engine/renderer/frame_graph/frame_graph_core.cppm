@@ -1,12 +1,14 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.renderer.frame_graph.frame_graph_core;
+export module vulkyrie.renderer.frame_graph.frame_graph:internal.frame_graph_core;
 
 import std;
+import :pass_node;
+import :resource_node;
 import vulkyrie.core.logger;
 import vulkyrie.core.types.static_string;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
@@ -15,39 +17,7 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.handle;
 import vulkyrie.rhi.barrier_types;
 
-export import :pass_node;
-export import :resource_node;
-
-export namespace Vulkyrie {
-
-    /** @brief What the transient aliasing plan achieved for one compiled graph. */
-    struct FrameGraphAliasingReport {
-    public:
-        /** @brief Sum of every planned transient's size, i.e. what the frame would cost with no aliasing. */
-        u64 UnaliasedBytes = 0;
-
-        /** @brief Bytes actually required once resources with disjoint lifetimes share storage. */
-        u64 AliasedBytes = 0;
-
-        /** @brief The largest total size of the transients live at any one point in the execution order. No packing
-         * can do better than this, so it is the yardstick `AliasedBytes` is measured against: equal means the plan
-         * is optimal, and the gap between them is what a better packer could still recover. Alignment padding is
-         * not counted, so `AliasedBytes` may exceed it by the padding the placements needed. */
-        u64 PeakLiveBytes = 0;
-
-        /** @brief Number of transient resources included in the plan. */
-        u32 ResourceCount = 0;
-
-        /** @brief How many separate blocks the plan needed - one per distinct memory-type mask among the planned
-         * resources. More than one means some transients cannot be backed by the same memory as the others, so
-         * `AliasedBytes` is the sum of several allocations rather than one. */
-        u32 BlockCount = 0;
-
-        /** @brief Returns the bytes aliasing saved over allocating every transient separately. */
-        [[nodiscard]] VE_INLINE u64 SavedBytes() const {
-            return UnaliasedBytes - AliasedBytes;
-        }
-    };
+namespace Vulkyrie {
 
     namespace detail {
 

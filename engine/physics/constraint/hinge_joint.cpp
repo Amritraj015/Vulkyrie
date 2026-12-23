@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
@@ -13,9 +13,7 @@ import vulkyrie.core.logger;
 import vulkyrie.core.time_step;
 import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.hinge_joint_component_store;
-import vulkyrie.physics.components.joint_component_store;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 
 namespace Vulkyrie {
 

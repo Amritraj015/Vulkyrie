@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
@@ -15,7 +15,7 @@ import vulkyrie.core.utilities;
 import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 import vulkyrie.physics.collision.shapes.capsule_shape;
 import vulkyrie.physics.collision.shapes.sphere_shape;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.narrow_phase_data;
 

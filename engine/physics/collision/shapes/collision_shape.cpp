@@ -3,7 +3,7 @@ module vulkyrie.physics.collision.shapes.collision_shape;
 import glm;
 import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.physics_constants;
 
 namespace Vulkyrie {

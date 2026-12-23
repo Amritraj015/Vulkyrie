@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module vulkyrie.scene.camera;
 
@@ -8,7 +8,7 @@ import std;
 import glm;
 import vulkyrie.platform.events.enums.key_code;
 import vulkyrie.core.time_step;
-import vulkyrie.platform.input.inputs;
+import vulkyrie.platform.platform;
 import vulkyrie.core.types;
 
 export namespace Vulkyrie {

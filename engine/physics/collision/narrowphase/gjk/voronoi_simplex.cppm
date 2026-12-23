@@ -1,16 +1,16 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.collision.narrowphase.gjk.voronoi_simplex;
+export module vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms:internal.gjk.voronoi_simplex;
 
 import std;
 import glm;
 import vulkyrie.core.types;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /**
      * @class VoronoiSimplex

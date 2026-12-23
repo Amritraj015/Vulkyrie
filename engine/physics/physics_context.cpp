@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.physics_context;
+module vulkyrie.physics.world;
 
 import std;
 import glm;
@@ -16,13 +16,11 @@ import vulkyrie.physics.collision.shapes.capsule_shape;
 import vulkyrie.physics.collision.shapes.concave_mesh_shape;
 import vulkyrie.physics.collision.shapes.convex_mesh_shape;
 import vulkyrie.physics.collision.shapes.height_field_shape;
-import vulkyrie.physics.collision.shapes.shape_half_edge_meshes;
 import vulkyrie.physics.collision.shapes.sphere_shape;
 import vulkyrie.physics.physics_world_settings;
 import vulkyrie.physics.types.convex_mesh;
 import vulkyrie.physics.types.height_field;
 import vulkyrie.physics.types.triangle_mesh;
-import vulkyrie.physics.world;
 
 namespace Vulkyrie {
 

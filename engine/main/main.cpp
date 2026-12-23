@@ -1,4 +1,4 @@
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 import std;
 import vulkyrie.application.application;

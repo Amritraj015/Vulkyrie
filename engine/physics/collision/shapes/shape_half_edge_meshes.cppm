@@ -1,8 +1,8 @@
-export module vulkyrie.physics.collision.shapes.shape_half_edge_meshes;
+export module vulkyrie.physics.world:internal.collision.shapes.shape_half_edge_meshes;
 
 import vulkyrie.physics.types.half_edge_mesh;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief Builds the edge mesh every `BoxShape` shares: the 8 vertices and 6 faces of a box. Vertices and faces are in the order of
      * `BoxShape::GetVertexPosition` and `BoxShape::GetFaceNormal`, so an index means the same thing in the mesh and in the shape.

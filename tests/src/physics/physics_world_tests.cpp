@@ -207,7 +207,7 @@ TEST_CASE("PhysicsWorld - TestOverlap leaves nothing behind for the next step", 
     world.TestOverlap(one, two);
     world.Update(Timestep(STEP));
 
-    REQUIRE(world.GetCollisionSystem().GetCurrentContactPairs()->size() == 1);
+    REQUIRE(world.GetContactPairCount() == 1);
 }
 
 TEST_CASE("PhysicsWorld - Picks up a resized shape", "[physics][world]") {
@@ -217,14 +217,14 @@ TEST_CASE("PhysicsWorld - Picks up a resized shape", "[physics][world]") {
     addFloatingBody(world, shape, 3.0f);
 
     world.Update(Timestep(STEP));
-    REQUIRE(world.GetCollisionSystem().GetCurrentContactPairs()->empty());
+    REQUIRE(world.GetContactPairCount() == 0);
 
     // The step that sees the new size updates the broad phase at its end, so the pair is found by the one after it.
     shape.SetRadius(2.0f);
     world.Update(Timestep(STEP));
     world.Update(Timestep(STEP));
 
-    REQUIRE(world.GetCollisionSystem().GetCurrentContactPairs()->size() == 1);
+    REQUIRE(world.GetContactPairCount() == 1);
 }
 
 TEST_CASE("PhysicsWorld - The mixed scene ends at the recorded positions", "[physics][world]") {

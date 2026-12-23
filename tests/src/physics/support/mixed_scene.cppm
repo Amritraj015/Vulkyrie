@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module tests.physics.support.mixed_scene;
 
@@ -82,7 +82,7 @@ export namespace Vulkyrie::PhysicsTests {
         /** @brief Retrieves how many collider pairs touched in the last step.
          * @returns The number of contact pairs. */
         [[nodiscard]] usize GetContactPairCount() const {
-            return mWorld.GetCollisionSystem().GetCurrentContactPairs()->size();
+            return mWorld.GetContactPairCount();
         }
 
         /** @brief Retrieves the largest number of touching pairs any step had. Zero means the scene never tested the

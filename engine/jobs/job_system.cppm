@@ -5,6 +5,9 @@ import vulkyrie.jobs.job;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 
+// Private: nothing in these is exported.
+export import :internal.job_queue;
+
 export namespace Vulkyrie {
 
     /** @brief Sentinel returned by `JobSystem::CurrentWorkerIndex` on threads the job system does not

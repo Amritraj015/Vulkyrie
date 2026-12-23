@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
@@ -12,7 +12,6 @@ import vulkyrie.jobs.parallel_for;
 import vulkyrie.core.types.static_string;
 import vulkyrie.memory.allocators.arena_allocator;
 import vulkyrie.memory.memory_scope;
-import vulkyrie.renderer.frame_graph.frame_graph_core;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
 import vulkyrie.core.types;
 import vulkyrie.memory.memory_tag;
@@ -29,7 +28,12 @@ import vulkyrie.rhi.rhi_types;
 export import :frame_graph_concepts;
 export import :frame_graph_context;
 export import :frame_graph_resources;
+export import :pass_node;
 export import :resource_entry;
+export import :resource_node;
+
+// Private: nothing in these is exported.
+export import :internal.frame_graph_core;
 
 export namespace Vulkyrie {
 

@@ -1,8 +1,17 @@
+#include "vulkyrie_macros.hpp"
+
 #include <cstddef>
+#include <cstdint>
 #include <new>
 
-import vulkyrie.memory.internal.allocation_block;
+import std;
+import vulkyrie.core.logger;
+import vulkyrie.core.types;
 import vulkyrie.memory.memory_scope;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.memory.memory_tracker;
+
+#include "allocators/allocation_block.hpp"
 
 // ----------------------------------------------------------------------------------------------
 // Linker anchor.

@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module vulkyrie.application.application;
 
@@ -18,6 +18,9 @@ import vulkyrie.platform.events.event;
 
 export import :layer;
 export import :layer_stack;
+
+// Private: nothing in these is exported.
+export import :internal.device_creation_info;
 
 export namespace Vulkyrie {
 

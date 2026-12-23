@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
@@ -9,28 +9,29 @@ export module vulkyrie.physics.world:physics_world;
 import std;
 import glm;
 import :collision.collider;
+import :internal.components.ball_and_socket_joint_component_store;
+import :internal.components.body_component_store;
+import :internal.components.collider_component_store;
+import :internal.components.entity_object_map;
+import :internal.components.fixed_joint_component_store;
+import :internal.components.hinge_joint_component_store;
+import :internal.components.joint_component_store;
+import :internal.components.rigid_body_component_store;
+import :internal.components.slider_joint_component_store;
+import :internal.components.transform_component_store;
+import :internal.systems.collision_system;
+import :internal.systems.constraint_solver_system;
+import :internal.systems.contact_solver_system;
+import :internal.systems.dynamics_system;
 import vulkyrie.core.logger;
 import vulkyrie.core.time_step;
 import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
 import vulkyrie.ecs.entity_manager;
 import vulkyrie.physics.collision.shapes.aabb;
-import vulkyrie.physics.components.ball_and_socket_joint_component_store;
-import vulkyrie.physics.components.body_component_store;
-import vulkyrie.physics.components.collider_component_store;
-import vulkyrie.physics.components.entity_object_map;
-import vulkyrie.physics.components.fixed_joint_component_store;
-import vulkyrie.physics.components.hinge_joint_component_store;
-import vulkyrie.physics.components.joint_component_store;
-import vulkyrie.physics.components.rigid_body_component_store;
-import vulkyrie.physics.components.slider_joint_component_store;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.physics_world_settings;
-import vulkyrie.physics.systems.collision_system;
-import vulkyrie.physics.systems.constraint_solver_system;
-import vulkyrie.physics.systems.contact_solver_system;
-import vulkyrie.physics.systems.dynamics_system;
 import vulkyrie.physics.types.collision_callback;
 import vulkyrie.physics.types.event_listener;
 import vulkyrie.physics.types.half_edge_mesh;
@@ -39,9 +40,13 @@ import vulkyrie.physics.types.overlap_callback;
 
 export namespace Vulkyrie {
 
+    class BallAndSocketJoint;
     class Body;
+    class FixedJoint;
+    class HingeJoint;
     class Joint;
     class RigidBody;
+    class SliderJoint;
     struct JointData;
 
     enum class ContactsPositionCorrectionTechnique : i32 {
@@ -50,6 +55,16 @@ export namespace Vulkyrie {
     };
 
     class PhysicsWorld {
+        // Bodies, colliders and joints keep their state in the stores below.
+        friend class BallAndSocketJoint;
+        friend class Body;
+        friend class Collider;
+        friend class FixedJoint;
+        friend class HingeJoint;
+        friend class Joint;
+        friend class RigidBody;
+        friend class SliderJoint;
+
     public:
         explicit PhysicsWorld(const PhysicsWorldSettings &settings);
 
@@ -67,50 +82,6 @@ export namespace Vulkyrie {
 
         [[nodiscard]] VE_INLINE EntityManager &GetEntityManager() {
             return _entityManager;
-        }
-
-        [[nodiscard]] VE_INLINE BodyComponentStore &GetBodyComponentStore() {
-            return _bodyStore;
-        }
-
-        [[nodiscard]] VE_INLINE RigidBodyComponentStore &GetRigidBodyComponentStore() {
-            return _rigidBodyStore;
-        }
-
-        [[nodiscard]] VE_INLINE ColliderComponentStore &GetColliderComponentStore() {
-            return _colliderStore;
-        }
-
-        [[nodiscard]] VE_INLINE TransformComponentStore &GetTransformComponentStore() {
-            return _transformStore;
-        }
-
-        [[nodiscard]] VE_INLINE BallAndSocketJointComponentStore &GetBallAndSocketJointComponentStore() {
-            return _basJointStore;
-        }
-
-        [[nodiscard]] VE_INLINE FixedJointComponentStore &GetFixedJointComponentStore() {
-            return _fixedJointStore;
-        }
-
-        [[nodiscard]] VE_INLINE HingeJointComponentStore &GetHingeJointComponentStore() {
-            return _hingeJointStore;
-        }
-
-        [[nodiscard]] VE_INLINE SliderJointComponentStore &GetSliderJointComponentStore() {
-            return _sliderJointStore;
-        }
-
-        [[nodiscard]] VE_INLINE JointComponentStore &GetJointComponentStore() {
-            return _jointStore;
-        }
-
-        [[nodiscard]] VE_INLINE CollisionSystem &GetCollisionSystem() {
-            return _collisionSystem;
-        }
-
-        [[nodiscard]] VE_INLINE ConstraintSolverSystem &GetConstraintSolverSystem() {
-            return _constraintSolverSystem;
         }
 
         [[nodiscard]] VE_INLINE const std::string &GetWorldName() const {
@@ -232,6 +203,12 @@ export namespace Vulkyrie {
             return _collisionSystem.GetWorldAABB(collider.GetEntity());
         }
 
+        /** @brief Retrieves how many collider pairs touched in the last step.
+         * @returns The number of contact pairs. */
+        [[nodiscard]] VE_INLINE usize GetContactPairCount() const {
+            return _collisionSystem.GetCurrentContactPairs()->size();
+        }
+
         void TestOverlap(Body &bodyOne, Body &bodyTwo);
 
         void TestOverlap(Body &body, OverlapCallback &callback);
@@ -302,6 +279,59 @@ export namespace Vulkyrie {
             return _jointMap.Get(entity);
         }
 
+        void Update(Timestep timestep);
+
+        RigidBody &CreateRigidBody(const TransformComponent &transform);
+        void DestroyRigidBody(RigidBody &body);
+
+        Joint &CreateJoint(const JointData &jointInfo);
+        void DestroyJoint(const Joint &joint);
+
+    private:
+        [[nodiscard]] VE_INLINE BodyComponentStore &GetBodyComponentStore() {
+            return _bodyStore;
+        }
+
+        [[nodiscard]] VE_INLINE RigidBodyComponentStore &GetRigidBodyComponentStore() {
+            return _rigidBodyStore;
+        }
+
+        [[nodiscard]] VE_INLINE ColliderComponentStore &GetColliderComponentStore() {
+            return _colliderStore;
+        }
+
+        [[nodiscard]] VE_INLINE TransformComponentStore &GetTransformComponentStore() {
+            return _transformStore;
+        }
+
+        [[nodiscard]] VE_INLINE BallAndSocketJointComponentStore &GetBallAndSocketJointComponentStore() {
+            return _basJointStore;
+        }
+
+        [[nodiscard]] VE_INLINE FixedJointComponentStore &GetFixedJointComponentStore() {
+            return _fixedJointStore;
+        }
+
+        [[nodiscard]] VE_INLINE HingeJointComponentStore &GetHingeJointComponentStore() {
+            return _hingeJointStore;
+        }
+
+        [[nodiscard]] VE_INLINE SliderJointComponentStore &GetSliderJointComponentStore() {
+            return _sliderJointStore;
+        }
+
+        [[nodiscard]] VE_INLINE JointComponentStore &GetJointComponentStore() {
+            return _jointStore;
+        }
+
+        [[nodiscard]] VE_INLINE CollisionSystem &GetCollisionSystem() {
+            return _collisionSystem;
+        }
+
+        [[nodiscard]] VE_INLINE ConstraintSolverSystem &GetConstraintSolverSystem() {
+            return _constraintSolverSystem;
+        }
+
         /** @brief Lets the world find a collider by its entity. Called by the body that creates the collider.
          * @param entity The collider's entity.
          * @param collider The collider. Must stay alive until `UnregisterCollider` is called. */
@@ -315,17 +345,8 @@ export namespace Vulkyrie {
             _colliderMap.Remove(entity);
         }
 
-        void Update(Timestep timestep);
-
-        RigidBody &CreateRigidBody(const TransformComponent &transform);
-        void DestroyRigidBody(RigidBody &body);
-
-        Joint &CreateJoint(const JointData &jointInfo);
-        void DestroyJoint(const Joint &joint);
-
         void SetActiveStatusForBody(Entity entity, bool active);
 
-    private:
         PhysicsWorldSettings _settings;
         EntityManager _entityManager;
 

@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module vulkyrie.platform.events.mouse.mouse_button_pressed_event;
 

@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.collision.narrowphase.sphere_vs_convex_polyhedron_algorithm;
+export module vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms:sphere_vs_convex_polyhedron_algorithm;
 
 import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 

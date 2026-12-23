@@ -64,6 +64,13 @@ if(VULKYRIE_BUILD_EDITOR)
 endif()
 
 # -------------------------------------
+# Modules shared by the tests and the benchmarks
+# -------------------------------------
+if(VULKYRIE_BUILD_TESTS OR VULKYRIE_BUILD_BENCHMARKS)
+    add_subdirectory(tests/support)
+endif()
+
+# -------------------------------------
 # Build tests
 # -------------------------------------
 if(VULKYRIE_BUILD_TESTS)

@@ -1,17 +1,17 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.components.component_store;
+export module vulkyrie.physics.world:internal.components.component_store;
 
 import std;
 import vulkyrie.ecs.entity;
 import vulkyrie.core.logger;
 import vulkyrie.core.types;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief Base class for component stores that manage components associated with entities. The ComponentStore class provides common functionality for
      * managing the active status of components, as well as efficient storage and lookup of components based on their associated entities. Derived classes are

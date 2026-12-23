@@ -11,7 +11,7 @@ The sandbox can show the same overlay.
 
 | Action | Files |
 |---|---|
-| Add | `engine/ui/` (`CMakeLists.txt`, `ui_context.{cppm,cpp}`, `ui_overlay.{cppm,cpp}`, `internal/imgui_input.{cppm,cpp}`), `engine/ui.cppm`, `engine/renderer/ui_draw_data.cppm`, `engine/renderer/passes/ui_pass.cppm`, `engine/renderer/shaders/ui.slang`, `engine/renderer/renderer_types.cppm` and `engine/renderer/common/handle_pool.cppm` (described in [phase 6, step 1](06-renderer-api-and-meshes.md#1-handlepool)) |
+| Add | `engine/ui/` (`CMakeLists.txt`, `ui_context.{cppm,cpp}`, `ui_overlay.{cppm,cpp}`, `imgui_input.{cppm,cpp}`, private), `engine/ui.cppm`, `engine/renderer/ui_draw_data.cppm`, `engine/renderer/passes/ui_pass.cppm`, `engine/renderer/shaders/ui.slang`, `engine/renderer/renderer_types.cppm` and `engine/renderer/common/handle_pool.cppm` (described in [phase 6, step 1](06-renderer-api-and-meshes.md#1-handlepool)) |
 | Change | `engine/application/{application,layer}.*`, `engine/platform/input/`, `editor/src/vulkyrie_layer_ui.*`, `editor/CMakeLists.txt`, `examples/sandbox/`, `vcpkg.json`, `engine/vulkyrie.cppm`, `docs/architecture.md` |
 
 ## Steps

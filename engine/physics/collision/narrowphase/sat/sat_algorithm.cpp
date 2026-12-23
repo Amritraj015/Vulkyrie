@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.collision.narrowphase.sat.sat_algorithm;
+module vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms;
 
 import std;
 import glm;
@@ -17,7 +17,7 @@ import vulkyrie.physics.collision.shapes.collision_shape;
 import vulkyrie.physics.collision.shapes.convex_polyhedron_shape;
 import vulkyrie.physics.collision.shapes.sphere_shape;
 import vulkyrie.physics.collision.shapes.triangle_shape;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.half_edge_mesh;
 import vulkyrie.physics.types.last_frame_collision_data;

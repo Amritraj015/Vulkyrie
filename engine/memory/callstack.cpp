@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #if VE_MEMORY_CALLSTACKS
 #if defined(VE_PLATFORM_WINDOWS) || defined(_WIN32)
@@ -16,7 +16,7 @@ module;
 #endif
 #endif
 
-module vulkyrie.memory.callstack;
+module vulkyrie.memory.memory_tracker;
 
 import std;
 

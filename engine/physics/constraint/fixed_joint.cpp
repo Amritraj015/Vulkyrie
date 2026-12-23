@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 module vulkyrie.physics.world;
 
@@ -9,8 +9,7 @@ import vulkyrie.core.constants;
 import vulkyrie.core.logger;
 import vulkyrie.core.time_step;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.fixed_joint_component_store;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 
 namespace Vulkyrie {
 

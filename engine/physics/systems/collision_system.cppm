@@ -1,25 +1,27 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.systems.collision_system;
+export module vulkyrie.physics.world:internal.systems.collision_system;
 
 import std;
+import :internal.components.body_component_store;
+import :internal.components.collider_component_store;
+import :internal.components.rigid_body_component_store;
+import :internal.components.transform_component_store;
+import :internal.systems.broad_phase_system;
+import :internal.types.overlapping_pairs;
 import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.core.types.pair;
 import vulkyrie.ecs.entity;
 import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 import vulkyrie.physics.collision.shapes.aabb;
-import vulkyrie.physics.components.body_component_store;
-import vulkyrie.physics.components.collider_component_store;
-import vulkyrie.physics.components.rigid_body_component_store;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.physics_world_settings;
-import vulkyrie.physics.systems.broad_phase_system;
 import vulkyrie.physics.types.collision_callback;
 import vulkyrie.physics.types.collision_dispatch;
 import vulkyrie.physics.types.contact_manifold;
@@ -31,9 +33,8 @@ import vulkyrie.physics.types.event_listener;
 import vulkyrie.physics.types.half_edge_mesh;
 import vulkyrie.physics.types.narrow_phase_input;
 import vulkyrie.physics.types.overlap_callback;
-import vulkyrie.physics.types.overlapping_pairs;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     class CollisionSystem final {
     public:

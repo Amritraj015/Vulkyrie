@@ -1,21 +1,20 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.collision.narrowphase.gjk.gjk_algorithm;
+module vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms;
 
 import std;
 import glm;
 import vulkyrie.core.constants;
 import vulkyrie.core.logger;
 import vulkyrie.core.types;
-import vulkyrie.physics.collision.narrowphase.gjk.voronoi_simplex;
 import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 import vulkyrie.physics.collision.shapes.convex_shape;
 import vulkyrie.physics.collision.shapes.triangle_shape;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.types.last_frame_collision_data;
 import vulkyrie.physics.types.narrow_phase_data;
 

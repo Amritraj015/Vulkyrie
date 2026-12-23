@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module vulkyrie.platform.platform;
 
@@ -10,6 +10,11 @@ import vulkyrie.core.status_codes;
 import vulkyrie.platform.events.event;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
+
+export import :input.inputs;
+
+// Private: nothing in these is exported.
+export import :internal.input.input_window;
 
 export namespace Vulkyrie {
 

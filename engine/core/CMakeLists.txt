@@ -9,7 +9,7 @@ vulkyrie_add_library(core ALIAS Core
     EXTRA_BASE_DIRS ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
-# For `#include "vulkyrie_macros.h"`.
+# For `#include "vulkyrie_macros.hpp"`.
 target_include_directories(vulkyrie_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>)
 
 # Every library and consumer gets the same set: VE_VK_ENABLE_VALIDATION adds members to RHI structs, so files that

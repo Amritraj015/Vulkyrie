@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.systems.collision_system;
+module vulkyrie.physics.world;
 
 import std;
 import glm;
@@ -14,21 +14,16 @@ import vulkyrie.core.types.pair;
 import vulkyrie.core.utilities;
 import vulkyrie.ecs.entity;
 import vulkyrie.physics.collision.narrowphase.capsule_vs_capsule_algorithm;
-import vulkyrie.physics.collision.narrowphase.capsule_vs_convex_polyhedron_algorithm;
-import vulkyrie.physics.collision.narrowphase.convex_polyhedron_vs_convex_polyhedron_algorithm;
+import vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms;
 import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 import vulkyrie.physics.collision.narrowphase.sphere_vs_capsule_algorithm;
-import vulkyrie.physics.collision.narrowphase.sphere_vs_convex_polyhedron_algorithm;
 import vulkyrie.physics.collision.narrowphase.sphere_vs_sphere_algorithm;
 import vulkyrie.physics.collision.shapes.aabb;
 import vulkyrie.physics.collision.shapes.collision_shape;
 import vulkyrie.physics.collision.shapes.concave_shape;
 import vulkyrie.physics.collision.shapes.convex_shape;
 import vulkyrie.physics.collision.shapes.triangle_shape;
-import vulkyrie.physics.components.body_component_store;
-import vulkyrie.physics.components.collider_component_store;
-import vulkyrie.physics.components.rigid_body_component_store;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.physics_world_settings;
 import vulkyrie.physics.types.collision_callback;
@@ -44,7 +39,6 @@ import vulkyrie.physics.types.narrow_phase_algorithm;
 import vulkyrie.physics.types.narrow_phase_data;
 import vulkyrie.physics.types.narrow_phase_input;
 import vulkyrie.physics.types.overlap_callback;
-import vulkyrie.physics.types.overlapping_pairs;
 
 namespace Vulkyrie {
 

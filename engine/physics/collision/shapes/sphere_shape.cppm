@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module vulkyrie.physics.collision.shapes.sphere_shape;
 
@@ -10,7 +10,7 @@ import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.physics.collision.shapes.aabb;
 import vulkyrie.physics.collision.shapes.convex_shape;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 
 export namespace Vulkyrie {
 

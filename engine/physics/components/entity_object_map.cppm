@@ -1,17 +1,17 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.components.entity_object_map;
+export module vulkyrie.physics.world:internal.components.entity_object_map;
 
 import std;
 import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief Finds the object that belongs to an entity. A lookup is a vector index, so it costs no hashing, and the memory used follows the highest entity
      * index rather than the number of objects. The map doesn't own the objects. */

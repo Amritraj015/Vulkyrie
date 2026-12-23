@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module vulkyrie.physics.world:body.rigid_body;
 
@@ -12,8 +12,8 @@ import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
 import vulkyrie.physics.collision.shapes.collision_shape;
-import vulkyrie.physics.components.rigid_body_component_store;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
+import vulkyrie.physics.types.body_type;
 
 export namespace Vulkyrie {
 

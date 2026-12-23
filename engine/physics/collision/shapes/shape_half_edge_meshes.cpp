@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.collision.shapes.shape_half_edge_meshes;
+module vulkyrie.physics.world;
 
 import vulkyrie.core.logger;
 

@@ -1,16 +1,16 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
-export module vulkyrie.physics.systems.dynamics_system;
+export module vulkyrie.physics.world:internal.systems.dynamics_system;
 
 import glm;
+import :internal.components.collider_component_store;
+import :internal.components.rigid_body_component_store;
+import :internal.components.transform_component_store;
 import vulkyrie.core.time_step;
-import vulkyrie.physics.components.collider_component_store;
-import vulkyrie.physics.components.rigid_body_component_store;
-import vulkyrie.physics.components.transform_component_store;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /**
      * @brief Computes and applies Newtonian dynamics for all active rigid bodies each simulation step.

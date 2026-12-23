@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -24,7 +24,6 @@ import vulkyrie.core.types.static_string;
 import vulkyrie.platform.events.enums.key_code;
 import vulkyrie.platform.events.enums.key_modifier;
 import vulkyrie.platform.events.enums.mouse_button;
-import vulkyrie.platform.input.inputs;
 
 namespace Vulkyrie {
     /** @brief Converts a GLFW key code to a Vulkyrie key code.
@@ -351,7 +350,7 @@ namespace Vulkyrie {
     }
 
     Platform::~Platform() {
-        detail::BindInputWindow(nullptr);
+        BindInputWindow(nullptr);
         glfwDestroyWindow(static_cast<GLFWwindow *>(pWindow));
         glfwTerminate();
     }
@@ -386,7 +385,7 @@ namespace Vulkyrie {
             return StatusCode::FailedToCreateWindow;
         }
 
-        detail::BindInputWindow(pWindow);
+        BindInputWindow(pWindow);
 
         // Set the window user pointer to this instance.
         glfwSetWindowUserPointer(static_cast<GLFWwindow *>(pWindow), &mEventCallbackFn);

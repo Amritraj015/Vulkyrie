@@ -1,13 +1,13 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
-export module vulkyrie.memory.callstack;
+export module vulkyrie.memory.memory_tracker:internal.callstack;
 
 import std;
 import vulkyrie.memory.memory_record;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief A captured stack, small enough to live inside an allocation record. */
     struct Callstack {

@@ -1,22 +1,22 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.systems.broad_phase_system;
+export module vulkyrie.physics.world:internal.systems.broad_phase_system;
 
 import std;
+import :internal.components.collider_component_store;
+import :internal.components.transform_component_store;
+import :internal.types.overlapping_pairs;
 import vulkyrie.core.types;
 import vulkyrie.core.types.pair;
 import vulkyrie.ecs.entity;
 import vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;
 import vulkyrie.physics.collision.shapes.aabb;
-import vulkyrie.physics.components.collider_component_store;
-import vulkyrie.physics.components.transform_component_store;
-import vulkyrie.physics.types.overlapping_pairs;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief The BroadPhaseSystem is responsible for managing the broad phase of collision detection in the physics simulation. It uses a dynamic AABB tree to
      * efficiently organize colliders in the physics world and quickly identify potential collisions between entities. The broad phase system interacts with the

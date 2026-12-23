@@ -16,7 +16,7 @@ signatures. **Change that file first if the code wants a different shape.**
 | Action | Files |
 |---|---|
 | Add | `engine/renderer/frame_packet.cppm`, `engine/renderer/frame_packet_builder.cppm`, `engine/renderer/gpu_types.cppm`, `engine/renderer/common/{range_allocator,geometry_pool,mirrored_buffer,readback_ring}.cppm`, `engine/renderer/culling.{cppm,cpp}`, `engine/renderer/draw_list.{cppm,cpp}`, `engine/renderer/math/packing.cppm`, `engine/renderer/geometry/primitives.{cppm,cpp}`, `engine/renderer/passes/{mesh_pass,debug_line_pass}.cppm`, `engine/renderer/shaders/{mesh,debug_line}.slang`, `engine/renderer/shaders/shared/gpu_types.slang` |
-| Change | `engine/renderer/renderer.cppm`, `renderer_impl.cppm`, `engine/application/application.*`, `engine/vulkan/internal/vulkan_{device_selection,command_list}.*`, `engine/rhi/capabilities.cppm`, `examples/sandbox/`, the mocks, `engine/vulkyrie.cppm` |
+| Change | `engine/renderer/renderer.cppm`, `renderer_impl.cppm`, `engine/application/application.*`, `engine/vulkan/vulkan_{device_selection,command_list}.*`, `engine/rhi/capabilities.cppm`, `examples/sandbox/`, the mocks, `engine/vulkyrie.cppm` |
 | Delete | `engine/rhi/frame_packet.cppm` (`DrawItem` and today's `ViewInfo`), `engine/renderer/materials/lighting_props.cppm`, the triangle and quad passes |
 
 ## Steps

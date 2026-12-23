@@ -50,7 +50,7 @@ imports, with the three changes in decision 4 applied, and form no cycle.
 
 | Folder | Alias | Holds (today's paths) | PUBLIC deps | PRIVATE deps | Third-party |
 |---|---|---|---|---|---|
-| `core/` | `Vulkyrie::Core` | `types.cppm`, `vulkyrie_macros.h`, `core/*.cppm` except application/layer/layer_stack/platform, `core/types/`, `core/utilities/`, `debug/`, the logger sinks, `log_formatting`, the version module | — | — | `Threads::Threads`, `glm_module` (PUBLIC: core's public modules import glm) |
+| `core/` | `Vulkyrie::Core` | `types.cppm`, `vulkyrie_macros.hpp`, `core/*.cppm` except application/layer/layer_stack/platform, `core/types/`, `core/utilities/`, `debug/`, the logger sinks, `log_formatting`, the version module | — | — | `Threads::Threads`, `glm_module` (PUBLIC: core's public modules import glm) |
 | `memory/` | `Vulkyrie::Memory` | `memory/` (incl. `global_new_delete.cpp`) | Core | — | — |
 | `jobs/` | `Vulkyrie::Jobs` | `core/jobs/` (incl. `job_queue`) | Core, Memory | — | — |
 | `ecs/` | `Vulkyrie::ECS` | `core/ecs/` | Core | — | — |
@@ -261,11 +261,11 @@ Special cases:
   - `configure_file(version.cppm.in ${CMAKE_CURRENT_BINARY_DIR}/generated/version.cppm @ONLY)`, passed as
     `EXTRA_MODULES`, with `EXTRA_BASE_DIRS` set to the generated folder;
   - `target_include_directories(vulkyrie_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>)`, so
-    `#include "vulkyrie_macros.h"` works everywhere;
+    `#include "vulkyrie_macros.hpp"` works everywhere;
   - the global definitions from decision 5.
 - `engine/vulkan/CMakeLists.txt`: `target_include_directories(vulkyrie_vulkan PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/internal)`,
-  for `vulkan_macros.h`. The six `#include "renderer/vulkan/vulkan_macros.h"` lines become
-  `#include "vulkan_macros.h"`.
+  for `vulkan_macros.hpp`. The six `#include "renderer/vulkan/vulkan_macros.hpp"` lines become
+  `#include "vulkan_macros.hpp"`.
 - `engine/renderer/CMakeLists.txt`: `target_include_directories(vulkyrie_renderer PRIVATE ${STB_INCLUDE_DIRS})`.
 - `engine/main/CMakeLists.txt`: the helper with no modules (just `main.cpp`).
 - `engine/CMakeLists.txt`:
@@ -328,7 +328,7 @@ Paths are relative to `engine/`, as the tree stands after step 1. Applied in thi
 | Old | New |
 |---|---|
 | `include/types.cppm` | `core/types.cppm` |
-| `include/vulkyrie_macros.h` | `core/vulkyrie_macros.h` |
+| `include/vulkyrie_macros.hpp` | `core/vulkyrie_macros.hpp` |
 | `include/core/version.cppm.in` (step 1 rewrites `include/version.h.in` into it) | `core/version.cppm.in` |
 | `include/<dir>.cppm`, `include/vulkyrie.cppm` (umbrellas) | `<dir>.cppm`, `vulkyrie.cppm` (rewritten, step 4) |
 | `src/main.cpp` | `main/main.cpp` |
@@ -343,7 +343,7 @@ Paths are relative to `engine/`, as the tree stands after step 1. Applied in thi
 | `include/renderer/camera.cppm` | `scene/camera.cppm` |
 | `src/renderer/vulkan/vulkan_renderer.{cppm,cpp}` (the `.cppm` created in step 1) | `vulkan/` |
 | `src/renderer/open_gl/open_gl_renderer.{cppm,cpp}` | `open_gl/` |
-| `src/renderer/vulkan/*` | `vulkan/internal/*` (incl. `vulkan_macros.h`, `vulkan_memory_allocator_impl.cpp`, the empty `vulkan_barrier.h` and `vulkan_descriptor_heap.cpp`) |
+| `src/renderer/vulkan/*` | `vulkan/internal/*` (incl. `vulkan_macros.hpp`, `vulkan_memory_allocator_impl.cpp`, the empty `vulkan_barrier.hpp` and `vulkan_descriptor_heap.cpp`) |
 | `src/renderer/open_gl/*` | `open_gl/internal/*` (incl. the unused `open_gl_utilities.cppm`) |
 | `{include,src}/renderer/backup/**` | `renderer/backup/**` (51 files, no name clashes) |
 | `src/renderer/renderer_impl.cppm` | `renderer/renderer_impl.cppm` (public) |
@@ -414,7 +414,7 @@ committed once he approves: one commit per step. The test suite runs once, after
       `vulky-cli/` (not `renderer/backup/`), rewrites lines matching
       `^\s*(export\s+)?(import|module)\s+NAME(\s*:[\w.]+)?\s*;` whose `NAME` is in the map. Partition suffixes and
       `import :part;` lines stay as they are.
-   4. Rewrites the six `vulkan_macros.h` includes.
+   4. Rewrites the six `vulkan_macros.hpp` includes.
 
    By hand:
    - `engine/CMakeLists.txt` globs `*.cpp` and `*.cppm` recursively under `engine/`. Modules under `/internal/` go
@@ -531,7 +531,7 @@ committed once he approves: one commit per step. The test suite runs once, after
        `cmake/Dependencies.cmake`.
      - Modules section: the new naming rule, `internal/`, umbrellas owned by `Vulkyrie::Engine` (so engine code
        importing one is a build error), the renamed clusters, and a pointer to `docs/architecture.md`.
-     - Conventions: `vulkyrie.core.types`, the `engine/core/vulkyrie_macros.h` path, `vulkan/internal/vulkan_macros.h`.
+     - Conventions: `vulkyrie.core.types`, the `engine/core/vulkyrie_macros.hpp` path, `vulkan/internal/vulkan_macros.hpp`.
      - ECS, physics and renderer paths (`engine/ecs/`, `engine/physics/`, `engine/rhi/`, `engine/vulkan/`,
        `engine/open_gl/`, `engine/renderer/renderer_impl.cppm`); "chosen once at startup … by `CreateRenderer` in
        `application.cpp`".

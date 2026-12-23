@@ -1,4 +1,4 @@
-export module vulkyrie.core.log_formatting;
+export module vulkyrie.core.logger:internal.log_formatting;
 
 import std;
 
@@ -6,7 +6,7 @@ import std;
 // logs through VASSERT/VERROR, and the shutdown memory report must not mutate the counters it is
 // printing. The standard provides no bounded `vformat_to_n`, so this module supplies a truncating
 // output iterator plus a helper that formats directly into a caller-provided stack buffer.
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief Output iterator that writes characters into a fixed-size buffer, silently discarding
      * anything past its capacity while still counting every character the formatter emitted. */

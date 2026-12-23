@@ -4,7 +4,7 @@
 // it, so a VE_MEMORY_SCOPE on the main thread follows the work onto every worker. This test keeps
 // that seam from rotting.
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 

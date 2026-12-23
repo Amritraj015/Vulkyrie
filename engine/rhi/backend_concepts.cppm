@@ -11,7 +11,8 @@ import vulkyrie.rhi.rhi_types;
 import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
 
-export namespace Vulkyrie {
+// Not exported: importers can't name anything in here.
+namespace Vulkyrie {
 
     namespace detail {
 
@@ -138,6 +139,10 @@ export namespace Vulkyrie {
         };
 
     } // namespace detail
+
+} // namespace Vulkyrie
+
+export namespace Vulkyrie {
 
     template <typename B>
     concept RendererBackend = detail::RendererBackendTypes<B> && detail::RendererBackendHandlesArePOD<B> && detail::RendererBackendConstants<B> &&

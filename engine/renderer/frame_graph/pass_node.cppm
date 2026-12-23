@@ -1,19 +1,20 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
-export module vulkyrie.renderer.frame_graph.frame_graph_core:pass_node;
+export module vulkyrie.renderer.frame_graph.frame_graph:pass_node;
 
 import std;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
 
-export namespace Vulkyrie {
+// Not exported: `FrameGraphCore` is private.
+namespace Vulkyrie::detail {
+    class FrameGraphCore;
+}
 
-    namespace detail {
-        class FrameGraphCore;
-    }
+export namespace Vulkyrie {
 
     /** @brief A rendering pass as the graph's topology sees it: its dependency ranges and the refcount used to cull
      * it. Holds nothing typed - neither the pass data nor the execute function, which live in the backend-typed

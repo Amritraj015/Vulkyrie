@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.types.overlapping_pairs;
+module vulkyrie.physics.world;
 
 import std;
 import vulkyrie.core.logger;
@@ -12,7 +12,6 @@ import vulkyrie.core.types;
 import vulkyrie.core.utilities;
 import vulkyrie.ecs.entity;
 import vulkyrie.physics.collision.shapes.collision_shape;
-import vulkyrie.physics.components.collider_component_store;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.collision_dispatch;
 import vulkyrie.physics.types.narrow_phase_algorithm;

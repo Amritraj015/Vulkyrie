@@ -52,10 +52,10 @@ verification (MSVC/MinGW presets stay, but nobody builds them here).
    their subsystem, and `vulkyrie` re-exports everything (it replaces `vulkyrie.h`). Engine code always
    imports the specific module, never an umbrella, or recompiles widen to the whole subsystem.
 
-4. **Macros live in one header, `engine/include/vulkyrie_macros.h`**, because modules can't export
+4. **Macros live in one header, `engine/include/vulkyrie_macros.hpp`**, because modules can't export
    macros. It holds the macro parts of `vlkypch.h`, `logger.h`, `asserts.h`, `status_codes.h`,
    `profiler.h`, `memory_scope.h`, plus the `VE_MEMORY_TAGS`/`VE_RENDERER_QUEUE_TYPES` X-macros. The
-   `VE_VK_*` macros move to a private `src/renderer/vulkan/vulkan_macros.h`. Every module file includes
+   `VE_VK_*` macros move to a private `src/renderer/vulkan/vulkan_macros.hpp`. Every module file includes
    the macro header in its preamble (the global module fragment, the part before `export module`), and
    so does any consumer that uses the macros. The aliases in `vlkypch.h` (`u8`…`f64`, `usize`,
    `Scope`/`Ref`) become the module `vulkyrie.types`.
@@ -98,7 +98,7 @@ verification (MSVC/MinGW presets stay, but nobody builds them here).
 
 9. **Files keep their place, and steps stay small through shims.** `git mv x.h x.cppm`, then the old
    `x.h` becomes a shim, so files not yet converted keep compiling. Step 10 deletes every shim. A shim
-   is `#pragma once`, `#include "vulkyrie_macros.h"`, the original header's engine `#include`s
+   is `#pragma once`, `#include "vulkyrie_macros.hpp"`, the original header's engine `#include`s
    (themselves shims or plain headers), then `import <its module>;`. The engine includes stay because a
    module's `import` doesn't pass its own imports on, while unconverted files rely on everything a
    header pulled in. Git records `x.h` as modified and `x.cppm` as added (the shim keeps the path);
@@ -124,7 +124,7 @@ Header → module interface:
 
 ```cpp
 module;
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 #include <glm/glm.hpp>                       // third-party + std headers the file used
 #include <vector>
 export module vulkyrie.physics.broadphase.dynamic_aabb_tree;
@@ -249,14 +249,14 @@ reviews the change, and it is committed only once he approves it: one commit per
    Mason's clangd (23.1.0) refuses module files built by Fedora's compiler (23.1.8, a different branch).
    Fedora's `clang-tools-extra` 23.1.8 matches the compiler and also brings `clang-tidy`.
 2. **Plumbing.**
-   - Add `vulkyrie_macros.h` (the old headers include it, so nothing changes yet).
+   - Add `vulkyrie_macros.hpp` (the old headers include it, so nothing changes yet).
    - Turn the precompiled header into the prelude (decision 10) for every target; engine headers leave
      it.
    - Add the empty file sets, the precompiled-header skip and the Clang flag.
 
    **Done (2026-12-21).**
-   - `vulkyrie_macros.h` holds every engine macro; the headers they came from include it. The `VE_VK_*`
-     macros are in `src/renderer/vulkan/vulkan_macros.h`.
+   - `vulkyrie_macros.hpp` holds every engine macro; the headers they came from include it. The `VE_VK_*`
+     macros are in `src/renderer/vulkan/vulkan_macros.hpp`.
    - `vulkyrie_prelude.h` is the precompiled header of all six targets (engine, tests, benchmarks,
      editor, sandbox, vulky). `vlkypch.h` is an ordinary header on top of it, which engine source files
      reach through their own headers. Only `physics/types/contact_point_data.h` lacked it and gained an
@@ -348,8 +348,8 @@ reviews the change, and it is committed only once he approves it: one commit per
      header of their own; they join `vulkyrie.renderer.renderer`, because they define the
      `CreateVulkanRenderer`/`CreateOpenGLRenderer` that `renderer.cpp` declares (a plain file would need
      `extern "C++"` on both). `vulkan_memory_allocator_impl.cpp` stays plain (decision 10).
-   - `vulkan_macros.h` stays a macro header; files that use `VE_VK_*` include it in their preamble.
-     `vulkan_barrier.h` and `vulkan_descriptor_heap.cpp` are empty and were left alone.
+   - `vulkan_macros.hpp` stays a macro header; files that use `VE_VK_*` include it in their preamble.
+     `vulkan_barrier.hpp` and `vulkan_descriptor_heap.cpp` are empty and were left alone.
    - Source changes beyond the recipe:
      - 12 bodiless declarations lose `VE_INLINE` (step 4's rule): `PipelineCache`'s `PreCompile`,
        `LoadFromDisk`, `SaveToDisk`, `Size`, and the eight `ToGL*` helpers in `open_gl_utilities`;
@@ -371,7 +371,7 @@ reviews the change, and it is committed only once he approves it: one commit per
    - `vulkyrie.core.application`: `application.cppm` is the main file, `layer` and `layer_stack` its
      partitions. `vulkyrie.core.platform` stands alone. `application.cpp`, `platform.cpp` and
      `inputs.cpp` are implementation files. No plain engine header is left besides the macro headers
-     (`vulkyrie_macros.h`, `core/asserts.h`, `vulkan_macros.h`), the prelude and the shims.
+     (`vulkyrie_macros.hpp`, `core/asserts.h`, `vulkan_macros.hpp`), the prelude and the shims.
    - `CreateApplication` is declared in `application.cppm`, after the namespace, as
      `export extern "C++"` (decision 5). The editor still links its definition (`_Z17CreateApplicationv`),
      and `IsKeyPressed` now has a module-attached name in `libengine.a`.
@@ -382,7 +382,7 @@ reviews the change, and it is committed only once he approves it: one commit per
      every public module under that directory. `include/vulkyrie.cppm` → `vulkyrie` re-exports the ten
      plus `vulkyrie.types`. The two test-visible `src/` modules (`job_queue`, `log_formatting`) are in
      no umbrella. A new public module has to be added to its umbrella by hand.
-   - `vulkyrie.h` is `vulkyrie_macros.h` plus `import vulkyrie;`. The umbrella covers every module its
+   - `vulkyrie.h` is `vulkyrie_macros.hpp` plus `import vulkyrie;`. The umbrella covers every module its
      old includes reached, so the shim doesn't list them, and the step 6 include order is gone with
      them (Open risks).
    - `main.cpp` stays a plain file (it defines `main`), importing the seven modules it uses.
@@ -399,7 +399,7 @@ reviews the change, and it is committed only once he approves it: one commit per
      `benchmarks.support.benchmark_support`, `editor.vulkyrie_editor`, `editor.vulkyrie_layer_ui`,
      `sandbox.sandbox_application`, `vulky.vulky_cli_arguments`. No shims: each target converted whole.
    - `vulkyrie_editor.cpp` and `vulkyrie_layer_ui.cpp` are implementation files. Every other source
-     stays a plain file: `vulkyrie_macros.h` if it uses macros, then its third-party and std includes,
+     stays a plain file: `vulkyrie_macros.hpp` if it uses macros, then its third-party and std includes,
      then its imports (decision 7). The two files that define `CreateApplication` must stay plain
      (decision 5).
    - A file that included `vulkyrie.h` imports `vulkyrie` and no other public engine module. The rest
@@ -432,7 +432,7 @@ reviews the change, and it is committed only once he approves it: one commit per
 
     **Done (2026-12-21).**
     - Deleted: the 200 shims, `vlkypch.h`, `vulkyrie_prelude.h`, `core/asserts.h` (its macros are in
-      `vulkyrie_macros.h`, and only shims included it) and `Prelude.cmake`, with every
+      `vulkyrie_macros.hpp`, and only shims included it) and `Prelude.cmake`, with every
       `vulkyrie_use_prelude` call and the VMA file's precompiled-header skip.
     - `global_new_delete.cpp` imports `allocation_block` and `memory_scope`. `version.h.in` imports
       `vulkyrie.core.types.static_string` and `vulkyrie.types`.

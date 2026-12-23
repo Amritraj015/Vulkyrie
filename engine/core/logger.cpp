@@ -1,13 +1,11 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 module vulkyrie.core.logger;
 
 import std;
 import vulkyrie.core.types;
-import vulkyrie.core.internal.console_log_sink;
-import vulkyrie.core.internal.file_log_sink;
 
 namespace Vulkyrie {
     // Define the static member variable

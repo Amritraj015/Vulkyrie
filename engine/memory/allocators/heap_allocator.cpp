@@ -1,15 +1,19 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
+#include <cstdint>
 
 module vulkyrie.memory.allocators.heap_allocator;
 
 import std;
-import vulkyrie.memory.internal.allocation_block;
 import vulkyrie.core.logger;
 import vulkyrie.memory.memory_tag;
+import vulkyrie.memory.memory_tracker;
+import vulkyrie.core.types;
+
+#include "allocation_block.hpp"
 
 namespace Vulkyrie {
 

@@ -3,7 +3,7 @@
 // override. If the anchor failed, the `new`/`delete` round-trips below would not move the counters and these
 // tests would fail loudly.
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 

@@ -1,19 +1,19 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.components.slider_joint_component_store;
+export module vulkyrie.physics.world:internal.components.slider_joint_component_store;
 
 import std;
 import glm;
+import :internal.components.component_store;
 import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.component_store;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief Initialisation data carried in AddComponent for a slider joint. */
     struct SliderJointComponent {

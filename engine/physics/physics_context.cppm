@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.physics_context;
+export module vulkyrie.physics.world:physics_context;
 
 import std;
 import glm;
@@ -21,7 +21,7 @@ import vulkyrie.physics.types.convex_mesh;
 import vulkyrie.physics.types.half_edge_mesh;
 import vulkyrie.physics.types.height_field;
 import vulkyrie.physics.types.triangle_mesh;
-import vulkyrie.physics.world;
+import :physics_world;
 
 export namespace Vulkyrie {
 

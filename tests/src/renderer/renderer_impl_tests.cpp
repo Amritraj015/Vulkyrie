@@ -1,7 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-import tests.renderer.support.mock_backend;
+import tests.support.mock_backend;
 import vulkyrie.core.types;
 import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.renderer_impl;

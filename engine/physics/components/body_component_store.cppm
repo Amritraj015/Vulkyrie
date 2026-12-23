@@ -1,18 +1,18 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.components.body_component_store;
+export module vulkyrie.physics.world:internal.components.body_component_store;
 
 import std;
+import :internal.components.component_store;
 import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.component_store;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief Stores body components using a Structure-of-Arrays (SoA) layout.
      *

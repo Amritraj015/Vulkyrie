@@ -36,24 +36,24 @@ real GPU. Anything that can be checked on real Vulkan is checked there.
 
 ## Testing private modules
 
-Modules under `internal/` can't be imported by `tests`, and Vulkan types must stay out of public modules. So `tests`
-compiles the few files it needs itself:
+A private file is an `:internal.` partition of the module that uses it, and only files of that module can use it. So a test
+of private code joins the module. It's an ordinary file of the `tests` project:
 
-```cmake
-# tests/CMakeLists.txt
-target_sources(tests PRIVATE
-    ${VULKAN_INTERNAL}/vulkan_device_selection.cpp
-    ${VULKAN_INTERNAL}/vulkan_results.cpp)
-target_sources(tests PRIVATE
-    FILE_SET vulkan_internals TYPE CXX_MODULES
-    BASE_DIRS ${VULKAN_INTERNAL}
-    FILES <their .cppm files, and the ones those import>)
-target_link_libraries(tests PRIVATE vulkyrie_vulkan_sdk)
+```cpp
+module;
+
+#include <catch2/catch_test_macros.hpp>
+
+module vulkyrie.jobs.job_system;
+
+import std;
 ```
 
-This works only for files that import little, which is one more reason to keep them pure. **I haven't tried it.** Try it
-first in phase 1; if CMake objects to two targets providing one module name, make the internal set PUBLIC when an option
-that only the test presets set is on.
+`tests/src/jobs/job_queue_tests.cpp` does this. Never make private code public to test it.
+
+Every file of the Vulkan library belongs to `vulkyrie.vulkan.vulkan_renderer`, so its tests start with
+`module vulkyrie.vulkan.vulkan_renderer;`. They include `<volk.h>` with Catch2, and `tests` links `vulkyrie_vulkan_sdk`
+for that header.
 
 ## Rendering without a window
 

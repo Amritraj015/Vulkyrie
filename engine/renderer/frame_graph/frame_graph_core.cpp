@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.renderer.frame_graph.frame_graph_core;
+module vulkyrie.renderer.frame_graph.frame_graph;
 
 import std;
 import vulkyrie.core.logger;

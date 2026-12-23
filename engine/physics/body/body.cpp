@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
@@ -12,8 +12,7 @@ import vulkyrie.core.logger;
 import vulkyrie.ecs.entity;
 import vulkyrie.physics.collision.shapes.aabb;
 import vulkyrie.physics.collision.shapes.collision_shape;
-import vulkyrie.physics.components.collider_component_store;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.physics_world_settings;
 import vulkyrie.physics.types.material;

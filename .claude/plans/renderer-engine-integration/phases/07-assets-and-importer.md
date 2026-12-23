@@ -14,7 +14,7 @@ File layouts and rules are in [asset-pipeline.md](../asset-pipeline.md). This pa
 
 | Action | Files |
 |---|---|
-| Add | `engine/assets/` (`asset_id`, `asset_ref`, `asset_server`, `asset_file_reader`, `asset_file_writer`, `asset_manifest`, `mesh_asset`, `texture_asset`, `material_asset`, `model_asset`), `engine/asset_import/` (`importer`, `model_importer`, `texture_importer`, `asset_meta`, `internal/…`), `engine/shader_compiler/` (`shader_compiler`), `engine/world/render_asset_cache.{cppm,cpp}`, `editor/src/asset_watcher.{cppm,cpp}`, `vulky-cli/src/import_command.{cppm,cpp}` |
+| Add | `engine/assets/` (`asset_id`, `asset_ref`, `asset_server`, `asset_file_reader`, `asset_file_writer`, `asset_manifest`, `mesh_asset`, `texture_asset`, `material_asset`, `model_asset`), `engine/asset_import/` (`importer`, `model_importer`, `texture_importer`, `asset_meta`, and private files), `engine/shader_compiler/` (`shader_compiler`), `engine/world/render_asset_cache.{cppm,cpp}`, `editor/src/asset_watcher.{cppm,cpp}`, `vulky-cli/src/import_command.{cppm,cpp}` |
 | Change | `vulky-cli/src/main.cpp` and `CMakeLists.txt`, `engine/application/application.*`, `engine/CMakeLists.txt`, `engine/renderer/CMakeLists.txt` (assimp and stb leave), `vcpkg.json`, `cmake/Dependencies.cmake`, `docs/architecture.md`, `examples/sandbox/` |
 
 New packages: `zstd`, `meshoptimizer`, `mikktspace`, `basisu`, `nlohmann-json`, `efsw`. All are in vcpkg. `shader-slang`

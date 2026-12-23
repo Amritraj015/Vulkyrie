@@ -1,4 +1,4 @@
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -10,13 +10,13 @@ import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
 import vulkyrie.physics.collision.narrowphase.capsule_vs_capsule_algorithm;
 import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
-import vulkyrie.physics.collision.narrowphase.sphere_vs_convex_polyhedron_algorithm;
+import vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms;
 import vulkyrie.physics.collision.narrowphase.sphere_vs_sphere_algorithm;
 import vulkyrie.physics.collision.shapes.box_shape;
 import vulkyrie.physics.collision.shapes.capsule_shape;
 import vulkyrie.physics.collision.shapes.collision_shape;
 import vulkyrie.physics.collision.shapes.sphere_shape;
-import vulkyrie.physics.physics_context;
+import vulkyrie.physics.world;
 import vulkyrie.physics.types.last_frame_collision_data;
 import vulkyrie.physics.types.narrow_phase_data;
 

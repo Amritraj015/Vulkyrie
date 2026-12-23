@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module vulkyrie.memory.memory_scope;
 
@@ -10,7 +10,8 @@ import vulkyrie.memory.memory_tag;
 // NOTE: Most engine files import this module (`VE_MEMORY_SCOPE` needs it), so it must stay lightweight: it imports
 // only `memory_tag`, and must NOT import `memory_tracker` or include `<atomic>` (the scope stack only tracks the
 // *current tag*, never the byte counters).
-export namespace Vulkyrie {
+// Not exported: importers can't name anything in here.
+namespace Vulkyrie {
 
     namespace detail {
 
@@ -38,6 +39,10 @@ export namespace Vulkyrie {
         [[maybe_unused]] inline int gForceLinkGlobalNewDelete = ForceLinkGlobalNewDelete();
 
     } // namespace detail
+
+} // namespace Vulkyrie
+
+export namespace Vulkyrie {
 
     /** @brief Pushes a memory tag onto the calling thread's scope stack.
      * @param tag The subsystem tag to attribute subsequent allocations to.
@@ -67,7 +72,8 @@ export namespace Vulkyrie {
      */
     [[nodiscard]] inline MemoryTag CurrentMemoryTag() {
         const auto &stack = detail::tMemoryScopeStack;
-        const std::uint32_t effectiveDepth = stack.Depth <= detail::kMemoryScopeStackCapacity ? stack.Depth : static_cast<std::uint32_t>(detail::kMemoryScopeStackCapacity);
+        const std::uint32_t effectiveDepth =
+            stack.Depth <= detail::kMemoryScopeStackCapacity ? stack.Depth : static_cast<std::uint32_t>(detail::kMemoryScopeStackCapacity);
 
         return effectiveDepth == 0 ? MemoryTag::Untagged : stack.Tags[effectiveDepth - 1];
     }

@@ -1,8 +1,15 @@
+module;
+
 #include <catch2/catch_test_macros.hpp>
+
+// Part of this module, so that it can use its private code.
+module vulkyrie.physics.world;
 
 import std;
 import glm;
-import vulkyrie;
+import vulkyrie.core.types;
+import vulkyrie.ecs.entity;
+import vulkyrie.physics.types.body_type;
 
 using namespace Vulkyrie;
 

@@ -17,7 +17,7 @@ way, for GPUs without mesh shaders.
 | Action | Files |
 |---|---|
 | Add | `engine/renderer/passes/{cluster_cull_pass,depth_pyramid_pass,cluster_depth_pass}.cppm`, `engine/renderer/shaders/{instance_cull,cluster_cull,depth_pyramid,cluster}.slang`, `benchmarks/src/renderer/scene_benchmarks.cpp` |
-| Change | `engine/rhi/{capabilities,backend_concepts}.cppm`, `engine/vulkan/internal/vulkan_{device_selection,command_list,pipeline_builder}.*`, `engine/renderer/{renderer_impl,gpu_types,geometry_pool}.cppm`, `engine/renderer/passes/lighting_pass.cppm`, `engine/renderer/frame_graph/frame_graph.cppm` |
+| Change | `engine/rhi/{capabilities,backend_concepts}.cppm`, `engine/vulkan/vulkan_{device_selection,command_list,pipeline_builder}.*`, `engine/renderer/{renderer_impl,gpu_types,geometry_pool}.cppm`, `engine/renderer/passes/lighting_pass.cppm`, `engine/renderer/frame_graph/frame_graph.cppm` |
 
 ## How it works
 

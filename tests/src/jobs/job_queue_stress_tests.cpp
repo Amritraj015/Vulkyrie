@@ -1,14 +1,17 @@
-// White-box exactly-once stress of the job system's Chase-Lev deque, a public module only so tests and benchmarks can
-// import it. ThreadSanitizer proves the deque's relaxed atomics are race-free, but
-// it does not model the two standalone seq_cst fences the algorithm's *ordering* rests on — a
+// White-box exactly-once stress of the job system's Chase-Lev deque. ThreadSanitizer proves
+// the deque's relaxed atomics are race-free, but it does not model the two standalone seq_cst fences the algorithm's *ordering* rests on — a
 // clean TSan run is weak evidence for the deque specifically. This test checks the contract that
 // actually matters: every pushed value is taken exactly once, by the owner or by a thief, with
 // none lost and none duplicated.
 
+module;
+
 #include <catch2/catch_test_macros.hpp>
 
+// Part of the job system's module, so that it can import its internal `job_queue` partition.
+module vulkyrie.jobs.job_system;
+
 import std;
-import vulkyrie.jobs.job_queue;
 import vulkyrie.core.types;
 
 using namespace Vulkyrie;

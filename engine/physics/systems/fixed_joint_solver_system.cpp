@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.systems.fixed_joint_solver_system;
+module vulkyrie.physics.world;
 
 import std;
 import glm;
@@ -13,11 +13,7 @@ import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.core.utilities;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.fixed_joint_component_store;
-import vulkyrie.physics.components.joint_component_store;
-import vulkyrie.physics.components.rigid_body_component_store;
-import vulkyrie.physics.components.transform_component_store;
-import vulkyrie.physics.inertia_tensor;
+import vulkyrie.physics.types.body_type;
 import vulkyrie.physics.types.joint_types;
 
 namespace Vulkyrie {

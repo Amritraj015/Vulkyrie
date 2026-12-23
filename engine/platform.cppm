@@ -21,5 +21,4 @@ export import vulkyrie.platform.events.mouse.mouse_button_pressed_event;
 export import vulkyrie.platform.events.mouse.mouse_button_released_event;
 export import vulkyrie.platform.events.mouse.mouse_moved_event;
 export import vulkyrie.platform.events.mouse.mouse_scrolled_event;
-export import vulkyrie.platform.input.inputs;
 export import vulkyrie.platform.platform;

@@ -20,8 +20,7 @@ endfunction()
 #                      [EXTRA_MODULES <file>...] [EXTRA_BASE_DIRS <dir>...])
 #
 # Builds the static library vulkyrie_<lib>, aliased Vulkyrie::<Name>, from every .cpp and .cppm under the calling
-# folder. Modules under its internal/ folder are private: no other target can import them, nor can its own public
-# modules. Every library but core links Vulkyrie::Core, which carries the engine-wide definitions.
+# folder. Every library but core links Vulkyrie::Core, which carries the engine-wide definitions.
 function(vulkyrie_add_library lib)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "ALIAS" "PUBLIC_DEPS;PRIVATE_DEPS;EXTRA_MODULES;EXTRA_BASE_DIRS")
 
@@ -32,14 +31,7 @@ function(vulkyrie_add_library lib)
     set(target vulkyrie_${lib})
 
     file(GLOB_RECURSE sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
-    file(GLOB_RECURSE public_modules CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cppm)
-    file(GLOB_RECURSE internal_modules CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/internal/*.cppm)
-
-    if(internal_modules)
-        list(REMOVE_ITEM public_modules ${internal_modules})
-    endif()
-
-    list(APPEND public_modules ${ARG_EXTRA_MODULES})
+    file(GLOB_RECURSE modules CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cppm)
 
     add_library(${target} STATIC ${sources})
     add_library(Vulkyrie::${ARG_ALIAS} ALIAS ${target})
@@ -49,12 +41,7 @@ function(vulkyrie_add_library lib)
         PUBLIC
             FILE_SET CXX_MODULES
             BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR} ${ARG_EXTRA_BASE_DIRS}
-            FILES ${public_modules}
-        PRIVATE
-            FILE_SET ${target}_internal
-            TYPE CXX_MODULES
-            BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}
-            FILES ${internal_modules}
+            FILES ${modules} ${ARG_EXTRA_MODULES}
     )
 
     vulkyrie_set_warnings(${target})

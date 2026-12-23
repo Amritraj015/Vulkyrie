@@ -151,6 +151,6 @@ By hand, the whole loop in "Done when", once with a debugger attached and valida
 ## Done when
 
 - [ ] Import a model → place it → add a body → Play → Stop → save → close → reopen: the scene is exactly as saved
-- [ ] The editor doesn't include a graphics header or an `internal/` module
+- [ ] The editor doesn't include a graphics header
 - [ ] A game's own component shows in the inspector with no editor change
 - [ ] `docs/architecture.md` describes the editor's structure

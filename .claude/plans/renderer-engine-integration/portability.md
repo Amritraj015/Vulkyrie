@@ -97,7 +97,7 @@ The smallest limit among the three APIs is the engine's limit.
 
 1. Add a value to `GraphicsAPI` (`engine/core/graphics_api.cppm`) and to `ShaderTarget`
    (`engine/rhi/shader_types.cppm`).
-2. Create `engine/<api>/` with one public module, its factory, and everything else under `internal/`. Follow "Adding a
+2. Create `engine/<api>/` with one public module, its factory, and make everything else private. Follow "Adding a
    library" in [docs/architecture.md](../../../docs/architecture.md).
 3. Write the trait struct. `static_assert(RendererBackend<...>)` lists what's missing.
 4. Implement in this order, so something is always testable: context, buffers, queue, windowless clear, images, readback

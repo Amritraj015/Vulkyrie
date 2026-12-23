@@ -1,17 +1,15 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
-export module vulkyrie.jobs.job_queue;
+export module vulkyrie.jobs.job_system:internal.job_queue;
 
 import std;
 import vulkyrie.core.logger;
 import vulkyrie.jobs.job;
 import vulkyrie.core.types;
 
-// Lives in src/: the work-stealing deque is an implementation detail of the job system, not public API.
-// It sits in the engine's public module set only so the tests can import it.
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief A fixed-capacity Chase-Lev work-stealing deque of packed job handles.
      *

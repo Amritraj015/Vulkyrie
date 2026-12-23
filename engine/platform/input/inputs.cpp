@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <GLFW/glfw3.h>
 
-module vulkyrie.platform.input.inputs;
+module vulkyrie.platform.platform;
 
 import std;
 import vulkyrie.core.logger;
@@ -13,7 +13,7 @@ namespace Vulkyrie {
 
     namespace {
 
-        /** @brief The window the input functions poll; set by `detail::BindInputWindow`. */
+        /** @brief The window the input functions poll; set by `BindInputWindow`. */
         GLFWwindow *gInputWindow = nullptr;
 
     } // namespace
@@ -38,7 +38,7 @@ namespace Vulkyrie {
         return { static_cast<f32>(xpos), static_cast<f32>(ypos) };
     }
 
-    void detail::BindInputWindow(void *nativeWindow) noexcept {
+    void BindInputWindow(void *nativeWindow) noexcept {
         gInputWindow = static_cast<GLFWwindow *>(nativeWindow);
     }
 

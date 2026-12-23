@@ -103,7 +103,7 @@ RendererImpl<B>          the frame loop, the frame index, the swapchain, the han
     B::Context           creates and destroys GPU objects. Nothing else.
 ```
 
-**Each layer calls only the one below it.** `volk.h` appears only under `engine/vulkan/internal/`.
+**Each layer calls only the one below it.** `volk.h` appears only under `engine/vulkan/`.
 
 - `Renderer` is the only class with virtual functions. An app makes a handful of virtual calls per frame, whatever the
   scene size.

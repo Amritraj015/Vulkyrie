@@ -1,23 +1,23 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.types.overlapping_pairs;
+export module vulkyrie.physics.world:internal.types.overlapping_pairs;
 
 import std;
+import :internal.components.collider_component_store;
 import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.core.types.pair;
 import vulkyrie.core.utilities;
 import vulkyrie.ecs.entity;
-import vulkyrie.physics.components.collider_component_store;
 import vulkyrie.physics.types.collision_dispatch;
 import vulkyrie.physics.types.last_frame_collision_data;
 import vulkyrie.physics.types.narrow_phase_algorithm;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /**
      * @brief Base struct representing a broad-phase overlapping pair.

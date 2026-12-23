@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module vulkyrie.memory.memory_tracker;
 
@@ -9,10 +9,14 @@ import vulkyrie.memory.memory_record;
 import vulkyrie.memory.memory_tag;
 import vulkyrie.core.types;
 
-export namespace Vulkyrie {
+// Private: nothing in these is exported.
+export import :internal.callstack;
+
+// Not exported: importers can't name anything in here.
+namespace Vulkyrie {
 
     /** @brief Assumed cache-line size, used to keep one subsystem's counters off another's line. Duplicated from
-     * `core/jobs/job.cppm`'s `VE_CACHE_LINE_SIZE` rather than imported: the memory subsystem sits below the job
+     * `jobs/job.cppm`'s `VE_CACHE_LINE_SIZE` rather than imported: the memory subsystem sits below the job
      * system and must not depend on it. */
     inline constexpr std::size_t VE_MEMORY_CACHE_LINE_SIZE = 64;
 
@@ -46,9 +50,7 @@ export namespace Vulkyrie {
          *
          * `constinit` keeps the guarantee that motivated putting these in static storage in the first place: the
          * counters are valid before any dynamic initialization runs, so allocations made by other globals'
-         * constructors - before `main` - are still counted.
-         *
-         * Not part of the public API despite being visible; go through `MemoryTracker`. */
+         * constructors - before `main` - are still counted. */
         inline constinit std::array<SubsystemCounters, MemoryTagCount> gSubsystemCounters{};
 
         /** @brief Returns the counters for a subsystem. */
@@ -57,6 +59,10 @@ export namespace Vulkyrie {
         }
 
     } // namespace detail
+
+} // namespace Vulkyrie
+
+export namespace Vulkyrie {
 
     /** @brief The memory tracker: per-`MemoryTag` atomic counters, a reserved-pool accounting channel, and an
      * optional per-allocation table for leak detection and hot spots.

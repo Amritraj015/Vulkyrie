@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
@@ -62,6 +62,11 @@ export namespace Vulkyrie {
                   "FrameGraphHandle must be exactly one u32 - the resource parameter is phantom.");
     static_assert(std::is_trivially_copyable_v<FrameGraphHandle<FrameGraphHandleSizeProbe>>, "FrameGraphHandle must be trivially copyable.");
 
+} // namespace Vulkyrie
+
+// Not exported: importers can't name anything in here.
+namespace Vulkyrie {
+
     namespace detail {
 
         /** @brief Hands out the next frame-graph resource type id. Monotonic across the process.
@@ -75,6 +80,10 @@ export namespace Vulkyrie {
         }
 
     } // namespace detail
+
+} // namespace Vulkyrie
+
+export namespace Vulkyrie {
 
     /** @brief Returns a stable, process-unique id for a resource type. Used as a Debug-only tag on `ResourceEntry`
      * so `GetResource<T>()` can validate that `T` matches what is actually stored, closing the unchecked-downcast
@@ -116,6 +125,35 @@ export namespace Vulkyrie {
         /** @brief The arena grows by chunking if a frame exceeds it, and keeps the grown capacity across `Reset`,
          * so an undersized value costs allocations only until steady state. */
         size_t InitialArenaBytes = 64 * 1024;
+    };
+
+    /** @brief What the transient aliasing plan achieved for one compiled graph. */
+    struct FrameGraphAliasingReport {
+    public:
+        /** @brief Sum of every planned transient's size, i.e. what the frame would cost with no aliasing. */
+        u64 UnaliasedBytes = 0;
+
+        /** @brief Bytes actually required once resources with disjoint lifetimes share storage. */
+        u64 AliasedBytes = 0;
+
+        /** @brief The largest total size of the transients live at any one point in the execution order. No packing
+         * can do better than this, so it is the yardstick `AliasedBytes` is measured against: equal means the plan
+         * is optimal, and the gap between them is what a better packer could still recover. Alignment padding is
+         * not counted, so `AliasedBytes` may exceed it by the padding the placements needed. */
+        u64 PeakLiveBytes = 0;
+
+        /** @brief Number of transient resources included in the plan. */
+        u32 ResourceCount = 0;
+
+        /** @brief How many separate blocks the plan needed - one per distinct memory-type mask among the planned
+         * resources. More than one means some transients cannot be backed by the same memory as the others, so
+         * `AliasedBytes` is the sum of several allocations rather than one. */
+        u32 BlockCount = 0;
+
+        /** @brief Returns the bytes aliasing saved over allocating every transient separately. */
+        [[nodiscard]] VE_INLINE u64 SavedBytes() const {
+            return UnaliasedBytes - AliasedBytes;
+        }
     };
 
 } // namespace Vulkyrie

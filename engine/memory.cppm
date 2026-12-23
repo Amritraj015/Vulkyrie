@@ -9,7 +9,6 @@ export import vulkyrie.memory.allocators.pool_allocator;
 export import vulkyrie.memory.allocators.stack_allocator;
 export import vulkyrie.memory.allocators.tracked_std_allocator;
 export import vulkyrie.memory.allocators.untracked_allocator;
-export import vulkyrie.memory.callstack;
 export import vulkyrie.memory.memory_record;
 export import vulkyrie.memory.memory_scope;
 export import vulkyrie.memory.memory_system;

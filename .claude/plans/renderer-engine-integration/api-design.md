@@ -647,7 +647,7 @@ void BeginLabel(StaticString);   void EndLabel();
 `GpuPointer` is an opaque 8-byte value. On Vulkan it's an address; on Direct3D 12 it's a table index and an offset. Only
 the shader's `GpuPtr<T>` reads it.
 
-The three mock backends in `tests/src/renderer/support/mock_backend.cppm` satisfy the same concept. **Changing the
+The three mock backends in `tests/support/mock_backend.cppm` satisfy the same concept. **Changing the
 concept means changing the mocks in the same commit.**
 
 ## What the GPU sees

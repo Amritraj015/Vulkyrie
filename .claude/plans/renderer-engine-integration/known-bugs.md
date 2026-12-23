@@ -32,7 +32,7 @@ it fail; if it passes, the entry is wrong and should be removed.
 
 ### 1. `AcquiredImage::Valid()` is inverted
 
-**Where:** `engine/vulkan/internal/vulkan_swapchain.cppm`. It returns `kInvalidRendererIndex == Index`. **Fix:** `!=`.
+**Where:** `engine/vulkan/vulkan_swapchain.cppm`. It returns `kInvalidRendererIndex == Index`. **Fix:** `!=`.
 **Test:** a default-constructed `AcquiredImage` isn't valid; one with `Index = 0` is.
 
 ### 2. Deleted objects are freed before the wait

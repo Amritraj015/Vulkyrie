@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.systems.broad_phase_system;
+module vulkyrie.physics.world;
 
 import std;
 import vulkyrie.core.logger;
@@ -12,10 +12,8 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.pair;
 import vulkyrie.ecs.entity;
 import vulkyrie.physics.collision.shapes.aabb;
-import vulkyrie.physics.components.collider_component_store;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.physics_constants;
-import vulkyrie.physics.types.overlapping_pairs;
 
 namespace Vulkyrie {
 

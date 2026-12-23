@@ -10,6 +10,7 @@
   - [Build Options](#build-options)
   - [Building with CMake Presets (Recommended)](#building-with-cmake-presets-recommended)
   - [Building without Presets](#building-without-presets)
+  - [Editor setup](#editor-setup)
 - [Running the Applications](#running-the-applications)
   - [Vulkyrie Editor](#vulkyrie-editor)
   - [Sandbox Application](#sandbox-application)
@@ -41,6 +42,7 @@ The project supports several CMake options to control what gets built:
 - `VULKYRIE_BUILD_EDITOR` - Build the Vulkyrie editor application (default: ON)
 - `VULKYRIE_BUILD_CLI` - Build the vulky-cli tool (default: ON)
 - `VULKYRIE_BUILD_TESTS` - Build tests (default: ON)
+- `VULKYRIE_BUILD_BENCHMARKS` - Build benchmarks (default: OFF; the `all-*` and `benchmarks-*` presets turn it on)
 - `VULKYRIE_EXPORT_COMPILE_COMMANDS` - Export compile_commands.json (default: ON)
 
 ### Building with CMake Presets (Recommended)
@@ -95,11 +97,18 @@ cmake --build --preset msvc-all-debug
 If you prefer not to use presets (does not require Ninja):
 
 ```bash
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_MANIFEST_FEATURES=tests
 cmake --build build
 ```
 
+`VCPKG_MANIFEST_FEATURES=tests` installs Catch2, which the tests and benchmarks need. The presets set it for you.
+
 On PowerShell, use `$env:VCPKG_ROOT`. On Windows Command Prompt, use `%VCPKG_ROOT%`.
+
+### Editor setup
+
+clangd needs `--experimental-modules-support`. The VS Code settings in this repo already pass it; in Neovim, add it to clangd's
+`cmd`. Use the clangd from the same LLVM build as your compiler, because a different one can't read the build's compiled modules.
 
 ## Running the Applications
 

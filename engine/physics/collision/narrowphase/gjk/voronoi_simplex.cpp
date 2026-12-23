@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.collision.narrowphase.gjk.voronoi_simplex;
+module vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms;
 
 import std;
 import glm;

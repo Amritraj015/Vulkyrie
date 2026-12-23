@@ -1,4 +1,4 @@
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 

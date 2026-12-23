@@ -1,10 +1,10 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-module vulkyrie.physics.systems.contact_solver_system;
+module vulkyrie.physics.world;
 
 import std;
 import glm;
@@ -13,10 +13,7 @@ import vulkyrie.core.logger;
 import vulkyrie.core.time_step;
 import vulkyrie.core.types;
 import vulkyrie.core.utilities;
-import vulkyrie.physics.components.body_component_store;
-import vulkyrie.physics.components.collider_component_store;
-import vulkyrie.physics.components.rigid_body_component_store;
-import vulkyrie.physics.components.transform_component_store;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.types.contact_manifold;
 import vulkyrie.physics.types.contact_point;
 import vulkyrie.physics.types.islands;

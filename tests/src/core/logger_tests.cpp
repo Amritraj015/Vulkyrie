@@ -1,15 +1,14 @@
 // The logger must never heap-allocate: the memory tracker's global operator new/delete override
 // reports failures through it (VASSERT -> VERROR), and the shutdown memory report must not perturb
 // the very counters it is printing. These tests pin that guarantee, using the memory tracker itself
-// as the allocation detector, and cover the call-site prefix each message now carries.
+// as the allocation detector.
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 import std;
 import vulkyrie.core.logger;
-import vulkyrie.core.log_formatting;
 import vulkyrie.memory.memory_tag;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.core.types;
@@ -55,23 +54,4 @@ TEST_CASE("Console log sink formats and logs without heap allocation", "[core][l
 
     REQUIRE(TotalAllocatedAcrossAllTags() == allocatedBefore);
     REQUIRE(LiveAllocationsAcrossAllTags() == liveBefore);
-}
-
-TEST_CASE("Log call sites render as \"<file> (<line>): \"", "[core][logger]") {
-    // Resolved at compile time - a log call must not pay to walk the absolute path __FILE__ expands to.
-    STATIC_REQUIRE(FileNameFromPath("/home/user/vulkyrie/engine/src/core/logger.cpp") == "logger.cpp");
-    STATIC_REQUIRE(FileNameFromPath("C:\\vulkyrie\\engine\\logger.cpp") == "logger.cpp");
-    STATIC_REQUIRE(FileNameFromPath("logger.cpp") == "logger.cpp");
-
-    std::array<char, 64> buffer{};
-    const std::size_t written = FormatSiteToBuffer(buffer.data(), buffer.size(), "logger.cpp", 42);
-
-    REQUIRE(std::string_view(buffer.data(), written) == "logger.cpp (42): ");
-
-    // A buffer too small to hold the site truncates rather than overrunning, matching how the message itself
-    // behaves - the sinks share one bounded-write mechanism.
-    std::array<char, 8> tiny{};
-    const std::size_t clipped = FormatSiteToBuffer(tiny.data(), tiny.size(), "a_very_long_file_name.cpp", 1234);
-
-    REQUIRE(clipped == tiny.size());
 }

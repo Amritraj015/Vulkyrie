@@ -1,10 +1,10 @@
-export module vulkyrie.application.device_creation_info;
+export module vulkyrie.application.application:internal.device_creation_info;
 
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.rhi.rhi_types;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief Builds what the renderer needs to start from the application's settings.
      * @param settings The application's settings. `WindowDimensions` is ignored: it is the requested size, which differs from the

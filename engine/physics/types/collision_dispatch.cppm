@@ -1,15 +1,13 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 export module vulkyrie.physics.types.collision_dispatch;
 
 import vulkyrie.core.types;
 import vulkyrie.physics.collision.narrowphase.capsule_vs_capsule_algorithm;
-import vulkyrie.physics.collision.narrowphase.capsule_vs_convex_polyhedron_algorithm;
-import vulkyrie.physics.collision.narrowphase.convex_polyhedron_vs_convex_polyhedron_algorithm;
+import vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms;
 import vulkyrie.physics.collision.narrowphase.sphere_vs_capsule_algorithm;
-import vulkyrie.physics.collision.narrowphase.sphere_vs_convex_polyhedron_algorithm;
 import vulkyrie.physics.collision.narrowphase.sphere_vs_sphere_algorithm;
 import vulkyrie.physics.physics_constants;
 import vulkyrie.physics.types.narrow_phase_algorithm;

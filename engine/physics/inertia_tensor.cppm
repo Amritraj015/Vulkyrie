@@ -1,13 +1,13 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
-export module vulkyrie.physics.inertia_tensor;
+export module vulkyrie.physics.world:internal.inertia_tensor;
 
 import glm;
 import vulkyrie.core.types;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /** @brief Computes the world-space inverse inertia tensor from a body's orientation and its local-space inverse
      * inertia tensor diagonal. The local inertia tensor for common shapes is diagonal, so it is stored as a vec3.

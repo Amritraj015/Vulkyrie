@@ -1,16 +1,16 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
-export module vulkyrie.physics.collision.narrowphase.gjk.gjk_algorithm;
+export module vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms:internal.gjk.gjk_algorithm;
 
 import std;
 import vulkyrie.core.types;
 import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 
-export namespace Vulkyrie {
+namespace Vulkyrie {
 
     /**
      * @brief GJK (Gilbert-Johnson-Keerthi) Algorithm for narrow-phase collision detection.

@@ -6,7 +6,7 @@ export module tests.renderer.frame_graph.frame_graph_test_support;
 
 import std;
 import vulkyrie;
-import tests.renderer.support.mock_backend;
+import tests.support.mock_backend;
 
 // Mock resource types and the graph fixture shared by every frame graph test file. The resource types record what
 // the graph did to them through `context.Device.Context()` - the same route a real resource type takes to reach its

@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #include <cstddef>
 
@@ -15,15 +15,9 @@ import vulkyrie.core.types;
 import vulkyrie.ecs.entity;
 import vulkyrie.memory.memory_scope;
 import vulkyrie.memory.memory_tag;
-import vulkyrie.physics.collision.shapes.shape_half_edge_meshes;
-import vulkyrie.physics.components.ball_and_socket_joint_component_store;
-import vulkyrie.physics.components.hinge_joint_component_store;
-import vulkyrie.physics.components.joint_component_store;
-import vulkyrie.physics.components.rigid_body_component_store;
-import vulkyrie.physics.components.slider_joint_component_store;
-import vulkyrie.physics.components.transform_component_store;
-import vulkyrie.physics.inertia_tensor;
+import vulkyrie.physics.components.transform_component;
 import vulkyrie.physics.physics_world_settings;
+import vulkyrie.physics.types.body_type;
 import vulkyrie.physics.types.collision_callback;
 import vulkyrie.physics.types.contact_pair;
 import vulkyrie.physics.types.joint_types;

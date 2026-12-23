@@ -1,6 +1,6 @@
 module;
 
-#include "vulkyrie_macros.h"
+#include "vulkyrie_macros.hpp"
 
 #if defined(VE_PLATFORM_LINUX)
 #include <pthread.h>
@@ -13,7 +13,6 @@ module vulkyrie.jobs.job_system;
 
 import std;
 import vulkyrie.core.logger;
-import vulkyrie.jobs.job_queue;
 import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
 import vulkyrie.memory.memory_scope;
