@@ -133,8 +133,9 @@ namespace {
         /** @brief Records a graphics list that sets one new event, so a test can see that the list ran. */
         [[nodiscard]] std::pair<const VulkanCommandList *, VkEvent> RecordListWithEvent() {
             if (!mPool.has_value()) {
-                mPool = VulkanCommandPool::Create(&*mContext, mContext->GraphicsQueue().FamilyIndex(), QueueType::Graphics, &mAllocator, kManyLists);
-                REQUIRE(mPool.has_value());
+                auto pool = VulkanCommandPool::Create(&*mContext, mContext->GraphicsQueue().FamilyIndex(), QueueType::Graphics, &mAllocator, kManyLists);
+                REQUIRE(pool.has_value());
+                mPool = std::move(*pool);
             }
 
             const VkEventCreateInfo eventInfo{ .sType = VK_STRUCTURE_TYPE_EVENT_CREATE_INFO, .pNext = nullptr, .flags = 0 };

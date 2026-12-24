@@ -288,7 +288,8 @@ slot's value already reached.
 | An import fails | The old version stays loaded and the error shows in the editor | A half-saved file |
 | Misuse | `VASSERT` in Debug. Release uses the fallback | Drawing a destroyed mesh |
 
-**`VE_VK_CHECK` must not wrap `vkAcquireNextImageKHR` or `vkQueuePresentKHR`.** Their "error" results are normal:
+**`VE_VK_RETURN_STATUS_ON_FAILURE` must not wrap `vkAcquireNextImageKHR` or `vkQueuePresentKHR`.** Their "error" results
+are normal:
 
 | Result | Semaphore | Do |
 |---|---|---|

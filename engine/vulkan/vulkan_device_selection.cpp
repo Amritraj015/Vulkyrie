@@ -59,12 +59,13 @@ namespace Vulkyrie {
 
         StatusCode getSupportedDeviceExtensions(VkPhysicalDevice device, RendererVector<VkExtensionProperties> &extensions) {
             u32 extensionCount = 0;
-            VE_VK_CHECK(vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr), StatusCode::FailedToQueryVulkanDeviceExtensions);
+            VE_VK_RETURN_STATUS_ON_FAILURE(vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr),
+                                           StatusCode::FailedToQueryVulkanDeviceExtensions);
 
             extensions.resize(extensionCount);
 
-            VE_VK_CHECK(vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, extensions.data()),
-                        StatusCode::FailedToQueryVulkanDeviceExtensions);
+            VE_VK_RETURN_STATUS_ON_FAILURE(vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, extensions.data()),
+                                           StatusCode::FailedToQueryVulkanDeviceExtensions);
 
             return StatusCode::Successful;
         }
@@ -757,14 +758,14 @@ namespace Vulkyrie {
 
     std::expected<SelectedDevice, StatusCode> SelectPhysicalDevice(VkInstance instance, VkSurfaceKHR surface, const DeviceRequirements &requirements) {
         u32 deviceCount = 0;
-        VE_VK_EXPECT(vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr), StatusCode::FailedToQueryVulkanPhysicalDevices);
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr), StatusCode::FailedToQueryVulkanPhysicalDevices);
 
         if (0 == deviceCount) {
             return std::unexpected(StatusCode::NoPhysicalDevicesFound);
         }
 
         RendererVector<VkPhysicalDevice> devices(deviceCount);
-        VE_VK_EXPECT(vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data()), StatusCode::FailedToQueryVulkanPhysicalDevices);
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data()), StatusCode::FailedToQueryVulkanPhysicalDevices);
 
         // capabilities[i] describes candidates[i].
         RendererVector<VkPhysicalDevice> candidates;

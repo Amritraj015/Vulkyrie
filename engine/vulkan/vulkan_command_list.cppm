@@ -7,6 +7,7 @@ module;
 export module vulkyrie.vulkan.vulkan_renderer:internal.vulkan_command_list;
 
 import std;
+import vulkyrie.core.status_codes;
 import vulkyrie.rhi.barrier_types;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
@@ -26,7 +27,7 @@ namespace Vulkyrie {
 
         ~VulkanCommandList() = default;
 
-        static std::optional<VulkanCommandList> Create(VulkanContext *context, VkCommandPool pool, enum QueueType queueType);
+        [[nodiscard]] static std::expected<VulkanCommandList, StatusCode> Create(VulkanContext *context, VkCommandPool pool, enum QueueType queueType);
 
         void Begin();
         void End();

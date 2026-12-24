@@ -349,7 +349,7 @@ stateDiagram-v2
 | Freeing deleted objects before the wait, or on a skipped frame | Rare crashes and wrong textures |
 | Returning early after a **suboptimal** acquire | A semaphore stays signalled, and a later acquire fails validation |
 | Recreating the swapchain inside the resize callback | Destroys images the GPU is drawing |
-| Wrapping acquire or present in `VE_VK_CHECK` | Resizing becomes a fatal error |
+| Wrapping acquire or present in `VE_VK_RETURN_STATUS_ON_FAILURE` | Resizing becomes a fatal error |
 | Creating command pools in a constructor | The device doesn't exist yet |
 | Resetting a pool on every request instead of the first in a frame | Erases what was just recorded |
 | Using the window size instead of the swapchain's | Out-of-range viewport on high-DPI screens and Wayland |

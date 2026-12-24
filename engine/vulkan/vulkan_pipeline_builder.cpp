@@ -435,8 +435,8 @@ namespace Vulkyrie {
 
         VkPipelineLayout layout = VK_NULL_HANDLE;
 
-        VE_VK_EXPECT(vkCreatePipelineLayout(pContext->Device(), &layoutCreateInfo, pHostAllocator->Callbacks(), &layout),
-                     StatusCode::FailedToCreateVulkanPipelineLayout);
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkCreatePipelineLayout(pContext->Device(), &layoutCreateInfo, pHostAllocator->Callbacks(), &layout),
+                                           StatusCode::FailedToCreateVulkanPipelineLayout);
 
         pContext->SetDebugName("PipelineLayout", VK_OBJECT_TYPE_PIPELINE_LAYOUT, reinterpret_cast<u64>(layout));
 

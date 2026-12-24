@@ -10,6 +10,7 @@ module;
 module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
+import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.logger;
 import vulkyrie.core.types.static_string;
@@ -90,7 +91,7 @@ namespace Vulkyrie {
         mCommandPoolHandle = VK_NULL_HANDLE;
     }
 
-    std::optional<VulkanCommandPool>
+    std::expected<VulkanCommandPool, StatusCode>
     VulkanCommandPool::Create(VulkanContext *context, u32 queueFamilyIndex, QueueType queueType, VulkanHostAllocator *allocator, size_t commandListCapacity) {
         const VkCommandPoolCreateInfo info{
             .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -101,7 +102,8 @@ namespace Vulkyrie {
 
         VkCommandPool commandPool = VK_NULL_HANDLE;
 
-        VE_VK_TRY_CREATE(vkCreateCommandPool(context->Device(), &info, allocator->Callbacks(), &commandPool));
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkCreateCommandPool(context->Device(), &info, allocator->Callbacks(), &commandPool),
+                                           StatusCode::FailedToCreateCommandPool);
 
         context->SetDebugName(toCommandPoolDebugName(queueType), VK_OBJECT_TYPE_COMMAND_POOL, reinterpret_cast<u64>(commandPool));
 
@@ -119,7 +121,7 @@ namespace Vulkyrie {
             return nullptr;
         }
 
-        std::optional<VulkanCommandList> commandList = VulkanCommandList::Create(pContext, mCommandPoolHandle, mQueueType);
+        std::expected<VulkanCommandList, StatusCode> commandList = VulkanCommandList::Create(pContext, mCommandPoolHandle, mQueueType);
 
         if (!commandList.has_value()) {
             pContext->MarkDeviceLost();

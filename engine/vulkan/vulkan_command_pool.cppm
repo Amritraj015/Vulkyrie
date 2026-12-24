@@ -10,6 +10,7 @@ export module vulkyrie.vulkan.vulkan_renderer:internal.vulkan_command_pool;
 
 import std;
 import :internal.vulkan_context;
+import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
@@ -30,7 +31,7 @@ namespace Vulkyrie {
 
         ~VulkanCommandPool();
 
-        static std::optional<VulkanCommandPool>
+        [[nodiscard]] static std::expected<VulkanCommandPool, StatusCode>
         Create(VulkanContext *context, u32 queueFamilyIndex, QueueType queueType, VulkanHostAllocator *allocator, size_t commandListCapacity);
 
         [[nodiscard]] VulkanCommandList *Acquire();

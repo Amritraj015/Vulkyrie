@@ -29,12 +29,12 @@ namespace Vulkyrie {
 
         [[nodiscard]] std::expected<VkSurfaceFormatKHR, StatusCode> tryChooseSurfaceFormat(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface) {
             u32 surfaceFormatCount = 0;
-            VE_VK_EXPECT(vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &surfaceFormatCount, nullptr),
-                         StatusCode::FailedToQueryPhysicalDeviceSurfaceFormats);
+            VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &surfaceFormatCount, nullptr),
+                                               StatusCode::FailedToQueryPhysicalDeviceSurfaceFormats);
 
             RendererVector<VkSurfaceFormatKHR> surfaceFormats(surfaceFormatCount);
-            VE_VK_EXPECT(vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &surfaceFormatCount, surfaceFormats.data()),
-                         StatusCode::FailedToQueryPhysicalDeviceSurfaceFormats);
+            VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &surfaceFormatCount, surfaceFormats.data()),
+                                               StatusCode::FailedToQueryPhysicalDeviceSurfaceFormats);
 
             for (const VkFormat preferredFormat : kPreferredSurfaceFormats) {
                 for (const VkSurfaceFormatKHR &availableFormat : surfaceFormats) {
@@ -55,12 +55,12 @@ namespace Vulkyrie {
             }
 
             u32 count = 0;
-            VE_VK_EXPECT(vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &count, nullptr),
-                         StatusCode::FailedToQueryPhysicalDevicePresentModes);
+            VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &count, nullptr),
+                                               StatusCode::FailedToQueryPhysicalDevicePresentModes);
 
             RendererVector<VkPresentModeKHR> presentModes(count);
-            VE_VK_EXPECT(vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &count, presentModes.data()),
-                         StatusCode::FailedToQueryPhysicalDevicePresentModes);
+            VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &count, presentModes.data()),
+                                               StatusCode::FailedToQueryPhysicalDevicePresentModes);
 
             bool hasMailbox = false;
             bool hasImmediate = false;
@@ -162,8 +162,8 @@ namespace Vulkyrie {
 
         // Try to query surface capabilities.
         VkSurfaceCapabilitiesKHR capabilities{};
-        VE_VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities),
-                    StatusCode::FailedToQueryPhysicalDeviceSurfaceCapabilities);
+        VE_VK_RETURN_STATUS_ON_FAILURE(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities),
+                                       StatusCode::FailedToQueryPhysicalDeviceSurfaceCapabilities);
 
         VkExtent2D imageExtents = { .width = extents.Width, .height = extents.Height };
         if (capabilities.currentExtent.width != std::numeric_limits<u32>::max()) {
@@ -272,10 +272,11 @@ namespace Vulkyrie {
 
         // Try to get swapchain images.
         u32 swapchainImageCount = 0;
-        VE_VK_CHECK(vkGetSwapchainImagesKHR(pContext->Device(), newSwapchain, &swapchainImageCount, nullptr), StatusCode::FailedToGetVulkanSwapchainImages);
+        VE_VK_RETURN_STATUS_ON_FAILURE(vkGetSwapchainImagesKHR(pContext->Device(), newSwapchain, &swapchainImageCount, nullptr),
+                                       StatusCode::FailedToGetVulkanSwapchainImages);
         RendererVector<VkImage> rawImages(swapchainImageCount);
-        VE_VK_CHECK(vkGetSwapchainImagesKHR(pContext->Device(), newSwapchain, &swapchainImageCount, rawImages.data()),
-                    StatusCode::FailedToGetVulkanSwapchainImages);
+        VE_VK_RETURN_STATUS_ON_FAILURE(vkGetSwapchainImagesKHR(pContext->Device(), newSwapchain, &swapchainImageCount, rawImages.data()),
+                                       StatusCode::FailedToGetVulkanSwapchainImages);
 
         mVkSwapchainImages.resize(swapchainImageCount);
 
@@ -307,8 +308,8 @@ namespace Vulkyrie {
 
             VkImageView imageView = VK_NULL_HANDLE;
 
-            VE_VK_CHECK(vkCreateImageView(pContext->Device(), &imageViewCreateInfo, pHostAllocator->Callbacks(), &imageView),
-                        StatusCode::FailedToCreateVulkanSwapchainImageView);
+            VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateImageView(pContext->Device(), &imageViewCreateInfo, pHostAllocator->Callbacks(), &imageView),
+                                           StatusCode::FailedToCreateVulkanSwapchainImageView);
 
             pContext->SetDebugName("SwapchainImage", VK_OBJECT_TYPE_IMAGE, reinterpret_cast<u64>(rawImages[i]));
             pContext->SetDebugName("SwapchainImageView", VK_OBJECT_TYPE_IMAGE_VIEW, reinterpret_cast<u64>(imageView));

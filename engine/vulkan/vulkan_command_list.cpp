@@ -8,6 +8,8 @@ module;
 module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
+import vulkyrie.core.logger;
+import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.barrier_types;
@@ -35,7 +37,7 @@ namespace Vulkyrie {
         , mQueueType(queueType) {
     }
 
-    std::optional<VulkanCommandList> VulkanCommandList::Create(VulkanContext *context, VkCommandPool pool, enum QueueType queueType) {
+    std::expected<VulkanCommandList, StatusCode> VulkanCommandList::Create(VulkanContext *context, VkCommandPool pool, enum QueueType queueType) {
         const VkCommandBufferAllocateInfo allocateInfo{
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
             .pNext = VK_NULL_HANDLE,
@@ -46,7 +48,8 @@ namespace Vulkyrie {
 
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
 
-        VE_VK_TRY_CREATE(vkAllocateCommandBuffers(context->Device(), &allocateInfo, &commandBuffer));
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkAllocateCommandBuffers(context->Device(), &allocateInfo, &commandBuffer),
+                                           StatusCode::FailedToAllocateCommandBuffer);
 
         context->SetDebugName(toCommandBufferDebugName(queueType), VK_OBJECT_TYPE_COMMAND_BUFFER, reinterpret_cast<u64>(commandBuffer));
 

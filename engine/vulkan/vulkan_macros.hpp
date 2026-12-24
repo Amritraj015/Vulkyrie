@@ -2,7 +2,7 @@
 
 // Vulkan result checks that return from their caller on failure.
 
-#define VE_VK_CHECK(expr, statusCode)                                                                                                                          \
+#define VE_VK_RETURN_STATUS_ON_FAILURE(expr, statusCode)                                                                                                       \
     do {                                                                                                                                                       \
         const auto result = (expr);                                                                                                                            \
         if (VK_SUCCESS != result) {                                                                                                                            \
@@ -11,15 +11,7 @@
         }                                                                                                                                                      \
     } while (false)
 
-#define VE_VK_TRY_CREATE(expr)                                                                                                                                 \
-    do {                                                                                                                                                       \
-        const auto result = (expr);                                                                                                                            \
-        if (VK_SUCCESS != result) {                                                                                                                            \
-            return std::nullopt;                                                                                                                               \
-        }                                                                                                                                                      \
-    } while (false)
-
-#define VE_VK_EXPECT(expr, statusCode)                                                                                                                         \
+#define VE_VK_RETURN_UNEXPECTED_ON_FAILURE(expr, statusCode)                                                                                                   \
     do {                                                                                                                                                       \
         const auto result = (expr);                                                                                                                            \
         if (VK_SUCCESS != result) {                                                                                                                            \

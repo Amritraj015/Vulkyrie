@@ -52,10 +52,10 @@ namespace Vulkyrie {
 
         StatusCode getAvailableInstanceLayers(RendererVector<VkLayerProperties> &layers) {
             u32 layerCount = 0;
-            VE_VK_CHECK(vkEnumerateInstanceLayerProperties(&layerCount, nullptr), StatusCode::FailedToQueryVulkanInstanceLayers);
+            VE_VK_RETURN_STATUS_ON_FAILURE(vkEnumerateInstanceLayerProperties(&layerCount, nullptr), StatusCode::FailedToQueryVulkanInstanceLayers);
 
             layers.resize(layerCount);
-            VE_VK_CHECK(vkEnumerateInstanceLayerProperties(&layerCount, layers.data()), StatusCode::FailedToQueryVulkanInstanceLayers);
+            VE_VK_RETURN_STATUS_ON_FAILURE(vkEnumerateInstanceLayerProperties(&layerCount, layers.data()), StatusCode::FailedToQueryVulkanInstanceLayers);
 
             return StatusCode::Successful;
         }
@@ -64,12 +64,13 @@ namespace Vulkyrie {
                                                   RendererVector<VkExtensionProperties> &availableExtensions) {
             auto appendExtensionsFor = [&](const char *layerName) {
                 u32 extensionCount = 0;
-                VE_VK_CHECK(vkEnumerateInstanceExtensionProperties(layerName, &extensionCount, nullptr), StatusCode::FailedToQueryVulkanInstanceExtensions);
+                VE_VK_RETURN_STATUS_ON_FAILURE(vkEnumerateInstanceExtensionProperties(layerName, &extensionCount, nullptr),
+                                               StatusCode::FailedToQueryVulkanInstanceExtensions);
 
                 usize offset = availableExtensions.size();
                 availableExtensions.resize(offset + extensionCount);
-                VE_VK_CHECK(vkEnumerateInstanceExtensionProperties(layerName, &extensionCount, availableExtensions.data() + offset),
-                            StatusCode::FailedToQueryVulkanInstanceExtensions);
+                VE_VK_RETURN_STATUS_ON_FAILURE(vkEnumerateInstanceExtensionProperties(layerName, &extensionCount, availableExtensions.data() + offset),
+                                               StatusCode::FailedToQueryVulkanInstanceExtensions);
 
                 return StatusCode::Successful;
             };
@@ -426,14 +427,14 @@ namespace Vulkyrie {
             .pObjectName = name.Data(),
         };
 
-        VE_VK_CHECK(vkSetDebugUtilsObjectNameEXT(mVkDevice, &debugObjectNameCreateInfo), StatusCode::FailedToCreateVulkanObjectDebugName);
+        VE_VK_RETURN_STATUS_ON_FAILURE(vkSetDebugUtilsObjectNameEXT(mVkDevice, &debugObjectNameCreateInfo), StatusCode::FailedToCreateVulkanObjectDebugName);
 
         return StatusCode::Successful;
     }
 
     StatusCode VulkanContext::createInstance() {
         // Try to initialize Volk.
-        VE_VK_CHECK(volkInitialize(), StatusCode::FailedToInitializeVolk);
+        VE_VK_RETURN_STATUS_ON_FAILURE(volkInitialize(), StatusCode::FailedToInitializeVolk);
 
         RendererVector<VkLayerProperties> availableLayers;
         VE_RETURN_ON_FAILURE(getAvailableInstanceLayers(availableLayers));
@@ -512,7 +513,8 @@ namespace Vulkyrie {
         }
 
         // Try to create vulkan instance.
-        VE_VK_CHECK(vkCreateInstance(&instanceCreateInfo, mHostAllocator.Callbacks(), &mVkInstance), StatusCode::FailedToCreateVulkanInstance);
+        VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateInstance(&instanceCreateInfo, mHostAllocator.Callbacks(), &mVkInstance),
+                                       StatusCode::FailedToCreateVulkanInstance);
 
         // Initialize instance level functions only.
         // NOTE: The following will not load device specific functions pointers.
@@ -530,7 +532,8 @@ namespace Vulkyrie {
 
     StatusCode VulkanContext::createSurface() {
         auto *window = static_cast<GLFWwindow *>(mDeviceCreationInfo.WindowHandle.NativeWindow);
-        VE_VK_CHECK(glfwCreateWindowSurface(mVkInstance, window, mHostAllocator.Callbacks(), &mVkSurface), StatusCode::FailedToCreateSurface);
+        VE_VK_RETURN_STATUS_ON_FAILURE(glfwCreateWindowSurface(mVkInstance, window, mHostAllocator.Callbacks(), &mVkSurface),
+                                       StatusCode::FailedToCreateSurface);
 
         return StatusCode::Successful;
     }
@@ -612,7 +615,8 @@ namespace Vulkyrie {
         deviceCreateInfo.ppEnabledExtensionNames = enabledExtensions.data();
 
         // Create the logical device.
-        VE_VK_CHECK(vkCreateDevice(mVkPhysicalDevice, &deviceCreateInfo, mHostAllocator.Callbacks(), &mVkDevice), StatusCode::FailedToCreateLogicalDevice);
+        VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateDevice(mVkPhysicalDevice, &deviceCreateInfo, mHostAllocator.Callbacks(), &mVkDevice),
+                                       StatusCode::FailedToCreateLogicalDevice);
 
         // Load device level function pointers.
         // NOTE: volkLoadDevice is recommended for applications that only use 1 vkDevice: https://github.com/zeux/volk#optimizing-device-calls
@@ -640,10 +644,11 @@ namespace Vulkyrie {
         allocatorCreateInfo.vulkanApiVersion = mCapabilities.Identity.ApiVersion;
 
         // Try to load Vulkan functions from Volk.
-        VE_VK_CHECK(vmaImportVulkanFunctionsFromVolk(&allocatorCreateInfo, &vmaFunctionInfo), StatusCode::FailedToLoadVulkanMemoryAllocatorFunctionsFromVolk);
+        VE_VK_RETURN_STATUS_ON_FAILURE(vmaImportVulkanFunctionsFromVolk(&allocatorCreateInfo, &vmaFunctionInfo),
+                                       StatusCode::FailedToLoadVulkanMemoryAllocatorFunctionsFromVolk);
 
         // Try to initialize VMA allocator instance.
-        VE_VK_CHECK(vmaCreateAllocator(&allocatorCreateInfo, &mVmaAllocator), StatusCode::FailedToInitializeVulkanMemoryAllocator);
+        VE_VK_RETURN_STATUS_ON_FAILURE(vmaCreateAllocator(&allocatorCreateInfo, &mVmaAllocator), StatusCode::FailedToInitializeVulkanMemoryAllocator);
 
         return StatusCode::Successful;
     }
@@ -665,8 +670,8 @@ namespace Vulkyrie {
             .codeSize = (*vertexShaderBytes).size(),
             .pCode = reinterpret_cast<const u32 *>((*vertexShaderBytes).data()),
         };
-        VE_VK_CHECK(vkCreateShaderModule(mVkDevice, &vertexShaderModuleCreateInfo, mHostAllocator.Callbacks(), &mVkVertexShaderModule),
-                    StatusCode::FailedToCreateVulkanShaderModule);
+        VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateShaderModule(mVkDevice, &vertexShaderModuleCreateInfo, mHostAllocator.Callbacks(), &mVkVertexShaderModule),
+                                       StatusCode::FailedToCreateVulkanShaderModule);
 
         // Fragment shader module.
         const VkShaderModuleCreateInfo fragmentShaderModuleCreateInfo{
@@ -676,8 +681,8 @@ namespace Vulkyrie {
             .codeSize = (*fragmentShaderBytes).size(),
             .pCode = reinterpret_cast<const u32 *>((*fragmentShaderBytes).data()),
         };
-        VE_VK_CHECK(vkCreateShaderModule(mVkDevice, &fragmentShaderModuleCreateInfo, mHostAllocator.Callbacks(), &mVkFragmentShaderModule),
-                    StatusCode::FailedToCreateVulkanShaderModule);
+        VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateShaderModule(mVkDevice, &fragmentShaderModuleCreateInfo, mHostAllocator.Callbacks(), &mVkFragmentShaderModule),
+                                       StatusCode::FailedToCreateVulkanShaderModule);
 
         const ShaderKey vKey{ .SourceHash = 1, .DefineHash = 2, .ShaderStage = ShaderStage::Vertex, .ShaderTarget = ShaderTarget::SpirV };
         const ShaderKey fKey{ .SourceHash = 1, .DefineHash = 2, .ShaderStage = ShaderStage::Fragment, .ShaderTarget = ShaderTarget::SpirV };
@@ -737,7 +742,7 @@ namespace Vulkyrie {
         //     VkSemaphoreCreateInfo semaphoreInfo{};
         //     semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         //
-        //     VE_VK_CHECK(vkCreateSemaphore(mVkDevice, &semaphoreInfo, mHostAllocator.Callbacks(), &resources.ImageAcquiredSemaphore),
+        //     VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateSemaphore(mVkDevice, &semaphoreInfo, mHostAllocator.Callbacks(), &resources.ImageAcquiredSemaphore),
         //                 StatusCode::FailedToCreateVulkanImageAcquisitionSemaphore);
         // }
 
@@ -750,8 +755,8 @@ namespace Vulkyrie {
             commandPoolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
             commandPoolInfo.queueFamilyIndex = mCapabilities.Queues.GraphicsFamily;
 
-            VE_VK_CHECK(vkCreateCommandPool(mVkDevice, &commandPoolInfo, mHostAllocator.Callbacks(), &resources.CommandPool),
-                        StatusCode::FailedToCreateCommandPool);
+            VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateCommandPool(mVkDevice, &commandPoolInfo, mHostAllocator.Callbacks(), &resources.CommandPool),
+                                           StatusCode::FailedToCreateCommandPool);
 
             VkCommandBufferAllocateInfo cmdBufferAllocateInfo{};
             cmdBufferAllocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -759,7 +764,8 @@ namespace Vulkyrie {
             cmdBufferAllocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
             cmdBufferAllocateInfo.commandBufferCount = 1;
 
-            VE_VK_CHECK(vkAllocateCommandBuffers(mVkDevice, &cmdBufferAllocateInfo, &resources.CommandBuffer), StatusCode::FailedToAllocateCommandBuffer);
+            VE_VK_RETURN_STATUS_ON_FAILURE(vkAllocateCommandBuffers(mVkDevice, &cmdBufferAllocateInfo, &resources.CommandBuffer),
+                                           StatusCode::FailedToAllocateCommandBuffer);
         }
 
         return StatusCode::Successful;
@@ -796,8 +802,9 @@ namespace Vulkyrie {
         allocationinfo.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
         allocationinfo.usage = VMA_MEMORY_USAGE_AUTO;
 
-        VE_VK_CHECK(vmaCreateImage(mVmaAllocator, &depthImageCreateInfo, &allocationinfo, &mVkDepthImage, &mVmaDepthImageAllocation, nullptr),
-                    StatusCode::FailedToCreateDepthImage);
+        VE_VK_RETURN_STATUS_ON_FAILURE(
+            vmaCreateImage(mVmaAllocator, &depthImageCreateInfo, &allocationinfo, &mVkDepthImage, &mVmaDepthImageAllocation, nullptr),
+            StatusCode::FailedToCreateDepthImage);
 
         // Try to create depth image view.
         VkImageViewCreateInfo depthImageViewCreateInfo{};
@@ -809,8 +816,8 @@ namespace Vulkyrie {
         depthImageViewCreateInfo.subresourceRange.levelCount = 1;
         depthImageViewCreateInfo.subresourceRange.layerCount = 1;
 
-        VE_VK_CHECK(vkCreateImageView(mVkDevice, &depthImageViewCreateInfo, mHostAllocator.Callbacks(), &mVkDepthImageView),
-                    StatusCode::FailedToCreateDepthImageView);
+        VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateImageView(mVkDevice, &depthImageViewCreateInfo, mHostAllocator.Callbacks(), &mVkDepthImageView),
+                                       StatusCode::FailedToCreateDepthImageView);
 
         return StatusCode::Successful;
     }
