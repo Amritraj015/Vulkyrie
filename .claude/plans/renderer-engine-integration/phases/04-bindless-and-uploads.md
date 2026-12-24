@@ -1,7 +1,7 @@
 # Phase 4: Bindless and uploads
 
 **Goal:** shaders reach any texture by number and any buffer by pointer. Per-frame data costs one addition. Large data
-is copied to the GPU in the background.
+is copied to the GPU in the background, without ever making a frame wait.
 
 **You'll see:** a textured quad, whose texture arrives a moment after the window opens.
 
@@ -14,8 +14,8 @@ is copied to the GPU in the background.
 
 | Action | Files |
 |---|---|
-| Add | `engine/renderer/shaders/shared/{gpu_ptr,bindless,packing}.slang`, `engine/renderer/common/uploader.cppm`, `engine/renderer/passes/quad_pass.cppm`, `engine/rhi/gpu_pointer.cppm`, `engine/core/types/shared_blob.cppm` |
-| Change | `engine/vulkan/vulkan_{descriptor_heap,context,device_selection,pipeline_builder,command_list,types}.*`, `engine/renderer/common/{upload_ring,device,deletion_queue}.cppm`, `engine/rhi/backend_concepts.cppm`, `cmake/Shaders.cmake`, the mocks |
+| Add | `tests/src/jobs/job_priority_tests.cpp`, `engine/renderer/shaders/shared/{gpu_ptr,bindless,packing}.slang`, `engine/renderer/common/uploader.cppm`, `engine/renderer/passes/quad_pass.cppm`, `engine/rhi/gpu_pointer.cppm`, `engine/core/types/shared_blob.cppm` |
+| Change | `engine/jobs/{job,job_system}.*`, `docs/jobs/job_system.md`, `benchmarks/src/jobs/job_system_benchmarks.cpp`, `engine/vulkan/vulkan_{descriptor_heap,context,device_selection,pipeline_builder,command_list,types}.*`, `engine/renderer/common/{upload_ring,device,deletion_queue}.cppm`, `engine/rhi/backend_concepts.cppm`, `cmake/Shaders.cmake`, the mocks |
 
 ## Steps
 
@@ -116,9 +116,55 @@ template <typename T> [[nodiscard]] GpuPointer Write(std::span<const T> items);
 - **Out of space:** assert in Debug with the peak size. In Release, return an allocation from a spare buffer that goes
   to the deletion queue, and log once. Nothing breaks, and the log says what to raise.
 - Record the peak in `RendererStatistics`.
+- **Stay inside 128 MB of `DeviceUpload` memory in total,** this ring included. Your GPU has 256 MB that the CPU can
+  write directly, and the driver uses some of it too. AMD gives [the same
+  advice](https://gpuopen.com/learn/rdna-performance-guide/). When it's full, `CreateBuffer` falls back to `HostUpload`.
 - Flush memory that isn't coherent before submitting (`vmaFlushAllocation`).
 
-### 7. `Uploader`: data that stays
+### 7. Job priorities
+
+The next step starts jobs that copy 100 MB. Today a thread that waits for a job runs *any* other job meanwhile
+(`JobSystem::Wait`), so the main thread could pick up one of those in the middle of a frame.
+
+The [new functions](../api-design.md#job-priorities) take a `JobPriority`: `Frame`, `Simulation` or `Background`.
+
+1. **Each worker gets one queue per priority.** A worker looks for `Frame` work in every queue first, its own and then
+   the others', then for `Simulation`, then for `Background`.
+2. **A waiting thread runs only jobs at least as urgent as the one it waits for.** This one rule covers every case: a
+   `ParallelFor` in the frame runs only frame work, and a loading screen that waits for a background job helps with
+   background jobs.
+3. **A job inherits the priority of the job that creates it.** Outside jobs the default is `Frame`. The current priority
+   is one value per thread, set around each job.
+4. **A job can't depend on a less urgent one.** `AddDependency` asserts it in Debug. Rule 2 needs this: a thread waiting
+   for the first job may not run the second, so nobody might.
+5. **At most half of the workers run `Background` jobs at once,** at least one. `JobSystemConfig::MaxBackgroundWorkers`
+   changes that. Otherwise 15 workers unpacking files would leave the frame's `ParallelFor` to the main thread alone. A
+   job that a waiting thread runs because of rule 2 doesn't count.
+
+**Why priorities add no new way to lock up.** Follow any waiting thread to the job it waits for. That job is queued, or
+waits for others, or runs on a thread that is waiting itself. Rule 4 keeps every step of that chain at least as urgent,
+and the chain ends at a queued job. The last thread in the chain is allowed to run it, by rule 2.
+
+**Three details to get right:**
+
+- **When the pools for jobs or dependencies are full, the creating thread runs other jobs too.** Limit those by its own
+  priority, or the main thread picks up background work there.
+- **A worker decides whether to sleep by asking for work it may take.** With the limit in rule 5 reached, queued
+  background jobs don't count as work, or it would spin.
+- **Finishing a `Background` job wakes one worker if more are queued.** Its own worker may turn to frame work next, and
+  the others are asleep because of the limit.
+
+**The cost:** one more byte in `Job`, which has room for it, and one comparison when a job starts. A frame job is
+pushed, popped and stolen as before. A worker with nothing to do looks through three times as many queues before it
+sleeps. The queues take 3 MB for 16 threads instead of 1. Run the job benchmarks before and after: frame jobs shouldn't
+get slower.
+
+With no workers, every job still runs at once on the calling thread, in the same order as today.
+
+Update `docs/jobs/job_system.md`: the public functions, "Dispatch", "`Wait`: assisting instead of blocking" and "Idle
+workers".
+
+### 8. `Uploader`: data that stays
 
 ```cpp
 struct UploadTicket final { u64 Value = 0; };     // on the transfer queue's timeline
@@ -127,15 +173,29 @@ UploadTicket UploadBuffer(const typename B::Buffer &target, u64 offset, SharedBl
 UploadTicket UploadImage(const typename B::Image &target, std::span<const SharedBlob> mips);
 [[nodiscard]] bool IsComplete(UploadTicket ticket) const;
 void Flush();                                      // once per frame, main thread
+void WaitForAll();                                 // blocks; for loading screens, tools and tests
 ```
 
-1. Reserve space in a 64 MB staging ring. If it's full, the request waits in a queue until the GPU has finished with
-   older space. **Never block the main thread for it.** A single item larger than the ring gets its own temporary
-   buffer.
-2. A job copies the data in.
-3. `Flush` records copy commands for every item whose job has finished, and submits them on the transfer queue. That's
-   still the main thread: one thread per queue.
-4. When the transfer queue's timeline passes the ticket's value, the item is ready.
+1. **Cut every item into pieces of at most 1 MB.** Buffers are cut anywhere; images between rows of blocks. A 4096×4096
+   BC7 texture is 22 MB with its mips, and copying that in one go would take most of a frame by itself.
+2. Reserve space for the piece in a 64 MB staging ring. If it's full, the piece waits in a queue until the GPU has
+   finished with older space. **Never block the main thread for it.**
+3. A `Background` job copies the piece in.
+4. `Flush` records copy commands for the pieces whose jobs have finished, oldest item first, **at most 4 MB per frame**,
+   and submits them on the transfer queue. That's still the main thread: one thread per queue.
+5. The ticket holds the value of the item's last piece. When the transfer queue's timeline passes it, the item is ready.
+   Items become ready in the order they were queued.
+
+**4 MB per frame is 1.2 GB per second at 300 FPS.** It's a setting, `UploadBytesPerFrame`. `Uploader::WaitForAll`
+ignores the limit and blocks until everything is on the GPU: a loading screen has no frame rate to protect. Phase 6
+makes it public as `Renderer::WaitForUploads`.
+
+**Move the transfer role off the graphics queue.** On your RX 6900 XT no queue family is for copying alone, so
+`AssignQueueFamilies` gives transfer the graphics family, and every copy would sit in the middle of a frame's drawing.
+Choose in this order: a family for copying alone, a compute family without graphics, then the graphics family. A compute
+family [can always copy](https://docs.vulkan.org/guide/latest/queues.html), even where Vulkan 1.3 lets it not say so.
+`SupportsAsyncTransfer` becomes true whenever the chosen family isn't the graphics one. `HasDedicatedTransferQueue`
+keeps its meaning: a family for copying alone.
 
 **The graphics queue must wait on the transfer queue's timeline even when the CPU has already seen it complete.** The
 CPU's check says the copy is done; only a GPU wait makes the data visible to graphics. Each graphics submit waits for
@@ -155,7 +215,7 @@ queues. Concurrent is simpler. Measure before changing it.
 
 **Alignment** comes from `B::kTextureOffsetAlignment` and `B::kTextureRowAlignment`, not from numbers in this file.
 
-### 8. The textured quad
+### 9. The textured quad
 
 Four vertices reached by `GpuPtr`, one texture, both uploaded with `Uploader`. Until they're ready, nothing draws and
 the texture is the fallback.
@@ -173,6 +233,8 @@ First make the triangle read its colour from a buffer whose address arrives in a
 | Reading from `UploadAllocation::Cpu` | 100 times slower than writing. It isn't cached |
 | Updating descriptors on a worker | A data race the validation layer reports only sometimes |
 | Blocking when staging is full | Loading a level freezes the window |
+| Submitting a whole texture's copy at once | One slow frame per texture |
+| Starting a long job without a priority | It's `Frame`, so the main thread may run it in the middle of a frame |
 
 ## Cost
 
@@ -180,18 +242,21 @@ First make the triangle read its colour from a buffer whose address arrives in a
 |---|---|---|---|
 | Table slot | O(1) | No | One extra descriptor write on free |
 | `UploadRing::Allocate` | One atomic add | No | One comparison |
-| Queuing an upload | O(1) on the main thread, plus a job | One small object | None |
-| `Flush` | O(items finished) | No | None |
+| Queuing an upload | O(pieces) on the main thread, plus a job for each | One small object | None |
+| `Flush` | O(pieces finished), at most 4 MB | No | None |
+| Job priorities | One byte and one comparison per job | No | An assert per dependency |
 
 ## Tests
 
 | File | Covers |
 |---|---|
 | `tests/src/renderer/common/upload_ring_tests.cpp` | Alignment, exact fit, overflow, slots don't overlap, 16 threads allocating at once |
-| `tests/src/renderer/common/uploader_tests.cpp` | Full ring waits; oversized item; order of values; the owner is released after the copy, and not before |
+| `tests/src/jobs/job_priority_tests.cpp` | Urgent jobs run first; a thread waiting for a frame job never runs a background one, for 1, 2 and 15 workers; a thread waiting for a background job does; children inherit, also through `ParallelFor`; the limit holds, and is exempt for waiters; a full job pool doesn't make the main thread run background work; nested waits at every mix of priorities finish; no workers: same order as without priorities; a dependency on a less urgent job asserts |
+| `tests/src/vulkan/device_selection_tests.cpp` | Add: transfer prefers copying alone, then compute without graphics, then graphics; the RX 6900 XT's five families give the compute one |
+| `tests/src/renderer/common/uploader_tests.cpp` | Full ring waits; an item larger than the ring; pieces cover every byte once, for buffers and for each block size; never more than the limit per frame; order of values; ready only after the last piece; the owner is released after the last copy, and not before |
 | `tests/src/vulkan/descriptor_heap_tests.cpp` | Allocate, free, reuse order, full, slot 0 reserved |
 | `tests/src/renderer/shaders/shader_rules_tests.cpp` | No raw pointers or direct table access in shaders |
-| `tests/src/vulkan/upload_tests.cpp` `[gpu]` | Random bytes go up and come back equal, for buffers and for each texture format; 1,000 small uploads; one of 200 MB |
+| `tests/src/vulkan/upload_tests.cpp` `[gpu]` | Random bytes go up and come back equal, for buffers and for each texture format; 1,000 small uploads; one of 200 MB, during which no frame takes more than twice as long as without it |
 | `tests/src/vulkan/bindless_tests.cpp` `[gpu]` | Two textures chosen per pixel; destroying one while a frame uses it |
 | Golden image | `textured_quad.png`, `fallback_texture.png` |
 
@@ -202,4 +267,6 @@ Run the `[gpu]` tests once with GPU-assisted validation: it catches bad table in
 - [ ] The triangle reads its colour from a buffer through a push constant
 - [ ] A quad draws with a texture uploaded on the transfer queue, with the window responsive throughout
 - [ ] There's one pipeline layout
+- [ ] On the RX 6900 XT, uploads run on the compute family's queue, not on the graphics queue
+- [ ] The job benchmarks are no slower than before, with both results recorded here
 - [ ] Validation, synchronisation and GPU-assisted runs report nothing

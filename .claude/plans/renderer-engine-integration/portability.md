@@ -18,6 +18,7 @@ run on a GPU.
 | The SPIR-V fails validation unless scalar block layout is allowed: a `float3` array has a stride of 12 | Vulkan must enable `scalarBlockLayout`. It doesn't today |
 | `SV_StartInstanceLocation` is rejected for Metal | Shaders call one helper, `InstanceIndex()`, that differs per target |
 | `SV_VertexID` is the vertex index **minus** the draw's base vertex | Draws always use a base vertex of 0 and reach a mesh through its pointer, so all APIs agree |
+| A second type, `GpuRWPtr<T>`, that writes and adds atomically compiles for all three too, and its SPIR-V is valid. I used it in the shader that [chooses objects](phases/06-renderer-api-and-meshes.md#9-let-the-gpu-choose-what-to-draw) | Nothing in phases 6 and 10 is Vulkan-only |
 | `slangc` exits with an error code on failure, and `-depfile` lists every imported file | Shader builds can fail the build, and rebuild when an include changes |
 
 Your RX 6900 XT and the software driver (llvmpipe) both report the two missing features, plus everything else this plan
@@ -44,6 +45,9 @@ public struct GpuPtr<T>
 }
 ```
 
+`GpuRWPtr<T>`, in the same file, has `Store(index, value)`, and `AtomicAdd` for `uint`. On Direct3D 12 it uses a second
+table of writable buffers. It arrives in phase 6 with the first compute pass.
+
 Slang documents pointers for [SPIR-V, C++ and
 CUDA](https://docs.shader-slang.org/en/latest/external/slang/docs/user-guide/03-convenience-features.html) only, so **a
 raw `T*` anywhere else in a shader makes it Vulkan-only.** A test searches the shader folder for them.
@@ -63,6 +67,8 @@ matters.
 | `BindHeap` | One descriptor set | `SetDescriptorHeaps`; shaders use [`ResourceDescriptorHeap[]`](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html) | An argument buffer |
 | `PushConstants` | Push constants: [at least 128 bytes on 1.3, 256 on 1.4](https://docs.vulkan.org/spec/latest/chapters/limits.html) | Root constants: [64 DWORDs in total](https://learn.microsoft.com/en-us/windows/win32/direct3d12/root-signature-limits), one per 4 bytes | `setBytes` |
 | `DrawIndexedIndirectCount` | `vkCmdDrawIndexedIndirectCount` | `ExecuteIndirect` | Indirect command buffer |
+| `DispatchIndirect` | `vkCmdDispatchIndirect` | `ExecuteIndirect` | `dispatchThreadgroups` with an indirect buffer |
+| `ClearBuffer` | `vkCmdFillBuffer` | `ClearUnorderedAccessViewUint`, or a copy from a buffer of zeros | `fill` on a blit encoder |
 | Mesh shaders | `VK_EXT_mesh_shader` | [Up to 256 vertices and 256 primitives](https://microsoft.github.io/DirectX-Specs/d3d/MeshShader.html) | Object and mesh shaders |
 | Memory | VMA | D3D12MA, from the same authors | Heaps |
 | `CopyBufferToImage` | Any row length | Rows aligned to [256 bytes, starts to 512](https://learn.microsoft.com/en-us/windows/win32/direct3d12/upload-and-readback-of-texture-data) | Any row length |
@@ -81,6 +87,8 @@ The smallest limit among the three APIs is the engine's limit.
 | Textures in the table | 65,536 required, up to 262,144 | Direct3D 12's heap holds [1,000,000](https://learn.microsoft.com/en-us/windows/win32/direct3d12/hardware-support) |
 | Samplers | 256 | Direct3D 12 allows 2,048 |
 | Meshlet | 64 vertices, 124 triangles at most | Fits every vendor's limits |
+| GPU memory the CPU writes directly | 128 MB in total | PCs without Resizable BAR offer 256 MB, such as yours today |
+| Draws in one indirect call | The device's `maxDrawIndirectCount` | Vulkan. Longer lists are split |
 | Compute group | 128 threads | Vulkan's guaranteed minimum |
 
 ## Rules for keeping it portable

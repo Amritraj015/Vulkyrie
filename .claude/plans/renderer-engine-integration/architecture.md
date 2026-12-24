@@ -7,6 +7,8 @@ How the finished system is divided, who owns what, and what happens in one frame
 - [Ownership](#ownership)
 - [Inside the renderer](#inside-the-renderer)
 - [One frame](#one-frame)
+- [The frame budget](#the-frame-budget)
+- [How an object reaches the screen](#how-an-object-reaches-the-screen)
 - [Lifetimes on the GPU](#lifetimes-on-the-gpu)
 - [Threads](#threads)
 - [Errors](#errors)
@@ -21,15 +23,15 @@ Five are new: `assets`, `asset_import`, `shader_compiler`, `world`, `ui`. One is
 | Library | Holds | PUBLIC deps | PRIVATE deps | Third-party | Phase |
 |---|---|---|---|---|---|
 | `rhi` | Formats, descriptors, barriers, the `RendererBackend` concept | Core | — | — | 1 |
-| `renderer` | `Renderer`, `RendererImpl<B>`, `Device<B>`, frame graph, passes, `FramePacket` | Memory, Jobs, RHI | — | — | 1–6 |
+| `renderer` | `Renderer`, `RendererImpl<B>`, `Device<B>`, frame graph, passes, the objects of every scene, `FramePacket` | Memory, Jobs, RHI | — | — | 1–6, 9, 10 |
 | `vulkan` | The Vulkan backend and `CreateVulkanRenderer` | RHI, Renderer | Memory | volk, VMA, GLFW | 1–4 |
 | `shader_compiler` | Slang source → `ShaderBlob`, for hot reload | RHI | — | Slang | 7 |
 | `ui` | ImGui context, window input, `UIDrawData` output | Platform, Renderer | — | ImGui, GLFW | 5 |
 | `assets` | Asset ids, file formats, background loading | Jobs | Memory | zstd | 7 |
-| `asset_import` | OBJ/glTF/images → engine files | Assets | Jobs | assimp, meshoptimizer, mikktspace, basisu, stb, nlohmann-json | 7 |
+| `asset_import` | OBJ/glTF/images, and parts of large scenes → engine files | Assets | Jobs; Scene from phase 12 | assimp, meshoptimizer, mikktspace, basisu, stb, nlohmann-json | 7, 12 |
 | `ecs` | Entity ids, `ComponentPool<T>` | Core | — | — | 8 |
-| `scene` | Entities, transforms, components, save and load | ECS, Assets | — | nlohmann-json | 8 |
-| `world` | A running scene: `PhysicsWorld`, `PhysicsBridge`, `RenderAssetCache`, frame extraction | Scene, Physics, Renderer | Jobs | — | 7, 8 |
+| `scene` | Entities, transforms, components, save and load | ECS, Assets | — | nlohmann-json | 8, 12 |
+| `world` | A running scene: `PhysicsWorld`, `PhysicsBridge`, `RenderAssetCache`, frame extraction, `WorldStreamer` | Scene, Physics, Renderer | Jobs | — | 7, 8, 12 |
 | `application` | `Application`, layers, the frame loop, `CameraController` | World, UI, Renderer, Platform | Vulkan, RHI | — | 1, 5, 8 |
 
 ```mermaid
@@ -39,6 +41,7 @@ graph BT
     vulkan --> renderer
     assets --> jobs
     asset_import --> assets
+    asset_import --> scene
     shader_compiler --> rhi
     scene --> ecs
     scene --> assets
@@ -70,6 +73,7 @@ deleted and rebuilt from the scene. The scene is never rebuilt from a runtime co
 |---|---|---|
 | `RigidBodyComponent`, collider components | A body and colliders in `PhysicsWorld` | `PhysicsBridge` |
 | `MeshComponent` (an asset reference) | `MeshHandle`, `MaterialHandle`, `TextureHandle` | `RenderAssetCache` |
+| `MeshComponent` and the world matrix | One `InstanceHandle` per part of the model: the object as the GPU knows it | `World` |
 | `LocalTransform` | World matrix | `Scene::UpdateWorldTransforms` |
 | `.slang` source | Shader modules and pipelines | `ShaderModuleCache`, `PipelineCache` |
 
@@ -98,7 +102,8 @@ scene, and both must share the same GPU meshes or Play would upload everything a
 ```
 RendererImpl<B>          the frame loop, the frame index, the swapchain, the handle tables
   FrameGraph<B>          order, barriers, transient textures, pass timing
-  Passes                 depth → lighting → tonemap → UI, each a function that adds one pass
+  Passes                 choose objects → depth → lights → lighting → tonemap → UI, each a function that adds passes
+  InstanceTable          every object of every scene: a CPU copy, and a list of what changed
   Device<B>              shader, pipeline and transient caches; deletion queue; uploads; bindless table
     B::Context           creates and destroys GPU objects. Nothing else.
 ```
@@ -122,25 +127,107 @@ and every template is instantiated explicitly in the backend's `*_renderer.cpp`.
 | # | Step | Where | Cost |
 |---|---|---|---|
 | 1 | Poll window events | `Platform::PollEvents` | |
-| 2 | Finish loaded assets: hand GPU data to the renderer, publish handles | `AssetServer::Update`, `RenderAssetCache::Update` | O(finished), capped per frame |
+| 2 | Finish loaded assets: hand GPU data to the renderer, publish handles. Add and remove parts of a large world | `AssetServer::Update`, `RenderAssetCache::Update`, `WorldStreamer::Update` | O(finished), capped per frame |
 | 3 | Update layers: input, gameplay, editor tools | `Layer::OnUpdate` | |
-| 4 | Physics in fixed steps, then world matrices | `World::Update` | O(awake bodies + changed transforms) |
+| 4 | When a physics step is due: take the last one's results and start the next as a job. Then world matrices | `World::Update` | O(awake bodies + changed transforms) |
 | 5 | Build the UI | `Layer::OnUI` | |
-| 6 | Build the snapshot | `World::Extract` → `FramePacket` | O(visible components), in an arena |
+| 6 | Tell the renderer which objects were added, moved and removed. Describe the cameras and lights | `World::Extract` → `MoveInstances` and `FramePacket` | O(changed objects + lights) |
 | 7 | Recreate the swapchain if the window changed | `RendererImpl::Render` | rare |
 | 8 | Wait until the GPU has finished this frame slot | `Queue::WaitValue` | the only place the CPU waits |
 | 9 | Acquire the window image. On failure, return `Skipped` | `Swapchain::Acquire` | |
 | 10 | Free objects this slot's old frame was using | `DeletionQueue::BeginSlot` | O(freed) |
 | 11 | Read last results of this slot: pass timings, picks, captures | `GpuProfiler`, readback buffers | never waits |
-| 12 | Cull, sort and batch instances; write per-frame buffers | `ParallelFor`, `UploadRing` | O(instances), no allocation |
+| 12 | Copy changed objects into upload memory. Sort the see-through ones | `ParallelFor`, `UploadRing` | O(changed + see-through objects), no allocation |
 | 13 | Declare passes, compile the graph | `FrameGraph::Compile` | O(passes + accesses) |
-| 14 | Record | `FrameGraph::Execute`, or `RecordParallel` from phase 11 | |
+| 14 | Record | `FrameGraph::Execute`, or `RecordParallel` if phase 10 finds it faster | O(passes + pipelines), never O(objects) |
 | 15 | Submit, then present | `Queue::Submit`, `Swapchain::Present` | |
 
 Steps 8–10 must stay in this order. [Lifetimes on the GPU](#lifetimes-on-the-gpu) says why.
 
-**The snapshot is the boundary.** The renderer reads `FramePacket` and its own handle tables, never the scene. After
-step 6 nothing the renderer needs can change under it, which is what lets a render thread be added later.
+**The renderer never reads the scene.** It reads `FramePacket` and its own tables of meshes, materials and objects.
+After step 6 nothing the renderer needs can change under it, which is what lets a render thread be added later.
+
+**Object changes are calls, not part of the packet.** `Render` can return `Skipped`, and a change that was only in that
+frame's packet would be lost for good. The calls write to the renderer's own tables, so the next frame that's drawn has
+them.
+
+## The frame budget
+
+The [target](README.md#the-speed-target) is 3.33 ms. The CPU prepares one frame while the GPU draws the one before, so
+**each of them has the whole 3.33 ms.** If either takes longer, the frame rate drops to that one's speed.
+
+These numbers are where I'd start. Nothing has been measured yet, because the code doesn't exist. Replace them with
+measured ones at each [speed check](testing.md#speed-checks). Moving time from one row to another is fine; raising the
+total isn't.
+
+**GPU**, at 1920×1080 on the RX 6900 XT:
+
+| Work | ms |
+|---|---|
+| Update moved objects, choose what to draw, light lists | 0.5 |
+| Depth | 0.6 |
+| Lighting | 0.9 |
+| Tonemap, debug lines, UI | 0.2 |
+| **Kept free for shadows and anti-aliasing** | 0.8 |
+| Margin | 0.33 |
+
+**CPU**, main thread, Release:
+
+| Work | ms |
+|---|---|
+| Events, finished assets, parts of the world coming and going | 0.3 |
+| The game's own code | 0.8 |
+| Handing over physics results, world matrices | 0.3 |
+| UI | 0.2 |
+| `Extract` | 0.2 |
+| `Render` | 0.5 |
+| Margin | 1.03 |
+
+**Triangles:** about 2 million in the depth pass at 1080p, which is one per pixel. More than that means objects are
+drawn in more detail than the screen can show.
+
+**Work that comes in lumps is the other half of the target.** One slow frame in 100 is all it allows. Each lump has one
+answer:
+
+| Lump | What keeps it out of the frame |
+|---|---|
+| A physics step, 60 times a second | A job beside the frames ([scene-and-physics.md](scene-and-physics.md#one-world-update)) |
+| Unpacking a file | A job that waiting threads never pick up ([phase 4, step 7](phases/04-bindless-and-uploads.md#7-job-priorities)) |
+| Copying a large texture to the GPU | Pieces of 1 MB, at most 4 MB per frame, on a queue other than graphics |
+| Thousands of objects appearing at once | At most 8 MB of object changes per frame; the rest waits its turn |
+| Building a pipeline | At startup or when a material loads ([rule 7](#rules)) |
+| Growing a buffer | Doubling, and reserving room at the start |
+
+## How an object reaches the screen
+
+```
+scene           Crate moves                                      CPU, main thread
+  World::Extract         one MoveInstances call for all of them
+renderer        InstanceTable: write the CPU copy, note it changed
+  Render                 copy only the changed ones into upload memory
+GPU             put them in their place in the instance buffer   ← holds every object, always
+                for every object: on screen? hidden? big enough? which detail?
+                write the list of draws
+                depth, then lighting: draw that list
+```
+
+**One buffer in GPU memory holds every object,** 64 bytes each. The CPU writes changes; it never goes through the list.
+
+### Why the GPU holds the objects
+
+The other design rebuilds the list of objects each frame on the CPU: read the scene, copy, test, sort, merge. I timed a
+stand-in for that loop on your i9-9900K, on one thread (2026-12-24, clang 23, 2,000 different meshes, 17% on screen):
+
+| Objects | Release (`-O2`) | Debug (`-O0`) |
+|---|---|---|
+| 10,000 | 0.2 ms | 1.4 ms |
+| 100,000 | 2.5 ms | 13.7 ms |
+
+At a million that's about ten times the last row. Sixteen threads can't bring it under 0.5 ms, and nothing can in Debug.
+On the GPU the same test is one compute shader over a buffer that's already there.
+
+**What it costs:** 64 MB of GPU memory and 72 MB of normal memory for a million objects, and up to about 20 MB of GPU
+memory per viewport for the lists.
 
 ## Lifetimes on the GPU
 
@@ -171,19 +258,24 @@ slot's value already reached.
 | Work | Thread |
 |---|---|
 | Window events, layers, scene edits, UI, every `Renderer` call | Main |
+| Physics steps | One job at a time, priority `Simulation`. The main thread doesn't touch `PhysicsWorld` while it runs |
 | Submitting, presenting, waiting for the GPU to be idle | Main. Vulkan requires one thread at a time per queue; Debug builds assert it's the thread that created the queues |
 | Reading files | One I/O thread in `AssetServer` |
-| Decompressing, copying into upload memory, culling, recording passes | Job workers |
+| Decompressing, importing, compiling shaders, copying large data into upload memory | Job workers, priority `Background` |
+| Copying changed objects, sorting see-through ones, recording passes | Main and job workers, priority `Frame` |
 
 - **The I/O thread never schedules jobs.** The job system runs a job inline when it's submitted from a thread it doesn't
   own (`engine/jobs/job_system.cppm`, "Foreign threads"), so decoding would run on the I/O thread one file at a time.
   The thread puts finished reads in a queue; the main thread schedules the decode jobs.
+- **A thread that waits for a job runs other jobs meanwhile, but only jobs at least as urgent as the one it waits for.**
+  The order is `Frame`, `Simulation`, `Background`. So a `ParallelFor` in the frame never ends up unpacking a file.
+  Anything that can take more than about 0.2 ms and isn't needed this frame must be marked.
 - **Per-worker storage** is indexed by `JobSystem::CurrentWorkerIndex()`: 0 is the main thread, 1 to N the pool. Arrays
   are sized by `JobSystem::WorkerCount()`.
-- **A render thread isn't built, but nothing blocks one.** `FramePacket` is self-contained, resource calls are already
-  recorded as requests, and `Render` is one function. Adding it means keeping two or three packets instead of one,
-  moving steps 7–15 to that thread, and making it the queues' thread until it ends, when the main thread takes over to
-  shut down.
+- **A render thread isn't built, but nothing blocks one.** `FramePacket` holds everything about one frame, and `Render`
+  is one function. Calls that create, move or remove things would be recorded in a list and handed over with the packet.
+  Adding it means keeping two or three packets instead of one, moving steps 7–15 to that thread, and making it the
+  queues' thread until it ends, when the main thread takes over to shut down.
 
 ## Errors
 
@@ -247,9 +339,13 @@ Checked in review for every phase.
 5. **Every GPU object gets a name when it's created.**
 6. **No barrier is written by hand.** Passes declare what they read and write.
 7. **No pipeline is created during a frame.** They're built when a material loads.
-8. **Per-frame work on the CPU is at most O(visible instances)**; lookups are O(1).
+8. **Per-frame work on the CPU depends on what changed, never on how many objects exist.** Allowed: O(changed objects),
+   O(awake bodies), O(lights), O(see-through objects), O(passes), and O(1) lookups. A loop over every object runs on the
+   GPU, in a `Background` job, or once while loading.
 9. **Backend differences are `constexpr` constants or capabilities**, never `if (api == Vulkan)`.
 10. **A green build proves the templates compile.** Only a run with validation on proves they work.
+11. **Slow work is marked.** A job that isn't needed this frame is `Simulation` or `Background`.
+12. **Speed is judged against 3.33 ms, on the slowest 1 frame in 100.** Never against 60 FPS, and never by an average.
 
 ## Where later features attach
 
@@ -257,15 +353,16 @@ None of these are in this plan. Each has a place that doesn't require a redesign
 
 | Feature | Attaches at |
 |---|---|
-| Shadows | A new pass before lighting, with its own view. `ViewInfo` is already per pass, and the culling function takes any view. The light loop gains one factor |
+| Shadows | A new pass before lighting, with its own view. `ViewInfo` is already per pass, and the pass that chooses objects takes any view. The light loop gains one factor. The budget keeps time free for it |
 | Sky lighting and reflections | Textures in the bindless table and one more term in `EvaluateLighting` (`shaders/shared/lighting.slang`) |
 | Skeletal animation | A compute pass that writes skinned vertices to a transient buffer. `GpuInstance` points at that buffer instead of the mesh, because shaders reach vertices by pointer |
-| Texture streaming | `RenderAssetCache` chooses which mips to load. The file format already stores each mip separately |
-| More lights | Replace the loop in `EvaluateLighting` with a lookup by screen area |
+| Loading textures in parts | `RenderAssetCache` chooses which mips to load. The file format already stores each mip separately, smallest first |
+| More lights | Phase 9 gives each part of the view a 64-bit mask of the lights that reach it. Replace the mask with a start and a count into a shared list |
 | Render thread | `FramePacket` queue between steps 6 and 7 |
 | Async compute | `ResourceUsage::Queue` already exists; the graph needs to schedule passes onto queues and signal between them |
 | Ray tracing | Acceleration structures built from `GeometryPool` buffers; `VulkanDeviceCapabilities` already records support |
 | Memory sharing by byte offset | `FrameGraph` already plans it. `Context` needs a heap object ([phase 3, step 5](phases/03-frame-graph-on-vulkan.md)) |
-| Smoother edges (anti-aliasing), bloom, ambient occlusion | Passes between lighting and tonemap, or after it. Methods that blend frames over time also need last frame's matrices, which phase 11 keeps |
+| Smoother edges (anti-aliasing), bloom, ambient occlusion | Passes between lighting and tonemap, or after it. The budget keeps time free for anti-aliasing. Methods that blend frames over time also need last frame's matrices; the pass that updates moved objects is where to save them |
+| Drawing at a lower resolution and scaling up | Every pass up to tonemap already uses its viewport's size, not the window's |
 | Game UI toolkit | Produces `UIDrawData`, like ImGui does |
 | Another backend | [portability.md](portability.md) |

@@ -94,9 +94,14 @@ totals to `RendererStatistics`.
 
 ### 8. The overlay
 
-`UIOverlay::Draw(const RendererStatistics &)`: frame time graph (120 frames), GPU time per pass, CPU time in record and
-compile, draws, pipeline binds, barriers, GPU memory, upload ring peak. F3 toggles it. It reads statistics only, so it
-works in any app.
+`UIOverlay::Draw(const RendererStatistics &)`: frame times, GPU time per pass, CPU time in record and compile, draws,
+pipeline binds, barriers, GPU memory, upload ring peak. F3 toggles it. It reads statistics only, so it works in any app.
+
+- **Frame times:** a graph of the last 1,000 frames for the CPU and the GPU, with a line at the target. That's three
+  seconds at 300 FPS; a shorter graph is gone before you can read it. Beside it, the time 99 of 100 frames stay under,
+  and the worst. The line is at 3.33 ms in Release and 16.7 ms in Debug.
+- Show the FPS that the slowest 1 in 100 gives, not the average.
+- **The overlay costs time itself.** Its pass is in the list like any other. Close it for a speed check.
 
 ## Common mistakes
 
@@ -131,6 +136,6 @@ By hand: dock panels; type in a text box while holding a movement key; resize; a
 ## Done when
 
 - [ ] The editor's code has no graphics call and no graphics header
-- [ ] F3 shows each pass's GPU time in both apps
+- [ ] F3 shows each pass's GPU time in both apps, and frame times against the 3.33 ms line
 - [ ] Input used by a panel doesn't reach the game
 - [ ] `docs/architecture.md` lists the `ui` library

@@ -81,9 +81,9 @@ Both answer from a description without creating anything.
 
 - Implement every `Destroy*`. Destroying a null handle does nothing.
 - Every `Create*` takes a name and calls `SetDebugName`, which works in every build, with validation on or off. It costs
-  about 0.1 µs per object in Release and 0.6 µs in Debug (RX 6900 XT), including freeing the name with the object. **Name
-  an object once, when it's created**: the driver allocates a copy each time, so naming every frame would break the
-  no-allocation rule.
+  about 0.1 µs per object in Release and 0.6 µs in Debug (RX 6900 XT), including freeing the name with the object.
+  **Name an object once, when it's created**: the driver allocates a copy each time, so naming every frame would break
+  the no-allocation rule.
 - In Debug, count live objects per type. Shutdown logs any that remain, by name.
 
 ### 6. Compile shaders during the build
@@ -101,7 +101,7 @@ add_custom_command(
             -DVE_TARGET_SPIRV
             -I ${shader_include_dir}
             -depfile ${output}.d -reflection-json ${output}.json
-            $<$<CONFIG:Debug>:-g> $<IF:$<CONFIG:Debug>,-O0,-O2>
+            $<$<CONFIG:Debug>:-g> $<IF:$<BOOL:${VULKYRIE_UNOPTIMIZED_SHADERS}>,-O0,-O2>
             -o ${output}
     DEPENDS ${source}
     DEPFILE ${output}.d
@@ -109,6 +109,10 @@ add_custom_command(
     VERBATIM)
 ```
 
+- **Shaders are optimised in Debug builds too.** The Debug build has its own [speed
+  target](../README.md#the-speed-target), and the GPU does most of the work. `-g` stays on, so RenderDoc still shows the
+  source. Set the CMake option `VULKYRIE_UNOPTIMIZED_SHADERS` (off by default) while stepping through a shader, when
+  optimised code would skip lines.
 - `-depfile` lists the source and every imported file, so editing a shared file rebuilds what uses it. I tested both
   that and that `slangc` returns an error code, which stops the build.
 - **Get `slangc` from vcpkg** (`shader-slang`, which installs it under `tools/shader-slang`), so everyone compiles with
@@ -189,6 +193,7 @@ Then delete the context's own shader modules, pipeline, `createGraphicsPipeline(
 | Change | Per frame | Allocates | Debug cost |
 |---|---|---|---|
 | `Create*` | None: load time only | Yes | One name per object |
+| Optimised shaders in Debug | None | — | None. Shaders take longer to compile |
 | Pipeline lookup | None: load time only | No, on a hit | One comparison |
 | Shader build | None: build time. The test shader took 0.17 s | — | — |
 

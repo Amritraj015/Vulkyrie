@@ -40,10 +40,10 @@ like: no crash, no validation message.
   `cmake/Dependencies.cmake`.
 - **Editor:** set `GraphicsAPI::Vulkan` and make `VulkyrieLayerUI` empty except for its Escape handler. It shows the
   triangle until phase 5.
-- **Give the editor the triangle's shaders.** `VulkanContext` reads `assets/shaders/triangle.*.spv` relative to the working
-  directory, and only the sandbox's build copies them. Without a copy the editor exits with `FailedToReadSpirvShader`
-  (46). Copy those two files next to `editor` after its build, and start each app from its own folder. Phase 2 deletes
-  the copy step.
+- **Give the editor the triangle's shaders.** `VulkanContext` reads `assets/shaders/triangle.*.spv` relative to the
+  working directory, and only the sandbox's build copies them. Without a copy the editor exits with
+  `FailedToReadSpirvShader` (46). Copy those two files next to `editor` after its build, and start each app from its own
+  folder. Phase 2 deletes the copy step.
 - Update `docs/architecture.md` (table, graph, seam), `CLAUDE.md`, and comments that explain a design by contrast with
   OpenGL.
 
@@ -163,12 +163,14 @@ struct VulkanSemaphoreSubmit final {
   freezing the app silently.
 - **`SetDeviceStatus` is only for failures that stop rendering.** Anything recoverable goes back to the caller.
 - **One `VulkanQueue` per role, each with its own timeline.** Roles can use the same GPU queue: on the RX 6900 XT,
-  transfer uses the graphics queue; on llvmpipe, all three roles use one queue. Never compare timeline values from two
+  transfer uses the graphics queue until [phase 4](04-bindless-and-uploads.md#8-uploader-data-that-stays) moves it to
+  the compute family; on llvmpipe, all three roles use one queue. Never compare timeline values from two
   roles. A GPU queue is named after every role it serves, such as `GraphicsQueue | TransferQueue`.
 - **`VulkanQueue` can't be moved.** `VulkanQueue::CreateAll` sets up the context's three queues in place, and the
   context hands out references to them.
-- **Only the thread that called `CreateAll` uses the queues.** Vulkan lets only one thread at a time use a GPU queue, and
-  roles can share one. `Submit`, `Present` and `WaitIdle` call `VulkanQueue::AssertThread`, which checks it in Debug.
+- **Only the thread that called `CreateAll` uses the queues.** Vulkan lets only one thread at a time use a GPU queue,
+  and roles can share one. `Submit`, `Present` and `WaitIdle` call `VulkanQueue::AssertThread`, which checks it in
+  Debug.
 - **The start values stay paired.** The semaphore starts at `kFramesInFlight` and the first signal is `kFramesInFlight +
   1`. Change one and you must change the other.
 - **Don't mix `Submit` with `test()` on the graphics queue.** `test()` signals the same timeline from its own counter
@@ -176,14 +178,53 @@ struct VulkanSemaphoreSubmit final {
 
 ### 5. Command pools in `FrameContext`
 
-Give `FrameContext<B>` one `B::CommandPool` per (worker, queue type). `BeginFrame` calls `ResetAll()` on each and takes
-lists from them. `Lists(queue)` returns this frame's lists for one queue. Pools need a live device, so create them in a
-new `Initialize()`, called from `RendererImpl::Initialize`.
+`FrameContext<B>` owns one `B::CommandPool` per (worker, queue type). Use `VulkanCommandPool`, which is written and
+unused. A pool belongs to one queue family.
 
-Use `VulkanCommandPool`, which is written and unused. Remove `FrameResources` from the context.
+```cpp
+[[nodiscard]] StatusCode Initialize();                                       // creates the pools; needs a live device
+void BeginFrame(u64 frameIndex);                                             // marks every list unused. No driver call
+[[nodiscard]] typename B::CommandList &AcquireCommandList(u32 worker, QueueType queue);
+void EndFrame();                                                             // ends the lists that were used
+[[nodiscard]] std::span<const typename B::CommandList *const> Lists(QueueType queue) const;   // only those, in worker order
+```
 
-A pool belongs to one queue family. Reset the whole pool; resetting single command buffers is slower and needs an extra
-flag.
+**A pool is reset, and its list begun, the first time that list is asked for in a frame.** The first
+`AcquireCommandList` for a pair calls `ResetAll()`, `Acquire()` and `Begin()`; later ones return the same list.
+
+- **Why not reset and begin everything in `BeginFrame`?** 16 workers and 3 queues are 48 pools. Resetting, beginning and
+  ending all of them is 144 driver calls per frame, and almost every list stays empty. This way it's 3 calls per list
+  that's used. `Submit` gets no empty lists either.
+- **Workers reset their own pools,** so the first request can come from any thread. Each touches only its own entry.
+- **So a failure can be recorded from any thread.** Make `VulkanContext::mStatus` a `std::atomic<DeviceStatus>`, read
+  and written with relaxed order. `SetDeviceStatus` uses a compare-and-swap loop, so the first failure still sticks when
+  two threads fail at once. Reading it costs the same as reading a plain variable on x86-64.
+- **If a reset or `Acquire()` fails,** the pool has already recorded why. Return the list it handed out last, so callers
+  need no check. The frame then ends as `DeviceLost`.
+- Reset the whole pool. Resetting single command buffers is slower and needs an extra flag.
+- `EndFrame` collects the used lists into arrays sized in the constructor, so nothing allocates.
+- Call `Initialize()` from the renderer's own initialisation, after the context's.
+
+**Pool creation** takes what [api-design.md](../api-design.md#the-backend-interface) says: `Create(Context &, QueueType,
+u32 capacity)`, returning `std::expected`. The pool finds the queue family and the host allocator through the context,
+which needs a getter for the allocator.
+
+**`Begin()` must work.** The body of `VulkanCommandList::Begin()` is commented out today.
+
+**Remove `FrameResources` from the context in this step,** with `createCommandBuffers()` and the loop in the destructor
+that frees them. Until step 8:
+
+- `Render()` waits for `mStats.FrameIndex + 1` on the graphics queue, calls `BeginFrame`, and passes worker 0's graphics
+  list to `test(list)`. The value is the one `test()` waits for today: frame N signals N + 3, and its slot was last used
+  by frame N − 2.
+- `test(list)` keeps its acquire, drawing, submit and present. It drops its own wait, reset and begin, and calls
+  `list.End()` before submitting.
+- Don't call `EndFrame` yet: it would end that list a second time.
+
+**The concept and the mocks** gain `GraphicsQueue()`, `Queue::WaitValue`, `test(CommandList &)`, and the pool's
+`Create`, `Acquire` and `ResetAll`. The mock pool counts resets and can be told to fail. Everything that builds a
+`FrameContext` over a mock must now call `Initialize()` and `BeginFrame(0)` first: the frame graph's test fixture and
+both of its benchmarks.
 
 ### 6. Rework `DeletionQueue`
 
@@ -235,6 +276,7 @@ FrameResult RendererImpl<B>::Render() {
     frame.BeginFrame(mFrameIndex);
 
     record(frame, image);
+    frame.EndFrame();
 
     const std::array waits{ image.AcquireWait() };
     const std::array signals{ image.PresentSignal() };
@@ -297,8 +339,8 @@ stateDiagram-v2
 - Update the three mocks to match. The mock queue counts values and records `Submit(n)` and `Wait(n)` events.
 - In `vulkan_renderer.cpp`, add `template class` lines for `Device`, `FrameContext`, `DeletionQueue`, `TransientPool`
   and `TransientRegistry` with `VulkanBackend`.
-- Delete from the context: `test()`, `mFrameResources`, `createCommandBuffers`, `createSynchronizationResources`,
-  `frameIndex`, `nextSignalValue`, `MaxFramesInFlight`, `mSwapchain`, the depth image.
+- Delete from the context: `test()`, `createSynchronizationResources`, `frameIndex`, `nextSignalValue`,
+  `MaxFramesInFlight`, `mSwapchain`, the depth image.
 
 ## Common mistakes
 
@@ -309,6 +351,7 @@ stateDiagram-v2
 | Recreating the swapchain inside the resize callback | Destroys images the GPU is drawing |
 | Wrapping acquire or present in `VE_VK_CHECK` | Resizing becomes a fatal error |
 | Creating command pools in a constructor | The device doesn't exist yet |
+| Resetting a pool on every request instead of the first in a frame | Erases what was just recorded |
 | Using the window size instead of the swapchain's | Out-of-range viewport on high-DPI screens and Wayland |
 
 ## Cost
@@ -317,7 +360,8 @@ stateDiagram-v2
 |---|---|---|---|
 | Frame loop | O(1) | No | None |
 | `Submit` | O(lists) | No | One thread-id comparison |
-| Resetting pools | O(workers × queues) | No | None |
+| Pools and lists | 3 driver calls per list that's used, O(1) flag per list that isn't | No | None |
+| `DeviceLost()` | One relaxed atomic read | No | One function call |
 | `BeginSlot` | O(freed objects) | No | None |
 | Recreating the swapchain | Only on change | Yes | — |
 
@@ -327,12 +371,12 @@ stateDiagram-v2
 |---|---|
 | `tests/src/vulkan/device_selection_tests.cpp` | One missing feature at a time; scoring order; separate present family; headless requirements |
 | `tests/src/vulkan/instance_layers_tests.cpp` | An installed layer is enabled; a missing one is reported and skipped |
-| `tests/src/vulkan/vulkan_context_tests.cpp` | A context with no device can be destroyed; the first failure sticks |
+| `tests/src/vulkan/vulkan_context_tests.cpp` | A context with no device can be destroyed; the first failure sticks, also when many threads fail at once |
 | `tests/src/vulkan/queue_tests.cpp` `[gpu]` | Timeline values; every list, wait and signal arrives, even past the reserved space; a submit allocates nothing itself and keeps nothing from the one before; null semaphores are skipped; waiting ends after a failure and goes on after a timeout; every failure is recorded; every role submits, even when roles share a GPU queue; validation errors are reported; objects are named with validation on or off. Uses a hidden window; move it to the shared fixture in step 10 |
 | `tests/src/vulkan/result_mapping_tests.cpp` | Every result in the errors table |
 | `tests/src/renderer/common/deletion_queue_tests.cpp` | Bugs 2, 3 and 14, with 2 and 3 frames in flight and 1, 4 and 16 workers; push after a skipped frame |
 | `tests/src/renderer/renderer_impl_tests.cpp` | Order of events; failed acquire changes nothing; suboptimal still presents; dirty flag; hidden window; device lost |
-| `tests/src/renderer/common/frame_context_tests.cpp` | Pools reset once per frame; every (worker, queue) pair gets its own list |
+| `tests/src/renderer/common/frame_context_tests.cpp` | A pool is reset on the first request of a frame and not again; an unused pool is never reset, and its list never begun, ended or returned; every (worker, queue) pair gets its own list; `Lists` keeps worker order; 16 threads ask at once; a failed reset still returns a list; no allocation after the first frame |
 | `tests/src/application/device_creation_info_tests.cpp` | Settings reach the renderer |
 | `tests/src/vulkan/headless_tests.cpp` `[gpu]` | Starts, draws the triangle, reads it back, shuts down, zero messages |
 

@@ -1,4 +1,4 @@
-# Phase 10: Editor
+# Phase 11: Editor
 
 **Goal:** build a scene without writing code, and run it safely.
 
@@ -39,17 +39,19 @@ are unsaved changes. Panels get it in their constructor. A panel never holds a p
 
 ### 3. Click to select
 
-- On a click, call `RequestPick`. For that frame only, the graph gets a pass that draws `ObjectID` into an `R32Uint`
-  image, tested against the existing depth, and copies one pixel to a readback buffer.
+- On a click, call `RequestPick`. For that frame only, the graph gets a pass that draws each object's number into an
+  `R32Uint` image, tested against the existing depth, and copies one pixel to a readback buffer. It draws the lists that
+  the depth pass used, with a scissor of that one pixel.
 - **The pass exists only when asked for**, so picking costs nothing otherwise.
-- The answer arrives two frames later through `TakePickResult`, and `World::ResolvePick` turns it into an entity. It's
-  checked with `IsAlive`, because it may have been destroyed meanwhile.
+- The answer arrives two frames later through `TakePickResult`, and `World::ResolvePick` turns the instance into an
+  entity. If the object was removed meanwhile, the handle's generation shows it and the answer is "nothing": a slot
+  isn't reused while a frame that drew it is still in flight.
 - `kInvalidRendererIndex` means background: clear the selection. Clear the image to that value.
 
 ### 4. Outline
 
-Draw the selection's object ids to a small image, then colour pixels whose neighbours differ. It shows through walls,
-which is what you want when editing.
+Draw the selection's instances, a list written by the CPU, to a small image, then colour pixels whose neighbours differ.
+It shows through walls, which is what you want when editing.
 
 ### 5. Handles
 
@@ -63,8 +65,10 @@ Use [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo), which is in vcpkg.
 
 ### 6. Scene tree
 
-- Draw rows only for what's visible (`ImGuiListClipper`), so 10,000 entities stay smooth. Keep a flat list of open rows
-  and rebuild it when the tree changes.
+- Draw rows only for what's visible (`ImGuiListClipper`), so a million entities stay smooth. Keep a flat list of open
+  rows. Update it where the tree changed: rebuilding all of it for one new entity would be a slow frame.
+- Searching by name goes through every entity, so it's a `Background` job on a copy of the names, started when the text
+  hasn't changed for 200 ms.
 - Drag to re-parent. Right-click: create, duplicate, delete, rename.
 - **Collect changes and apply them after the loop.** Deleting while drawing the tree breaks the iteration.
 
@@ -127,10 +131,10 @@ Thumbnails are a possible later addition: a second scene in `FramePacket::Scenes
 
 | Change | Per frame | Allocates | Debug cost |
 |---|---|---|---|
-| Panels | O(visible rows) | ImGui's own | ImGui is slow in Debug. If it matters, build it optimised through a vcpkg overlay triplet |
+| Panels | O(visible rows). Counted in the 0.2 ms for UI while the editor is in front of you; a game doesn't have them | ImGui's own | ImGui is slow in Debug. If it matters, build it optimised through a vcpkg overlay triplet |
 | Picking | One extra pass, only on a click | No | None |
 | Outline | One small pass, only with a selection | No | None |
-| Play | Once: O(scene) | Yes | — |
+| Play | Once: O(loaded scene). A million entities are about 250 MB to copy, so a short pause | Yes | — |
 
 ## Tests
 
@@ -138,7 +142,7 @@ Thumbnails are a possible later addition: a second scene in `FramePacket::Scenes
 |---|---|
 | `tests/src/editor/editor_context_tests.cpp` | Play, Stop: the edit scene is byte-identical when saved before and after 600 steps; selection across Play and Stop; Stop during loading |
 | `tests/src/editor/component_inspector_tests.cpp` | No `Edit` without a change; every field type; angles are stable |
-| `tests/src/editor/scene_tree_tests.cpp` | Re-parent, delete with children, duplicate |
+| `tests/src/editor/scene_tree_tests.cpp` | Re-parent, delete with children, duplicate; the list of open rows after random changes equals one built from scratch |
 | `tests/src/editor/undo_tests.cpp` | Random edits, undo all, compare with the start; redo all, compare with the end |
 | `tests/src/renderer/picking_tests.cpp` `[gpu]` | Overlapping objects, background, cut-out holes, a mesh with no id, edge pixels |
 | Golden image | `outline.png` |

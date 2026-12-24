@@ -109,8 +109,9 @@ struct ImportState final {
 template <...> FrameGraphHandle<T> Import(StaticString name, const Descriptor &, T &&resource, const ImportState &state);
 ```
 
-`FrameGraphTexture<B>::Wrap(image)` makes one from an existing image. The graph adds the final barriers after the last
-pass.
+`FrameGraphTexture<B>::Wrap(image)` makes one from an existing image, and `FrameGraphBuffer<B>::Wrap(buffer)` does the
+same for a buffer. The graph adds the final barriers after the last pass. Phase 6 imports the buffer that holds every
+object this way: it lives across frames, so its `Initial` is how the frame before left it.
 
 **The window image:**
 
@@ -184,10 +185,11 @@ void AddTrianglePass(FrameGraph<B> &graph, FrameGraphHandle<FrameGraphTexture<B>
 3. The lists are stored by group number and submitted in that order.
 
 `FrameContext` gains `BeginList(worker, queue, group)`, which hands out a new list each time. `Lists(queue)` returns
-them in group order. `Execute` becomes the same code with one group. `FrameGraph::Submit` is removed; the renderer
-submits.
+them in group order. **A pool is still reset only once per frame, on the first list a worker takes from it.** Resetting
+it again would erase the worker's earlier groups. `Execute` becomes the same code with one group. `FrameGraph::Submit`
+is removed; the renderer submits.
 
-The renderer keeps using `Execute` until phase 11 measures whether parallel is faster. **The fix is made now** because
+The renderer keeps using `Execute` until phase 10 measures whether parallel is faster. **The fix is made now** because
 it changes the command list interface that every later pass uses.
 
 ### 10. Time and label every pass
@@ -198,7 +200,12 @@ it changes the command list interface that every later pass uses.
 - **Read a slot's results right after waiting for that slot.** The GPU has finished with it, so reading never stalls.
 - Multiply by `TimestampPeriodNs`, and mask to `TimestampValidBits`. **On your GPU one queue family has 0 valid bits**,
   meaning no timestamps, so check before timing work on that queue.
-- `RendererStatistics` gets a list of `{ name, GPU ms, CPU ms }`, smoothed over 30 frames.
+- `RendererStatistics` gets a list of `{ name, GPU ms, CPU ms }`. Each number comes in three forms over the last 1,000
+  frames: the average, the time that 99 of 100 frames stay under, and the worst. **Don't smooth.** At 300 FPS a slow
+  frame every half second disappears in an average, and it's exactly what [the target](../README.md#the-speed-target)
+  forbids.
+- Keep the last 1,000 values of each in a fixed ring, and sort a copy only when somebody asks. Sorting costs nothing
+  while the overlay is closed.
 
 **Labels.** Wrap each pass in `BeginLabel` and `EndLabel` (`vkCmdBeginDebugUtilsLabelEXT` and
 `vkCmdEndDebugUtilsLabelEXT`), with the pass's name. The label goes around the pass's barriers too, so a capture shows
@@ -223,22 +230,23 @@ struct GraphicsSettings {
 };
 ```
 
-- **It travels like the validation switch.** Add `bool EnablePassLabels` to `DeviceCreationInfo`. `MakeDeviceCreationInfo`
-  copies it and applies the environment variable, as it does for `VULKYRIE_VALIDATION`.
+- **It travels like the validation switch.** Add `bool EnablePassLabels` to `DeviceCreationInfo`.
+  `MakeDeviceCreationInfo` copies it and applies the environment variable, as it does for `VULKYRIE_VALIDATION`.
 - **The override is for profiling.** `VULKYRIE_PASS_LABELS=1` gives a Release build named passes in a RenderDoc capture.
   Document it in `README.md`, beside `VULKYRIE_VALIDATION`.
 - **The backend checks the switch, not the frame graph.** The context works out one `bool` at startup: the switch is on
   and `vkCmdBeginDebugUtilsLabelEXT` isn't null, which it is when the extension isn't available. `BeginLabel` and
   `EndLabel` both test that `bool` and return at once when it's false. If they tested different things, a list could end
   a label it never began, which is invalid.
-- **There's no switch for the extension itself.** `createInstance` turns it on whenever it's available, for object names.
-  A separate switch would allow contradictions, such as labels on with the extension off.
+- **There's no switch for the extension itself.** `createInstance` turns it on whenever it's available, for object
+  names. A separate switch would allow contradictions, such as labels on with the extension off.
 - Timestamps don't depend on labels. GPU times are reported with labels off.
 
 ### 11. Count the work
 
 Fill in what `RendererStatistics` declares and nothing sets: passes declared and culled, barrier batches, draw calls,
-pipeline binds, transient memory. The command list counts; the frame adds up.
+pipeline binds, transient memory. The command list counts; the frame adds up. Also time each frame as a whole, on the
+CPU (from one `Render` to the next) and on the GPU (from the first timestamp to the last), in the same three forms.
 
 ### 12. Update the frame graph document
 
@@ -252,6 +260,7 @@ scheduling and byte offsets remain), and document attachments, imports and recor
 | Importing the window image with stage `None` | Tearing or a validation error on some drivers |
 | `Discard = true` on something with contents to keep | Works on some GPUs, garbage on others |
 | Forgetting the read bit when blending | Works on some GPUs, wrong on others |
+| Resetting a worker's pool for its second group | The first group's commands are gone |
 | Reading timestamps before the slot's wait | The CPU stalls, or reads results from an older frame |
 | Copying or emitting barriers inside a rendering scope | Invalid. Make it a separate pass |
 | Testing the label switch in only one of `BeginLabel` and `EndLabel` | A label ends that never began. Invalid |
@@ -265,6 +274,7 @@ scheduling and byte offsets remain), and document attachments, imports and recor
 | Extra write barriers | O(accesses) | No | None |
 | Last usage in the pool | O(1) per transient | No | None |
 | Timestamps | 2 per pass | No | None |
+| Frame times | O(passes) to store; O(1,000 log 1,000) per pass while the overlay is open | No | The sort is slower; it only runs with the overlay |
 | Labels, on | 2 calls per pass: 0.06 µs in Release (RX 6900 XT) | **Yes**, in the driver: one copy of the text per pass | 0.5 µs per pass; 2.5 µs with validation on |
 | Labels, off | 2 branches per pass | No | None |
 
@@ -274,11 +284,11 @@ scheduling and byte offsets remain), and document attachments, imports and recor
 |---|---|
 | `tests/src/renderer/frame_graph/frame_graph_tests.cpp` | Add: write → write; read → read; imported initial and final states; attachments declare their usage; size mismatch |
 | `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp` | Back in the build. Add: reuse across frames and within a frame carries the last usage; `TrimUnused` |
-| `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp` | Joined lists equal `Execute`'s events for 1, 2, 7 and 16 workers; one pass; no passes; barriers precede their pass |
+| `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp` | Joined lists equal `Execute`'s events for 1, 2, 7 and 16 workers; one pass; no passes; barriers precede their pass; a worker that records two groups resets its pool once |
 | `tests/src/vulkan/conversion_tests.cpp` | Every stage, access and layout value |
 | `tests/src/application/device_creation_info_tests.cpp` | Add: the label switch is passed on, is on by default in Debug only, and the environment variable overrides it |
 | `tests/src/vulkan/pass_label_tests.cpp` `[gpu]` | Intercept the two Vulkan functions, as `NameRecorder` in `queue_tests.cpp` does. Switch on: every begin has its end in the same list, with the pass's name. Switch off: neither is called. Extension not available: neither is called and nothing crashes. No validation errors |
-| `tests/src/renderer/common/gpu_profiler_tests.cpp` | Valid bits, wrap-around, smoothing, a queue without timestamps |
+| `tests/src/renderer/common/gpu_profiler_tests.cpp` | Valid bits, wrap-around, a queue without timestamps; average, 99 of 100 and worst against hand-made lists of 1, 99, 100 and 1,000 times, with one slow frame among them |
 | `tests/src/vulkan/frame_graph_tests.cpp` `[gpu]` | Compute writes a texture, another pass blurs it, a third draws it, for 10 frames with synchronisation validation; a removed barrier **is** reported |
 | Golden image | `triangle.png` still matches |
 

@@ -10,7 +10,7 @@
 
 | Action | Files |
 |---|---|
-| Add | `engine/renderer/passes/{depth_pass,lighting_pass,tonemap_pass}.cppm`, `engine/renderer/shaders/{depth,lighting_pass,tonemap}.slang`, `engine/renderer/shaders/shared/{lighting,surface,transform,color}.slang`, `engine/renderer/light_selection.{cppm,cpp}` |
+| Add | `engine/renderer/passes/{depth_pass,light_grid_pass,lighting_pass,tonemap_pass}.cppm`, `engine/renderer/shaders/{depth,light_grid,lighting_pass,tonemap}.slang`, `engine/renderer/shaders/shared/{lighting,surface,transform,color}.slang`, `engine/renderer/light_selection.{cppm,cpp}` |
 | Change | `engine/renderer/renderer_impl.cppm` (`buildGraph`), `engine/renderer/gpu_types.cppm`, `engine/world/frame_extraction.*`, `engine/scene/scene_components.cppm` |
 | Delete | `engine/renderer/passes/mesh_pass.cppm`, `engine/renderer/shaders/mesh.slang` |
 
@@ -19,14 +19,15 @@
 | Pass | Reads | Writes | Format |
 |---|---|---|---|
 | Depth | Positions; UV and base colour's alpha for cut-out | Depth | `D32Sfloat`, clear 0 |
+| Light grid | The chosen lights | One 64-bit mask per cell | A buffer of 110 KB |
 | Lighting | Everything, depth as read-only | Light | `RGBA16Sfloat` |
 | Tonemap | Light | Viewport or window image | Its own format |
 | Debug lines | Depth as read-only | Same | |
 | UI | | Window image | |
 
-**Why draw depth first:** each pixel is then shaded once, however many surfaces overlap, and phase 11 needs the depth to
-find hidden objects. It costs a second run of the vertex work. The timings from phase 3 show whether that's worth it in
-your scenes.
+**Why draw depth first:** each pixel is then shaded once, however many surfaces overlap, and phase 10 needs the depth to
+find hidden objects. It costs a second run of the vertex work. Both passes draw the same list, so [choosing
+objects](06-renderer-api-and-meshes.md#9-let-the-gpu-choose-what-to-draw) runs once.
 
 ## Steps
 
@@ -69,21 +70,24 @@ One function in `shared/lighting.slang`. **Shadows, sky lighting and more lights
 else.**
 
 ```hlsl
-public float3 EvaluateLighting(Surface surface, float3 position, float3 toCamera, SceneLights lights)
+public float3 EvaluateLighting(Surface surface, float3 position, float3 toCamera, uint2 nearbyLights, SceneLights lights)
 {
     float3 result = surface.Emissive;
     result += surface.BaseColor * (1.0 - surface.Metallic) * lights.AmbientLuminance * surface.Occlusion;
 
     result += EvaluateLight(surface, toCamera, -lights.Sun.Direction, lights.Sun.Color * lights.Sun.Illuminance);
 
-    for (uint i = 0; i < lights.PointLightCount; ++i)
+    for (uint word = 0; word < 2; ++word)
     {
-        const PointLight light = lights.PointLights.Load(i);
-        const float3 toLight = light.Position - position;
-        const float distanceSquared = max(dot(toLight, toLight), 0.0001);
-        const float fade = saturate(1.0 - pow2(distanceSquared / pow2(light.Range)));
-        const float3 illuminance = light.Color * light.Intensity * fade / distanceSquared;
-        result += EvaluateLight(surface, toCamera, toLight / sqrt(distanceSquared), illuminance);
+        for (uint bits = nearbyLights[word]; bits != 0; bits &= bits - 1)          // each set bit is a light
+        {
+            const PointLight light = lights.PointLights.Load(word * 32 + firstbitlow(bits));
+            const float3 toLight = light.Position - position;
+            const float distanceSquared = max(dot(toLight, toLight), 0.0001);
+            const float fade = saturate(1.0 - pow2(distanceSquared / pow2(light.Range)));
+            const float3 illuminance = light.Color * light.Intensity * fade / distanceSquared;
+            result += EvaluateLight(surface, toCamera, toLight / sqrt(distanceSquared), illuminance);
+        }
     }
     return result;
 }
@@ -115,7 +119,39 @@ public float3 EvaluateLighting(Surface surface, float3 position, float3 toCamera
 light at the camera's nearest point of their range. Break ties by index, so the choice doesn't flicker. Log once when
 lights are dropped.
 
-### 6. Blended materials
+### 6. The light grid
+
+**A pixel must only pay for the lights that reach it.** Without this, every pixel evaluates all 64, and lighting would
+take several times its share of the frame.
+
+Divide the view into 32 × 18 × 24 cells: across, down and in depth. Each cell holds one bit per light, 8 bytes in all. A
+compute shader sets a light's bit when its sphere touches the cell.
+
+```hlsl
+public uint LightGridCell(float2 pixel, float viewDepth, LightGrid grid)
+{
+    const uint2 tile = min(uint2(pixel * grid.TilesPerPixel), uint2(31, 17));
+    const float slice = log2(viewDepth / grid.NearDepth) * grid.SlicesPerDoubling;
+    const uint z = uint(clamp(slice, 0.0, 23.0));
+    return (z * 18 + tile.y) * 32 + tile.x;
+}
+```
+
+- **Slices grow with distance,** each a fixed factor deeper than the last, so near and far cells have similar shapes.
+  The last slice has no end, because the view has no far plane.
+- **Test the sphere against the cell's box in view space.** It may say yes for a light that just misses. That costs a
+  little time. It must never say no for a light that reaches the cell: that would leave a visible edge.
+- The number of cells doesn't depend on the resolution, so a resize changes nothing.
+- Blended surfaces use the same grid. That's why the cells have depth and aren't just screen tiles.
+- The shader computes the cell with this one function, and the grid pass computes the cell's box with its inverse, in
+  the same file.
+- A `ViewInfo::DebugView` value shows how many lights each pixel evaluates.
+
+The method is from [Improved Culling for Tiled and Clustered
+Rendering](https://www.advances.realtimerendering.com/s2017/2017_Sig_Improved_Culling_final.pdf) (SIGGRAPH 2017), which
+also uses a bit per light.
+
+### 7. Blended materials
 
 Drawn after opaque ones in the lighting pass, back to front, testing depth without writing it. Colour is multiplied by
 alpha in the shader, and blending is `One, OneMinusSrcAlpha`, so highlights on glass stay bright.
@@ -123,7 +159,7 @@ alpha in the shader, and blending is `One, OneMinusSrcAlpha`, so highlights on g
 Two blended objects that cut through each other sort wrongly. Every engine without special handling has this; use
 cut-out where possible.
 
-### 7. Tonemap
+### 8. Tonemap
 
 - [Khronos PBR Neutral](https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral). It keeps base colours as
   authored, which is what you want when judging materials.
@@ -132,12 +168,12 @@ cut-out where possible.
 - It's one triangle covering the screen, not a compute pass: writing the window image from compute isn't allowed
   everywhere.
 
-### 8. Debug views
+### 9. Debug views
 
-A `ViewInfo::DebugView` value shows one term alone: base colour, normal, roughness, metallic, occlusion, light only, or
-number of shaded pixels. This finds material problems in seconds.
+A `ViewInfo::DebugView` value shows one term alone: base colour, normal, roughness, metallic, occlusion, light only,
+number of lights, or number of shaded pixels. This finds material problems in seconds.
 
-### 9. Compare
+### 10. Compare
 
 Put the camera where the [sample viewer's](https://github.khronos.org/glTF-Sample-Viewer-Release/) is, with only point
 or directional lights in both. Compare by eye. Check these, each of which has a common mistake behind it:
@@ -158,12 +194,15 @@ or directional lights in both. Compare by eye. Check these, each of which has a 
 | Forgetting that light intensity is divided by π in the diffuse term | Everything about three times too bright |
 | Exposure in tonemap | Black or white squares in highlights |
 | Adding lighting code in a pass | The next feature has to be written twice |
+| Testing a light against the cell's centre instead of its box | Square edges in the light of a lamp |
+| Using the depth buffer's value as `viewDepth` | It's reversed and not in metres. Everything lands in one slice |
 
 ## Cost
 
 | Change | Cost | Allocates | Debug cost |
 |---|---|---|---|
-| Lighting | O(pixels × lights), on the GPU | No | Shaders are unoptimised in Debug. Use a Release build to judge speed |
+| Lighting | O(pixels × lights that reach them), on the GPU | No | None: shaders are optimised in Debug too |
+| Light grid | 13,824 cells × 64 lights, on the GPU | No | None |
 | Light selection | O(lights) | No | None |
 | 1080p targets | About 8 MB depth, 16 MB light | From the transient pool | None |
 
@@ -175,12 +214,14 @@ or directional lights in both. Compare by eye. Check these, each of which has a 
 | `tests/src/renderer/shading_tests.cpp` `[gpu]` | Values computed on the GPU against the same formulas in C++: highlight, falloff at 0, half and full range, exposure, sRGB curve |
 | | A white rough surface never reflects more light than it receives |
 | | Normals under non-uniform, mirrored and zero scale |
-| `tests/src/world/frame_extraction_tests.cpp` | Lights follow their entity; direction from rotation; no sun; two suns uses the first and warns |
+| `tests/src/world/frame_extraction_tests.cpp` | Add: lights follow their entity; direction from rotation; no sun; two suns uses the first and warns |
+| `tests/src/renderer/light_grid_tests.cpp` `[gpu]` | For 100 random cameras and light sets, every light that reaches a random point is in that point's cell; a light around the camera; a light behind it; a light past the last slice; no lights; all 64 in one cell. The picture with the grid equals the one that evaluates all lights |
 | Golden images | `spheres_metal_rough.png` (a grid), `normal_map.png`, `cutout.png`, `blended.png`, `point_lights.png`, `damaged_helmet.png`, `backpack.png` |
 
 ## Done when
 
 - [ ] The sample models match the sample viewer by eye, and are saved as golden images
 - [ ] 64 moving lamps run in the sandbox
-- [ ] The overlay shows depth, lighting and tonemap separately
+- [ ] The overlay shows depth, light grid, lighting and tonemap separately
+- [ ] The speed check is run and recorded here. The target isn't met yet: hidden objects are still drawn
 - [ ] All lighting maths is in `shared/lighting.slang`

@@ -6,7 +6,7 @@ How `crate.gltf` becomes something the renderer can draw, and how it updates whi
 - [Overview](#overview)
 - [Folders](#folders)
 - [Ids and `.vmeta` files](#ids-and-vmeta-files)
-- [Importing](#importing)
+- [Importing](#importing) · [Levels of detail](#levels-of-detail)
 - [File format](#file-format)
 - [Loading](#loading)
 - [Hot reload](#hot-reload)
@@ -53,6 +53,7 @@ Each source has a file beside it, `crate.gltf.vmeta`, created at the first impor
   "importer": "model",
   "settings": {
     "scale": 1.0,
+    "generateLods": true,
     "generateMeshlets": true
   },
   "subAssets": {
@@ -136,15 +137,42 @@ The order matters; each step needs the one before.
 4. **Tangents** with MikkTSpace, where a normal map is used. It works on unindexed triangles, so it runs before welding.
    Normal maps are baked against this exact algorithm; another one shows seams.
 5. **Weld** identical vertices.
-6. **Optimise** with meshoptimizer, in the order [its documentation
-   gives](https://github.com/zeux/meshoptimizer#core-pipeline): vertex cache, overdraw, vertex fetch.
-7. **Build meshlets** and their bounds: 64 vertices, 124 triangles, cone weight 0.25. Phase 11 tests other sizes, which
-   only needs a re-import.
-8. **Pack** attributes into 16 bytes.
-9. **Bounds**: a sphere and a box per mesh, and for the whole model.
+6. **Make levels of detail**, up to 8. [The next section](#levels-of-detail) has the rules.
+7. **Optimise** with meshoptimizer, in the order [its documentation
+   gives](https://github.com/zeux/meshoptimizer#core-pipeline): vertex cache and overdraw for each level by itself, then
+   vertex fetch once for all of them together. For that last call, put the coarsest level first in the index buffer, as
+   the documentation asks when levels share vertices.
+8. **Build meshlets** and their bounds for each level: 64 vertices, 124 triangles, cone weight 0.25. Phase 13 tests
+   other sizes, which only needs a re-import.
+9. **Pack** attributes into 16 bytes.
+10. **Bounds**: a sphere and a box per mesh, and for the whole model.
 
 **Converting an OBJ material:** `Kd` and `map_Kd` become base colour; `map_Bump` becomes the normal map; metallic is 0;
 roughness is `sqrt(2 / (Ns + 2))`, a common approximation. `map_Ks` has no equivalent and logs a warning.
+
+### Levels of detail
+
+A one-metre crate 200 metres away is about 5 pixels tall at 1080p. If it has 5,000 triangles, all of them are processed
+there as they are up close, and none can be told apart. So the importer makes simpler versions, and the GPU picks one
+per object per frame.
+
+- Use `meshopt_simplifyWithAttributes`, so normals and texture coordinates count as well as shape. Start with a weight
+  of 1 for each normal component and 10 for each texture coordinate, and look at the result.
+- Each level aims for half the triangles of the one before. **Simplify from the original every time,** not from the
+  previous level, so that the error returned is measured against the original.
+- **All levels use the original vertices.** The function returns new indices only, so a mesh with all its levels has
+  about twice the indices and no more vertices.
+- **Store the error in metres:** the result times `meshopt_simplifyScale`. The function returns it relative to the
+  mesh's size. The renderer turns metres into pixels.
+- An error must be at least that of the level before. Raise it if it isn't, so the choice never skips back.
+- **Stop** at 8 levels, below 64 triangles, or when a level isn't at least 15% smaller than the one before. The
+  simplifier stops early where the mesh's shape or its texture seams don't let it go on.
+- `generateLods: false` in `.vmeta` keeps one level, for a mesh that's only ever seen up close.
+- `meshopt_SimplifyPermissive`, which can cross texture seams, is marked experimental in version 1.2, the one in vcpkg.
+  Leave it off unless your models get stuck early.
+
+**There's no blending between levels.** A level is used only once it's less than one pixel wrong, so the switch can't be
+seen. If you do see it on a model, its attribute weights are too low.
 
 ### Textures
 
@@ -164,7 +192,7 @@ Little-endian. Offsets are from the start of the file.
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 4 | Magic: `VASF` |
-| 4 | 2 | Asset type: 1 mesh, 2 texture, 3 material, 4 model |
+| 4 | 2 | Asset type: 1 mesh, 2 texture, 3 material, 4 model, 5 cell ([phase 12](phases/12-large-worlds.md#3-import-cells)) |
 | 6 | 2 | Format version of that type |
 | 8 | 8 | Asset id |
 | 16 | 8 | Import key (see above) |
@@ -195,7 +223,8 @@ Readers skip chunk kinds they don't know, so adding one doesn't break old files.
 | `MSHD` | 64 bytes: vertex count, index count, meshlet count, meshlet vertex count, meshlet triangle bytes (`u32` each), meshlet vertex and triangle limits (`u16` each), bounding sphere (4 `f32`), box minimum and maximum (3 `f32` each) |
 | `POSN` | `vec3` per vertex |
 | `ATTR` | [`VertexAttributes`](api-design.md#meshes) per vertex |
-| `INDX` | `u32` per index |
+| `INDX` | `u32` per index, for all levels |
+| `LODS` | Per level, 32 bytes, finest first: first index, index count (`u32` each), error in metres (`f32`), first meshlet, meshlet count (`u32` each), 12 zero bytes. Absent: one level with every index and every meshlet |
 | `MLET` | Per meshlet, 16 bytes: vertex offset, triangle offset (`u32`), vertex count, triangle count (`u16`), 4 zero bytes |
 | `MLVX` | `u32` per meshlet vertex: an index into `POSN` |
 | `MLTR` | 3 bytes per triangle: indices into the meshlet's vertices. Each meshlet starts on a multiple of 4, which the importer pads for; meshoptimizer packs them tightly |
@@ -234,8 +263,8 @@ re-imports. There's no upgrade code, because the source is always there.
 |---|---|---|
 | 1 | `Load` finds the id, marks it `Loading`, queues the read | Main |
 | 2 | Read the whole file into one block | I/O |
-| 3 | `Update` takes finished reads and schedules one job each | Main |
-| 4 | Check the header and every checksum, decompress, make a typed view | Worker |
+| 3 | `Update` takes finished reads and schedules one `Background` job each | Main |
+| 4 | Check the header and every checksum, decompress, make a typed view | Worker, never a thread that's waiting |
 | 5 | `Update` publishes the asset and an event, and queues its dependencies | Main |
 | 6 | `RenderAssetCache` creates GPU objects from the event | Main; O(1) per object |
 | 7 | Copy into upload memory | Worker |
@@ -244,11 +273,14 @@ re-imports. There's no upgrade code, because the source is always there.
 A model shows as soon as its first mesh is ready, with fallback textures until the real ones arrive.
 
 **A damaged file is reported, never trusted.** Every offset and size is checked against the file size with overflow-safe
-arithmetic before use, index values are checked against the vertex count, and a failed check gives `AssetState::Failed`
+arithmetic before use, index values are checked against the vertex count, levels of detail against the index and meshlet
+counts, and a failed check gives `AssetState::Failed`
 and the fallback.
 
-`RenderAssetCache::Update` creates at most 64 objects and queues at most 32 MB per frame, so a large level doesn't
-freeze the window. Both numbers are settings.
+`RenderAssetCache::Update` creates at most 64 objects per frame, and `Uploader` copies at most 4 MB per frame in pieces
+of 1 MB ([phase 4, step 8](phases/04-bindless-and-uploads.md#8-uploader-data-that-stays)). At 300 FPS that's 1.2 GB per
+second, and no single frame notices. Both numbers are settings. A loading screen that doesn't need a
+frame rate calls `AssetServer::WaitForAll` and `Renderer::WaitForUploads` instead.
 
 ## Hot reload
 
@@ -258,7 +290,7 @@ In the editor only.
 2. Changes are collected until nothing has happened for 200 ms. Programs save in several steps, and some write a new
    file and rename it over the old one.
 3. The files that depend on it are found: a changed `.mtl` or image re-imports the model that references it.
-4. The import runs in a job. **If it fails, the old version stays and the error shows in the editor.**
+4. The import runs in a `Background` job. **If it fails, the old version stays and the error shows in the editor.**
 5. On success, the asset server reloads that id. `RenderAssetCache` calls `UpdateMesh`, `UpdateTexture` or
    `UpdateMaterial` on the same handle.
 

@@ -7,12 +7,14 @@ the code shows a better shape, and then updates this file.
 - [A complete example](#a-complete-example)
 - [Handles](#handles)
 - [Renderer](#renderer)
-- [Meshes](#meshes) · [Textures](#textures) · [Materials](#materials) · [Viewports](#viewports)
+- [Meshes](#meshes) · [Textures](#textures) · [Materials](#materials) · [Scenes and instances](#scenes-and-instances) ·
+  [Viewports](#viewports)
 - [Frame packet](#frame-packet)
 - [UI](#ui)
 - [Assets](#assets)
 - [Scene](#scene) · [World](#world)
 - [Application and layers](#application-and-layers)
+- [Job priorities](#job-priorities)
 - [The backend interface](#the-backend-interface)
 - [What the GPU sees](#what-the-gpu-sees)
 
@@ -25,6 +27,8 @@ the code shows a better shape, and then updates this file.
    how physics and the GPU stay in step with the scene.
 4. **Parameters are structs with defaults,** built with designated initialisers. A new option doesn't break callers.
 5. **Changing an object keeps its handle.** Hot reload never has to find and fix references.
+6. **Calls about objects take lists.** One call moves 10,000 objects, so the cost of a virtual call never grows with the
+   scene.
 
 ## A complete example
 
@@ -80,6 +84,13 @@ using MeshHandle     = GenerationalHandle<struct MeshTag>;
 using TextureHandle  = GenerationalHandle<struct TextureTag>;
 using MaterialHandle = GenerationalHandle<struct MaterialTag>;
 using ViewportHandle = GenerationalHandle<struct ViewportTag>;
+using SceneHandle    = GenerationalHandle<struct SceneTag>;
+
+/** @brief One object in one scene. */
+struct InstanceHandle final {
+    u32 Index = kInvalidRendererIndex;
+    u32 Generation = 0;
+};
 ```
 
 - 32 bits: 20 of index (about one million live objects of each kind) and 12 of generation.
@@ -87,13 +98,15 @@ using ViewportHandle = GenerationalHandle<struct ViewportTag>;
   are O(1). Freed indices are reused oldest first.
 - **A slot whose generation reaches the maximum is retired, not wrapped.** Wrapping would make a 4,096-deletions-old
   handle valid again.
+- **`InstanceHandle` is its own 8-byte type** because 20 bits stop at 1,048,575. A million objects need more: an object
+  whose model has three parts uses three instances. Its generation can't run out in practice, so no slot is retired.
 
 | Using a handle | Debug | Release |
 |---|---|---|
 | Never set | No assert: "nothing here yet" is normal. A mesh isn't drawn, a texture is neutral, a material is plain grey | Same |
 | Still loading | Same as never set | Same |
 | Failed to load | Draws a magenta cube or a magenta and black checkerboard | Same |
-| Destroyed | Asserts, naming the object | Same as failed |
+| Destroyed | Asserts, naming the object | Same as failed. A removed instance is ignored |
 
 "Neutral" depends on the slot: white for base colour, flat for a normal map, black for emissive. **Fallback** in these
 documents means whichever row applies.
@@ -116,11 +129,14 @@ public:
     [[nodiscard]] virtual FrameResult Render(const FramePacket &packet) = 0;
     virtual void WaitIdle() = 0;
 
+    /** @brief Blocks until everything created so far is on the GPU. For loading screens, tools and tests. */
+    virtual void WaitForUploads() = 0;
+
     virtual void OnWindowResize(Extent2D framebufferSize) = 0;
     virtual void SetVSync(bool enabled) = 0;
-    virtual void SetGeometryPath(GeometryPath path) = 0;   // phase 11
+    virtual void SetGeometryPath(GeometryPath path) = 0;   // phase 13
 
-    // Meshes, textures, materials, viewports: see the sections below.
+    // Meshes, textures, materials, scenes, viewports: see the sections below.
 
     [[nodiscard]] virtual GraphicsAPI BackendType() const noexcept = 0;
     [[nodiscard]] virtual const DeviceCapabilities &GetCapabilities() const noexcept = 0;
@@ -158,15 +174,24 @@ the data must live.
 ```cpp
 struct BoundingSphere final { glm::vec3 Center{ 0.0f }; f32 Radius = 0.0f; };
 
+/** @brief One level of detail: a range of the mesh's indices. */
+struct MeshLod final {
+    u32 FirstIndex = 0;
+    u32 IndexCount = 0;
+    f32 Error = 0.0f;        // how far the surface may be from the original, in the mesh's units; 0 for level 0
+};
+inline constexpr u32 kMaxMeshLods = 8;
+
 struct MeshDescription final {
     std::string_view Name;
     u32 VertexCount = 0;
     u32 IndexCount = 0;
     SharedBlob Positions;    // glm::vec3 per vertex
     SharedBlob Attributes;   // VertexAttributes per vertex
-    SharedBlob Indices;      // u32 per index
+    SharedBlob Indices;      // u32 per index, for all levels together
+    std::span<const MeshLod> Lods;   // finest first; empty means one level with every index
     BoundingSphere Bounds;
-    MeshletData Meshlets;    // optional; used from phase 11
+    MeshletData Meshlets;    // optional; used from phase 13
 };
 
 virtual MeshHandle CreateMesh(const MeshDescription &description) = 0;
@@ -186,6 +211,8 @@ static_assert(sizeof(VertexAttributes) == 16);
 ```
 
 - **Positions are separate** because the depth pass reads only them.
+- **All levels of detail use the same vertices.** Only the index ranges differ, so each level costs indices alone.
+- `CreateMesh` copies `Lods`. Errors must not get smaller from one level to the next; Debug asserts it.
 - A vertex is 28 bytes, against 48 for full-precision normal, tangent and UV.
 - `UpdateMesh` uploads the new version beside the old one and switches when it's ready, so nothing flickers. The old
   memory goes through the deletion queue. Both calls are O(1) on the main thread, plus one job.
@@ -264,6 +291,44 @@ The parameters and defaults follow [glTF 2.0](https://registry.khronos.org/glTF/
 glTF material maps field by field. `Alpha` and `DoubleSided` choose the pipeline, which is looked up here, once. The
 frame loop never hashes a pipeline description. Changing a factor writes 80 bytes and costs nothing else.
 
+### Scenes and instances
+
+A **scene** here is the renderer's side of a `World`: a set of objects that are drawn together. An **instance** is one
+mesh with one material at one place. `World` makes these calls; an app only does so if it draws without a `World`.
+
+```cpp
+struct SceneDescription final {
+    std::string_view Name;
+    u32 ExpectedInstances = 1024;      // room to reserve. More still fit; the buffers then double
+};
+
+struct InstanceDescription final {
+    glm::mat4x3 World{ 1.0f };
+    MeshHandle Mesh;
+    MaterialHandle Material;
+};
+
+virtual SceneHandle CreateScene(const SceneDescription &description) = 0;
+virtual void DestroyScene(SceneHandle scene) = 0;            // and every instance in it
+
+/** @brief Adds objects and writes one handle for each into `handles`, in the same order. */
+virtual void AddInstances(SceneHandle scene, std::span<const InstanceDescription> instances, std::span<InstanceHandle> handles) = 0;
+virtual void MoveInstances(SceneHandle scene, std::span<const InstanceHandle> handles, std::span<const glm::mat4x3> worlds) = 0;
+virtual void RemoveInstances(SceneHandle scene, std::span<const InstanceHandle> handles) = 0;
+```
+
+- **An object stays until it's removed.** Nothing has to be repeated each frame. Not calling `MoveInstances` means it
+  hasn't moved.
+- All three calls write to normal memory and are O(objects in the call). `Render` sends the changes to the GPU, at most
+  8 MB per frame, which is 131,072 objects. More than that arrive over the next frames, in the order they were changed.
+- **Calls made while nothing can be drawn aren't lost.** They're sent with the next frame that is drawn.
+- Moving an object several times before a `Render` sends it once.
+- **Changing an instance's mesh or material** is a removal and an addition. Changing the *contents* of either goes
+  through `UpdateMesh` or `UpdateMaterial` and touches no instance.
+- **`UpdateMaterial` that changes `Alpha` or `DoubleSided` goes through every instance,** because it moves them to
+  another pipeline. That's for the editor. Loading must not depend on it: add an instance only once its material is
+  known ([phase 7, step 6](phases/07-assets-and-importer.md#6-renderassetcache)).
+
 ### Viewports
 
 ```cpp
@@ -290,6 +355,8 @@ virtual void RequestCapture(ViewportHandle viewport) = 0;
 - `GetViewportTexture` returns the same handle for the viewport's whole life, even after resizing, so an editor panel
   can store it.
 - Neither request waits for the GPU.
+- `PickResult` holds the viewport, the pixel, the `SceneHandle` and the `InstanceHandle`. An invalid instance means
+  background.
 
 ```cpp
 const TextureHandle texture = renderer.GetViewportTexture(mViewport);
@@ -298,18 +365,11 @@ ImGui::Image(UI::ToImGui(texture), panelSize);
 
 ## Frame packet
 
-`engine/renderer/frame_packet.cppm`, moved from `engine/rhi/`. It says **what** to draw. How is the renderer's business,
-so switching to mesh shaders changes nothing here.
+`engine/renderer/frame_packet.cppm`, moved from `engine/rhi/`. It describes one frame: the cameras, the lights and
+the UI. The objects are already in the renderer, in [scenes](#scenes-and-instances). How to draw them is the renderer's
+business, so switching to mesh shaders changes nothing here.
 
 ```cpp
-struct MeshInstance final {
-    MeshHandle Mesh;
-    MaterialHandle Material;
-    u32 TransformIndex = 0;                        // into SceneSnapshot::Transforms
-    u32 ObjectID = kInvalidRendererIndex;          // returned by picking
-};
-static_assert(sizeof(MeshInstance) == 16);
-
 struct PointLight final {
     glm::vec3 Position{ 0.0f };
     f32 Range = 10.0f;
@@ -329,18 +389,21 @@ struct ViewInfo final {
     glm::vec3 CameraPosition{ 0.0f };
     f32 ExposureEV100 = 15.0f;
     Vulkyrie::DebugView DebugView = DebugView::None;   // show one lighting term alone; phase 9
+
+    f32 MaxLodErrorPixels = 1.0f;                  // how wrong a simpler version of a mesh may be. 0: always the finest
+    f32 MinObjectPixels = 1.0f;                    // objects smaller than this aren't drawn. 0: draw everything
+    bool OcclusionCulling = true;                  // skip objects hidden behind others; phase 10
 };
 
-/** @brief Everything in one world. */
-struct SceneSnapshot final {
-    std::span<const glm::mat4x3> Transforms;
-    std::span<const MeshInstance> Instances;
+/** @brief One scene, and its lights this frame. */
+struct SceneFrame final {
+    SceneHandle Scene;
     std::span<const PointLight> PointLights;
     DirectionalLight Sun;
     glm::vec3 AmbientLuminance{ 0.0f };            // even light from all directions, in nits; about 3,000 outdoors
 };
 
-/** @brief One camera looking at one world. */
+/** @brief One camera looking at one scene. */
 struct ViewportRender final {
     ViewportHandle Target;
     ViewInfo View;
@@ -348,7 +411,7 @@ struct ViewportRender final {
 };
 
 struct FramePacket final {
-    std::span<const SceneSnapshot> Scenes;
+    std::span<const SceneFrame> Scenes;
     std::span<const ViewportRender> Viewports;
     std::span<const DebugLine> DebugLines;
     const UIDrawData *UI = nullptr;
@@ -356,6 +419,8 @@ struct FramePacket final {
 ```
 
 `Scenes` is a list so the editor can draw a material preview, which is a different world, beside the main one.
+
+**Golden images set `MaxLodErrorPixels` and `MinObjectPixels` to 0,** except the ones that test them.
 
 `FramePacketBuilder` owns the arena the spans point into. A packet is valid until the builder's next `Begin`. The
 builder keeps its memory between frames, so building one stops allocating after warm-up.
@@ -504,6 +569,7 @@ One `Describe` gives saving, loading and an inspector panel. There's no second p
 struct WorldSettings final {
     f32 FixedTimestep = 1.0f / 60.0f;
     u32 MaxStepsPerFrame = 4;
+    bool PhysicsInBackground = true;      // false: steps run inside Update, and their results are ready when it returns
     bool SimulatePhysics = true;          // false for the editor's edit world
     glm::vec3 Gravity{ 0.0f, -9.81f, 0.0f };
 };
@@ -522,14 +588,23 @@ public:
     /** @brief Moves a body, and stops it, without passing through what's between. */
     void Teleport(Entity entity, const glm::vec3 &position, const glm::quat &rotation);
 
+    // Both take effect when the next physics step starts.
     void AddForce(Entity entity, const glm::vec3 &force);
     void SetLinearVelocity(Entity entity, const glm::vec3 &velocity);
-    [[nodiscard]] glm::vec3 GetLinearVelocity(Entity entity) const;
 
-    [[nodiscard]] std::span<const CollisionEvent> GetCollisionEvents() const;   // from this Update, in scene entities
+    [[nodiscard]] glm::vec3 GetLinearVelocity(Entity entity) const;             // from the last finished step
+
+    [[nodiscard]] std::span<const CollisionEvent> GetCollisionEvents() const;   // from the steps finished in this Update
     [[nodiscard]] std::optional<Entity> ResolvePick(const PickResult &pick) const;
 };
 ```
+
+- **`Extract` is called once per viewport.** The first call after an `Update` sends the changed objects; the others only
+  add their camera.
+- **Physics runs beside the frames,** so nothing outside `World` may hold a `PhysicsWorld`.
+  [scene-and-physics.md](scene-and-physics.md#one-world-update) has the order of events.
+- A large world is opened with `World::OpenStreamed(path, renderAssets, settings)` instead of a `Scene`. It loads parts
+  around the camera that `Extract` was last given ([phase 12](phases/12-large-worlds.md)).
 
 ## Application and layers
 
@@ -557,6 +632,28 @@ Events go to ImGui first. If it uses one, layers don't see it.
 
 `Application::sInstance` stays: apps already use `GetSingleton()`. **Engine libraries must not call it;** they get what
 they need through their constructors.
+
+## Job priorities
+
+`engine/jobs/job_system.cppm`, added in [phase 4](phases/04-bindless-and-uploads.md#7-job-priorities).
+
+```cpp
+/** @brief How soon a job is needed. Most urgent first. */
+enum class JobPriority : u8 {
+    Frame,        // this frame waits for it
+    Simulation,   // needed within a few frames, such as a physics step
+    Background,   // needed eventually, such as unpacking a file
+    Count,
+};
+
+template <typename TFunc> [[nodiscard]] static JobHandle Create(TFunc &&fn);                        // as today
+template <typename TFunc> [[nodiscard]] static JobHandle Create(JobPriority priority, TFunc &&fn);
+template <typename TFunc> static JobHandle Run(TFunc &&fn);                                         // as today
+template <typename TFunc> static JobHandle Run(JobPriority priority, TFunc &&fn);
+```
+
+**Without a priority, a job gets that of the job that creates it,** or `Frame` outside any job. So existing calls behave
+as they do now, and a `ParallelFor` inside a background job is background work too.
 
 ## The backend interface
 
@@ -636,7 +733,9 @@ void DrawIndexed(u32 indexCount, u32 instanceCount, u32 firstIndex, i32 vertexOf
 void DrawIndexedIndirect(const Buffer &commands, u64 offset, u32 drawCount);
 void DrawIndexedIndirectCount(const Buffer &commands, u64 offset, const Buffer &count, u64 countOffset, u32 maxDraws);
 void Dispatch(u32 x, u32 y, u32 z);
-void DrawMeshTasksIndirect(const Buffer &commands, u64 offset, u32 drawCount);   // phase 11, only if MeshShaders is supported
+void DispatchIndirect(const Buffer &commands, u64 offset);
+void DrawMeshTasksIndirect(const Buffer &commands, u64 offset, u32 drawCount);   // phase 13, only if MeshShaders is supported
+void ClearBuffer(const Buffer &, u64 offset, u64 size);                          // to zero
 void CopyBuffer(const Buffer &from, u64, const Buffer &to, u64, u64 size);
 void CopyBufferToImage(const Buffer &, const Image &, std::span<const BufferImageCopy>);
 void CopyImageToBuffer(const Image &, const Buffer &, const BufferImageCopy &);
@@ -645,7 +744,7 @@ void BeginLabel(StaticString);   void EndLabel();
 ```
 
 `GpuPointer` is an opaque 8-byte value. On Vulkan it's an address; on Direct3D 12 it's a table index and an offset. Only
-the shader's `GpuPtr<T>` reads it.
+the shader's `GpuPtr<T>` and `GpuRWPtr<T>` read it.
 
 The three mock backends in `tests/support/mock_backend.cppm` satisfy the same concept. **Changing the
 concept means changing the mocks in the same commit.**
@@ -661,16 +760,25 @@ struct GpuInstance final {          // 64 bytes
     glm::mat4x3 World;              // 48
     u32 MeshIndex;
     u32 MaterialIndex;
-    u32 ObjectID;
-    u32 Flags;
+    u32 DrawGroup;                  // which draws it can end up in: see phase 6, step 7
+    u32 Flags;                      // bit 0: in use; bit 1: mirrored; bit 2: see-through
 };
 
-struct GpuMesh final {              // 48 bytes
+struct GpuMesh final {              // 80 bytes
     GpuPointer Positions;
     GpuPointer Attributes;
     glm::vec4 BoundingSphere;
-    GpuPointer Meshlets;            // phase 11
-    u32 MeshletCount;
+    f32 LodErrors[kMaxMeshLods];
+    GpuPointer Meshlets;            // phase 13
+    u32 LodCount;                   // 0 until the mesh is on the GPU: its instances are then skipped
+    u32 Padding;
+};
+
+/** @brief One possible draw: a mesh at one level of detail with one pipeline. */
+struct GpuDrawRecord final {        // 16 bytes
+    u32 IndexCount;
+    u32 FirstIndex;
+    u32 Bucket;                     // one per (pipeline, geometry block)
     u32 Padding;
 };
 
@@ -686,3 +794,6 @@ struct GpuMaterial final {          // 80 bytes
     u32 Padding;
 };
 ```
+
+**An instance's number is its place in the instance buffer,** which is also `InstanceHandle::Index`. Picking writes that
+number into the image.

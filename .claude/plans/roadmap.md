@@ -35,14 +35,19 @@ graph TD
 
 - **Physics Phase 1 and renderer phase 8 overlap.** Both need the simulation to run in fixed steps. Phase 8 does that outside `PhysicsWorld`, in `World::Update`.
   Whichever comes first, the other reuses it.
+- **From renderer phase 8 on, a physics step runs as a job with priority `Simulation`,** beside the frames. Parallel loops
+  that physics Phase 3 adds inside the step get that priority by themselves
+  ([phase 4, step 7](renderer-engine-integration/phases/04-bindless-and-uploads.md#7-job-priorities)). They make steps
+  shorter, not frames.
 - **Physics Phase 3 can call collision listeners from several threads.** Phase 8's bridge implements one, so check it if physics is parallelised later.
 - **Renderer phase 8 renames `Entity` in 59 physics files.** Don't have large physics changes open at the same time.
 
 ## Order
 
 1. **Renderer phases 1–5.** They end with timings and memory on screen, which the other plans can use too.
-2. **Renderer phases 6–10.** They end with a working editor.
-3. **Physics from Phase 3, or renderer phase 11.** By then real scenes show whether physics or drawing is the slower one.
-4. **Memory Phases 1–5** as they become useful. Nothing waits for them, apart from physics Phase 5.
+2. **Renderer phases 6–10.** They end with a million objects at 300 FPS.
+3. **Renderer phases 11 and 12.** They end with a working editor and worlds that load around you.
+4. **Physics from Phase 3, or renderer phase 13.** By then real scenes show whether physics or drawing is the slower one.
+5. **Memory Phases 1–5** as they become useful. Nothing waits for them, apart from physics Phase 5.
 
 Physics Phases 0 and 1 are single-threaded and small, so they fit anywhere.

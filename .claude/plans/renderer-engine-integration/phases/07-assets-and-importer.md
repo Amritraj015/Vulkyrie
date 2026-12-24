@@ -3,8 +3,8 @@
 **Goal:** models and textures are imported once into engine files, loaded in the background, and updated in the running
 editor when their source changes.
 
-**You'll see:** your backpack model and a glTF sample model in the sandbox. Edit a texture while the editor runs, save,
-and it changes.
+**You'll see:** your backpack model and a glTF sample model in the sandbox, in less detail the further away they are.
+Edit a texture while the editor runs, save, and it changes.
 
 **Needs first:** phase 6.
 
@@ -47,6 +47,8 @@ came in phase 2.
 - **The I/O thread doesn't schedule jobs.** The job system runs a job inline when it's submitted from a thread it
   doesn't own, so decoding would happen one file at a time on that thread. Finished reads go to a queue; `Update`, on
   the main thread, schedules the jobs.
+- **Every job in this phase is `Background`:** decoding, importing, compiling shaders. Without that, the main thread
+  could pick one up while it waits for frame work.
 - Assets are stored per type in a hash map from id to entry. `TryGet` returns a pointer that's valid until the next
   `Update`.
 - `Load` for something already loading or loaded does nothing, so calling it every frame is harmless.
@@ -56,8 +58,8 @@ came in phase 2.
 
 ### 4. The importer
 
-Build it in this order, testing each: `.vmeta` read and write → texture import → OBJ → glTF → meshlets → skipping
-unchanged files.
+Build it in this order, testing each: `.vmeta` read and write → texture import → OBJ → glTF → levels of detail →
+meshlets → skipping unchanged files.
 
 - Assimp's axis and unit handling differs by format. Set its flags explicitly and check the results with a small model
   whose correct output is known: a cube with a different colour on each face and an asymmetric texture.
@@ -67,6 +69,9 @@ unchanged files.
   failures without stopping the program.
 - Report problems with the file, the object's name and what to do: `crate.gltf: material "Wood" uses a specular map,
   which isn't supported.`
+- **Report a mesh that can't be simplified.** If the last level still has more than a quarter of the triangles, warn
+  with both counts. It's usually a model where every triangle has its own vertices, or one with many texture seams. A
+  few such models, used thousands of times, can cost the whole frame.
 
 ### 5. `vulky import`
 
@@ -82,10 +87,17 @@ vulky import <file or folder> [--project <folder>] [--force] [--check]
 - Turns asset events into renderer calls, and keeps `AssetID → handle`.
 - `Get(AssetRef<ModelAsset>)` returns the model's parts as `{ MeshHandle, MaterialHandle, glm::mat4x3 }`, valid until
   the next `Update`. Not loaded yet: starts loading and returns an empty list.
+- **The list stays empty until every material of the model has been read.** Materials decide the pipeline, and changing
+  that later goes through every instance ([api-design.md](../api-design.md#scenes-and-instances)). Materials are tiny
+  files. Meshes and textures may still be loading.
+- **It keeps a log of models whose part list appeared or changed.** Each `World` remembers how far it has read, so two
+  worlds both see every change, and nobody has to look through all entities to find one. An entry is 8 bytes and the log
+  is never shortened.
 - A reload calls `Update*` on the same handle. If a model's part list changes, only this list changes.
 - Slices of the loaded file are passed on as `SharedBlob`, so nothing is copied on the main thread. After upload, the
   CPU copy is freed when the last slice is released.
-- Limits per frame: 64 objects, 32 MB.
+- At most 64 new objects per frame. How many bytes are copied per frame is [`Uploader`'s
+  business](04-bindless-and-uploads.md#8-uploader-data-that-stays).
 
 ### 7. Draw the backpack
 
@@ -108,8 +120,8 @@ works.
 ### 9. Shader hot reload
 
 - `shader_compiler` wraps Slang's library: source file in, `ShaderBlob` and a list of imported files out.
-- The editor watches `engine/renderer/shaders/`. A change compiles in a job, then `PipelineCache::InvalidateShader` and
-  rebuild, still in a job, then swap at the start of a frame.
+- The editor watches `engine/renderer/shaders/`. A change compiles in a `Background` job, then
+  `PipelineCache::InvalidateShader` and rebuild, still in a job, then swap at the start of a frame.
 - Use the same flags as `cmake/Shaders.cmake`. Keep them in one shared list, or the editor and the game will differ.
 
 ## Common mistakes
@@ -121,6 +133,8 @@ works.
 | Generating colour mips without converting to linear | Textures darken with distance |
 | Compressing normal maps as colour | Blocky highlights |
 | Computing tangents after welding | Seams on mirrored parts |
+| Simplifying before welding | Nothing can be simplified: no two triangles share a vertex |
+| Storing a level's error as meshoptimizer returns it | It's relative to the mesh's size. Large meshes switch far too early |
 | Reference counting assets | See [api-design.md](../api-design.md#assets) |
 
 ## Cost
@@ -129,7 +143,7 @@ works.
 |---|---|---|---|
 | `AssetServer::Update` | O(finished) | When something finishes | None |
 | `RenderAssetCache::Get` | O(1), one hash lookup | No | None |
-| Loading | Background | One block per file | Checksums are slow unoptimised. Skip data chunks' checksums in Debug if loading takes over a second |
+| Loading | `Background` jobs, on at most half of the workers | One block per file | Checksums are slow unoptimised. Skip data chunks' checksums in Debug if loading takes over a second |
 | Importing | Editor and CLI only | Yes | BC7 is slow; compile `texture_importer.cpp` with optimisation in Debug |
 
 ## Tests
@@ -140,10 +154,10 @@ works.
 | `tests/src/assets/asset_server_tests.cpp` | States, events, missing file, duplicate loads, dependencies, a loop, unload, shutdown while loading |
 | `tests/src/assets/asset_manifest_tests.cpp` | Lookup, rename, same name with two types |
 | `tests/src/asset_import/asset_meta_tests.cpp` | Created once; ids kept; duplicate id; damaged JSON; unknown fields kept |
-| `tests/src/asset_import/model_importer_tests.cpp` | Cube in OBJ and glTF gives the same result; axes; texture direction; node transforms; missing normals; several materials; every triangle in exactly one meshlet |
+| `tests/src/asset_import/model_importer_tests.cpp` | Cube in OBJ and glTF gives the same result; axes; texture direction; node transforms; missing normals; several materials; every triangle in exactly one meshlet of its level. Levels of detail: each has fewer triangles than the one before, errors never shrink, every index is valid, a sphere's measured distance from the original is at most twice the stored error (meshoptimizer calls its error approximate), a cube stays one level, a mesh of separate triangles warns |
 | `tests/src/asset_import/texture_importer_tests.cpp` | Each role; sizes 1×1, 3×5, 4096; mips of colour, normal and cut-out; compression error under a limit |
 | `tests/src/asset_import/importer_tests.cpp` | Same input gives the same bytes; skip; each kind of change re-imports; failure keeps the old file |
-| `tests/src/world/render_asset_cache_tests.cpp` | Reload keeps handles; limits per frame; failed assets |
+| `tests/src/world/render_asset_cache_tests.cpp` | Reload keeps handles; limits per frame; failed assets; no parts before the last material is read; two readers of the log each see every change once |
 | `tests/src/shader_compiler/shader_compiler_tests.cpp` | Compiles; reports errors with the line; lists imports; matches the build's output |
 | Golden images | `backpack.png`, `damaged_helmet.png` (unlit; phase 9 replaces them) |
 
@@ -155,4 +169,6 @@ Test models are tiny and written by hand, in `tests/src/assets/models/`.
 - [ ] A broken file shows an error and keeps the old version
 - [ ] `sandbox` contains no assimp, Slang or basisu code
 - [ ] Deleting `.vulkyrie/` and importing again gives identical files
-- [ ] The window stays responsive while a 100 MB model loads
+- [ ] While a 100 MB model loads, 99 of 100 frames of the dense scene still meet the target
+- [ ] The backpack has at least four levels of detail, and you can't see it switch between them while flying past
+- [ ] The speed check is run again with the backpack and the helmet among the dense scene's meshes, and recorded here
