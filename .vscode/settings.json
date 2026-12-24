@@ -3,6 +3,9 @@
     "clangd.arguments": [
         "--experimental-modules-support"
     ],
+    "clice.initializationOptions": {
+        "cache_dir": ".cache/clice"
+    },
     "testMate.cpp.test.advancedExecutables": [
         {
             "pattern": "{build,Build,BUILD,out,Out,OUT}/**/**/*{tests,Test,TEST}*",
