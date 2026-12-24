@@ -33,17 +33,11 @@ namespace Vulkyrie {
 
     namespace {
 
-        RendererVector<const char *> getRequiredInstanceExtensions(bool enableValidation) {
+        RendererVector<const char *> getRequiredInstanceExtensions() {
             u32 requiredExtensionCount = 0;
             const char **glfwExtensions = glfwGetRequiredInstanceExtensions(&requiredExtensionCount);
 
-            RendererVector<const char *> requiredInstanceExtensions(glfwExtensions, glfwExtensions + requiredExtensionCount);
-
-            if (enableValidation) {
-                requiredInstanceExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-            }
-
-            return requiredInstanceExtensions;
+            return { glfwExtensions, glfwExtensions + requiredExtensionCount };
         }
 
         RendererVector<const char *> getWantedInstanceLayers(bool enableValidation) {
@@ -66,9 +60,8 @@ namespace Vulkyrie {
             return StatusCode::Successful;
         }
 
-        StatusCode validateRequiredInstanceExtensions(const RendererVector<const char *> &enabledLayers,
-                                                      const RendererVector<const char *> &requiredExtensions) {
-            RendererVector<VkExtensionProperties> availableExtensions;
+        StatusCode getAvailableInstanceExtensions(const RendererVector<const char *> &enabledLayers,
+                                                  RendererVector<VkExtensionProperties> &availableExtensions) {
             auto appendExtensionsFor = [&](const char *layerName) {
                 u32 extensionCount = 0;
                 VE_VK_CHECK(vkEnumerateInstanceExtensionProperties(layerName, &extensionCount, nullptr), StatusCode::FailedToQueryVulkanInstanceExtensions);
@@ -87,24 +80,24 @@ namespace Vulkyrie {
                 VE_RETURN_ON_FAILURE(appendExtensionsFor(layerName));
             }
 
+            return StatusCode::Successful;
+        }
+
+        [[nodiscard]] bool hasExtension(const RendererVector<VkExtensionProperties> &availableExtensions, const char *name) {
+            return std::ranges::any_of(availableExtensions,
+                                       [name](const VkExtensionProperties &extension) { return 0 == std::strcmp(extension.extensionName, name); });
+        }
+
+        StatusCode validateRequiredInstanceExtensions(const RendererVector<VkExtensionProperties> &availableExtensions,
+                                                      const RendererVector<const char *> &requiredExtensions) {
             for (const char *requiredExtensionName : requiredExtensions) {
-                bool found = false;
-
-                for (const auto &availableExtension : availableExtensions) {
-                    if (0 == std::strcmp(availableExtension.extensionName, requiredExtensionName)) {
-                        found = true;
-
-                        VINFO("Found required Vulkan instance extension: {}", requiredExtensionName);
-
-                        break;
-                    }
-                }
-
-                if (!found) {
+                if (!hasExtension(availableExtensions, requiredExtensionName)) {
                     VERROR("Could not find required Vulkan instance extension: {}", requiredExtensionName);
 
                     return StatusCode::FailedToFindRequiredVulkanInstanceExtension;
                 }
+
+                VINFO("Found required Vulkan instance extension: {}", requiredExtensionName);
             }
 
             return StatusCode::Successful;
@@ -113,7 +106,7 @@ namespace Vulkyrie {
         VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                                                      [[maybe_unused]] VkDebugUtilsMessageTypeFlagsEXT type,
                                                      const VkDebugUtilsMessengerCallbackDataEXT *data,
-                                                     [[maybe_unused]] void *userData) {
+                                                     void *userData) {
 
             const LogLevel logLevel = severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT     ? LogLevel::Error
                                       : severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT ? LogLevel::Warn
@@ -122,6 +115,7 @@ namespace Vulkyrie {
 
             switch (logLevel) {
                 case LogLevel::Error:
+                    static_cast<std::atomic<u32> *>(userData)->fetch_add(1, std::memory_order_relaxed);
                     VERROR("[Renderer] {}", data->pMessage);
                     break;
                 case LogLevel::Warn:
@@ -256,8 +250,14 @@ namespace Vulkyrie {
             mVkSurface = VK_NULL_HANDLE;
         }
 
-        // Destroy instance.
+        // Destroy the message callback and the instance.
         if (VK_NULL_HANDLE != mVkInstance) {
+            if (VK_NULL_HANDLE != mVkDebugMessenger) {
+                vkDestroyDebugUtilsMessengerEXT(mVkInstance, mVkDebugMessenger, mHostAllocator.Callbacks());
+
+                mVkDebugMessenger = VK_NULL_HANDLE;
+            }
+
             vkDestroyInstance(mVkInstance, mHostAllocator.Callbacks());
 
             mVkInstance = VK_NULL_HANDLE;
@@ -301,6 +301,7 @@ namespace Vulkyrie {
     }
 
     void VulkanContext::WaitIdle() const {
+        mGraphicsQueue.AssertThread();
         vkDeviceWaitIdle(mVkDevice);
     }
 
@@ -407,11 +408,14 @@ namespace Vulkyrie {
         (void)pipeline;
     }
 
-#if defined(VE_VK_ENABLE_VALIDATION)
-
     StatusCode VulkanContext::SetDebugName(StaticString name, VkObjectType objectType, u64 objectHandle) {
         if (VK_NULL_HANDLE == mVkDevice || 0 == objectHandle) {
             return StatusCode::FailedToCreateVulkanObjectDebugName;
+        }
+
+        // Null when the debug utils extension isn't available. Names are only for tools, so that isn't a failure.
+        if (nullptr == vkSetDebugUtilsObjectNameEXT) {
+            return StatusCode::Successful;
         }
 
         const VkDebugUtilsObjectNameInfoEXT debugObjectNameCreateInfo{
@@ -427,8 +431,6 @@ namespace Vulkyrie {
         return StatusCode::Successful;
     }
 
-#endif
-
     StatusCode VulkanContext::createInstance() {
         // Try to initialize Volk.
         VE_VK_CHECK(volkInitialize(), StatusCode::FailedToInitializeVolk);
@@ -436,15 +438,29 @@ namespace Vulkyrie {
         RendererVector<VkLayerProperties> availableLayers;
         VE_RETURN_ON_FAILURE(getAvailableInstanceLayers(availableLayers));
 
-        const InstanceLayerSelection layers = SelectInstanceLayers(getWantedInstanceLayers(mDeviceCreationInfo.EnableRendererValidation), availableLayers);
+        const InstanceLayerSelection layers = SelectInstanceLayers(getWantedInstanceLayers(mDeviceCreationInfo.ValidationSettings.Enabled), availableLayers);
 
         for ([[maybe_unused]] const char *layerName : layers.Missing) {
             VWARN("Vulkan layer {} isn't installed, so nothing checks the renderer's Vulkan calls. Install the Vulkan validation layers to enable it.",
                   layerName);
         }
 
-        const RendererVector<const char *> requiredInstanceExtensions = getRequiredInstanceExtensions(mDeviceCreationInfo.EnableRendererValidation);
-        VE_RETURN_ON_FAILURE(validateRequiredInstanceExtensions(layers.Enabled, requiredInstanceExtensions));
+        RendererVector<VkExtensionProperties> availableExtensions;
+        VE_RETURN_ON_FAILURE(getAvailableInstanceExtensions(layers.Enabled, availableExtensions));
+
+        RendererVector<const char *> instanceExtensions = getRequiredInstanceExtensions();
+        VE_RETURN_ON_FAILURE(validateRequiredInstanceExtensions(availableExtensions, instanceExtensions));
+
+        // Carries object names in every build, and validation messages when validation is on.
+        const bool hasDebugUtils = hasExtension(availableExtensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+
+        if (hasDebugUtils) {
+            instanceExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        } else {
+            VWARN("Vulkan extension {} isn't available, so GPU objects have no names and validation messages aren't shown.", VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        }
+
+        const bool showsMessages = hasDebugUtils && mDeviceCreationInfo.ValidationSettings.Enabled;
 
         const ApplicationInfo &appInfo = mDeviceCreationInfo.ApplicationInfo;
 
@@ -462,8 +478,8 @@ namespace Vulkyrie {
         instanceCreateInfo.pApplicationInfo = &applicationInfo;
         instanceCreateInfo.enabledLayerCount = static_cast<u32>(layers.Enabled.size());
         instanceCreateInfo.ppEnabledLayerNames = layers.Enabled.data();
-        instanceCreateInfo.enabledExtensionCount = static_cast<u32>(requiredInstanceExtensions.size());
-        instanceCreateInfo.ppEnabledExtensionNames = requiredInstanceExtensions.data();
+        instanceCreateInfo.enabledExtensionCount = static_cast<u32>(instanceExtensions.size());
+        instanceCreateInfo.ppEnabledExtensionNames = instanceExtensions.data();
 
         // The loader walks instanceCreateInfo.pNext inside vkCreateInstance,
         // so the chain and everything it points at has to live until that call returns.
@@ -474,14 +490,15 @@ namespace Vulkyrie {
         debugMessengerCreateInfo.messageType =
             VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
         debugMessengerCreateInfo.pfnUserCallback = debugCallback;
+        debugMessengerCreateInfo.pUserData = &mValidationErrorCount;
 
         RendererVector<VkLayerSettingEXT> layerSettings;
 
         VkLayerSettingsCreateInfoEXT layerSettingsCreateInfo{};
         layerSettingsCreateInfo.sType = VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT;
-        layerSettingsCreateInfo.pNext = &debugMessengerCreateInfo;
 
-        if (mDeviceCreationInfo.EnableRendererValidation) {
+        if (showsMessages) {
+            layerSettingsCreateInfo.pNext = &debugMessengerCreateInfo;
             instanceCreateInfo.pNext = &debugMessengerCreateInfo;
         }
 
@@ -501,6 +518,12 @@ namespace Vulkyrie {
         // NOTE: The following will not load device specific functions pointers.
         // Those are loaded by volkLoadDevice(mVkDevice) call after logical device creation.
         volkLoadInstanceOnly(mVkInstance);
+
+        // The messenger linked to instanceCreateInfo only covers vkCreateInstance and vkDestroyInstance.
+        if (showsMessages &&
+            VK_SUCCESS != vkCreateDebugUtilsMessengerEXT(mVkInstance, &debugMessengerCreateInfo, mHostAllocator.Callbacks(), &mVkDebugMessenger)) {
+            VWARN("Can't register the Vulkan message callback, so validation messages won't be shown.");
+        }
 
         return StatusCode::Successful;
     }
@@ -595,20 +618,7 @@ namespace Vulkyrie {
         // NOTE: volkLoadDevice is recommended for applications that only use 1 vkDevice: https://github.com/zeux/volk#optimizing-device-calls
         volkLoadDevice(mVkDevice);
 
-        // Create the graphics, compute and transfer queues.
-        std::optional<VulkanQueue> graphicsQueue = VulkanQueue::TryAcquire(this, QueueType::Graphics, mCapabilities.Queues.GraphicsFamily, 0, &mHostAllocator);
-        std::optional<VulkanQueue> computeQueue = VulkanQueue::TryAcquire(this, QueueType::Compute, mCapabilities.Queues.ComputeFamily, 0, &mHostAllocator);
-        std::optional<VulkanQueue> transferQueue = VulkanQueue::TryAcquire(this, QueueType::Transfer, mCapabilities.Queues.TransferFamily, 0, &mHostAllocator);
-
-        if (!graphicsQueue.has_value()) return StatusCode::FailedToGetVulkanGraphicsQueue;
-        if (!computeQueue.has_value()) return StatusCode::FailedToGetVulkanComputeQueue;
-        if (!transferQueue.has_value()) return StatusCode::FailedToGetVulkanTransferQueue;
-
-        mGraphicsQueue = std::move(graphicsQueue.value());
-        mComputeQueue = std::move(computeQueue.value());
-        mTransferQueue = std::move(transferQueue.value());
-
-        return StatusCode::Successful;
+        return VulkanQueue::CreateAll(this, mCapabilities.Queues, &mHostAllocator, mGraphicsQueue, mComputeQueue, mTransferQueue);
     }
 
     StatusCode VulkanContext::initializeVulkanMemoryAllocator() {
@@ -703,9 +713,7 @@ namespace Vulkyrie {
                 .Samples = SampleCount::X1, 
             }, 
             .PushConstantBytes = 0,
-#if defined(VE_VK_ENABLE_VALIDATION)
             .DebugName = "GraphicsPipeline",
-#endif
         };
 
         const std::array<VulkanShaderModule, 2> shaderStages{

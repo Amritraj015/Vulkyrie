@@ -31,12 +31,14 @@ export namespace Vulkyrie {
     enum class CompareOp : u8 { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
 
     enum class DeviceStatus : u8 {
-        Ok,          // Device OK
-        Lost,        // Unrecoverable for this device; recreate everything
-        OutOfMemory, // Budget exceeded; evict and retry
-        OutOfDate,   // Swapchain no longer matches the surface; recreate swapchain only
-        SurfaceLost, // The surface object itself is gone; recreate surface AND swapchain
-        Timeout,
+        Uninitialized,     // Nothing has been waited for yet
+        Unknown,           // The driver failed without a reason; stop rendering
+        Ok,                // Device OK
+        Lost,              // Unrecoverable for this device; recreate everything
+        OutOfDeviceMemory, // A submit or a wait ran out of GPU memory; stop rendering
+        OutOfHostMemory,   // A submit or a wait ran out of CPU memory; stop rendering
+        ValidationFailed,  // The graphics API's validation rejected the call; stop rendering
+        Timeout,           // A wait gave up before the GPU finished
     };
 
     enum class QueueType : u8 {
@@ -84,7 +86,6 @@ export namespace Vulkyrie {
 
         bool EnableVSync = false;
 
-        bool EnableRendererValidation = true;
         Vulkyrie::ValidationSettings ValidationSettings{};
 
         u32 MaxBuffers = 65536;

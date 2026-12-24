@@ -12,14 +12,12 @@ vulkyrie_add_library(core ALIAS Core
 # For `#include "vulkyrie_macros.hpp"`.
 target_include_directories(vulkyrie_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>)
 
-# Every library and consumer gets the same set: VE_VK_ENABLE_VALIDATION adds members to RHI structs, so files that
-# disagreed on it would disagree on their layout.
+# Every library and consumer gets the same set: these change code in public modules, so all files must agree on them.
 target_compile_definitions(vulkyrie_core
     PUBLIC
         VE_EXPORTS
         $<$<CONFIG:Debug>:VE_DEBUG>
         VE_LOG_LEVEL=${VE_LOG_LEVEL}
-        VE_VK_ENABLE_VALIDATION
 )
 
 if(MSVC)

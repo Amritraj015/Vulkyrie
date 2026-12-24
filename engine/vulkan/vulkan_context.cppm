@@ -45,24 +45,56 @@ namespace Vulkyrie {
             return mContextCreated;
         }
 
+        /** @brief Returns the queue that draws and presents. */
         [[nodiscard]] VE_INLINE VulkanQueue &GraphicsQueue() noexcept {
             return mGraphicsQueue;
         }
 
+        /** @brief Returns the queue for copies. */
         [[nodiscard]] VE_INLINE VulkanQueue &TransferQueue() noexcept {
             return mTransferQueue;
         }
 
+        /** @brief Returns the queue for compute work. */
         [[nodiscard]] VE_INLINE VulkanQueue &ComputeQueue() noexcept {
             return mComputeQueue;
         }
 
-        [[nodiscard]] VE_INLINE bool DeviceLost() const {
-            return mDeviceLost;
+        /** @brief Returns whether rendering must stop. True after any failure, not only `DeviceStatus::Lost`. */
+        [[nodiscard]] VE_INLINE bool DeviceLost() const noexcept {
+            switch (mStatus) {
+                case DeviceStatus::Lost:
+                case DeviceStatus::OutOfDeviceMemory:
+                case DeviceStatus::OutOfHostMemory:
+                case DeviceStatus::ValidationFailed:
+                case DeviceStatus::Unknown:
+                    return true;
+                default:
+                    return false;
+            }
         }
 
-        VE_INLINE void MarkDeviceLost() {
-            mDeviceLost = true;
+        /** @brief Returns the device's status. Once `DeviceLost` is true, this is the first failure. */
+        [[nodiscard]] VE_INLINE DeviceStatus GetDeviceStatus() const noexcept {
+            return mStatus;
+        }
+
+        /** @brief Records the device's status. The first failure sticks, because later ones follow from it.
+         * @param status The new status. Return a recoverable error to the caller instead of recording it here. */
+        VE_INLINE void SetDeviceStatus(DeviceStatus status) noexcept {
+            if (!DeviceLost()) {
+                mStatus = status;
+            }
+        }
+
+        /** @brief Records `DeviceStatus::Lost`. */
+        VE_INLINE void MarkDeviceLost() noexcept {
+            SetDeviceStatus(DeviceStatus::Lost);
+        }
+
+        /** @brief Returns how many errors the validation layer has reported. Always 0 without the layer. */
+        [[nodiscard]] VE_INLINE u32 ValidationErrorCount() const noexcept {
+            return mValidationErrorCount.load(std::memory_order_relaxed);
         }
 
         [[nodiscard]] VE_INLINE const DeviceCapabilities &QueryCapabilities() const {
@@ -121,11 +153,18 @@ namespace Vulkyrie {
          * @param descriptor The descriptor to size. */
         [[nodiscard]] ResourceMemoryRequirements GetBufferMemoryRequirements(const BufferDescriptor &descriptor) const;
 
+        /** @brief Blocks until the GPU has finished all its work. Uses every queue, so only call it from the thread that created them. */
         void WaitIdle() const;
 
-#if defined(VE_VK_ENABLE_VALIDATION)
+        /** @brief Names a GPU object for tools such as RenderDoc and for validation messages, whether or not validation is on.
+         *
+         * The driver allocates a copy of the name, so call it when creating the object, not every frame.
+         * @param name The name to show.
+         * @param objectType What `objectHandle` is.
+         * @param objectHandle The object, cast to an integer.
+         * @returns `FailedToCreateVulkanObjectDebugName` without a device or an object, or if the driver fails. `Successful`
+         * otherwise, even if this machine can't store names. */
         StatusCode SetDebugName(StaticString name, VkObjectType objectType, u64 objectHandle);
-#endif
 
         // TODO: remove this.
         void test();
@@ -139,13 +178,19 @@ namespace Vulkyrie {
         DeviceRequirements mDeviceRequirements{};
         ValidationConfig mValidationConfig{};
 
+        /** @brief Atomic because the layer reports from whichever thread made the call. */
+        std::atomic<u32> mValidationErrorCount{ 0 };
+
         VkInstance mVkInstance{ VK_NULL_HANDLE };
+        VkDebugUtilsMessengerEXT mVkDebugMessenger{ VK_NULL_HANDLE };
         VkSurfaceKHR mVkSurface{ VK_NULL_HANDLE };
         VkPhysicalDevice mVkPhysicalDevice{ VK_NULL_HANDLE };
         VkDevice mVkDevice{ VK_NULL_HANDLE };
+
         VulkanQueue mGraphicsQueue{};
-        VulkanQueue mTransferQueue{};
         VulkanQueue mComputeQueue{};
+        VulkanQueue mTransferQueue{};
+
         VmaAllocator mVmaAllocator{ VK_NULL_HANDLE };
 
         // ------------------------------------
@@ -174,7 +219,7 @@ namespace Vulkyrie {
         // ------------------------------------
 
         bool mContextCreated{ false };
-        bool mDeviceLost{ false };
+        DeviceStatus mStatus{ DeviceStatus::Uninitialized };
 
         StatusCode createInstance();
         StatusCode createSurface();

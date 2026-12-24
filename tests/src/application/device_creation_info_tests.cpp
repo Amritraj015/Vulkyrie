@@ -1,5 +1,9 @@
 module;
 
+#include "vulkyrie_macros.hpp"
+
+#include <cstdlib>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -21,6 +25,34 @@ namespace {
             .GraphicsSettings = { .WindowDimensions = { 640, 480 } },
         };
     }
+
+    /** @brief Sets `VULKYRIE_VALIDATION`, or removes it if given null, and puts it back afterwards. */
+    class ValidationVariable final {
+    public:
+        explicit ValidationVariable(const char *value) {
+            if (const char *old = std::getenv(kName); nullptr != old) mOld = old;
+            set(value);
+        }
+
+        VE_DELETE_MOVE_AND_COPY(ValidationVariable);
+
+        ~ValidationVariable() {
+            set(mOld.has_value() ? mOld->c_str() : nullptr);
+        }
+
+    private:
+        static constexpr const char *kName = "VULKYRIE_VALIDATION";
+
+        static void set(const char *value) {
+#if defined(_WIN32)
+            _putenv_s(kName, nullptr == value ? "" : value);
+#else
+            nullptr == value ? unsetenv(kName) : setenv(kName, value, 1);
+#endif
+        }
+
+        std::optional<std::string> mOld;
+    };
 
 } // namespace
 
@@ -60,4 +92,32 @@ TEST_CASE("MakeDeviceCreationInfo - passes the window, application info and vali
     REQUIRE(std::string_view{ info.ApplicationInfo.Name.Data() } == "SettingsTests");
     REQUIRE(info.ApplicationInfo.Version.ToString() == "v3.2.1");
     REQUIRE(info.ValidationSettings.Features == std::unordered_set<std::string>{ "sync" });
+}
+
+TEST_CASE("MakeDeviceCreationInfo - passes the validation switch on", "[application]") {
+    const bool enabled = GENERATE(true, false);
+    const ValidationVariable variable(nullptr);
+
+    ApplicationSettings settings = MakeSettings();
+    settings.GraphicsSettings.ValidationSettings.Enabled = enabled;
+
+    REQUIRE(MakeDeviceCreationInfo(settings, {}, { 640, 480 }, 1).ValidationSettings.Enabled == enabled);
+}
+
+TEST_CASE("ValidationSettings - on by default in Debug builds only", "[application]") {
+#if defined(VE_DEBUG)
+    REQUIRE(ValidationSettings{}.Enabled);
+#else
+    REQUIRE_FALSE(ValidationSettings{}.Enabled);
+#endif
+}
+
+TEST_CASE("MakeDeviceCreationInfo - the environment variable overrides the validation switch", "[application]") {
+    ApplicationSettings settings = MakeSettings();
+    settings.GraphicsSettings.ValidationSettings.Enabled = GENERATE(true, false);
+
+    const auto [value, expected] = GENERATE(std::pair{ "1", true }, std::pair{ "0", false });
+    const ValidationVariable variable(value);
+
+    REQUIRE(MakeDeviceCreationInfo(settings, {}, { 640, 480 }, 1).ValidationSettings.Enabled == expected);
 }

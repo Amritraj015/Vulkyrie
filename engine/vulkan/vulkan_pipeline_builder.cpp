@@ -33,7 +33,7 @@ namespace Vulkyrie {
         /** @brief Maps a single RHI shader stage to the Vulkan stage bit.
          * @param stage One stage, not a combination.
          * @returns The matching bit; the vertex bit for anything that names no single stage. */
-        [[nodiscard]] VkShaderStageFlagBits ToVkStage(ShaderStage stage) noexcept {
+        [[nodiscard]] VkShaderStageFlagBits toVkStage(ShaderStage stage) noexcept {
             switch (stage) {
                 case ShaderStage::Vertex:
                     return VK_SHADER_STAGE_VERTEX_BIT;
@@ -62,7 +62,7 @@ namespace Vulkyrie {
         /** @brief Expands an RGBA write mask into Vulkan colour component flags.
          * @param mask One bit per channel, red in the low bit.
          * @returns The matching component flags. */
-        [[nodiscard]] VkColorComponentFlags ToVkWriteMask(u8 mask) noexcept {
+        [[nodiscard]] VkColorComponentFlags toVkWriteMask(u8 mask) noexcept {
             VkColorComponentFlags out = 0;
 
             if (mask & 0x1) out |= VK_COLOR_COMPONENT_R_BIT;
@@ -122,7 +122,7 @@ namespace Vulkyrie {
                 .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                 .pNext = VK_NULL_HANDLE,
                 .flags = 0,
-                .stage = ToVkStage(slot.Stage),
+                .stage = toVkStage(slot.Stage),
                 .module = stages[stageCount].ModuleHandle,
                 .pName = "main",
                 .pSpecializationInfo = VK_NULL_HANDLE,
@@ -239,7 +239,7 @@ namespace Vulkyrie {
                 .srcAlphaBlendFactor = ToVkBlendFactor(b.SrcAlpha),
                 .dstAlphaBlendFactor = ToVkBlendFactor(b.DstAlpha),
                 .alphaBlendOp = ToVkBlendOp(b.AlphaOp),
-                .colorWriteMask = ToVkWriteMask(b.WriteMask),
+                .colorWriteMask = toVkWriteMask(b.WriteMask),
             };
             colorFormats[i] = ToVkFormat(descriptor.RenderTargetLayout.ColorFormats[i]);
         }
@@ -326,9 +326,7 @@ namespace Vulkyrie {
         out.LayoutHandle = *layout;
         out.IsCompute = false;
 
-#if defined(VE_VK_ENABLE_VALIDATION)
         pContext->SetDebugName(descriptor.DebugName, VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(out.PipelineHandle));
-#endif
 
         return out;
     }
@@ -378,9 +376,7 @@ namespace Vulkyrie {
         out.LayoutHandle = *layout;
         out.IsCompute = true;
 
-#if defined(VE_VK_ENABLE_VALIDATION)
         pContext->SetDebugName(descriptor.DebugName, VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(out.PipelineHandle));
-#endif
 
         return out;
     }
@@ -442,9 +438,7 @@ namespace Vulkyrie {
         VE_VK_EXPECT(vkCreatePipelineLayout(pContext->Device(), &layoutCreateInfo, pHostAllocator->Callbacks(), &layout),
                      StatusCode::FailedToCreateVulkanPipelineLayout);
 
-#if defined(VE_VK_ENABLE_VALIDATION)
         pContext->SetDebugName("PipelineLayout", VK_OBJECT_TYPE_PIPELINE_LAYOUT, reinterpret_cast<u64>(layout));
-#endif
 
         mLayouts.emplace_back(layout, pushConstantBytes);
 

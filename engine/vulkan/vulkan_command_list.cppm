@@ -22,8 +22,7 @@ namespace Vulkyrie {
 
         VE_DELETE_COPY(VulkanCommandList);
 
-        VulkanCommandList(VulkanCommandList &&) noexcept = default;
-        VulkanCommandList &operator=(VulkanCommandList &&) noexcept = default;
+        VE_DEFAULT_MOVE(VulkanCommandList);
 
         ~VulkanCommandList() = default;
 

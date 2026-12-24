@@ -85,10 +85,7 @@ export namespace Vulkyrie::RendererTests {
         /** @brief Templated on the list type so one queue serves every mock backend, whichever command list it
          * pairs with. */
         template <typename TCommandList>
-        void Submit(std::span<const TCommandList *const>, std::span<const MockSemaphoreSubmit>, std::span<const MockSemaphoreSubmit>) {
-        }
-
-        [[nodiscard]] u64 NextSignalValue() {
+        [[nodiscard]] u64 Submit(std::span<const TCommandList *const>, std::span<const MockSemaphoreSubmit>, std::span<const MockSemaphoreSubmit>) {
             return 0;
         }
 

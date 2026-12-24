@@ -150,7 +150,6 @@ namespace Vulkyrie {
     };
 
     inline constexpr u32 kInvalidQueueFamilyIndex = std::numeric_limits<u32>::max();
-    inline constexpr u32 kInvalidQueueIndex = std::numeric_limits<u32>::max();
 
     struct VulkanDeviceQueueCapabilities final {
         RendererVector<VulkanQueueFamilyCapabilities> Families;

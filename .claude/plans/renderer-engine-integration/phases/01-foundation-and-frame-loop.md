@@ -16,7 +16,8 @@ like: no crash, no validation message.
 [14](../known-bugs.md#14-new-deletions-go-into-the-wrong-bucket),
 [17](../known-bugs.md#17-semaphores-are-destroyed-while-presenting),
 [18](../known-bugs.md#18-a-lost-surface-is-treated-as-a-lost-gpu),
-[20](../known-bugs.md#20-presenting-on-a-queue-that-might-not-support-it).
+[20](../known-bugs.md#20-presenting-on-a-queue-that-might-not-support-it),
+[21](../known-bugs.md#21-validation-messages-are-never-shown).
 
 ## Files
 
@@ -52,8 +53,8 @@ Do this first. Every later step would otherwise need a second, empty version for
 
 **Status: done**, 2026-12-23.
 
-- Build `DeviceCreationInfo` in one pure function from `ApplicationSettings` and `JobSystem::WorkerCount()`, including
-  VSync and the framebuffer size.
+- Build `DeviceCreationInfo` in one function from `ApplicationSettings` and `JobSystem::WorkerCount()`, including VSync
+  and the framebuffer size. It also applies the `VULKYRIE_VALIDATION` environment variable.
 - Fix [bug 3](../known-bugs.md#3-deletionqueue-writes-out-of-bounds) before passing the real worker count.
 - `OnFrameBufferResized` returns if `mRenderer` is null.
 - Take the first size from the framebuffer, not from the requested window size. They differ on high-DPI screens.
@@ -124,15 +125,17 @@ Phases 4, 6 and 11 add rows to the table.
 
 ### 4. Implement `VulkanQueue::Submit`
 
+**Status: done**, 2026-12-23.
+
 There's one submit function for every case. A plain `u64` can't name another queue's semaphore, and it can't carry the
 swapchain's semaphores, which are on/off and have no value.
 
 ```cpp
-/** @brief One semaphore to wait on or signal. */
+/** @brief One semaphore to wait on or signal in a submit. */
 struct VulkanSemaphoreSubmit final {
     VkSemaphore Semaphore{ VK_NULL_HANDLE };  // binary or timeline; null entries are skipped
     u64 Value{ 0 };                           // ignored for binary semaphores
-    VkPipelineStageFlags2 Stage{ VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT };
+    VkPipelineStageFlags2 StageFlags{ VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT };
 };
 
 /** @brief Submits the lists, then signals this queue's timeline.
@@ -144,19 +147,32 @@ struct VulkanSemaphoreSubmit final {
 
 - **It always signals the queue's own timeline** with the next value, added after `signals`, and returns that value. The
   caller stores it as the frame slot's wait target.
-- **`NextSignalValue()` becomes private.** Taking a value and submitting it must be one step. If they're separate, two
-  values can reach the GPU out of order, and signalling a timeline below its current value is invalid.
+- **Nothing hands out a value without submitting it.** Taking a value and submitting it must be one step. If they're
+  separate, two values can reach the GPU out of order, and signalling a timeline below its current value is invalid.
 - **Null semaphores are skipped, and it submits even with no lists.** That lets a windowless frame, or a backend whose
   swapchain has no semaphores, use the same call.
-- **The submit info lives in fixed arrays on the stack**: 128 lists, 16 waits, 16 signals, with a `VASSERT` on overflow.
-  No allocation.
+- **The submit info lives in member vectors that keep their capacity.** `CreateAll` reserves room for 128 lists, 16
+  waits and 16 signals besides the timeline, so those submits never allocate. A larger one works too: it grows the
+  storage once.
 - **The wait stage defaults to `ALL_COMMANDS`.** `COLOR_ATTACHMENT_OUTPUT` breaks as soon as a compute or copy operation
   touches the window image. Narrow it only after measuring.
-- **If `vkQueueSubmit2` fails, call `MarkDeviceLost()`** and still return the value. `WaitValue` returns on device loss,
-  so nothing hangs.
-- **Only one thread submits to a queue.** Debug asserts it's always the same one.
+- **If `vkQueueSubmit2` fails, record why with `SetDeviceStatus`** and still return the value. The first failure sticks,
+  and `DeviceLost()` is true after any failure. `WaitValue` returns at once when it is: a failed submit never signals
+  its value, so waiting for it would hang.
+- **`WaitValue` waits 5 seconds at a time** and logs a warning after each, so a hung GPU shows in the log instead of
+  freezing the app silently.
+- **`SetDeviceStatus` is only for failures that stop rendering.** Anything recoverable goes back to the caller.
+- **One `VulkanQueue` per role, each with its own timeline.** Roles can use the same GPU queue: on the RX 6900 XT,
+  transfer uses the graphics queue; on llvmpipe, all three roles use one queue. Never compare timeline values from two
+  roles. A GPU queue is named after every role it serves, such as `GraphicsQueue | TransferQueue`.
+- **`VulkanQueue` can't be moved.** `VulkanQueue::CreateAll` sets up the context's three queues in place, and the
+  context hands out references to them.
+- **Only the thread that called `CreateAll` uses the queues.** Vulkan lets only one thread at a time use a GPU queue, and
+  roles can share one. `Submit`, `Present` and `WaitIdle` call `VulkanQueue::AssertThread`, which checks it in Debug.
 - **The start values stay paired.** The semaphore starts at `kFramesInFlight` and the first signal is `kFramesInFlight +
   1`. Change one and you must change the other.
+- **Don't mix `Submit` with `test()` on the graphics queue.** `test()` signals the same timeline from its own counter
+  until step 8 replaces it.
 
 ### 5. Command pools in `FrameContext`
 
@@ -260,6 +276,8 @@ stateDiagram-v2
   `Format::BGRA8Unorm`.
 - `vulkan_results.cppm` holds one pure function from `VkResult` to `{ Ok, Dirty, SurfaceLost, DeviceLost, Fatal }`.
   Acquire, present and recreate all use it.
+- Don't add those results to `DeviceStatus`. The next successful wait would overwrite them with `Ok`, and the swapchain
+  would never be recreated.
 - Fix [bug 17](../known-bugs.md#17-semaphores-are-destroyed-while-presenting): with swapchain maintenance, give each
   present a fence. Otherwise destroy the old swapchain before its semaphores.
 
@@ -275,7 +293,7 @@ stateDiagram-v2
 
 - Add the queue, pool, swapchain and context functions from [api-design.md](../api-design.md#the-backend-interface) that
   exist after steps 4–8. Command functions arrive in phase 3 with the passes that need them.
-- `Submit` returns `u64`. Remove `NextSignalValue`, `test()`, `kUsesBindlessHeap` and `kHasTimelineSync`.
+- Remove `test()`, `kUsesBindlessHeap` and `kHasTimelineSync`.
 - Update the three mocks to match. The mock queue counts values and records `Submit(n)` and `Wait(n)` events.
 - In `vulkan_renderer.cpp`, add `template class` lines for `Device`, `FrameContext`, `DeletionQueue`, `TransientPool`
   and `TransientRegistry` with `VulkanBackend`.
@@ -309,7 +327,8 @@ stateDiagram-v2
 |---|---|
 | `tests/src/vulkan/device_selection_tests.cpp` | One missing feature at a time; scoring order; separate present family; headless requirements |
 | `tests/src/vulkan/instance_layers_tests.cpp` | An installed layer is enabled; a missing one is reported and skipped |
-| `tests/src/vulkan/vulkan_context_tests.cpp` | A context with no device can be destroyed |
+| `tests/src/vulkan/vulkan_context_tests.cpp` | A context with no device can be destroyed; the first failure sticks |
+| `tests/src/vulkan/queue_tests.cpp` `[gpu]` | Timeline values; every list, wait and signal arrives, even past the reserved space; a submit allocates nothing itself and keeps nothing from the one before; null semaphores are skipped; waiting ends after a failure and goes on after a timeout; every failure is recorded; every role submits, even when roles share a GPU queue; validation errors are reported; objects are named with validation on or off. Uses a hidden window; move it to the shared fixture in step 10 |
 | `tests/src/vulkan/result_mapping_tests.cpp` | Every result in the errors table |
 | `tests/src/renderer/common/deletion_queue_tests.cpp` | Bugs 2, 3 and 14, with 2 and 3 frames in flight and 1, 4 and 16 workers; push after a skipped frame |
 | `tests/src/renderer/renderer_impl_tests.cpp` | Order of events; failed acquire changes nothing; suboptimal still presents; dirty flag; hidden window; device lost |

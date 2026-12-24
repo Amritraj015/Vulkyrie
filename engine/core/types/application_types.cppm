@@ -45,6 +45,14 @@ export namespace Vulkyrie {
     };
 
     struct ValidationSettings {
+        /** @brief Whether the graphics API checks every call the renderer makes: on in Debug builds, off in Release.
+         * Running an app with `VULKYRIE_VALIDATION=1` or `VULKYRIE_VALIDATION=0` overrides it. */
+#if defined(VE_DEBUG)
+        bool Enabled = true;
+#else
+        bool Enabled = false;
+#endif
+
         std::unordered_set<std::string> Features{
             // TODO: Read these from a config file instead.
             // "gpuav" (int64, timeline semaphores, scalar block layout, 8/16-bit storage)

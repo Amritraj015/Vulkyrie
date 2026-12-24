@@ -118,7 +118,7 @@ namespace Vulkyrie {
          * @returns The acquired image, or one with `Index == kInvalidRendererIndex` when the caller must skip the frame and recreate. */
         [[nodiscard]] AcquiredImage Acquire(u64 timeoutNs = std::numeric_limits<u64>::max());
 
-        /** @brief Queues an acquired backbuffer for presentation.
+        /** @brief Queues an acquired backbuffer for presentation. Only call it from the thread that created the queues.
          * @param imageIndex `Index` from the matching `Acquire`.
          * @param renderFinishedSemaphore Signalled by the frame's last submission.
          * @returns False when the swapchain needs recreating, which a presented-but-outdated frame also reports. */

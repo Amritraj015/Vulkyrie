@@ -10,7 +10,7 @@ library, not a rewrite.
 
 | # | Phase | You can see | Status |
 |---|---|---|---|
-| 1 | [Clean foundation and frame loop](phases/01-foundation-and-frame-loop.md) | The triangle survives resizing and minimising | In progress: steps 1 to 3 of 11 done |
+| 1 | [Clean foundation and frame loop](phases/01-foundation-and-frame-loop.md) | The triangle survives resizing and minimising | In progress: steps 1 to 4 of 11 done |
 | 2 | [GPU objects, shaders, pipelines](phases/02-gpu-objects-shaders-pipelines.md) | Same triangle; a shader edit rebuilds | Not started |
 | 3 | [Frame graph on Vulkan](phases/03-frame-graph-on-vulkan.md) | Same triangle, no hand-written barriers, GPU timings | Not started |
 | 4 | [Bindless and uploads](phases/04-bindless-and-uploads.md) | A textured quad | Not started |
@@ -33,7 +33,7 @@ Do them in order. Phases 10 and 11 can swap.
 | [asset-pipeline.md](asset-pipeline.md) | File formats, ids, importing, hot reload |
 | [scene-and-physics.md](scene-and-physics.md) | Components, transforms, how physics stays in step |
 | [portability.md](portability.md) | What other graphics APIs need, and how to add one |
-| [known-bugs.md](known-bugs.md) | 20 bugs in today's code, each with a fix and a test |
+| [known-bugs.md](known-bugs.md) | 21 bugs in today's code, each with a fix and a test |
 | [testing.md](testing.md) | What to test at each level, and rendering without a window |
 | [glossary.md](glossary.md) | Graphics terms in plain words |
 
@@ -156,7 +156,7 @@ This plan replaces `docs/renderer/next_steps.md`. Item 3.2 is the second checkbo
 | 9.1 | Timestamps per pass | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 10 |
 | 9.2 | GPU memory | [Phase 5](phases/05-ui-layer.md), step 7 |
 | 9.3 | Counts of draws, binds, barriers | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 11 |
-| 9.4 | Labels per pass | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 10 |
+| 9.4 | Labels per pass, with a switch | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 10 |
 | 9.5 | Overlay | [Phase 5](phases/05-ui-layer.md), step 8 |
 
 **Four items changed on the way:**

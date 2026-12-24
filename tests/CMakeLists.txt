@@ -27,6 +27,8 @@ target_link_libraries(tests PRIVATE
     vulkyrie_test_support
     # For the Vulkan headers that tests/src/vulkan/ includes.
     vulkyrie_vulkan_sdk
+    # For the hidden window that tests/src/vulkan/queue_tests.cpp opens.
+    vulkyrie_glfw
 )
 
 file(GLOB_RECURSE VULKYRIE_TEST_MODULES

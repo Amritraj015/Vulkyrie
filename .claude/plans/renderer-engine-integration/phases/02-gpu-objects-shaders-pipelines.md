@@ -80,8 +80,10 @@ Both answer from a description without creating anything.
 ### 5. Destroy everything, name everything
 
 - Implement every `Destroy*`. Destroying a null handle does nothing.
-- Every `Create*` takes a name and calls `SetDebugName`. That function is compiled only with `VE_VK_ENABLE_VALIDATION`,
-  so it's free in Release.
+- Every `Create*` takes a name and calls `SetDebugName`, which works in every build, with validation on or off. It costs
+  about 0.1 µs per object in Release and 0.6 µs in Debug (RX 6900 XT), including freeing the name with the object. **Name
+  an object once, when it's created**: the driver allocates a copy each time, so naming every frame would break the
+  no-allocation rule.
 - In Debug, count live objects per type. Shutdown logs any that remain, by name.
 
 ### 6. Compile shaders during the build

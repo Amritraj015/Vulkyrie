@@ -127,10 +127,8 @@ namespace Vulkyrie {
                                                    std::span<const typename B::CommandList *const> lists,
                                                    std::span<const typename B::SemaphoreSubmit> waits,
                                                    std::span<const typename B::SemaphoreSubmit> signals) {
-            { b.Submit(lists, waits, signals) } -> std::same_as<void>;
+            { b.Submit(lists, waits, signals) } -> std::same_as<u64>;
             { cb.Type() } noexcept -> std::same_as<QueueType>;
-
-            { b.NextSignalValue() } -> std::same_as<u64>;
         };
 
         template <typename B>

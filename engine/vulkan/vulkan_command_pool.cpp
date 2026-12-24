@@ -26,7 +26,7 @@ namespace Vulkyrie {
 #undef X
         };
 
-        [[maybe_unused]] VE_INLINE constexpr StaticString ToCommandPoolDebugName(QueueType queueType) {
+        [[nodiscard]] VE_INLINE constexpr StaticString toCommandPoolDebugName(QueueType queueType) {
             return kCommandPoolDebugNames[static_cast<usize>(queueType)];
         }
 
@@ -103,11 +103,7 @@ namespace Vulkyrie {
 
         VE_VK_TRY_CREATE(vkCreateCommandPool(context->Device(), &info, allocator->Callbacks(), &commandPool));
 
-#if defined(VE_VK_ENABLE_VALIDATION)
-
-        context->SetDebugName(ToCommandPoolDebugName(queueType), VK_OBJECT_TYPE_COMMAND_POOL, reinterpret_cast<u64>(commandPool));
-
-#endif
+        context->SetDebugName(toCommandPoolDebugName(queueType), VK_OBJECT_TYPE_COMMAND_POOL, reinterpret_cast<u64>(commandPool));
 
         return VulkanCommandPool{ allocator, context, commandPool, queueType, queueFamilyIndex, commandListCapacity };
     }

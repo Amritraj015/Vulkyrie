@@ -114,6 +114,13 @@ clangd needs `--experimental-modules-support`. The VS Code settings in this repo
 
 Executables are written under `build/<preset-name>/...`. On Windows, use the `.exe` suffix.
 
+Graphics API validation is on in Debug builds and off in Release builds. To override that for one run, in either build:
+
+```bash
+VULKYRIE_VALIDATION=1 ./sandbox   # on
+VULKYRIE_VALIDATION=0 ./sandbox   # off
+```
+
 ### Vulkyrie Editor
 
 ```bash

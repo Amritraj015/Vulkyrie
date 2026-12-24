@@ -93,18 +93,14 @@ export namespace Vulkyrie {
         Vulkyrie::RenderTargetLayout RenderTargetLayout{};
         u32 PushConstantBytes{ 0 };
 
-#if defined(VE_VK_ENABLE_VALIDATION)
         StaticString DebugName{ "GraphicsPipeline" }; // not hashed
-#endif
     };
 
     struct ComputePipelineDescriptor final {
         ShaderKey ComputeShader{};
         u32 PushConstantBytes{ 0 };
 
-#if defined(VE_VK_ENABLE_VALIDATION)
         StaticString DebugName{ "ComputePipeline" }; // not hashed
-#endif
     };
 
     [[nodiscard]] VE_INLINE constexpr u64 HashDescriptor(const GraphicsPipelineDescriptor &d) noexcept {

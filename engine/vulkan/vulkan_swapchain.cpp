@@ -27,7 +27,7 @@ namespace Vulkyrie {
             VK_FORMAT_R8G8B8A8_UNORM,
         };
 
-        [[nodiscard]] std::expected<VkSurfaceFormatKHR, StatusCode> TryChooseSurfaceFormat(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface) {
+        [[nodiscard]] std::expected<VkSurfaceFormatKHR, StatusCode> tryChooseSurfaceFormat(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface) {
             u32 surfaceFormatCount = 0;
             VE_VK_EXPECT(vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &surfaceFormatCount, nullptr),
                          StatusCode::FailedToQueryPhysicalDeviceSurfaceFormats);
@@ -49,7 +49,7 @@ namespace Vulkyrie {
             return std::unexpected(StatusCode::RequiredSwapchainSurfaceFormatNotSupported);
         }
 
-        [[nodiscard]] std::expected<VkPresentModeKHR, StatusCode> TryChoosePresentMode(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, bool vsync) {
+        [[nodiscard]] std::expected<VkPresentModeKHR, StatusCode> tryChoosePresentMode(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, bool vsync) {
             if (vsync) {
                 return VK_PRESENT_MODE_FIFO_KHR;
             }
@@ -76,7 +76,7 @@ namespace Vulkyrie {
             return VK_PRESENT_MODE_FIFO_KHR;
         }
 
-        [[nodiscard]] VkSemaphore TryCreateBinarySemaphore(VkDevice device, VulkanHostAllocator *allocator) {
+        [[nodiscard]] VkSemaphore tryCreateBinarySemaphore(VkDevice device, VulkanHostAllocator *allocator) {
             const VkSemaphoreCreateInfo semaphoreCreateInfo{
                 .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
                 .pNext = VK_NULL_HANDLE,
@@ -182,8 +182,8 @@ namespace Vulkyrie {
         }
 
         // Try to figure out the surface image format and present mode to use.
-        const std::expected<VkSurfaceFormatKHR, StatusCode> surfaceFormat = TryChooseSurfaceFormat(physicalDevice, surface);
-        const std::expected<VkPresentModeKHR, StatusCode> presentMode = TryChoosePresentMode(physicalDevice, surface, vsync);
+        const std::expected<VkSurfaceFormatKHR, StatusCode> surfaceFormat = tryChooseSurfaceFormat(physicalDevice, surface);
+        const std::expected<VkPresentModeKHR, StatusCode> presentMode = tryChoosePresentMode(physicalDevice, surface, vsync);
 
         if (!surfaceFormat.has_value()) {
             return surfaceFormat.error();
@@ -251,9 +251,7 @@ namespace Vulkyrie {
             return StatusCode::FailedToCreateVulkanSwapchain;
         }
 
-#if defined(VE_VK_ENABLE_VALIDATION)
         pContext->SetDebugName("Swapchain", VK_OBJECT_TYPE_SWAPCHAIN_KHR, reinterpret_cast<u64>(newSwapchain));
-#endif
 
         mVkSwapchain = newSwapchain;
         mFormat = ToRhiFormat(surfaceFormat->format);
@@ -312,10 +310,8 @@ namespace Vulkyrie {
             VE_VK_CHECK(vkCreateImageView(pContext->Device(), &imageViewCreateInfo, pHostAllocator->Callbacks(), &imageView),
                         StatusCode::FailedToCreateVulkanSwapchainImageView);
 
-#if defined(VE_VK_ENABLE_VALIDATION)
             pContext->SetDebugName("SwapchainImage", VK_OBJECT_TYPE_IMAGE, reinterpret_cast<u64>(rawImages[i]));
             pContext->SetDebugName("SwapchainImageView", VK_OBJECT_TYPE_IMAGE_VIEW, reinterpret_cast<u64>(imageView));
-#endif
 
             mVkSwapchainImages[i] = VulkanImage{
                 .ImageHandle = rawImages[i],
@@ -347,15 +343,13 @@ namespace Vulkyrie {
         mVkPresentSemaphores.reserve(swapchainImageCount);
 
         for (u32 i = 0; i < swapchainImageCount; ++i) {
-            const VkSemaphore semaphore = TryCreateBinarySemaphore(pContext->Device(), pHostAllocator);
+            const VkSemaphore semaphore = tryCreateBinarySemaphore(pContext->Device(), pHostAllocator);
 
             if (VK_NULL_HANDLE == semaphore) {
                 return StatusCode::FailedToCreateVulkanPresentSemaphore;
             }
 
-#if defined(VE_VK_ENABLE_VALIDATION)
             pContext->SetDebugName("SwapchainPresentSemaphore", VK_OBJECT_TYPE_SEMAPHORE, reinterpret_cast<u64>(semaphore));
-#endif
 
             mVkPresentSemaphores.push_back(semaphore);
         }
@@ -364,15 +358,13 @@ namespace Vulkyrie {
         mVkAcquireSemaphores.reserve(acquireCount);
 
         for (u32 i = 0; i < acquireCount; ++i) {
-            const VkSemaphore semaphore = TryCreateBinarySemaphore(pContext->Device(), pHostAllocator);
+            const VkSemaphore semaphore = tryCreateBinarySemaphore(pContext->Device(), pHostAllocator);
 
             if (VK_NULL_HANDLE == semaphore) {
                 return StatusCode::FailedToCreateVulkanAcquireSwapchainImageSemaphore;
             }
 
-#if defined(VE_VK_ENABLE_VALIDATION)
             pContext->SetDebugName("SwapchainAcquireSemaphore", VK_OBJECT_TYPE_SEMAPHORE, reinterpret_cast<u64>(semaphore));
-#endif
 
             mVkAcquireSemaphores.push_back(semaphore);
         }
@@ -417,6 +409,8 @@ namespace Vulkyrie {
     }
 
     bool VulkanSwapchain::Present(u32 imageIndex, VkSemaphore renderFinishedSemaphore) {
+        pContext->GraphicsQueue().AssertThread();
+
         const VkPresentInfoKHR presentInfo{
             .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .pNext = VK_NULL_HANDLE,

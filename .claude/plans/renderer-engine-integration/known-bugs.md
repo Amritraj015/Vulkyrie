@@ -1,7 +1,7 @@
 # Known bugs
 
-All were found by reading the code. **None has been reproduced by running it.** Write the regression test first and see
-it fail; if it passes, the entry is wrong and should be removed.
+Bugs 1 to 20 were found by reading the code. **None of them has been reproduced by running it;** bug 21 has. Write the
+regression test first and see it fail; if it passes, the entry is wrong and should be removed.
 
 "Debug cost" is what the fix adds to a Debug build per frame.
 
@@ -27,6 +27,7 @@ it fail; if it passes, the entry is wrong and should be removed.
 | [18](#18-a-lost-surface-is-treated-as-a-lost-gpu) | A lost window surface is treated as a lost GPU | 1 | Rare path |
 | [19](#19-pipelinecache-trusts-the-hash) | `PipelineCache` trusts the hash and caches failures | 2 | One comparison per lookup, at load time |
 | [20](#20-presenting-on-a-queue-that-might-not-support-it) | Presenting uses the graphics queue even if it can't present | 1 | Startup only |
+| [21](#21-validation-messages-are-never-shown) | Validation messages are never shown after startup | 1 | Startup only |
 
 ---
 
@@ -184,7 +185,7 @@ a run with validation on; no messages.
 ### 18. A lost surface is treated as a lost GPU
 
 **Where:** `Acquire`, `Present` and `Recreate` call `MarkDeviceLost()` for every unexpected result, including
-`VK_ERROR_SURFACE_LOST_KHR`. `DeviceStatus::SurfaceLost` exists and is unused. **Fix:** a pure function maps a
+`VK_ERROR_SURFACE_LOST_KHR`. **Fix:** a pure function maps a
 `VkResult` to one of: fine, dirty, surface lost, device lost. **Test:** a table of every result in [the errors
 table](architecture.md#errors).
 
@@ -202,3 +203,13 @@ hash give two pipelines; a failed creation is retried.
 **Where:** `Present` always uses the graphics queue, but selection accepts a GPU whose only presenting family is a
 different one. **Fix:** require one family that does both graphics and presenting. **Test:** a capability set with
 separate families is rejected with that reason.
+
+### 21. Validation messages are never shown
+
+**Status: fixed**, 2026-12-23.
+
+**Where:** `VulkanContext::createInstance` links its message callback to `VkInstanceCreateInfo` and nowhere else. [That
+one is only used](https://docs.vulkan.org/refpages/latest/refpages/source/VkInstanceCreateInfo.html) while the instance
+is being created or destroyed. The layer runs, but every message in between is dropped, so "zero validation messages"
+is always true. **Fix:** also register the callback with `vkCreateDebugUtilsMessengerEXT`. **Test:** make one wrong call
+on purpose and require exactly one error.

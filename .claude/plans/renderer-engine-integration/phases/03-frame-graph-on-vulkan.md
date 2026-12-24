@@ -23,7 +23,7 @@ machine. Read [`docs/renderer/frame_graph/frame_graph.md`](../../../../docs/rend
 | Action | Files |
 |---|---|
 | Add | `engine/rhi/rendering_types.cppm` (load and store actions, attachments, barriers with real resources), `engine/renderer/common/gpu_profiler.cppm`, `engine/renderer/passes/triangle_pass.cppm`, `engine/vulkan/vulkan_conversions.{cppm,cpp}`, `engine/vulkan/vulkan_timestamp_pool.{cppm,cpp}` |
-| Change | `engine/renderer/frame_graph/*`, `engine/renderer/common/{transient_pool,device,frame_context}.cppm`, `engine/rhi/{barrier_types,backend_concepts}.cppm`, `engine/vulkan/vulkan_{command_list,backend}.*`, `engine/vulkan/vulkan_renderer.cpp`, `tests/CMakeLists.txt`, the mocks, `docs/renderer/frame_graph/frame_graph.md` |
+| Change | `engine/renderer/frame_graph/*`, `engine/renderer/common/{transient_pool,device,frame_context}.cppm`, `engine/rhi/{barrier_types,backend_concepts}.cppm`, `engine/vulkan/vulkan_{command_list,backend}.*`, `engine/vulkan/vulkan_renderer.cpp`, `engine/core/types/application_types.cppm`, `engine/rhi/rhi_types.cppm`, `engine/application/{device_creation_info.cppm,application.cpp}`, `README.md`, `tests/CMakeLists.txt`, the mocks, `docs/renderer/frame_graph/frame_graph.md` |
 
 ## Steps
 
@@ -198,8 +198,42 @@ it changes the command list interface that every later pass uses.
 - **Read a slot's results right after waiting for that slot.** The GPU has finished with it, so reading never stalls.
 - Multiply by `TimestampPeriodNs`, and mask to `TimestampValidBits`. **On your GPU one queue family has 0 valid bits**,
   meaning no timestamps, so check before timing work on that queue.
-- Wrap each pass in `BeginLabel` and `EndLabel` (`vkCmdBeginDebugUtilsLabelEXT`), with the pass's name.
 - `RendererStatistics` gets a list of `{ name, GPU ms, CPU ms }`, smoothed over 30 frames.
+
+**Labels.** Wrap each pass in `BeginLabel` and `EndLabel` (`vkCmdBeginDebugUtilsLabelEXT` and
+`vkCmdEndDebugUtilsLabelEXT`), with the pass's name. The label goes around the pass's barriers too, so a capture shows
+which pass a barrier belongs to. Begin and end a label in the same command list, because step 9 records passes into
+several.
+
+**Labels have one switch, because they run every frame.** Mesa's driver, for one, [allocates a copy of the
+text](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.2/src/vulkan/runtime/vk_debug_utils.c#L369) at each
+begin and frees it at the matching end. Object names need no switch: they cost one allocation when the object is
+created.
+
+```cpp
+struct GraphicsSettings {
+    // ...
+    /** @brief Whether tools such as RenderDoc show each pass by name: on in Debug builds, off in Release.
+     * Running an app with `VULKYRIE_PASS_LABELS=1` or `VULKYRIE_PASS_LABELS=0` overrides it. */
+#if defined(VE_DEBUG)
+    bool EnablePassLabels = true;
+#else
+    bool EnablePassLabels = false;
+#endif
+};
+```
+
+- **It travels like the validation switch.** Add `bool EnablePassLabels` to `DeviceCreationInfo`. `MakeDeviceCreationInfo`
+  copies it and applies the environment variable, as it does for `VULKYRIE_VALIDATION`.
+- **The override is for profiling.** `VULKYRIE_PASS_LABELS=1` gives a Release build named passes in a RenderDoc capture.
+  Document it in `README.md`, beside `VULKYRIE_VALIDATION`.
+- **The backend checks the switch, not the frame graph.** The context works out one `bool` at startup: the switch is on
+  and `vkCmdBeginDebugUtilsLabelEXT` isn't null, which it is when the extension isn't available. `BeginLabel` and
+  `EndLabel` both test that `bool` and return at once when it's false. If they tested different things, a list could end
+  a label it never began, which is invalid.
+- **There's no switch for the extension itself.** `createInstance` turns it on whenever it's available, for object names.
+  A separate switch would allow contradictions, such as labels on with the extension off.
+- Timestamps don't depend on labels. GPU times are reported with labels off.
 
 ### 11. Count the work
 
@@ -220,6 +254,7 @@ scheduling and byte offsets remain), and document attachments, imports and recor
 | Forgetting the read bit when blending | Works on some GPUs, wrong on others |
 | Reading timestamps before the slot's wait | The CPU stalls, or reads results from an older frame |
 | Copying or emitting barriers inside a rendering scope | Invalid. Make it a separate pass |
+| Testing the label switch in only one of `BeginLabel` and `EndLabel` | A label ends that never began. Invalid |
 | Weakening an existing graph test to pass | The tests are right. Fix the graph |
 
 ## Cost
@@ -230,7 +265,8 @@ scheduling and byte offsets remain), and document attachments, imports and recor
 | Extra write barriers | O(accesses) | No | None |
 | Last usage in the pool | O(1) per transient | No | None |
 | Timestamps | 2 per pass | No | None |
-| Labels | 2 calls per pass | No | Only when debug utils is enabled |
+| Labels, on | 2 calls per pass: 0.06 µs in Release (RX 6900 XT) | **Yes**, in the driver: one copy of the text per pass | 0.5 µs per pass; 2.5 µs with validation on |
+| Labels, off | 2 branches per pass | No | None |
 
 ## Tests
 
@@ -240,6 +276,8 @@ scheduling and byte offsets remain), and document attachments, imports and recor
 | `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp` | Back in the build. Add: reuse across frames and within a frame carries the last usage; `TrimUnused` |
 | `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp` | Joined lists equal `Execute`'s events for 1, 2, 7 and 16 workers; one pass; no passes; barriers precede their pass |
 | `tests/src/vulkan/conversion_tests.cpp` | Every stage, access and layout value |
+| `tests/src/application/device_creation_info_tests.cpp` | Add: the label switch is passed on, is on by default in Debug only, and the environment variable overrides it |
+| `tests/src/vulkan/pass_label_tests.cpp` `[gpu]` | Intercept the two Vulkan functions, as `NameRecorder` in `queue_tests.cpp` does. Switch on: every begin has its end in the same list, with the pass's name. Switch off: neither is called. Extension not available: neither is called and nothing crashes. No validation errors |
 | `tests/src/renderer/common/gpu_profiler_tests.cpp` | Valid bits, wrap-around, smoothing, a queue without timestamps |
 | `tests/src/vulkan/frame_graph_tests.cpp` `[gpu]` | Compute writes a texture, another pass blurs it, a third draws it, for 10 frames with synchronisation validation; a removed barrier **is** reported |
 | Golden image | `triangle.png` still matches |
@@ -253,7 +291,8 @@ Run the frame graph benchmarks before and after. `Compile` shouldn't get slower 
       barrier
 - [ ] `frame_graph_resource_tests.cpp` is in the build and passes
 - [ ] Each pass's GPU time is in `RendererStatistics`
-- [ ] A RenderDoc capture shows the pass names
+- [ ] A RenderDoc capture shows the pass names in a Debug build, and in a Release build with `VULKYRIE_PASS_LABELS=1`
+- [ ] With labels off, a frame allocates nothing after warm-up
 
 **Suggestion for the end of this phase:** set up automated builds. The repo has no `.github/workflows`, and from here on
 the `[gpu]` tests can run on the software driver, on any machine.

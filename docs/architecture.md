@@ -149,10 +149,8 @@ graph BT
   Write `import glm;` and never include a glm header: a file that includes glm while importing a module that also
   does merges the two copies, which costs 15–30 s per file.
 - **The global definitions** are PUBLIC on `Vulkyrie::Core`, so every engine file and every consumer compiles with
-  the same set: `VE_EXPORTS`, `VE_DEBUG` (Debug builds), `VE_LOG_LEVEL` and `VE_VK_ENABLE_VALIDATION`, plus
-  `/Zc:preprocessor /EHsc` on MSVC. `VE_VK_ENABLE_VALIDATION` must stay global: it adds a `DebugName` member to
-  `GraphicsPipelineDescriptor` and `ComputePipelineDescriptor` (`rhi/pipeline_types.cppm`), so two files that
-  disagreed on it would disagree on those structs' layout.
+  the same set: `VE_EXPORTS`, `VE_DEBUG` (Debug builds) and `VE_LOG_LEVEL`, plus `/Zc:preprocessor /EHsc` on MSVC. They
+  must stay global: they change code in public modules, so all files have to agree on them.
 
 ## The renderer seam
 

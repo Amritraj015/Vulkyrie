@@ -73,15 +73,15 @@ namespace Vulkyrie {
         const auto &graphicsSettings = mAppSettings.GraphicsSettings;
         const Extent2D windowSize = mPlatform->GetWindowSize();
         const Extent2D frameBufferSize = mPlatform->GetFrameBufferSize();
+        const DeviceCreationInfo info =
+            MakeDeviceCreationInfo(mAppSettings, WindowHandle{ mPlatform->GetWindowHandle(), nullptr }, frameBufferSize, JobSystem::WorkerCount());
 
         VINFO("Application          | {} ({})", mAppSettings.GeneralSettings.Name, mAppSettings.GeneralSettings.Version.ToString());
         VINFO("Engine               | {} (v{})", kEngineName.Data(), kEngineVersionString.Data());
         VINFO("Window Dimensions    | {} x {}", windowSize.Width, windowSize.Height);
         VINFO("Framebuffer Size     | {} x {}", frameBufferSize.Width, frameBufferSize.Height);
         VINFO("Enable V-Sync        | {}", graphicsSettings.EnableVSync);
-
-        const DeviceCreationInfo info =
-            MakeDeviceCreationInfo(mAppSettings, WindowHandle{ mPlatform->GetWindowHandle(), nullptr }, frameBufferSize, JobSystem::WorkerCount());
+        VINFO("Enable Validation    | {}", info.ValidationSettings.Enabled);
 
         // Try to initialzed the renderer.
         mRenderer = CreateRenderer(graphicsSettings.API, info);

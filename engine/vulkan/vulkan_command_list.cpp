@@ -23,7 +23,7 @@ namespace Vulkyrie {
 #undef X
         };
 
-        [[maybe_unused]] VE_INLINE constexpr StaticString ToCommandBufferDebugName(QueueType queueType) {
+        [[nodiscard]] VE_INLINE constexpr StaticString toCommandBufferDebugName(QueueType queueType) {
             return kCommandBufferNames[static_cast<usize>(queueType)];
         }
 
@@ -48,11 +48,7 @@ namespace Vulkyrie {
 
         VE_VK_TRY_CREATE(vkAllocateCommandBuffers(context->Device(), &allocateInfo, &commandBuffer));
 
-#if defined(VE_VK_ENABLE_VALIDATION)
-
-        context->SetDebugName(ToCommandBufferDebugName(queueType), VK_OBJECT_TYPE_COMMAND_BUFFER, reinterpret_cast<u64>(commandBuffer));
-
-#endif
+        context->SetDebugName(toCommandBufferDebugName(queueType), VK_OBJECT_TYPE_COMMAND_BUFFER, reinterpret_cast<u64>(commandBuffer));
 
         return VulkanCommandList{ context, commandBuffer, queueType };
     }

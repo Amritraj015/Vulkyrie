@@ -171,7 +171,7 @@ slot's value already reached.
 | Work | Thread |
 |---|---|
 | Window events, layers, scene edits, UI, every `Renderer` call | Main |
-| Submitting to a queue | Main. Vulkan requires one thread at a time per queue; Debug builds assert it's always the same one |
+| Submitting, presenting, waiting for the GPU to be idle | Main. Vulkan requires one thread at a time per queue; Debug builds assert it's the thread that created the queues |
 | Reading files | One I/O thread in `AssetServer` |
 | Decompressing, copying into upload memory, culling, recording passes | Job workers |
 
@@ -181,8 +181,9 @@ slot's value already reached.
 - **Per-worker storage** is indexed by `JobSystem::CurrentWorkerIndex()`: 0 is the main thread, 1 to N the pool. Arrays
   are sized by `JobSystem::WorkerCount()`.
 - **A render thread isn't built, but nothing blocks one.** `FramePacket` is self-contained, resource calls are already
-  recorded as requests, and `Render` is one function. Adding it means keeping two or three packets instead of one and
-  moving steps 7–15 to that thread.
+  recorded as requests, and `Render` is one function. Adding it means keeping two or three packets instead of one,
+  moving steps 7–15 to that thread, and making it the queues' thread until it ends, when the main thread takes over to
+  shut down.
 
 ## Errors
 
@@ -206,9 +207,17 @@ slot's value already reached.
 | Either: `VK_ERROR_SURFACE_LOST_KHR` | Not signalled | Recreate the surface and the swapchain, not the device |
 | Either: `VK_ERROR_DEVICE_LOST` | — | `MarkDeviceLost()`, return `DeviceLost` |
 
+**Validation is on in Debug builds and off in Release.** `VULKYRIE_VALIDATION=1` or `=0` overrides that for one run, in
+either build.
+
 **Validation layers warn; they never stop the app.** A missing layer logs a warning that names the fix (install the
-layer, or set `VK_ADD_LAYER_PATH`, which a shell may export but an app started from an IDE doesn't see). Object names
-and pass labels use `VK_EXT_debug_utils`, which works without the layer.
+layer, or set `VK_ADD_LAYER_PATH`, which a shell may export but an app started from an IDE doesn't see).
+
+**Object names are on in every build; pass labels are on in Debug and off in Release.** Both use `VK_EXT_debug_utils`,
+which works without the validation layer. The engine turns the extension on whenever it's available and starts without
+it otherwise. A name costs one small allocation when the object is created. A label costs one per pass, every frame,
+which is why labels have a switch: `GraphicsSettings::EnablePassLabels` ([phase 3, step
+10](phases/03-frame-graph-on-vulkan.md#10-time-and-label-every-pass)).
 
 ## Conventions
 
@@ -230,7 +239,8 @@ and pass labels use `VK_EXT_debug_utils`, which works without the layer.
 Checked in review for every phase.
 
 1. **Nothing in the frame loop allocates.** Use fixed arrays, the frame arena, or a vector that keeps its capacity. A
-   test counts allocations after warm-up.
+   test counts allocations after warm-up. The one exception is pass labels, where the driver allocates; the test runs
+   with them off.
 2. **Above the backend, pass handles and indices**, never API pointers.
 3. **Only `RendererImpl` knows the frame index.** Everything else receives it.
 4. **Every `VkResult` in the frame loop is checked.**

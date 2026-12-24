@@ -587,7 +587,7 @@ StatusCode Initialize();
 void WaitIdle() const;
 const DeviceCapabilities &GetCapabilities() const;
 bool DeviceLost() const;   void MarkDeviceLost();
-Queue &GraphicsQueue();    Queue &ComputeQueue();   Queue &TransferQueue();
+Queue &GraphicsQueue();    Queue &ComputeQueue();   Queue &TransferQueue();   // may use the same GPU queue
 DescriptorHeap &Heap();
 
 Image        CreateImage(const TextureDescriptor &, StaticString name);
