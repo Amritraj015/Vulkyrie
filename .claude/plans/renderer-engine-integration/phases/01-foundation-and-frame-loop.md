@@ -291,6 +291,9 @@ GPU](../architecture.md#lifetimes-on-the-gpu) first; both existing bugs here com
 
 ### 8. Write the frame loop
 
+**Status: done**, 2026-12-25. `mSwapchainDirty`, `updateSwapchain()` and `resultForSkippedFrame()` come with step 9. Until then
+`OnFrameBufferResized` recreates the swapchain.
+
 ```cpp
 FrameResult RendererImpl<B>::Render() {
     if (mDevice.DeviceLost()) return FrameResult::DeviceLost;
@@ -330,7 +333,11 @@ FrameResult RendererImpl<B>::Render() {
 - `mSlotTarget` starts at 0, which the timeline has already passed.
 - Move the drawing half of `test()` into a temporary `RecordTriangle(VulkanCommandList &, ...)` in
   `vulkan_renderer.cpp`, called behind `if constexpr (B::kType == GraphicsAPI::Vulkan)`. Phase 3 deletes it.
-- Replace the two per-frame `RendererVector`s with `std::array`.
+  It gets its pipeline from `VulkanContext::GetGraphicsPipeline()`, which goes at the same time.
+- Every frame in flight uses the same depth image, so its barrier must wait for the previous frame's depth writes: both
+  fragment test stages and `DEPTH_STENCIL_ATTACHMENT_WRITE` as the source. [The Vulkan
+  guide](https://docs.vulkan.org/guide/latest/synchronization_examples.html) has the same case.
+- Replace the per-frame `RendererVector`s with `std::array`.
 
 ### 9. Resize, minimise and errors
 
@@ -370,12 +377,10 @@ stateDiagram-v2
 
 - Add the queue, pool, swapchain and context functions from [api-design.md](../api-design.md#the-backend-interface) that
   exist after steps 4–8. Command functions arrive in phase 3 with the passes that need them.
-- Remove `test()`, `kUsesBindlessHeap` and `kHasTimelineSync`.
-- Update the three mocks to match. The mock queue counts values and records `Submit(n)` and `Wait(n)` events.
+- Remove `kUsesBindlessHeap` and `kHasTimelineSync`.
+- Update the mocks to match.
 - In `vulkan_renderer.cpp`, add `template class` lines for `Device`, `FrameContext`, `DeletionQueue`, `TransientPool`
   and `TransientRegistry` with `VulkanBackend`.
-- Delete from the context: `test()`, `createSynchronizationResources`, `frameIndex`, `nextSignalValue`,
-  `MaxFramesInFlight`.
 
 ## Common mistakes
 

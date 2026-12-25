@@ -120,22 +120,80 @@ export namespace Vulkyrie::RendererTests {
 
     struct MockSemaphoreSubmit final {};
 
+    /** @brief Records what whole frames ask of the backend, and makes things go wrong.
+     *
+     * A renderer owns its context, so a test can't reach it. Pass the address of one of these as
+     * `DeviceCreationInfo::WindowHandle`'s `NativeDisplay` instead. It must outlive the renderer. */
+    struct MockDisplay final {
+        /** @brief What the backend was asked to do, in order: `Wait(value)`, `Acquire(image)`, `Submit(value)`, `Present(image)`,
+         * `CreateImage(id)` and `DestroyImage(id)`. A failed acquire is `Acquire(0)`. */
+        std::vector<std::string> Events;
+
+        /** @brief How many command lists each submit had. */
+        std::vector<usize> SubmittedLists;
+
+        /** @brief The device is lost by the first event that starts with this. Empty never loses it. */
+        std::string LoseDeviceAt;
+
+        /** @brief What `MockContext::DeviceLost` returns. */
+        bool DeviceLost = false;
+
+        /** @brief Makes `MockContext::CreateImage` fail. */
+        bool FailCreateImage = false;
+
+        /** @brief Makes `MockSwapchain::Acquire` fail, as when the window was resized. */
+        bool FailAcquire = false;
+
+        /** @brief Makes `MockSwapchain::Present` fail, as when the window was resized. */
+        bool FailPresent = false;
+
+        /** @brief Makes acquired images suboptimal. */
+        bool SubOptimal = false;
+
+        /** @brief Adds an event, which may lose the device.
+         * @param name What happened.
+         * @param argument The value or id it happened to. */
+        void Record(std::string_view name, u64 argument) {
+            Events.push_back(std::string(name) + "(" + std::to_string(argument) + ")");
+
+            if (!LoseDeviceAt.empty() && Events.back().starts_with(LoseDeviceAt)) {
+                DeviceLost = true;
+            }
+        }
+    };
+
     class MockQueue final {
     public:
         /** @brief Constructs the queue for one role.
-         * @param type The role `Type` returns. */
-        explicit MockQueue(QueueType type)
-            : mType(type) {
+         * @param type The role `Type` returns.
+         * @param display Records the submits and waits. May be null. */
+        explicit MockQueue(QueueType type, MockDisplay *display = nullptr)
+            : pDisplay(display)
+            , mType(type) {
         }
 
         /** @brief Templated on the list type so one queue serves every mock backend, whichever command list it
-         * pairs with. */
+         * pairs with.
+         * @param lists Only counted.
+         * @returns The submit's value. The first is 1. */
         template <typename TCommandList>
-        [[nodiscard]] u64 Submit(std::span<const TCommandList *const>, std::span<const MockSemaphoreSubmit>, std::span<const MockSemaphoreSubmit>) {
-            return 0;
+        [[nodiscard]] u64 Submit(std::span<const TCommandList *const> lists, std::span<const MockSemaphoreSubmit>, std::span<const MockSemaphoreSubmit>) {
+            ++mLastValue;
+
+            if (nullptr != pDisplay) {
+                pDisplay->SubmittedLists.push_back(lists.size());
+                pDisplay->Record("Submit", mLastValue);
+            }
+
+            return mLastValue;
         }
 
-        void WaitValue(u64) const {
+        /** @brief Returns at once.
+         * @param value Only recorded. */
+        void WaitValue(u64 value) const {
+            if (nullptr != pDisplay) {
+                pDisplay->Record("Wait", value);
+            }
         }
 
         [[nodiscard]] QueueType Type() const noexcept {
@@ -143,16 +201,23 @@ export namespace Vulkyrie::RendererTests {
         }
 
     private:
+        /** @brief Records the submits and waits. May be null. */
+        MockDisplay *pDisplay = nullptr;
+
+        /** @brief The value of the last submit. */
+        u64 mLastValue = 0;
+
         QueueType mType;
     };
-
-    class MockSwapchain;
 
     /** @brief Hands out ids rather than real GPU handles, and counts how many of each resource kind it created -
      * that count is what the pool tests assert on to prove reuse actually happened. */
     class MockContext final {
     public:
-        explicit MockContext(const DeviceCreationInfo &) {
+        /** @brief Constructs the context.
+         * @param info Its `NativeDisplay` is null or a `MockDisplay`. The rest is ignored. */
+        explicit MockContext(const DeviceCreationInfo &info)
+            : pDisplay(static_cast<MockDisplay *>(info.WindowHandle.NativeDisplay)) {
         }
 
         [[nodiscard]] StatusCode Initialize() {
@@ -160,11 +225,17 @@ export namespace Vulkyrie::RendererTests {
         }
 
         [[nodiscard]] std::expected<MockImage, StatusCode> CreateImage(const TextureDescriptor &) {
-            if (FailResourceCreates) {
+            if (FailResourceCreates || (nullptr != pDisplay && pDisplay->FailCreateImage)) {
                 return std::unexpected(StatusCode::FailedToCreateVulkanImage);
             }
 
-            return MockImage{ .Id = ++mImagesCreated };
+            ++mImagesCreated;
+
+            if (nullptr != pDisplay) {
+                pDisplay->Record("CreateImage", mImagesCreated);
+            }
+
+            return MockImage{ .Id = mImagesCreated };
         }
 
         [[nodiscard]] std::expected<MockBuffer, StatusCode> CreateBuffer(const BufferDescriptor &) {
@@ -193,6 +264,10 @@ export namespace Vulkyrie::RendererTests {
 
         void DestroyImage(MockImage image) {
             DestroyedImages.push_back(image.Id);
+
+            if (nullptr != pDisplay && image.Valid()) {
+                pDisplay->Record("DestroyImage", image.Id);
+            }
         }
 
         void DestroyBuffer(MockBuffer) {
@@ -217,8 +292,9 @@ export namespace Vulkyrie::RendererTests {
         void MarkDeviceLost() {
         }
 
-        /** @brief Templated on the list type for the same reason as `MockQueue::Submit`. */
-        template <typename TCommandList> void test(TCommandList &, MockSwapchain &, const MockImage &) {
+        /** @brief Returns what records whole frames, or null. */
+        [[nodiscard]] MockDisplay *Display() const noexcept {
+            return pDisplay;
         }
 
         [[nodiscard]] MockQueue &GraphicsQueue() {
@@ -272,7 +348,7 @@ export namespace Vulkyrie::RendererTests {
         }
 
         [[nodiscard]] bool DeviceLost() const {
-            return false;
+            return nullptr != pDisplay && pDisplay->DeviceLost;
         }
 
         [[nodiscard]] bool ContextCreated() const {
@@ -331,9 +407,12 @@ export namespace Vulkyrie::RendererTests {
     private:
         DeviceCapabilities mCapabilities{};
 
-        MockQueue mGraphicsQueue{ QueueType::Graphics };
-        MockQueue mComputeQueue{ QueueType::Compute };
-        MockQueue mTransferQueue{ QueueType::Transfer };
+        /** @brief Records whole frames. May be null. Declared before the queues, which copy it. */
+        MockDisplay *pDisplay = nullptr;
+
+        MockQueue mGraphicsQueue{ QueueType::Graphics, pDisplay };
+        MockQueue mComputeQueue{ QueueType::Compute, pDisplay };
+        MockQueue mTransferQueue{ QueueType::Transfer, pDisplay };
 
         /** @brief Mutable because the sizing queries are const, the way a real backend's are. */
         mutable u32 mMemoryQueries = 0;
@@ -354,7 +433,7 @@ export namespace Vulkyrie::RendererTests {
             /** @brief The image to draw into. Null if `Acquire` failed. */
             MockImage Image{};
 
-            /** @brief Always false: the size never stops matching a window. */
+            /** @brief Copied from `MockDisplay::SubOptimal`. */
             bool SubOptimal = false;
 
             /** @brief Returns whether `Acquire` succeeded. */
@@ -374,12 +453,13 @@ export namespace Vulkyrie::RendererTests {
         };
 
         /** @brief Creates a swapchain.
-         * @param context Ignored, because there is no device to create anything on.
+         * @param context Its display decides which calls fail, if it has one.
          * @param extents The size to take.
          * @param vsync What `VSync` returns. Nothing is presented, so it changes nothing else.
          * @returns The swapchain, or `InvalidSizeForVulkanSwapchain` if the size is empty. */
-        [[nodiscard]] static std::expected<MockSwapchain, StatusCode> Create([[maybe_unused]] MockContext *context, Extent2D extents, bool vsync) {
+        [[nodiscard]] static std::expected<MockSwapchain, StatusCode> Create(MockContext *context, Extent2D extents, bool vsync) {
             MockSwapchain swapchain;
+            swapchain.pDisplay = context->Display();
 
             if (const StatusCode code = swapchain.Recreate(extents, vsync); StatusCode::Successful != code) {
                 return std::unexpected(code);
@@ -424,23 +504,33 @@ export namespace Vulkyrie::RendererTests {
         }
 
         /** @brief Hands out the images in turn, with ids counting up from 1.
-         * @returns The next image, or an invalid one once destroyed. */
+         * @returns The next image, or an invalid one once destroyed, once the device is lost, or if `MockDisplay::FailAcquire` is set. */
         [[nodiscard]] AcquiredImage Acquire() {
-            if (0 == mExtents.Width) {
+            const bool fails = 0 == mExtents.Width || (nullptr != pDisplay && pDisplay->FailAcquire);
+            const u32 id = fails ? 0 : mNextImage + 1;
+
+            if (nullptr != pDisplay) {
+                pDisplay->Record("Acquire", id);
+            }
+
+            if (fails || (nullptr != pDisplay && pDisplay->DeviceLost)) {
                 return {};
             }
 
-            const u32 id = mNextImage + 1;
             mNextImage = id % ImageCount();
 
-            return AcquiredImage{ .Image = MockImage{ .Id = id } };
+            return AcquiredImage{ .Image = MockImage{ .Id = id }, .SubOptimal = nullptr != pDisplay && pDisplay->SubOptimal };
         }
 
         /** @brief Shows nothing.
          * @param image The image to present.
-         * @returns Whether the image is valid. */
+         * @returns Whether the image is valid and `MockDisplay::FailPresent` isn't set. */
         [[nodiscard]] bool Present(const AcquiredImage &image) {
-            return image.Valid();
+            if (nullptr != pDisplay) {
+                pDisplay->Record("Present", image.Image.Id);
+            }
+
+            return image.Valid() && (nullptr == pDisplay || !pDisplay->FailPresent);
         }
 
         /** @brief Forgets the size, so `Acquire` fails. */
@@ -449,6 +539,9 @@ export namespace Vulkyrie::RendererTests {
         }
 
     private:
+        /** @brief Records what is shown and decides which calls fail. May be null. */
+        MockDisplay *pDisplay = nullptr;
+
         /** @brief The size last accepted by `Recreate`. */
         Extent2D mExtents{};
 

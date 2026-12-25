@@ -84,27 +84,62 @@ export namespace Vulkyrie {
         }
 
         FrameResult Render() override {
-            const u32 currentSlot = mStats.FrameIndex % B::kFramesInFlight;
+            // If the device is lost, we can't do anything,
+            // so let the application know immediately.
+            if (mDevice.DeviceLost()) {
+                return FrameResult::DeviceLost;
+            }
 
-            mDevice.Context().GraphicsQueue().WaitValue(mStats.FrameIndex + 1);
-            mDevice.GetDeletionQueue().BeginSlot(currentSlot);
+            const u32 slot = mStats.FrameIndex % B::kFramesInFlight;
+            auto &queue = mDevice.GraphicsQueue();
+            queue.WaitValue(mSlotTarget[slot]);
 
+            // Try and acquire the swapchain image:
+            // stays empty without a window,
+            // and `Submit` skips its null semaphores.
+            typename B::Swapchain::AcquiredImage image{};
+
+            if (mSwapchain.has_value()) {
+                image = mSwapchain->Acquire();
+
+                // This must be done before anything below,
+                // so that a skipped frame changes nothing.
+                if (!image.Valid()) {
+                    return mDevice.DeviceLost() ? FrameResult::DeviceLost : FrameResult::Skipped;
+                }
+            }
+
+            mDevice.GetDeletionQueue().BeginSlot(slot);
             mDevice.Transients().ResetFrame();
             mFrameGraph.Reset();
 
-            auto &frame = mFrames[currentSlot];
+            auto &frame = mFrames[slot];
             frame.BeginFrame(mStats.FrameIndex);
 
             mFrameGraph.Compile();
             mFrameGraph.Execute(frame);
 
+            // TODO: This is temporary for testing purposes,
+            // TODO: Will need to remove this once the renderer is more generic.
+            if constexpr (GraphicsAPI::Vulkan == B::kType) {
+                if (mSwapchain.has_value()) {
+                    RecordTriangle(frame.AcquireCommandList(0, QueueType::Graphics), mDevice.Context(), image.Image, mDepthImage);
+                }
+            }
+
+            frame.EndFrame();
+
+            const std::array waits{ image.AcquireWait() };
+            const std::array signals{ image.PresentSignal() };
+            mSlotTarget[slot] = queue.Submit(frame.Lists(QueueType::Graphics), waits, signals);
+
             if (mSwapchain.has_value()) {
-                mDevice.Context().test(frame.AcquireCommandList(0, QueueType::Graphics), *mSwapchain, mDepthImage);
+                (void)mSwapchain->Present(image);
             }
 
             ++mStats.FrameIndex;
 
-            return FrameResult::Rendered;
+            return mDevice.DeviceLost() ? FrameResult::DeviceLost : FrameResult::Rendered;
         }
 
         VE_INLINE void WaitIdle() override {
@@ -173,6 +208,10 @@ export namespace Vulkyrie {
         RendererStatistics mStats;
         FrameGraph<B> mFrameGraph;
         std::array<FrameContext<B>, B::kFramesInFlight> mFrames;
+
+        /** @brief What `Submit` returned for each slot's last frame. Reaching it means that the GPU has finished with the slot. 0 has
+         * always been reached. */
+        std::array<u64, B::kFramesInFlight> mSlotTarget{};
     };
 
 } // namespace Vulkyrie

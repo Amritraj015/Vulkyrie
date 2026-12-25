@@ -38,8 +38,9 @@ regression test first and see it fail; if it passes, the entry is wrong and shou
 
 ### 2. Deleted objects are freed before the wait
 
-**Status: partly fixed**, 2026-12-25. `Render()` waits before it frees. Step 8 adds the acquire between the two, and the
-test.
+**Status: fixed**, 2026-12-25. A test covers the order of the wait, the acquire, the submit and the present. The rest of the
+test comes with [phase 3, step 8](phases/03-frame-graph-on-vulkan.md): until then nothing deletes an object through the
+renderer, so a test can't see when one is freed.
 
 **Where:** `RendererImpl<B>::Render()` calls `Collect` first; the GPU wait happens later, inside `test()`. **Fix:** wait
 → acquire → free ([phase 1, step 8](phases/01-foundation-and-frame-loop.md)). **Test:** the mock context records events.

@@ -94,7 +94,6 @@ namespace Vulkyrie {
          * The `Destroy` functions free at once, so the GPU must be finished with the resource. `DeletionQueue` delays them until then. */
         template <typename B>
         concept RendererBackendContextOps = requires(typename B::Context &c,
-                                                     typename B::CommandList &cl,
                                                      const typename B::Context &cb,
                                                      const TextureDescriptor &td,
                                                      const BufferDescriptor &bd,
@@ -106,13 +105,7 @@ namespace Vulkyrie {
                                                      const typename B::Buffer &buffer,
                                                      const typename B::Sampler &sampler,
                                                      const typename B::Pipeline &pipeline,
-                                                     const typename B::ShaderModule &shaderModule,
-
-                                                     /** -------------------------------------------------------------- */
-                                                     // TODO: remove this once test function is removed.
-                                                     typename B::Swapchain &s
-                                                     /** -------------------------------------------------------------- */
-        ) {
+                                                     const typename B::ShaderModule &shaderModule) {
             {
                 /** Creates the device and its queues. Call it before anything that uses the GPU. */
                 c.Initialize()
@@ -174,9 +167,6 @@ namespace Vulkyrie {
             { c.GraphicsQueue() } -> std::same_as<typename B::Queue &>;
             { c.ComputeQueue() } -> std::same_as<typename B::Queue &>;
             { c.TransferQueue() } -> std::same_as<typename B::Queue &>;
-
-            // TODO: remove this.
-            { c.test(cl, s, image) } -> std::same_as<void>;
         };
 
         /** @brief What a command list must do. Only one thread at a time may record into it. */

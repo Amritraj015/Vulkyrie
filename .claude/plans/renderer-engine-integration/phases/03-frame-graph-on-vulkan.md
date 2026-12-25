@@ -173,7 +173,8 @@ void AddTrianglePass(FrameGraph<B> &graph, FrameGraphHandle<FrameGraphTexture<B>
 - **On resize, old sizes leave unused images in the pool.** Call `TransientPool::TrimUnused(8)` once per frame; nothing
   calls it today.
 - Record with `Execute()`: one thread, barriers in place.
-- Delete `RecordTriangle`, the depth image in `RendererImpl`, and the last hand-written barrier.
+- Delete `RecordTriangle`, `VulkanContext::GetGraphicsPipeline()`, the depth image in `RendererImpl`, and the last
+  hand-written barrier.
 
 ### 9. Parallel recording that's correct
 
@@ -285,6 +286,7 @@ scheduling and byte offsets remain), and document attachments, imports and recor
 | `tests/src/renderer/frame_graph/frame_graph_tests.cpp` | Add: write → write; read → read; imported initial and final states; attachments declare their usage; size mismatch |
 | `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp` | Back in the build. Add: reuse across frames and within a frame carries the last usage; `TrimUnused` |
 | `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp` | Joined lists equal `Execute`'s events for 1, 2, 7 and 16 workers; one pass; no passes; barriers precede their pass; a worker that records two groups resets its pool once |
+| `tests/src/renderer/renderer_impl_tests.cpp` | Add: after a resize, the old depth image is destroyed only after the wait for the slot that last used it ([bug 2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait)). Replace the test that uses `RecordTriangle` |
 | `tests/src/vulkan/conversion_tests.cpp` | Every stage, access and layout value |
 | `tests/src/application/device_creation_info_tests.cpp` | Add: the label switch is passed on, is on by default in Debug only, and the environment variable overrides it |
 | `tests/src/vulkan/pass_label_tests.cpp` `[gpu]` | Intercept the two Vulkan functions, as `NameRecorder` in `queue_tests.cpp` does. Switch on: every begin has its end in the same list, with the pass's name. Switch off: neither is called. Extension not available: neither is called and nothing crashes. No validation errors |

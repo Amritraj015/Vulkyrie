@@ -152,7 +152,10 @@ namespace Vulkyrie {
         StatusCode SetDebugName(StaticString name, VkObjectType objectType, u64 objectHandle);
 
         // TODO: remove this.
-        void test(VulkanCommandList &list, VulkanSwapchain &swapchain, const VulkanImage &depthImage);
+        /** @brief Returns the triangle's pipeline. Only for `RecordTriangle`. */
+        [[nodiscard]] VE_INLINE VkPipeline GetGraphicsPipeline() const noexcept {
+            return mVkGraphicsPipeline;
+        }
 
     private:
         VulkanHostAllocator mHostAllocator{};
@@ -186,10 +189,6 @@ namespace Vulkyrie {
         VkShaderModule mVkFragmentShaderModule{ VK_NULL_HANDLE };
         VkPipeline mVkGraphicsPipeline{ VK_NULL_HANDLE };
         VkPipelineCache mVkPipelineCache{ VK_NULL_HANDLE };
-
-        u32 MaxFramesInFlight{ 2 };
-        u32 nextSignalValue{ MaxFramesInFlight + 1 };
-        // ------------------------------------
 
         bool mContextCreated{ false };
 
