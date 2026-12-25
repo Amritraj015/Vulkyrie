@@ -9,20 +9,17 @@ import vulkyrie.platform.events.event;
 import vulkyrie.platform.events.enums.event_category;
 import vulkyrie.platform.events.enums.event_type;
 import vulkyrie.core.types;
+import vulkyrie.core.types.application_types;
 
 export namespace Vulkyrie {
     class FrameBufferResizedEvent : public Event {
     public:
-        FrameBufferResizedEvent(const u32 width, const u32 height)
-            : Width(width)
-            , Height(height) {
+        FrameBufferResizedEvent(Extent2D extents)
+            : Extents(extents) {
         }
 
-        /** @brief The new width of the framebuffer, in pixels. */
-        const u32 Width;
-
-        /** @brief The new height of the framebuffer, in pixels. */
-        const u32 Height;
+        /** @brief The new extents of the framebuffer, in pixels. */
+        const Extent2D Extents;
 
         [[nodiscard]] VE_INLINE i32 GetCategoryFlags() const override {
             return _categoryFlags;
@@ -33,7 +30,7 @@ export namespace Vulkyrie {
         }
 
         [[nodiscard]] VE_INLINE std::string ToString() const override {
-            return std::format("FrameBufferResizedEvent: {}x{}", Width, Height);
+            return std::format("FrameBufferResizedEvent: {}x{}", Extents.Width, Extents.Height);
         }
 
         /** @brief Gets the static event type for this event class.

@@ -21,28 +21,32 @@ export namespace Vulkyrie {
         u32 Width{ 0 };
         u32 Height{ 0 };
 
-        Extent2D() = default;
+        constexpr Extent2D() = default;
 
-        Extent2D(u32 width, u32 height)
+        explicit constexpr Extent2D(u32 width, u32 height) noexcept
             : Width(width)
             , Height(height) {
         }
+
+        friend constexpr bool operator==(const Extent2D &, const Extent2D &) = default;
     };
 
     struct Extent3D final : Extent2D {
         u32 Depth{ 0 };
 
-        Extent3D() = default;
+        constexpr Extent3D() = default;
 
-        Extent3D(Extent2D extent2D, u32 depth)
+        explicit constexpr Extent3D(Extent2D extent2D, u32 depth) noexcept
             : Extent2D(extent2D.Width, extent2D.Height)
             , Depth(depth) {
         }
 
-        Extent3D(u32 width, u32 height, u32 depth)
+        explicit constexpr Extent3D(u32 width, u32 height, u32 depth) noexcept
             : Extent2D(width, height)
             , Depth(depth) {
         }
+
+        friend constexpr bool operator==(const Extent3D &, const Extent3D &) = default;
     };
 
     struct WindowProps final {

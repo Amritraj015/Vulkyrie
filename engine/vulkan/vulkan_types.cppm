@@ -359,6 +359,7 @@ namespace Vulkyrie {
 
     struct VulkanDeviceFeatureSet final {
         bool SamplerAnisotropy = false;
+        bool ImageCubeArray = false;
         bool IndependentBlend = false;
         bool MultiDrawIndirect = false;
         bool ShaderInt16 = false;

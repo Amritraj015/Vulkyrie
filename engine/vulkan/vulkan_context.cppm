@@ -105,13 +105,20 @@ namespace Vulkyrie {
 
         StatusCode Initialize();
 
-        [[nodiscard]] VulkanImage CreateImage(const TextureDescriptor &descriptor);
-        [[nodiscard]] VulkanBuffer CreateBuffer(const BufferDescriptor &descriptor);
-        [[nodiscard]] VulkanSampler CreateSampler(const SamplerDescriptor &descriptor);
-        [[nodiscard]] VulkanShaderModule CreateShaderModule(const ShaderBlob &blob);
-        [[nodiscard]] VulkanPipeline CreateGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor);
-        [[nodiscard]] VulkanPipeline CreateComputePipeline(const ComputePipelineDescriptor &descriptor);
+        /** @brief Creates an image, its memory, and one view of all its mips and layers.
+         *
+         * An image that is only copied to or from has no view, because Vulkan doesn't allow one.
+         * @param descriptor The image to create. `Layers` must suit `Dimension`, and a cube map's width and height must be equal.
+         * @returns The image, which `DestroyImage` must destroy, or the status code of the step that failed. */
+        [[nodiscard]] std::expected<VulkanImage, StatusCode> CreateImage(const TextureDescriptor &descriptor);
+        [[nodiscard]] std::expected<VulkanBuffer, StatusCode> CreateBuffer(const BufferDescriptor &descriptor);
+        [[nodiscard]] std::expected<VulkanSampler, StatusCode> CreateSampler(const SamplerDescriptor &descriptor);
+        [[nodiscard]] std::expected<VulkanShaderModule, StatusCode> CreateShaderModule(const ShaderBlob &blob);
+        [[nodiscard]] std::expected<VulkanPipeline, StatusCode> CreateGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor);
+        [[nodiscard]] std::expected<VulkanPipeline, StatusCode> CreateComputePipeline(const ComputePipelineDescriptor &descriptor);
 
+        /** @brief Destroys an image, its view and its memory at once, so the GPU must be finished with it.
+         * @param image An image from `CreateImage`, never one of the swapchain's. A null image is ignored. */
         void DestroyImage(VulkanImage image);
         void DestroyBuffer(VulkanBuffer buffer);
         void DestroySampler(VulkanSampler sampler);

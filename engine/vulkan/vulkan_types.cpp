@@ -374,8 +374,9 @@ namespace Vulkyrie {
     std::string VulkanDeviceFeatureSet::ToString() const {
         std::string text = "Features:\n";
 
-        text += std::format("  Core           : sampler anisotropy {}, independent blend {}, multi draw indirect {}, BC compression {}\n",
+        text += std::format("  Core           : sampler anisotropy {}, cube map arrays {}, independent blend {}, multi draw indirect {}, BC compression {}\n",
                             SamplerAnisotropy,
+                            ImageCubeArray,
                             IndependentBlend,
                             MultiDrawIndirect,
                             TextureCompressionBC);

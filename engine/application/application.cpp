@@ -190,7 +190,7 @@ namespace Vulkyrie {
     bool Application::OnFrameBufferResized(const FrameBufferResizedEvent &event) {
         // The window exists before the renderer does.
         if (nullptr != mRenderer) {
-            mRenderer->OnWindowResize(event.Width, event.Height);
+            return mRenderer->OnFrameBufferResized(event.Extents);
         }
 
         return false;

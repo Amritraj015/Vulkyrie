@@ -13,6 +13,7 @@ import vulkyrie.rhi.pipeline_types;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.resource_types;
 
 namespace Vulkyrie {
 
@@ -122,6 +123,97 @@ namespace Vulkyrie {
     } // namespace detail
 
     /**
+     * @brief Maps RHI texture dimensions to the Vulkan image type.
+     * @param dimensions Dimensions to map.
+     * @returns The matching VkImageType; VK_IMAGE_TYPE_2D for a cube map, whose faces are 2D layers.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkImageType ToVkImageType(TextureDimensions dimensions) noexcept {
+        switch (dimensions) {
+            case TextureDimensions::Texture1D:
+            case TextureDimensions::Texture1DArray:
+                return VK_IMAGE_TYPE_1D;
+            case TextureDimensions::Texture2D:
+            case TextureDimensions::Texture2DArray:
+            case TextureDimensions::CubeMap:
+            case TextureDimensions::CubeMapArray:
+                return VK_IMAGE_TYPE_2D;
+            case TextureDimensions::Texture3D:
+                return VK_IMAGE_TYPE_3D;
+        }
+
+        return VK_IMAGE_TYPE_2D;
+    }
+
+    /**
+     * @brief Maps RHI texture dimensions to the type of a Vulkan view that covers the whole image.
+     * @param dimensions Dimensions to map.
+     * @returns The matching VkImageViewType.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkImageViewType ToVkImageViewType(TextureDimensions dimensions) noexcept {
+        switch (dimensions) {
+            case TextureDimensions::Texture1D:
+                return VK_IMAGE_VIEW_TYPE_1D;
+            case TextureDimensions::Texture1DArray:
+                return VK_IMAGE_VIEW_TYPE_1D_ARRAY;
+            case TextureDimensions::Texture2D:
+                return VK_IMAGE_VIEW_TYPE_2D;
+            case TextureDimensions::Texture2DArray:
+                return VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+            case TextureDimensions::Texture3D:
+                return VK_IMAGE_VIEW_TYPE_3D;
+            case TextureDimensions::CubeMap:
+                return VK_IMAGE_VIEW_TYPE_CUBE;
+            case TextureDimensions::CubeMapArray:
+                return VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
+        }
+
+        return VK_IMAGE_VIEW_TYPE_2D;
+    }
+
+    /**
+     * @brief Tests whether an image of the given dimensions can have this many layers.
+     * @param dimensions Dimensions of the image.
+     * @param layers Number of layers to test.
+     * @returns True for any number but 0 in an array, 6 in a cube map, a multiple of 6 in an array of them, and 1 otherwise.
+     */
+    [[nodiscard]] VE_INLINE constexpr bool HasValidLayers(TextureDimensions dimensions, u32 layers) noexcept {
+        switch (dimensions) {
+            case TextureDimensions::Texture1D:
+            case TextureDimensions::Texture2D:
+            case TextureDimensions::Texture3D:
+                return 1 == layers;
+            case TextureDimensions::Texture1DArray:
+            case TextureDimensions::Texture2DArray:
+                return layers > 0;
+            case TextureDimensions::CubeMap:
+                return 6 == layers;
+            case TextureDimensions::CubeMapArray:
+                return layers > 0 && 0 == layers % 6;
+        }
+
+        return false;
+    }
+
+    /**
+     * @brief Maps RHI texture usages to the Vulkan usage mask.
+     * @param usage Usages to map, in any combination.
+     * @returns The mask, with one bit for each usage.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkImageUsageFlags ToVkImageUsage(TextureUsage usage) noexcept {
+        VkImageUsageFlags flags = 0;
+
+        if (HasFlag(usage, TextureUsage::Sampled)) flags |= VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (HasFlag(usage, TextureUsage::Storage)) flags |= VK_IMAGE_USAGE_STORAGE_BIT;
+        if (HasFlag(usage, TextureUsage::RenderTarget)) flags |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (HasFlag(usage, TextureUsage::DepthStencil)) flags |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        if (HasFlag(usage, TextureUsage::CopySrc)) flags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        if (HasFlag(usage, TextureUsage::CopyDst)) flags |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (HasFlag(usage, TextureUsage::TransientAttach)) flags |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+
+        return flags;
+    }
+
+    /**
      * @brief Maps an RHI format to the Vulkan format the backend creates resources with.
      * @param format Format to map.
      * @returns The matching VkFormat; VK_FORMAT_UNDEFINED for Format::Undefined.
@@ -167,6 +259,39 @@ namespace Vulkyrie {
             default:
                 return VK_SAMPLE_COUNT_1_BIT;
         }
+    }
+
+    /**
+     * @brief Describes an image to Vulkan, both to create it and to ask how much memory it needs.
+     * @param descriptor The image to describe. Its layers must pass `HasValidLayers`, and a cube map's width and height must be equal.
+     * @returns The create info, for an image only the GPU reads and writes.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkImageCreateInfo ToVkImageCreateInfo(const TextureDescriptor &descriptor) noexcept {
+        const bool isCube = TextureDimensions::CubeMap == descriptor.Dimension || TextureDimensions::CubeMapArray == descriptor.Dimension;
+
+        VASSERT(HasValidLayers(descriptor.Dimension, descriptor.Layers),
+                "TextureDimensions value {} can't have {} layers.",
+                std::to_underlying(descriptor.Dimension),
+                descriptor.Layers);
+        VASSERT(!isCube || descriptor.Extents.Width == descriptor.Extents.Height,
+                "A cube map's faces must be square, not {}x{}.",
+                descriptor.Extents.Width,
+                descriptor.Extents.Height);
+
+        VkImageCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        info.flags = isCube ? VkImageCreateFlags{ VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT } : VkImageCreateFlags{ 0 };
+        info.imageType = ToVkImageType(descriptor.Dimension);
+        info.format = ToVkFormat(descriptor.Format);
+        info.extent = { .width = descriptor.Extents.Width, .height = descriptor.Extents.Height, .depth = descriptor.Extents.Depth };
+        info.mipLevels = descriptor.Mips;
+        info.arrayLayers = descriptor.Layers;
+        info.samples = ToVkSampleCount(descriptor.Samples);
+        info.tiling = VK_IMAGE_TILING_OPTIMAL;
+        info.usage = ToVkImageUsage(descriptor.Usage);
+        info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+        return info;
     }
 
     /**

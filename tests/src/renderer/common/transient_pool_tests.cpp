@@ -14,8 +14,8 @@ using namespace Vulkyrie::RendererTests;
 
 namespace {
 
-    constexpr TextureDescriptor SOME_TEXTURE{ .Width = 1920, .Height = 1080 };
-    constexpr TextureDescriptor OTHER_TEXTURE{ .Width = 256, .Height = 256 };
+    constexpr TextureDescriptor SOME_TEXTURE{ .Extents = Extent3D{ 1920, 1080, 1 } };
+    constexpr TextureDescriptor OTHER_TEXTURE{ .Extents = Extent3D{ 256, 256, 1 } };
     constexpr BufferDescriptor SOME_BUFFER{ .Size = 4096 };
 
     struct Fixture final {

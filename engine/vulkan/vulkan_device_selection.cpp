@@ -91,6 +91,9 @@ namespace Vulkyrie {
             RequiredDeviceFeature{ "samplerAnisotropy",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Features.SamplerAnisotropy; },
                                    [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Core.features.samplerAnisotropy; } },
+            RequiredDeviceFeature{ "imageCubeArray",
+                                   [](const VulkanDeviceCapabilities &caps) { return caps.Features.ImageCubeArray; },
+                                   [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Core.features.imageCubeArray; } },
             // Slang emits SPIR-V's DrawParameters capability for SV_VertexID and SV_InstanceID.
             RequiredDeviceFeature{ "shaderDrawParameters",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Features.ShaderDrawParameters; },
@@ -480,6 +483,7 @@ namespace Vulkyrie {
         const VkPhysicalDeviceFeatures &core = deviceFeatures.features;
 
         caps.Features.SamplerAnisotropy = core.samplerAnisotropy;
+        caps.Features.ImageCubeArray = core.imageCubeArray;
         caps.Features.IndependentBlend = core.independentBlend;
         caps.Features.MultiDrawIndirect = core.multiDrawIndirect;
         caps.Features.ShaderInt16 = core.shaderInt16;

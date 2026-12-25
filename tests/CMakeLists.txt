@@ -11,7 +11,8 @@ file(GLOB_RECURSE VULKYRIE_TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
 )
 
-# Calls Device<B>::GetRegistry()/GetTransients(), which Device does not have; out of the build until rewritten.
+# Out of the build until FrameGraphTexture and FrameGraphBuffer compile: they call Device<B>::GetRegistry() and
+# GetTransients(), which Device does not have.
 list(REMOVE_ITEM VULKYRIE_TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/frame_graph/frame_graph_resource_tests.cpp)
 
 add_executable(tests ${VULKYRIE_TEST_SOURCES})

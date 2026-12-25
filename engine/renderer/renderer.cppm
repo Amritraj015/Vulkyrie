@@ -5,10 +5,11 @@ module;
 export module vulkyrie.renderer.renderer;
 
 import vulkyrie.core.graphics_api;
+import vulkyrie.core.types;
+import vulkyrie.core.types.application_types;
+import vulkyrie.core.status_codes;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.rhi_types;
-import vulkyrie.core.types;
-import vulkyrie.core.status_codes;
 
 export namespace Vulkyrie {
 
@@ -24,7 +25,7 @@ export namespace Vulkyrie {
         [[nodiscard]] virtual GraphicsAPI BackendType() const noexcept = 0;
         [[nodiscard]] virtual const DeviceCapabilities &QueryCapabilities() const = 0;
 
-        virtual void OnWindowResize(u32 width, u32 height) = 0;
+        virtual bool OnFrameBufferResized(Extent2D extents) = 0;
         virtual FrameResult Render() = 0;
         virtual void WaitIdle() = 0;
 

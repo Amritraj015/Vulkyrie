@@ -52,6 +52,8 @@ export namespace Vulkyrie {
         RequiredSwapchainCompositeAlphaNotSupported,
         InvalidSizeForVulkanSwapchain,
         FailedToCreateVulkanSwapchain,
+        FailedToCreateVulkanImage,
+        FailedToCreateVulkanImageView,
         FailedToGetVulkanSwapchainImages,
         FailedToCreateVulkanSwapchainImageView,
         FailedToCreateVulkanPresentSemaphore,

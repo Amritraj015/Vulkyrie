@@ -47,7 +47,7 @@ namespace Vulkyrie {
 
             /** @brief Returns a boolean value to indicate if the swapchain image was successfully acquired or not. */
             [[nodiscard]] VE_INLINE bool Valid() const noexcept {
-                return kInvalidRendererIndex == Index;
+                return kInvalidRendererIndex != Index;
             }
         };
 
@@ -75,6 +75,16 @@ namespace Vulkyrie {
          * @returns The swapchain, or the status code of the first step that failed. */
         [[nodiscard]] static std::expected<VulkanSwapchain, StatusCode> Create(VulkanContext *context, Extent2D extents, bool vsync);
 
+        /** @brief Builds the swapchain, its views and its semaphores, replacing any it already holds.
+         * Replacing waits for the device to go idle first, so this must not be called with a frame in flight. Failure
+         * leaves the object destructible but unusable: `Acquire` returns an invalid image until a later call succeeds.
+         * @param extents Requested size, overridden by the surface whenever it reports one of its own.
+         * @param vsync Whether to cap presentation to the display refresh rate.
+         * @returns `StatusCode::Successful`, or the status code of the first step that failed.
+         * `InvalidSizeForVulkanSwapchain` means the surface has zero area and the caller should skip the frame; the
+         * existing swapchain is untouched, and every accessor keeps describing it. */
+        [[nodiscard]] StatusCode Recreate(Extent2D extents, bool vsync);
+
         /** @brief Extents of the swapchain images in pixels.
          * @returns The extents, {0, 0} before the first successful `Recreate`. */
         [[nodiscard]] VE_INLINE Extent2D GetExtents() const noexcept {
@@ -93,15 +103,12 @@ namespace Vulkyrie {
             return static_cast<u32>(mVkSwapchainImages.size());
         }
 
-        /** @brief Builds the swapchain, its views and its semaphores, replacing any it already holds.
-         * Replacing waits for the device to go idle first, so this must not be called with a frame in flight. Failure
-         * leaves the object destructible but unusable: `Acquire` returns an invalid image until a later call succeeds.
-         * @param extents Requested size, overridden by the surface whenever it reports one of its own.
-         * @param vsync Whether to cap presentation to the display refresh rate.
-         * @returns `StatusCode::Successful`, or the status code of the first step that failed.
-         * `InvalidSizeForVulkanSwapchain` means the surface has zero area and the caller should skip the frame; the
-         * existing swapchain is untouched, and every accessor keeps describing it. */
-        [[nodiscard]] StatusCode Recreate(Extent2D extents, bool vsync);
+        /** @brief Returns `true` if V-Sync is enabled else `false`.
+         * @returns `true` if V-Sync is enabled else `false`.
+         */
+        [[nodiscard]] VE_INLINE bool VSync() const noexcept {
+            return mVSync;
+        }
 
         /** @brief Acquires the next backbuffer to render into.
          * @param timeoutNs How long to block for an available image.

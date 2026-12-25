@@ -15,6 +15,7 @@ import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.graphics_api;
 import vulkyrie.core.types.static_string;
+import vulkyrie.core.types.application_types;
 import vulkyrie.memory.allocators.arena_allocator;
 import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.common.frame_context;
@@ -43,6 +44,8 @@ export namespace Vulkyrie {
         [[nodiscard]] StatusCode InitializeContext() override {
             VE_RETURN_ON_FAILURE(mDevice.Context().Initialize());
 
+            // const auto maybeSwapchain = B::Swapchain::Create();
+
             for (usize i = 0; i < mFrames.size(); ++i) {
                 VE_RETURN_ON_FAILURE(mFrames[i].Initialize());
             }
@@ -58,10 +61,14 @@ export namespace Vulkyrie {
             return mDevice.QueryCapabilities();
         }
 
-        void OnWindowResize(u32 width, u32 height) override {
-            // TODO: recreate the swapchain once one exists; no-op until the frame graph owns presentation.
-            (void)width;
-            (void)height;
+        bool OnFrameBufferResized(Extent2D extents) override {
+            if (mSwapchain.has_value()) {
+                typename B::Swapchain &swapchain = *mSwapchain;
+
+                return StatusCode::Successful == swapchain.Recreate(extents, swapchain.VSync());
+            }
+
+            return false;
         }
 
         FrameResult Render() override {
@@ -118,7 +125,8 @@ export namespace Vulkyrie {
         }
 
         Device<B> mDevice;
-        // typename B::Swapchain mSwapchain;
+        std::optional<typename B::Swapchain> mSwapchain;
+        B::Image mDepthImage;
         RendererStatistics mStats;
         FrameGraph<B> mFrameGraph;
         std::array<FrameContext<B>, B::kFramesInFlight> mFrames;

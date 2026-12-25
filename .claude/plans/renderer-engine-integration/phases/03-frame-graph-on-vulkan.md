@@ -73,8 +73,8 @@ Fix `buildBarriers` as in [bug 7](../known-bugs.md#7-no-barrier-between-two-iden
 
 ### 4. Barriers between frames
 
-`TransientPool` hands out real images as soon as phase 2's `CreateImage` works. What's missing is that it must remember
-each image's last usage.
+`TransientPool` hands out real images through phase 1's `CreateImage`. What's missing is that it must remember each
+image's last usage.
 
 1. `EntryState` gets `FinalUsage`: what the resource's last pass in this frame does with it. `buildBarriers` already
    ends with this value for every entry.

@@ -22,7 +22,7 @@ namespace {
     [[nodiscard]] ApplicationSettings MakeSettings() {
         return ApplicationSettings{
             .GeneralSettings = { .Name = "SettingsTests", .Version = { 3, 2, 1 } },
-            .GraphicsSettings = { .WindowDimensions = { 640, 480 } },
+            .GraphicsSettings = { .WindowDimensions = Extent2D{ 640, 480 } },
         };
     }
 
@@ -62,17 +62,17 @@ TEST_CASE("MakeDeviceCreationInfo - passes VSync on", "[application]") {
     ApplicationSettings settings = MakeSettings();
     settings.GraphicsSettings.EnableVSync = enableVSync;
 
-    REQUIRE(MakeDeviceCreationInfo(settings, {}, { 640, 480 }, 1).EnableVSync == enableVSync);
+    REQUIRE(MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).EnableVSync == enableVSync);
 }
 
 TEST_CASE("MakeDeviceCreationInfo - passes the worker count on", "[application]") {
     const u32 workerCount = GENERATE(1U, 4U, 16U);
 
-    REQUIRE(MakeDeviceCreationInfo(MakeSettings(), {}, { 640, 480 }, workerCount).WorkerCount == workerCount);
+    REQUIRE(MakeDeviceCreationInfo(MakeSettings(), {}, Extent2D{ 640, 480 }, workerCount).WorkerCount == workerCount);
 }
 
 TEST_CASE("MakeDeviceCreationInfo - takes its size from the framebuffer, not the requested window size", "[application]") {
-    const DeviceCreationInfo info = MakeDeviceCreationInfo(MakeSettings(), {}, { 1280, 960 }, 1);
+    const DeviceCreationInfo info = MakeDeviceCreationInfo(MakeSettings(), {}, Extent2D{ 1280, 960 }, 1);
 
     REQUIRE(info.FramebufferSize.Width == 1280);
     REQUIRE(info.FramebufferSize.Height == 960);
@@ -85,7 +85,7 @@ TEST_CASE("MakeDeviceCreationInfo - passes the window, application info and vali
     ApplicationSettings settings = MakeSettings();
     settings.GraphicsSettings.ValidationSettings.Features = { "sync" };
 
-    const DeviceCreationInfo info = MakeDeviceCreationInfo(settings, { &window, &display }, { 640, 480 }, 1);
+    const DeviceCreationInfo info = MakeDeviceCreationInfo(settings, { &window, &display }, Extent2D{ 640, 480 }, 1);
 
     REQUIRE(info.WindowHandle.NativeWindow == &window);
     REQUIRE(info.WindowHandle.NativeDisplay == &display);
@@ -101,7 +101,7 @@ TEST_CASE("MakeDeviceCreationInfo - passes the validation switch on", "[applicat
     ApplicationSettings settings = MakeSettings();
     settings.GraphicsSettings.ValidationSettings.Enabled = enabled;
 
-    REQUIRE(MakeDeviceCreationInfo(settings, {}, { 640, 480 }, 1).ValidationSettings.Enabled == enabled);
+    REQUIRE(MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).ValidationSettings.Enabled == enabled);
 }
 
 TEST_CASE("ValidationSettings - on by default in Debug builds only", "[application]") {
@@ -119,5 +119,5 @@ TEST_CASE("MakeDeviceCreationInfo - the environment variable overrides the valid
     const auto [value, expected] = GENERATE(std::pair{ "1", true }, std::pair{ "0", false });
     const ValidationVariable variable(value);
 
-    REQUIRE(MakeDeviceCreationInfo(settings, {}, { 640, 480 }, 1).ValidationSettings.Enabled == expected);
+    REQUIRE(MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).ValidationSettings.Enabled == expected);
 }

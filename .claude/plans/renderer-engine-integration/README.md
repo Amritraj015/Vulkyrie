@@ -145,14 +145,14 @@ This plan replaces `docs/renderer/next_steps.md`. Item 3.2 is the second checkbo
 | 2.6 | Check every result; device lost | [Phase 1](phases/01-foundation-and-frame-loop.md), step 9 |
 | 2.7 | `std::array` for the per-frame vectors | [Phase 1](phases/01-foundation-and-frame-loop.md), step 8 |
 | 3.1 | Real `VulkanBuffer` and `VulkanSampler` | [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 1 |
-| 3.2 | `CreateImage`, `CreateBuffer` | [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 2 |
+| 3.2 | `CreateImage`, `CreateBuffer` | [Phase 1](phases/01-foundation-and-frame-loop.md), step 7; [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 2 |
 | 3.3 | `CreateSampler`, `CreateShaderModule`, pipelines | [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 3 |
-| 3.4 | Every `Destroy*` | [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 5 |
+| 3.4 | Every `Destroy*` | `DestroyImage` in [Phase 1](phases/01-foundation-and-frame-loop.md), step 7; the rest in [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 5 |
 | 3.5 | Who turns shader keys into modules | [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 3 |
 | 3.6 | Buffer memory requirements | [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 4 |
 | 3.7 | Name every object | [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 5 |
 | 3.8 | `DeletionQueue` storage | [Phase 1](phases/01-foundation-and-frame-loop.md), step 6 |
-| 3.9 | Rebuild depth and triangle through these calls | [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 11 |
+| 3.9 | Rebuild depth and triangle through these calls | Depth in [Phase 1](phases/01-foundation-and-frame-loop.md), step 7; the triangle in [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 11 |
 | 4.1 | `EmitBarriers` | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 2 |
 | 4.2 | `TransientPool` with real images | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 4 |
 | 4.3 | Name mismatches | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 1 |

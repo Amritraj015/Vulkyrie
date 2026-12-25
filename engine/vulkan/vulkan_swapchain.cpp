@@ -249,7 +249,7 @@ namespace Vulkyrie {
 
         mVkSwapchain = newSwapchain;
         mFormat = ToRhiFormat(surfaceFormat->format);
-        mSwapchainExtents = { imageExtents.width, imageExtents.height };
+        mSwapchainExtents = Extent2D{ imageExtents.width, imageExtents.height };
         mVSync = vsync;
 
         // In-flight submissions and the presentation engine can still reference the
@@ -312,7 +312,7 @@ namespace Vulkyrie {
                 .ImageViewHandle = imageView,
                 .ImageAllocation = VK_NULL_HANDLE,
                 .Format = surfaceFormat->format,
-                .Extents = { mSwapchainExtents, 1 },
+                .Extents = Extent3D{ mSwapchainExtents, 1 },
                 .BindlessIndex = kInvalidRendererIndex,
                 .Mips = 1,
                 .Layers = 1,

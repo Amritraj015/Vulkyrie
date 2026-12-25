@@ -25,7 +25,7 @@ like: no crash, no validation message.
 |---|---|
 | Delete | `engine/open_gl/`, `engine/renderer/backup/`, `examples/sandbox/src/sandbox_layer_*.h`, `sandbox_void_layer.h`, the old `.glsl` files in `examples/sandbox/src/assets/shaders/` |
 | Add | `engine/vulkan/vulkan_device_selection.{cppm,cpp}`, `engine/vulkan/vulkan_results.{cppm,cpp}`, `tests/src/support/gpu_test_fixture.{cppm,cpp}` (one shared windowless renderer that collects validation messages) |
-| Change | `engine/vulkan/vulkan_{context,queue,swapchain,command_pool,command_list,backend,types}.*`, `engine/vulkan/vulkan_renderer.cpp`, `engine/renderer/renderer.cppm`, `renderer_impl.cppm`, `common/{frame_context,deletion_queue,device}.cppm`, `engine/rhi/backend_concepts.cppm`, `rhi_types.cppm`, `engine/application/application.{cppm,cpp}`, `engine/platform/platform.{cppm,cpp}`, `engine/core/graphics_api.cppm`, `tests/src/renderer/support/mock_backend.cppm`, `vcpkg.json`, `cmake/Dependencies.cmake`, the CMake files that name OpenGL |
+| Change | `engine/vulkan/vulkan_{context,queue,swapchain,command_pool,command_list,backend,types,utilities}.*`, `engine/vulkan/vulkan_renderer.cpp`, `engine/renderer/renderer.cppm`, `renderer_impl.cppm`, `common/{frame_context,deletion_queue,device}.cppm`, `engine/rhi/backend_concepts.cppm`, `rhi_types.cppm`, `engine/application/application.{cppm,cpp}`, `engine/platform/platform.{cppm,cpp}`, `engine/core/graphics_api.cppm`, `tests/src/renderer/support/mock_backend.cppm`, `vcpkg.json`, `cmake/Dependencies.cmake`, the CMake files that name OpenGL |
 
 ## Steps
 
@@ -116,6 +116,8 @@ halves:
   `vkCreateDevice` leaves dangling pointers.
 - Require one queue family with both graphics and presenting.
 - Enable `maintenance4`: `GetImageMemoryRequirements` uses functions that came with it, and Vulkan 1.3 requires support.
+- Enable `imageCubeArray`: without it, Vulkan [forbids a view of several cube
+  maps](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageViewCreateInfo.html).
 - `VULKYRIE_DEVICE=<part of a name>` overrides the choice, for testing on the software driver. If no
   suitable GPU matches, startup fails: falling back would test the wrong driver.
 - Validation: enumerate layers; if it's missing, warn and continue (`SelectInstanceLayers` in
@@ -247,7 +249,30 @@ GPU](../architecture.md#lifetimes-on-the-gpu) first; both existing bugs here com
 ### 7. Move the swapchain and depth image into `RendererImpl`
 
 - `std::optional<typename B::Swapchain> mSwapchain`, created in `Initialize` unless running without a window.
-- The depth image moves too, as a plain member. Phase 3 turns it into a frame graph texture.
+- **Write `CreateImage` and `DestroyImage` in `VulkanContext`.** `RendererImpl` works with any backend, so it can only
+  make the depth image through them. Buffers, samplers, shader modules and pipelines wait for [phase
+  2](02-gpu-objects-shaders-pipelines.md).
+  - `CreateImage` calls `vmaCreateImage`, then creates an image view. Start from the code in `createSwapchain()`, and
+    take every value from the descriptor. If the view fails, destroy the image before returning the error, or it leaks.
+  - Add a conversion from `TextureUsage` to `VkImageUsageFlags` to `vulkan_utilities.cppm`. `ToVkFormat` and
+    `ToVkSampleCount` are already there, and the second treats `SampleCount::None` as 1.
+  - The view of an image with a depth format needs the depth aspect, and every other view the colour aspect.
+    `IsDepthFormat` tells them apart.
+  - The view covers the whole image, and `TextureDescriptor::Dimension` chooses its type. The number of layers can't: a
+    shader that declares an array [can only read an array
+    view](https://docs.vulkan.org/spec/latest/chapters/textures.html), even when the array has one element.
+  - Ask for `VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT` only when the usage includes `RenderTarget` or `DepthStencil`.
+    [VMA recommends it](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/usage_patterns.html) for
+    images that are recreated on resize. Other images share memory blocks, because a GPU may allow as few as 4,096
+    separate allocations.
+  - `DestroyImage` destroys the view, then the image with its memory. Start from the code in `destroySwapchain()`.
+    Destroying a null handle does nothing.
+- The depth image moves too, as a plain member. Phase 3 turns it into a frame graph texture. Create it with
+  `Format::D32Float`, `TextureUsage::DepthStencil` and the size in `mSwapchain->GetExtents()`, which can differ from the
+  window's. Destroy it in `~RendererImpl`, after `WaitIdle()`.
+- Delete `mSwapchain`, the depth image, `createSwapchain()` and `destroySwapchain()` from the context. A window can have
+  only one swapchain, so both can't exist at once. Until step 8 replaces `test()`, pass it the swapchain and the depth
+  image.
 - `AcquiredImage` gets `AcquireWait()` and `PresentSignal()`, which return ready-made `SemaphoreSubmit` entries. The
   renderer never sees a `VkSemaphore`.
 - Keep `VulkanSwapchain`'s semaphore scheme: acquire semaphores cycle on their own counter, one more than there are
@@ -348,7 +373,7 @@ stateDiagram-v2
 - In `vulkan_renderer.cpp`, add `template class` lines for `Device`, `FrameContext`, `DeletionQueue`, `TransientPool`
   and `TransientRegistry` with `VulkanBackend`.
 - Delete from the context: `test()`, `createSynchronizationResources`, `frameIndex`, `nextSignalValue`,
-  `MaxFramesInFlight`, `mSwapchain`, the depth image.
+  `MaxFramesInFlight`.
 
 ## Common mistakes
 
@@ -382,6 +407,8 @@ stateDiagram-v2
 | `tests/src/vulkan/vulkan_context_tests.cpp` | A context with no device can be destroyed; once marked lost, it stays lost, also when many threads mark it at once |
 | `tests/src/vulkan/queue_tests.cpp` `[gpu]` | Timeline values; every list, wait and signal arrives, even past the reserved space; a submit allocates nothing itself and keeps nothing from the one before; null semaphores are skipped; waiting ends after a failure and goes on after a timeout; every kind of failure marks the device lost; every role submits, even when roles share a GPU queue; validation errors are reported; objects are named with validation on or off. Uses a hidden window; move it to the shared fixture in step 10 |
 | `tests/src/vulkan/swapchain_tests.cpp` `[gpu]` | The swapchain and its images store the size the window system chose, not the size asked for. Write it in step 7 |
+| `tests/src/vulkan/image_conversion_tests.cpp` | The view type, image type and valid layer counts of every shape; usage bits; the create info of a 2D image, a cube map and a cube map array |
+| `tests/src/vulkan/resource_tests.cpp` `[gpu]` | A colour image, a depth image and a cube map array can be created and destroyed, with no validation messages; destroying a null image does nothing; the `GpuVram` tag returns to zero; the driver's size for a texture with default samples isn't 0 (bug 15). Write it in step 7. Phase 2 adds the other types |
 | `tests/src/vulkan/result_mapping_tests.cpp` | Every result in the errors table |
 | `tests/src/renderer/common/deletion_queue_tests.cpp` | Bugs 3 and 14, with 2 and 3 frames in flight and 1, 4 and 16 workers; push after a skipped frame |
 | `tests/src/renderer/renderer_impl_tests.cpp` | Order of events, including [bug 2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait); failed acquire changes nothing; suboptimal still presents; dirty flag; hidden window; device lost |

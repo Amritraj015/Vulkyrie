@@ -288,45 +288,21 @@ namespace Vulkyrie {
     }
 
     ResourceMemoryRequirements VulkanContext::GetImageMemoryRequirements(const TextureDescriptor &descriptor) const {
-        // VkMemoryRequirements2 memoryRequirements2{};
-        // memoryRequirements2.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
-        //
-        // VkImageCreateInfo imageCreateInfo{
-        //     .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        //     .pNext = nullptr,
-        //     .flags = 0,
-        //     .imageType = VK_IMAGE_TYPE_2D,
-        //     .format = VK_FORMAT_R8G8B8A8_UNORM,
-        //     .extent = { .width = 1920, .height = 1080, .depth = 1 },
-        //     .mipLevels = 1,
-        //     .arrayLayers = 1,
-        //     .samples = VK_SAMPLE_COUNT_1_BIT,
-        //     .tiling = VK_IMAGE_TILING_OPTIMAL,
-        //     .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        //     .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-        //     .queueFamilyIndexCount = 0,
-        //     .pQueueFamilyIndices = nullptr,
-        //     .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        // };
-        //
-        // VkDeviceImageMemoryRequirements imageMemoryRequirements{};
-        // imageMemoryRequirements.sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS;
-        // imageMemoryRequirements.pCreateInfo = &imageCreateInfo;
-        // // TODO: This is not correct, needs to be set dynamically.
-        // imageMemoryRequirements.planeAspect = VK_IMAGE_ASPECT_NONE;
-        //
-        // vkGetDeviceImageMemoryRequirements(mVkDevice, &imageMemoryRequirements, &memoryRequirements2);
-        //
-        // return ResourceMemoryRequirements{
-        //     .Size = static_cast<u64>(memoryRequirements2.memoryRequirements.size),
-        //     .Alignment = static_cast<u64>(memoryRequirements2.memoryRequirements.alignment),
-        //     .MemoryTypeBits = memoryRequirements2.memoryRequirements.memoryTypeBits,
-        // };
+        const VkImageCreateInfo imageCreateInfo = ToVkImageCreateInfo(descriptor);
+
+        VkDeviceImageMemoryRequirements query{};
+        query.sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS;
+        query.pCreateInfo = &imageCreateInfo;
+
+        VkMemoryRequirements2 requirements{};
+        requirements.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+
+        vkGetDeviceImageMemoryRequirements(mVkDevice, &query, &requirements);
 
         return ResourceMemoryRequirements{
-            .Size = EstimateTextureBytes(descriptor),
-            .Alignment = 256,
-            .MemoryTypeBits = 0,
+            .Size = requirements.memoryRequirements.size,
+            .Alignment = requirements.memoryRequirements.alignment,
+            .MemoryTypeBits = requirements.memoryRequirements.memoryTypeBits,
         };
     }
 
@@ -335,39 +311,92 @@ namespace Vulkyrie {
         return ResourceMemoryRequirements{ .Size = descriptor.Size, .Alignment = 256 };
     }
 
-    VulkanImage VulkanContext::CreateImage(const TextureDescriptor &descriptor) {
+    std::expected<VulkanImage, StatusCode> VulkanContext::CreateImage(const TextureDescriptor &descriptor) {
+        VulkanImage image{
+            .Format = ToVkFormat(descriptor.Format),
+            .Extents = descriptor.Extents,
+            .Mips = static_cast<u16>(descriptor.Mips),
+            .Layers = static_cast<u16>(descriptor.Layers),
+        };
+
+        // Try to create the image.
+        const VkImageCreateInfo imageCreateInfo = ToVkImageCreateInfo(descriptor);
+
+        VmaAllocationCreateInfo allocationCreateInfo{};
+        allocationCreateInfo.usage = VMA_MEMORY_USAGE_AUTO;
+
+        // Only for images that a resize recreates: a GPU may allow as few as 4,096 separate allocations.
+        if (HasFlag(descriptor.Usage, TextureUsage::RenderTarget | TextureUsage::DepthStencil)) {
+            allocationCreateInfo.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+        }
+
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(
+            vmaCreateImage(mVmaAllocator, &imageCreateInfo, &allocationCreateInfo, &image.ImageHandle, &image.ImageAllocation, nullptr),
+            StatusCode::FailedToCreateVulkanImage);
+
+        // Vulkan forbids a view of an image that is only copied.
+        if (!HasFlag(descriptor.Usage, TextureUsage::Sampled | TextureUsage::Storage | TextureUsage::RenderTarget | TextureUsage::DepthStencil)) {
+            return image;
+        }
+
+        // Try to create the image view.
+        VkImageViewCreateInfo viewCreateInfo{};
+        viewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        viewCreateInfo.image = image.ImageHandle;
+        viewCreateInfo.viewType = ToVkImageViewType(descriptor.Dimension);
+        viewCreateInfo.format = image.Format;
+        // Never add the stencil aspect: a shader can't read a view that has both, and drawing uses the stencil anyway.
+        viewCreateInfo.subresourceRange.aspectMask = IsDepthFormat(descriptor.Format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+        viewCreateInfo.subresourceRange.levelCount = descriptor.Mips;
+        viewCreateInfo.subresourceRange.layerCount = descriptor.Layers;
+
+        VkImageView imageView = VK_NULL_HANDLE;
+
+        if (const VkResult result = vkCreateImageView(mVkDevice, &viewCreateInfo, mHostAllocator.Callbacks(), &imageView); VK_SUCCESS != result) {
+            VERROR("Vulkan Error Code: {}", std::to_underlying(result));
+            DestroyImage(image);
+
+            return std::unexpected(StatusCode::FailedToCreateVulkanImageView);
+        }
+
+        image.ImageViewHandle = imageView;
+
+        return image;
+    }
+
+    std::expected<VulkanBuffer, StatusCode> VulkanContext::CreateBuffer(const BufferDescriptor &descriptor) {
         (void)descriptor;
         return {};
     }
 
-    VulkanBuffer VulkanContext::CreateBuffer(const BufferDescriptor &descriptor) {
+    std::expected<VulkanSampler, StatusCode> VulkanContext::CreateSampler(const SamplerDescriptor &descriptor) {
         (void)descriptor;
         return {};
     }
 
-    VulkanSampler VulkanContext::CreateSampler(const SamplerDescriptor &descriptor) {
-        (void)descriptor;
-        return {};
-    }
-
-    VulkanShaderModule VulkanContext::CreateShaderModule(const ShaderBlob &blob) {
+    std::expected<VulkanShaderModule, StatusCode> VulkanContext::CreateShaderModule(const ShaderBlob &blob) {
         (void)blob;
         return {};
     }
 
-    VulkanPipeline VulkanContext::CreateGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor) {
+    std::expected<VulkanPipeline, StatusCode> VulkanContext::CreateGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor) {
         (void)descriptor;
         return {};
     }
 
-    VulkanPipeline VulkanContext::CreateComputePipeline(const ComputePipelineDescriptor &descriptor) {
+    std::expected<VulkanPipeline, StatusCode> VulkanContext::CreateComputePipeline(const ComputePipelineDescriptor &descriptor) {
         (void)descriptor;
         return {};
     }
 
     void VulkanContext::DestroyImage(VulkanImage image) {
-        // TODO: vkDestroyImage / free the allocation once images are real.
-        (void)image;
+        // Without a device there are only null images, and no function to destroy one with.
+        if (!image.Valid()) {
+            return;
+        }
+
+        vkDestroyImageView(mVkDevice, image.ImageViewHandle, mHostAllocator.Callbacks());
+        vmaDestroyImage(mVmaAllocator, image.ImageHandle, image.ImageAllocation);
     }
 
     void VulkanContext::DestroyBuffer(VulkanBuffer buffer) {

@@ -11,10 +11,15 @@ import vulkyrie.core.utilities.hash_builder;
 import vulkyrie.rhi.rhi_types;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
+import vulkyrie.core.types.application_types;
 
 export namespace Vulkyrie {
 
-    enum class TextureDimensions : u8 { Texture1D, Texture2D, Texture3D, CubeMap };
+    /** @brief The shape of a texture, which must match how the shaders that read it declare it.
+     *
+     * An array may have a single element. `TextureDescriptor::Layers` is 1 for a shape that isn't an array, the number of
+     * elements for an array, and 6 for each cube. */
+    enum class TextureDimensions : u8 { Texture1D, Texture1DArray, Texture2D, Texture2DArray, Texture3D, CubeMap, CubeMapArray };
 
     enum class TextureUsage : u32 {
         None = 0,
@@ -63,14 +68,12 @@ export namespace Vulkyrie {
     };
 
     struct TextureDescriptor final {
-        u32 Width = 1;
-        u32 Height = 1;
-        u32 Depth = 1;
+        Extent3D Extents{ 1, 1, 1 };
         u32 Mips = 1;
         u32 Layers = 1;
         Vulkyrie::Format Format = Format::Undefined;
         TextureDimensions Dimension = TextureDimensions::Texture2D;
-        SampleCount Samples = SampleCount::None;
+        SampleCount Samples = SampleCount::X1;
         TextureUsage Usage = TextureUsage::Sampled;
 
         // StaticString DebugName;
@@ -145,44 +148,12 @@ export namespace Vulkyrie {
 
     static_assert(std::is_trivially_copyable_v<ResourceLifetime>, "ResourceLifetime must be trivially copyable so it can be passed in registers.");
 
-    /** @brief A CPU-side estimate of the bytes a texture's contents occupy, summed over the mip chain.
-     *
-     * An estimate, and deliberately labelled as one: it ignores optimal-tiling padding, mip-tail packing and the
-     * driver's alignment rounding, and can read 20-50% low. That is fine for the yardstick a
-     * `FrameGraphAliasingReport` publishes and fatally wrong for a packer, which would place two resources
-     * overlapping when their real extents do not fit. A backend that can actually alias must answer
-     * `GetImageMemoryRequirements` from the driver instead of calling this.
-     * @param d The descriptor to size. */
-    [[nodiscard]] VE_INLINE u64 EstimateTextureBytes(const TextureDescriptor &d) noexcept {
-        const u32 bytesPerBlock = BytesPerBlock(d.Format);
-        const u32 blockDim = std::max(BlockDim(d.Format), 1U);
-
-        u64 size = 0;
-
-        for (u32 mip = 0; mip < std::max(d.Mips, 1U); ++mip) {
-            const u32 width = std::max(d.Width >> mip, 1U);
-            const u32 height = std::max(d.Height >> mip, 1U);
-            const u32 depth = std::max(d.Depth >> mip, 1U);
-
-            const u64 blocksWide = (width + blockDim - 1) / blockDim;
-            const u64 blocksHigh = (height + blockDim - 1) / blockDim;
-
-            size += blocksWide * blocksHigh * depth * bytesPerBlock;
-        }
-
-        // SampleCount's enumerators are the sample counts themselves, so the value doubles as the multiplier.
-        size *= std::max(d.Layers, 1U);
-        size *= static_cast<u64>(d.Samples);
-
-        return size;
-    }
-
     [[nodiscard]] VE_INLINE constexpr u64 HashDescriptor(const TextureDescriptor &d) noexcept {
         HashBuilder hb;
 
-        return hb.Value(d.Width)
-            .Value(d.Height)
-            .Value(d.Depth)
+        return hb.Value(d.Extents.Width)
+            .Value(d.Extents.Height)
+            .Value(d.Extents.Depth)
             .Value(d.Mips)
             .Value(d.Layers)
             .Value(d.Format)

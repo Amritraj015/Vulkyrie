@@ -3,11 +3,13 @@ export module vulkyrie.rhi.backend_concepts;
 import std;
 import vulkyrie.core.graphics_api;
 import vulkyrie.core.types.static_string;
+import vulkyrie.core.types.application_types;
 import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.pipeline_types;
 import vulkyrie.rhi.resource_types;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.formats;
 import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
 
@@ -34,6 +36,7 @@ namespace Vulkyrie {
             typename B::ShaderModule;
 
             // One semaphore for `Submit` to wait on or signal.
+            // TODO: Need to do something about this, this is the odd one out here.
             typename B::SemaphoreSubmit;
         };
 
@@ -46,8 +49,15 @@ namespace Vulkyrie {
         /** @brief The constants that describe a backend. They never depend on which GPU is used. */
         template <typename B>
         concept RendererBackendConstants = requires {
-            { B::kName } -> std::convertible_to<StaticString>;
-            { B::kType } -> std::convertible_to<GraphicsAPI>;
+            {
+                /** The name of the renderer as a `StaticString`. */
+                B::kName
+            } -> std::convertible_to<StaticString>;
+
+            {
+                /** The type of the renderer (represented by `GraphicsAPI`). */
+                B::kType
+            } -> std::convertible_to<GraphicsAPI>;
 
             {
                 /** How many frames can be in progress at once, counting the one being recorded. */
@@ -103,12 +113,12 @@ namespace Vulkyrie {
                 c.Initialize()
             } -> std::same_as<StatusCode>;
 
-            { c.CreateImage(td) } -> std::same_as<typename B::Image>;
-            { c.CreateBuffer(bd) } -> std::same_as<typename B::Buffer>;
-            { c.CreateSampler(sd) } -> std::same_as<typename B::Sampler>;
-            { c.CreateShaderModule(blob) } -> std::same_as<typename B::ShaderModule>;
-            { c.CreateGraphicsPipeline(gpd) } -> std::same_as<typename B::Pipeline>;
-            { c.CreateComputePipeline(cpd) } -> std::same_as<typename B::Pipeline>;
+            { c.CreateImage(td) } -> std::same_as<std::expected<typename B::Image, StatusCode>>;
+            { c.CreateBuffer(bd) } -> std::same_as<std::expected<typename B::Buffer, StatusCode>>;
+            { c.CreateSampler(sd) } -> std::same_as<std::expected<typename B::Sampler, StatusCode>>;
+            { c.CreateShaderModule(blob) } -> std::same_as<std::expected<typename B::ShaderModule, StatusCode>>;
+            { c.CreateGraphicsPipeline(gpd) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
+            { c.CreateComputePipeline(cpd) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
 
             { c.DestroyImage(image) } -> std::same_as<void>;
             { c.DestroyBuffer(buffer) } -> std::same_as<void>;
@@ -226,8 +236,22 @@ namespace Vulkyrie {
             } -> std::same_as<void>;
         };
 
-    } // namespace detail
+        template <typename B>
+        concept RendererBackendSwapchainOps =
+            requires(typename B::Swapchain &s, const typename B::Swapchain &cs, typename B::Context &context, Extent2D extents, bool vSync, u64 timeoutNs) {
+                { B::Swapchain::Create(&context, extents, vSync) } -> std::same_as<std::expected<typename B::Swapchain, StatusCode>>;
+                { s.Recreate(extents, vSync) } -> std::same_as<StatusCode>;
+                { cs.GetExtents() } -> std::same_as<Extent2D>;
+                { cs.ImageFormat() } -> std::same_as<Format>;
+                { cs.ImageCount() } -> std::same_as<u32>;
+                { cs.VSync() } -> std::same_as<bool>;
 
+                // { s.Acquire(timeoutNs) } -> std::same_as<AcquiredImage>;
+                // { Present(u32 imageIndex, VkSemaphore renderFinishedSemaphore) } -> std::same_as<bool>;
+
+                { s.Destroy() } -> std::same_as<void>;
+            };
+    } // namespace detail
 } // namespace Vulkyrie
 
 export namespace Vulkyrie {
@@ -238,6 +262,6 @@ export namespace Vulkyrie {
     template <typename B>
     concept RendererBackend = detail::RendererBackendTypes<B> && detail::RendererBackendHandlesArePOD<B> && detail::RendererBackendConstants<B> &&
                               detail::RendererBackendContextOps<B> && detail::RendererBackendCommandOps<B> && detail::RendererBackendQueueOps<B> &&
-                              detail::RendererBackendCommandPoolOps<B>;
+                              detail::RendererBackendCommandPoolOps<B> && detail::RendererBackendSwapchainOps<B>;
 
 } // namespace Vulkyrie

@@ -392,11 +392,8 @@ namespace Vulkyrie {
 
         // Set window event callbacks.
         glfwSetFramebufferSizeCallback(static_cast<GLFWwindow *>(pWindow), [](GLFWwindow *window, i32 width, i32 height) {
-            const u32 newWidth = static_cast<u32>(width);
-            const u32 newHeight = static_cast<u32>(height);
-
             // Create the framebuffer resized event.
-            FrameBufferResizedEvent event(newWidth, newHeight);
+            FrameBufferResizedEvent event(Extent2D{ static_cast<u32>(width), static_cast<u32>(height) });
 
             // Get the window user pointer.
             const EventCallbackFn &callbackFn = *static_cast<EventCallbackFn *>(glfwGetWindowUserPointer(window));

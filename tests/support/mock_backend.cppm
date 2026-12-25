@@ -6,10 +6,12 @@ export module tests.support.mock_backend;
 
 import std;
 import vulkyrie.core.graphics_api;
+import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.backend_concepts;
 import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.capabilities;
+import vulkyrie.rhi.formats;
 import vulkyrie.rhi.pipeline_types;
 import vulkyrie.rhi.resource_types;
 import vulkyrie.rhi.rhi_types;
@@ -114,8 +116,6 @@ export namespace Vulkyrie::RendererTests {
         QueueType mType;
     };
 
-    class MockSwapchain final {};
-
     /** @brief Hands out ids rather than real GPU handles, and counts how many of each resource kind it created -
      * that count is what the pool tests assert on to prove reuse actually happened. */
     class MockContext final {
@@ -127,27 +127,27 @@ export namespace Vulkyrie::RendererTests {
             return StatusCode::Successful;
         }
 
-        [[nodiscard]] MockImage CreateImage(const TextureDescriptor &) {
+        [[nodiscard]] std::expected<MockImage, StatusCode> CreateImage(const TextureDescriptor &) {
             return MockImage{ .Id = ++mImagesCreated };
         }
 
-        [[nodiscard]] MockBuffer CreateBuffer(const BufferDescriptor &) {
+        [[nodiscard]] std::expected<MockBuffer, StatusCode> CreateBuffer(const BufferDescriptor &) {
             return MockBuffer{ .Id = ++mBuffersCreated };
         }
 
-        [[nodiscard]] MockSampler CreateSampler(const SamplerDescriptor &) {
+        [[nodiscard]] std::expected<MockSampler, StatusCode> CreateSampler(const SamplerDescriptor &) {
             return MockSampler{};
         }
 
-        [[nodiscard]] MockShaderModule CreateShaderModule(const ShaderBlob &) {
+        [[nodiscard]] std::expected<MockShaderModule, StatusCode> CreateShaderModule(const ShaderBlob &) {
             return MockShaderModule{};
         }
 
-        [[nodiscard]] MockPipeline CreateGraphicsPipeline(const GraphicsPipelineDescriptor &) {
+        [[nodiscard]] std::expected<MockPipeline, StatusCode> CreateGraphicsPipeline(const GraphicsPipelineDescriptor &) {
             return MockPipeline{};
         }
 
-        [[nodiscard]] MockPipeline CreateComputePipeline(const ComputePipelineDescriptor &) {
+        [[nodiscard]] std::expected<MockPipeline, StatusCode> CreateComputePipeline(const ComputePipelineDescriptor &) {
             return MockPipeline{};
         }
 
@@ -193,12 +193,26 @@ export namespace Vulkyrie::RendererTests {
             return mTransferQueue;
         }
 
-        /** @brief Sizes an image the way a driver would be asked to, so the resource types that route through the
-         * backend have something to route to. */
+        /** @brief Adds up the texels of every mip, layer and sample. A real driver also adds padding.
+         * @param descriptor The image to size.
+         * @returns Its size, with an alignment of 256. */
         [[nodiscard]] ResourceMemoryRequirements GetImageMemoryRequirements(const TextureDescriptor &descriptor) const {
             ++mMemoryQueries;
 
-            return ResourceMemoryRequirements{ .Size = EstimateTextureBytes(descriptor), .Alignment = 256 };
+            const u32 blockDim = BlockDim(descriptor.Format);
+            u64 size = 0;
+
+            for (u32 mip = 0; mip < descriptor.Mips; ++mip) {
+                const u64 blocksWide = (std::max(descriptor.Extents.Width >> mip, 1U) + blockDim - 1) / blockDim;
+                const u64 blocksHigh = (std::max(descriptor.Extents.Height >> mip, 1U) + blockDim - 1) / blockDim;
+
+                size += blocksWide * blocksHigh * std::max(descriptor.Extents.Depth >> mip, 1U) * BytesPerBlock(descriptor.Format);
+            }
+
+            // Each `SampleCount` value is the number of samples, except `None`, which means one.
+            size *= descriptor.Layers * std::max(static_cast<u64>(descriptor.Samples), u64{ 1 });
+
+            return ResourceMemoryRequirements{ .Size = size, .Alignment = 256 };
         }
 
         [[nodiscard]] ResourceMemoryRequirements GetBufferMemoryRequirements(const BufferDescriptor &descriptor) const {
@@ -283,6 +297,73 @@ export namespace Vulkyrie::RendererTests {
 
         u32 mImagesCreated = 0;
         u32 mBuffersCreated = 0;
+    };
+
+    /** @brief A swapchain with no window. It takes exactly the size it is asked for, and refuses an empty one, as a minimised
+     * window makes the Vulkan swapchain do. */
+    class MockSwapchain final {
+    public:
+        /** @brief Creates a swapchain.
+         * @param context Ignored, because there is no device to create anything on.
+         * @param extents The size to take.
+         * @param vsync What `VSync` returns. Nothing is presented, so it changes nothing else.
+         * @returns The swapchain, or `InvalidSizeForVulkanSwapchain` if the size is empty. */
+        [[nodiscard]] static std::expected<MockSwapchain, StatusCode> Create([[maybe_unused]] MockContext *context, Extent2D extents, bool vsync) {
+            MockSwapchain swapchain;
+
+            if (const StatusCode code = swapchain.Recreate(extents, vsync); StatusCode::Successful != code) {
+                return std::unexpected(code);
+            }
+
+            return swapchain;
+        }
+
+        /** @brief Changes the size and the VSync setting.
+         * @param extents The size to take.
+         * @param vsync What `VSync` returns from now on.
+         * @returns `Successful`, or `InvalidSizeForVulkanSwapchain` if the size is empty, which leaves both as they were. */
+        [[nodiscard]] StatusCode Recreate(Extent2D extents, bool vsync) {
+            if (0 == extents.Width || 0 == extents.Height) {
+                return StatusCode::InvalidSizeForVulkanSwapchain;
+            }
+
+            mExtents = extents;
+            mVSync = vsync;
+
+            return StatusCode::Successful;
+        }
+
+        /** @brief Returns the size, or 0x0 once destroyed. */
+        [[nodiscard]] Extent2D GetExtents() const noexcept {
+            return mExtents;
+        }
+
+        /** @brief Returns the format of the images, which never changes. */
+        [[nodiscard]] Format ImageFormat() const noexcept {
+            return Format::BGRA8Unorm;
+        }
+
+        /** @brief Returns the number of images, which never changes. */
+        [[nodiscard]] u32 ImageCount() const noexcept {
+            return 3;
+        }
+
+        /** @brief Returns the VSync setting last accepted by `Recreate`. */
+        [[nodiscard]] bool VSync() const noexcept {
+            return mVSync;
+        }
+
+        /** @brief Forgets the size. */
+        void Destroy() {
+            mExtents = {};
+        }
+
+    private:
+        /** @brief The size last accepted by `Recreate`. */
+        Extent2D mExtents{};
+
+        /** @brief The VSync setting last accepted by `Recreate`. */
+        bool mVSync = false;
     };
 
     /** @brief Hands out command lists that live as long as the pool, and reports its resets to `MockContext::PoolResets`.

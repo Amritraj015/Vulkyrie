@@ -44,7 +44,7 @@ namespace {
 
             DeviceCreationInfo info{};
             info.WindowHandle.NativeWindow = mWindow;
-            info.FramebufferSize = { 64, 64 };
+            info.FramebufferSize = Extent2D{ 64, 64 };
             info.ValidationSettings.Enabled = enableValidation;
             mContext.emplace(info);
 

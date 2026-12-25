@@ -70,8 +70,9 @@ namespace {
             Frame.BeginFrame(0);
 
             for (u32 i = 0; i < DESCRIPTOR_COUNT; ++i) {
-                Ids.push_back(
-                    Dev.GetRegistry().Register(TextureDescriptor{ .Width = 256U + (i * 128U), .Height = 256U + (i * 128U), .Format = Format::RGBA8Unorm }));
+                const u32 size = 256U + (i * 128U);
+
+                Ids.push_back(Dev.GetTransientRegistry().Register(TextureDescriptor{ .Extents = Extent3D{ size, size, 1 }, .Format = Format::RGBA8Unorm }));
             }
         }
     };
@@ -113,14 +114,14 @@ TEST_CASE("Frame graph pooled transients", "[framegraph][pool]") {
         FrameGraph<Backend> graph{ fixture.Dev, FrameGraphConfig{ .ExpectedPasses = 64, .ExpectedResources = 128, .InitialArenaBytes = 128 * 1024 } };
 
         // Warm-up frame so the arena, the node arrays and the pool all reach their steady state first.
-        fixture.Dev.GetTransients().ResetFrame();
+        fixture.Dev.Transients().ResetFrame();
         DeclareFrame(graph, fixture);
         graph.Compile();
         graph.Execute(fixture.Frame);
         graph.Reset();
 
         meter.measure([&graph, &fixture] {
-            fixture.Dev.GetTransients().ResetFrame();
+            fixture.Dev.Transients().ResetFrame();
             DeclareFrame(graph, fixture);
             graph.Compile();
             graph.Execute(fixture.Frame);

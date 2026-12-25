@@ -13,7 +13,7 @@ Application *CreateApplication() {
         .GeneralSettings = appInfo,
         .GraphicsSettings = {
             .ValidationSettings = {},
-            .WindowDimensions = { 1500, 800 },
+            .WindowDimensions = Extent2D{ 1500, 800 },
             .API = GraphicsAPI::Vulkan,
             .EnableVSync = false,
         },

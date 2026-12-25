@@ -51,6 +51,9 @@ namespace {
         FeatureCase{ "samplerAnisotropy",
                      [](VulkanDeviceCapabilities &c) { c.Features.SamplerAnisotropy = false; },
                      [](const DeviceFeatureChain &c) { return c.Core.features.samplerAnisotropy; } },
+        FeatureCase{ "imageCubeArray",
+                     [](VulkanDeviceCapabilities &c) { c.Features.ImageCubeArray = false; },
+                     [](const DeviceFeatureChain &c) { return c.Core.features.imageCubeArray; } },
         FeatureCase{ "shaderDrawParameters",
                      [](VulkanDeviceCapabilities &c) { c.Features.ShaderDrawParameters = false; },
                      [](const DeviceFeatureChain &c) { return c.Vulkan11.shaderDrawParameters; } },
@@ -95,6 +98,7 @@ namespace {
         caps.Extensions.push_back(swapchain);
 
         caps.Features.SamplerAnisotropy = true;
+        caps.Features.ImageCubeArray = true;
         caps.Features.ShaderDrawParameters = true;
         caps.Features.BufferDeviceAddress = true;
         caps.Features.TimelineSemaphore = true;

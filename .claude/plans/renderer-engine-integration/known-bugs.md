@@ -166,9 +166,12 @@ row, with `kFramesInFlight` of 2 and 3.
 
 ### 15. Default textures are estimated at zero bytes
 
-**Where:** `EstimateTextureBytes` (`engine/rhi/resource_types.cppm`) multiplies by `d.Samples`, whose default,
-`SampleCount::None`, is 0. **Fix:** `std::max<u64>(1, samples)`. Vulkan image creation needs the same rule, because 0
-isn't a valid sample count. **Test:** a 4×4 RGBA8 texture with default samples is 64 bytes.
+**Status: fixed**, 2026-12-25.
+
+**Where:** `TextureDescriptor::Samples` defaulted to `SampleCount::None`, which is 0, and `EstimateTextureBytes`
+multiplied by it. **Fix:** the default is `SampleCount::X1`. `VulkanContext::GetImageMemoryRequirements` asks the driver,
+with the same settings `CreateImage` uses, and only the mock backend adds up sizes itself. **Test:** a 4×4 RGBA8 texture
+with default samples is 64 bytes in the mock, and the driver's answer isn't 0.
 
 ### 16. The transient registry reserves 17 MB
 

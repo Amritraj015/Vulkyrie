@@ -15,15 +15,15 @@ namespace {
     using TargetHandle = FrameGraphHandle<Texture>;
     using ScratchHandle = FrameGraphHandle<Buffer>;
 
-    constexpr TextureDescriptor TARGET_DESCRIPTOR{ .Width = 1920, .Height = 1080, .Format = Format::RGBA8Unorm };
+    constexpr TextureDescriptor TARGET_DESCRIPTOR{ .Extents = Extent3D{ 1920, 1080, 1 }, .Format = Format::RGBA8Unorm };
 
     constexpr BufferDescriptor SCRATCH_DESCRIPTOR{ .Size = 4096, .Usage = BufferUsage::Storage };
 
     /** @brief A graph fixture with the two descriptors these tests use already registered, the way a renderer
      * registers at setup. Everything per-frame then declares by id. */
     struct ResourceFixture final : GraphFixture {
-        TransientTextureID Target = Dev.GetRegistry().Register(TARGET_DESCRIPTOR);
-        TransientBufferID Scratch = Dev.GetRegistry().Register(SCRATCH_DESCRIPTOR);
+        TransientTextureID Target = Dev.GetTransientRegistry().Register(TARGET_DESCRIPTOR);
+        TransientBufferID Scratch = Dev.GetTransientRegistry().Register(SCRATCH_DESCRIPTOR);
     };
 
 } // namespace
@@ -93,7 +93,7 @@ TEST_CASE("FrameGraphTexture - Disjoint lifetimes share one pooled image", "[fra
 
     // Two images for three textures. The pool only reaches that answer because the graph told it the intervals;
     // without them every request looks live-forever and each texture gets its own image.
-    REQUIRE(fixture.Dev.GetTransients().GetStats().ImagesCreatedThisFrame == 2);
+    REQUIRE(fixture.Dev.Transients().GetStats().ImagesCreatedThisFrame == 2);
     REQUIRE(fixture.Dev.Context().ImagesCreated() == 2);
 
     // And the graph's own byte-packing plan agrees on which pair can share, even though this backend cannot bind
@@ -150,7 +150,7 @@ TEST_CASE("FrameGraphTexture - Overlapping lifetimes get separate pooled images"
     graph.Compile();
     graph.Execute(fixture.Frame);
 
-    REQUIRE(fixture.Dev.GetTransients().GetStats().ImagesCreatedThisFrame == 2);
+    REQUIRE(fixture.Dev.Transients().GetStats().ImagesCreatedThisFrame == 2);
 }
 
 TEST_CASE("FrameGraphTexture - A pass binds the image the pool handed over", "[framegraph][resources]") {
@@ -172,9 +172,7 @@ TEST_CASE("FrameGraphTexture - A pass binds the image the pool handed over", "[f
             data.BoundImageId = &boundImageId;
             builder.MarkSideEffect();
         },
-        [](const PassData &data, FrameGraphPassContext<Backend> &ctx) {
-            *data.BoundImageId = ctx.Resources.Get(data.Target).Image().Id;
-        });
+        [](const PassData &data, FrameGraphPassContext<Backend> &ctx) { *data.BoundImageId = ctx.Resources.Get(data.Target).Image().Id; });
 
     graph.Compile();
     graph.Execute(fixture.Frame);
@@ -244,8 +242,7 @@ namespace {
     /** @brief Whether a callable is accepted as a pass body, i.e. whether it converts to the plain function pointer
      * `AddPass` requires. Named so the check is a concept substitution rather than a hard error. */
     template <typename TExecute, typename TPassData>
-    concept UsableAsPassBody =
-        std::convertible_to<TExecute, void (*)(const TPassData &, FrameGraphPassContext<Backend> &)>;
+    concept UsableAsPassBody = std::convertible_to<TExecute, void (*)(const TPassData &, FrameGraphPassContext<Backend> &)>;
 
     struct ProbeData {
         TargetHandle Target;
@@ -285,7 +282,7 @@ TEST_CASE("TransientRegistry - A frame costs no descriptor queries at all", "[fr
     REQUIRE(afterRegistration == 2);
 
     // Registering the same descriptor again is deduplicated to the same id and asks nothing further.
-    REQUIRE(fixture.Dev.GetRegistry().Register(TARGET_DESCRIPTOR) == fixture.Target);
+    REQUIRE(fixture.Dev.GetTransientRegistry().Register(TARGET_DESCRIPTOR) == fixture.Target);
     REQUIRE(fixture.Dev.Context().MemoryQueries() == afterRegistration);
 
     struct PassData {
@@ -295,7 +292,7 @@ TEST_CASE("TransientRegistry - A frame costs no descriptor queries at all", "[fr
     };
 
     const auto runFrame = [&fixture, &graph]() {
-        fixture.Dev.GetTransients().ResetFrame();
+        fixture.Dev.Transients().ResetFrame();
 
         graph.AddPass<PassData>(
             "Produce",
@@ -321,7 +318,7 @@ TEST_CASE("TransientRegistry - A frame costs no descriptor queries at all", "[fr
 
     // And the pool reused rather than creating, which is the other half of keying by id: one image and one
     // buffer served all sixteen frames.
-    REQUIRE(fixture.Dev.GetTransients().GetStats().ImagesCreatedThisFrame == 0);
+    REQUIRE(fixture.Dev.Transients().GetStats().ImagesCreatedThisFrame == 0);
     REQUIRE(fixture.Dev.Context().ImagesCreated() == 1);
     REQUIRE(fixture.Dev.Context().BuffersCreated() == 1);
 }

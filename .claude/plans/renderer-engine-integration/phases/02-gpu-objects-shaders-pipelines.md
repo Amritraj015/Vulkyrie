@@ -43,9 +43,11 @@ struct VulkanSampler final {
 
 Both must stay trivially copyable; the concept checks.
 
-### 2. Create images and buffers
+### 2. Create buffers
 
-- `CreateImage`: `vmaCreateImage`, then an image view.
+`CreateImage` and `DestroyImage` come from [phase 1, step
+7](01-foundation-and-frame-loop.md#7-move-the-swapchain-and-depth-image-into-rendererimpl).
+
 - `CreateBuffer`: `vmaCreateBuffer`. Map it for its whole life when the memory domain is CPU-visible.
 
 | `MemoryDomain` | VMA flags |
@@ -57,10 +59,8 @@ Both must stay trivially copyable; the concept checks.
 
 - After `DeviceUpload`, check `Mapped`: VMA may choose memory the CPU can't see, and then the caller must go through a
   staging buffer.
-- Treat `SampleCount::None` as 1.
-- Images with depth formats need the depth aspect in their view.
-- VRAM is already reported to the `GpuVram` tag through VMA's callbacks. Add a test that it returns to zero after
-  shutdown.
+- VRAM is already reported to the `GpuVram` tag through VMA's callbacks. Extend phase 1's test, that it returns to zero
+  after shutdown, to buffers.
 
 ### 3. Samplers, shader modules, pipelines
 
@@ -79,7 +79,7 @@ Both answer from a description without creating anything.
 
 ### 5. Destroy everything, name everything
 
-- Implement every `Destroy*`. Destroying a null handle does nothing.
+- Implement every other `Destroy*`. Destroying a null handle does nothing.
 - Every `Create*` takes a name and calls `SetDebugName`, which works in every build, with validation on or off. It costs
   about 0.1 µs per object in Release and 0.6 µs in Debug (RX 6900 XT), including freeing the name with the object.
   **Name an object once, when it's created**: the driver allocates a copy each time, so naming every frame would break
@@ -174,9 +174,9 @@ Do this together with rebuilding the triangle, so the picture is checked once.
 }
 ```
 
-### 11. Rebuild the triangle and depth image through these calls
+### 11. Rebuild the triangle through these calls
 
-Then delete the context's own shader modules, pipeline, `createGraphicsPipeline()` and depth creation.
+Then delete the context's own shader modules, pipeline and `createGraphicsPipeline()`.
 
 ## Common mistakes
 
@@ -205,7 +205,7 @@ Then delete the context's own shader modules, pipeline, `createGraphicsPipeline(
 | `tests/src/renderer/common/shader_module_cache_tests.cpp` | Get, insert, invalidate, deletion goes through the queue |
 | `tests/src/renderer/shaders/shader_library_tests.cpp` | Finds entry points; missing file; key changes with contents |
 | `tests/src/renderer/math/projection_tests.cpp` | Near is 1, far tends to 0, Y is up, aspect |
-| `tests/src/rhi/resource_types_tests.cpp` | Bug 15; block-compressed sizes; mips |
+| `tests/src/rhi/resource_types_tests.cpp` | Bug 15; every field of a description changes its hash |
 | `tests/src/vulkan/pipeline_cache_file_tests.cpp` | Header check: wrong vendor, device, UUID, version, short file |
 | `tests/src/vulkan/resource_tests.cpp` `[gpu]` | Create and destroy every type; mapped memory works; `GpuVram` returns to zero |
 | Golden image | `triangle.png` |
