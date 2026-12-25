@@ -334,7 +334,7 @@ export namespace Vulkyrie::RendererTests {
         usize mNextFree = 0;
     };
 
-    struct MockBackend final {
+    struct MockBackend {
         using Context = MockContext;
         using Queue = MockQueue;
         using CommandList = MockCommandList;
@@ -356,6 +356,11 @@ export namespace Vulkyrie::RendererTests {
         static constexpr bool kHasExplicitBarriers = false;
         static constexpr bool kHasMemoryAliasing = false;
         static constexpr bool kRecordsInParallel = false;
+    };
+
+    /** @brief `MockBackend` with one more frame in flight, for anything that must work with any number of them. */
+    struct MockThreeFrameBackend final : MockBackend {
+        static constexpr u32 kFramesInFlight = 3;
     };
 
     /** @brief `MockBackend`, but able to bind two resources to one allocation. Everything else is identical, so a
@@ -434,6 +439,7 @@ export namespace Vulkyrie::RendererTests {
     };
 
     static_assert(RendererBackend<MockBackend>, "MockBackend must satisfy the RendererBackend concept.");
+    static_assert(RendererBackend<MockThreeFrameBackend>, "MockThreeFrameBackend must satisfy the RendererBackend concept.");
     static_assert(RendererBackend<MockParallelBackend>, "MockParallelBackend must satisfy the RendererBackend concept.");
     static_assert(RendererBackend<MockAliasingBackend>, "MockAliasingBackend must satisfy the RendererBackend concept.");
 

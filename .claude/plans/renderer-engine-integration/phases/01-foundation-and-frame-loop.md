@@ -230,6 +230,8 @@ frame graph's test fixture and both of its benchmarks.
 
 ### 6. Rework `DeletionQueue`
 
+**Status: done**, 2026-12-25.
+
 ```cpp
 /** @brief Frees everything deleted while `slot` was last current, and directs new deletions to it.
  * Call exactly once per submitted frame, after waiting for `slot`. */
@@ -381,8 +383,8 @@ stateDiagram-v2
 | `tests/src/vulkan/queue_tests.cpp` `[gpu]` | Timeline values; every list, wait and signal arrives, even past the reserved space; a submit allocates nothing itself and keeps nothing from the one before; null semaphores are skipped; waiting ends after a failure and goes on after a timeout; every kind of failure marks the device lost; every role submits, even when roles share a GPU queue; validation errors are reported; objects are named with validation on or off. Uses a hidden window; move it to the shared fixture in step 10 |
 | `tests/src/vulkan/swapchain_tests.cpp` `[gpu]` | The swapchain and its images store the size the window system chose, not the size asked for. Write it in step 7 |
 | `tests/src/vulkan/result_mapping_tests.cpp` | Every result in the errors table |
-| `tests/src/renderer/common/deletion_queue_tests.cpp` | Bugs 2, 3 and 14, with 2 and 3 frames in flight and 1, 4 and 16 workers; push after a skipped frame |
-| `tests/src/renderer/renderer_impl_tests.cpp` | Order of events; failed acquire changes nothing; suboptimal still presents; dirty flag; hidden window; device lost |
+| `tests/src/renderer/common/deletion_queue_tests.cpp` | Bugs 3 and 14, with 2 and 3 frames in flight and 1, 4 and 16 workers; push after a skipped frame |
+| `tests/src/renderer/renderer_impl_tests.cpp` | Order of events, including [bug 2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait); failed acquire changes nothing; suboptimal still presents; dirty flag; hidden window; device lost |
 | `tests/src/renderer/common/frame_context_tests.cpp` | A pool is reset on the first request of a frame and not again; an unused pool is never reset, and its list never begun, ended or returned; every (worker, queue) pair gets its own list; `Lists` keeps worker order; 16 threads ask at once; a failed reset still returns a list; no allocation after the first frame |
 | `tests/src/application/device_creation_info_tests.cpp` | Settings reach the renderer |
 | `tests/src/vulkan/headless_tests.cpp` `[gpu]` | Starts, draws the triangle, reads it back, shuts down, zero messages |

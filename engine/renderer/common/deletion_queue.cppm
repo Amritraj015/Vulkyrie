@@ -9,12 +9,20 @@ import vulkyrie.rhi.backend_concepts;
 import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
+import vulkyrie.jobs.job_system;
 import vulkyrie.rhi.rhi_types;
 
 export namespace Vulkyrie {
 
+    /** @brief Holds deleted GPU objects until the GPU has finished with them.
+     *
+     * A deleted object goes into the current frame-in-flight slot. It is freed when that slot comes round again, because the GPU
+     * has then finished every frame that could use it. Each worker has its own bucket in every slot, so pushing takes no lock. */
     template <RendererBackend B> class DeletionQueue {
     public:
+        /** @brief Creates the buckets. Needs no device.
+         * @param context Frees the objects. Must outlive the queue.
+         * @param info Its `WorkerCount` must cover every thread that pushes: pass `JobSystem::WorkerCount()`. */
         explicit DeletionQueue(typename B::Context &context, const DeviceCreationInfo &info)
             : mContext(context)
             , mCurrentSlot(0)
@@ -35,30 +43,36 @@ export namespace Vulkyrie {
 
         VE_DELETE_MOVE_AND_COPY(DeletionQueue);
 
+        /** @brief Frees everything still waiting. The GPU must be idle. */
         ~DeletionQueue() {
             Flush();
         }
 
-        VE_INLINE void Push(B::Image image, u32 workerIndex = 0) {
-            at(mCurrentSlot, workerIndex).Images.push_back(image);
+        /** @brief Frees `resource` once the GPU has finished with it. Several workers may call it at once.
+         *
+         * Call it only from the main thread or a job worker, while the job system is running. Any other thread has no bucket, and
+         * writes out of bounds in Release.
+         * @param resource The object to free. Push it once, and don't use it in a later frame. */
+        template <typename TResource> VE_INLINE void Push(TResource resource) {
+            Bucket &bucket = at(mCurrentSlot, JobSystem::CurrentWorkerIndex());
+
+            if constexpr (std::same_as<TResource, typename B::Image>) {
+                bucket.Images.push_back(resource);
+            } else if constexpr (std::same_as<TResource, typename B::Buffer>) {
+                bucket.Buffers.push_back(resource);
+            } else if constexpr (std::same_as<TResource, typename B::Sampler>) {
+                bucket.Samplers.push_back(resource);
+            } else if constexpr (std::same_as<TResource, typename B::Pipeline>) {
+                bucket.Pipelines.push_back(resource);
+            } else if constexpr (std::same_as<TResource, typename B::ShaderModule>) {
+                bucket.ShaderModules.push_back(resource);
+            } else {
+                static_assert(false, "DeletionQueue::Push: this type isn't a GPU object the queue can free.");
+            }
         }
 
-        VE_INLINE void Push(B::Buffer buffer, u32 workerIndex = 0) {
-            at(mCurrentSlot, workerIndex).Buffers.push_back(buffer);
-        }
-
-        VE_INLINE void Push(B::Sampler sampler, u32 workerIndex = 0) {
-            at(mCurrentSlot, workerIndex).Samplers.push_back(sampler);
-        }
-
-        VE_INLINE void Push(B::Pipeline pipeline, u32 workerIndex = 0) {
-            at(mCurrentSlot, workerIndex).Pipelines.push_back(pipeline);
-        }
-
-        VE_INLINE void Push(B::ShaderModule shaderModule, u32 workerIndex = 0) {
-            at(mCurrentSlot, workerIndex).ShaderModules.push_back(shaderModule);
-        }
-
+        /** @brief Frees everything in every slot, for shutdown. The GPU must be idle, and no thread may push meanwhile. Does
+         * nothing if the context was never initialised. */
         VE_INLINE void Flush() {
             if (!mContext.ContextCreated()) {
                 return;
@@ -69,16 +83,21 @@ export namespace Vulkyrie {
             }
         }
 
-        VE_INLINE void Collect(u64 completedFrameIndex) {
-            const u64 slot = completedFrameIndex % B::kFramesInFlight;
+        /** @brief Frees everything deleted while `slot` was last current, and directs new deletions to it.
+         *
+         * Call it exactly once per submitted frame, after waiting for the GPU to finish the slot's last frame and before recording
+         * the new one. Any earlier, or twice, frees objects the GPU may still be using. No thread may push meanwhile.
+         * @param slot The new frame's slot; `[0, B::kFramesInFlight)`. */
+        VE_INLINE void BeginSlot(u32 slot) {
 
             for (u32 w = 0; w < mWorkerCount; ++w) {
                 at(slot, w).DestroyAll(mContext);
             }
 
-            mCurrentSlot = (completedFrameIndex + 1) % B::kFramesInFlight;
+            mCurrentSlot = slot;
         }
 
+        /** @brief Returns how many objects are waiting to be freed, in every slot. No thread may push meanwhile. */
         [[nodiscard]] VE_INLINE usize PendingCount() const noexcept {
             usize count = 0;
 
@@ -90,6 +109,7 @@ export namespace Vulkyrie {
         }
 
     private:
+        /** @brief What one worker deleted during one slot. */
         struct Bucket final {
             std::vector<typename B::Image> Images;
             std::vector<typename B::Buffer> Buffers;
@@ -97,6 +117,8 @@ export namespace Vulkyrie {
             std::vector<typename B::Pipeline> Pipelines;
             std::vector<typename B::ShaderModule> ShaderModules;
 
+            /** @brief Frees every object and empties the bucket, but keeps its memory for the next frame.
+             * @param context Frees the objects. Must be the one that created them. */
             VE_INLINE void DestroyAll(typename B::Context &context) {
                 for (auto &r : Images) context.DestroyImage(r);
                 for (auto &r : Buffers) context.DestroyBuffer(r);
@@ -112,14 +134,23 @@ export namespace Vulkyrie {
             }
         };
 
+        /** @brief Frees the objects. */
         typename B::Context &mContext;
-        u64 mCurrentSlot;
+
+        /** @brief The slot new deletions go into. */
+        u32 mCurrentSlot;
+
+        /** @brief How many buckets each slot has. */
         u32 mWorkerCount;
 
         /** @brief One bucket per `(slot, worker)`, flattened as `slot * mWorkerCount + worker`. Declared after `mWorkerCount`, which sizes it. */
         std::vector<Bucket> mBuckets;
 
-        [[nodiscard]] VE_INLINE Bucket &at(u64 slot, u32 worker) noexcept {
+        /** @brief Finds one worker's bucket in one slot.
+         * @param slot The frame-in-flight slot; `[0, B::kFramesInFlight)`.
+         * @param worker The worker's index; must be below `mWorkerCount`.
+         * @returns The bucket, which this object owns. */
+        [[nodiscard]] VE_INLINE Bucket &at(u32 slot, u32 worker) noexcept {
             VASSERT(worker < mWorkerCount, "DeletionQueue: worker index {} is out of range, there are {} workers.", worker, mWorkerCount);
 
             return mBuckets[slot * mWorkerCount + worker];

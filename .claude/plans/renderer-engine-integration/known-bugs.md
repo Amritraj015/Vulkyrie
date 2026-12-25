@@ -38,6 +38,9 @@ regression test first and see it fail; if it passes, the entry is wrong and shou
 
 ### 2. Deleted objects are freed before the wait
 
+**Status: partly fixed**, 2026-12-25. `Render()` waits before it frees. Step 8 adds the acquire between the two, and the
+test.
+
 **Where:** `RendererImpl<B>::Render()` calls `Collect` first; the GPU wait happens later, inside `test()`. **Fix:** wait
 → acquire → free ([phase 1, step 8](phases/01-foundation-and-frame-loop.md)). **Test:** the mock context records events.
 Destroy a mock image in frame N, and assert its `DestroyImage` comes after the `WaitValue` for frame N's slot.
@@ -151,6 +154,8 @@ the entity isn't active. **Test:** destroy twice, create enough entities to use 
 all ids differ.
 
 ### 14. New deletions go into the wrong bucket
+
+**Status: fixed**, 2026-12-25.
 
 **Where:** `DeletionQueue::Collect(completed)` empties bucket `completed % F`, then sends new deletions to `(completed +
 1) % F`. With two frames in flight, frame N empties bucket `N % 2` and writes to the other one, which frame N+1 empties

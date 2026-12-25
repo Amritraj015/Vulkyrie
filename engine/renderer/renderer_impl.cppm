@@ -65,12 +65,15 @@ export namespace Vulkyrie {
         }
 
         FrameResult Render() override {
+            const u32 currentSlot = mStats.FrameIndex % B::kFramesInFlight;
+
             mDevice.Context().GraphicsQueue().WaitValue(mStats.FrameIndex + 1);
-            mDevice.GetDeletionQueue().Collect(mStats.FrameIndex);
+            mDevice.GetDeletionQueue().BeginSlot(currentSlot);
+
             mDevice.Transients().ResetFrame();
             mFrameGraph.Reset();
 
-            auto &frame = mFrames[mStats.FrameIndex % B::kFramesInFlight];
+            auto &frame = mFrames[currentSlot];
             frame.BeginFrame(mStats.FrameIndex);
 
             mFrameGraph.Compile();
