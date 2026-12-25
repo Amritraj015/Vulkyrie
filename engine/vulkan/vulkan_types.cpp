@@ -414,13 +414,14 @@ namespace Vulkyrie {
         text += std::format("  Bindless       : {}\n", Bindless);
 
         text += std::format("  Extensions     : mesh shader {}, acceleration structure {}, ray tracing pipeline {}, ray query {}, dynamic state3 {}, "
-                            "graphics pipeline library {}",
+                            "graphics pipeline library {}, swapchain maintenance1 {}",
                             MeshShader,
                             RayTracingAccelerationStructure,
                             RayTracingPipeline,
                             RayQuery,
                             ExtendedDynamicState3,
-                            GraphicsPipelineLibrary);
+                            GraphicsPipelineLibrary,
+                            SwapchainMaintenance1);
 
         return text;
     }

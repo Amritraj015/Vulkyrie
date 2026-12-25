@@ -159,6 +159,14 @@ export namespace Vulkyrie {
             mRunning = false;
         }
 
+        /** @brief Turns VSync on or off from the next frame on. Does nothing before the application has started; use its settings then.
+         * @param enable True to wait for the display's refresh when presenting. */
+        VE_INLINE void SetVSync(bool enable) noexcept {
+            if (nullptr != mRenderer) {
+                mRenderer->SetVSync(enable);
+            }
+        }
+
     protected:
         /** @brief Called when the application window is created.
          * @param event The window created event.

@@ -225,11 +225,7 @@ namespace Vulkyrie {
         }
 
         // Destroy surface.
-        if (VK_NULL_HANDLE != mVkInstance && VK_NULL_HANDLE != mVkSurface) {
-            vkDestroySurfaceKHR(mVkInstance, mVkSurface, mHostAllocator.Callbacks());
-
-            mVkSurface = VK_NULL_HANDLE;
-        }
+        destroySurface();
 
         // Destroy the message callback and the instance.
         if (VK_NULL_HANDLE != mVkInstance) {
@@ -275,6 +271,14 @@ namespace Vulkyrie {
     void VulkanContext::WaitIdle() const {
         mGraphicsQueue.AssertThread();
         vkDeviceWaitIdle(mVkDevice);
+    }
+
+    StatusCode VulkanContext::RecreateSurface() {
+        // Destroy the current surface.
+        destroySurface();
+
+        // Try to create a new surface.
+        return createSurface();
     }
 
     ResourceMemoryRequirements VulkanContext::GetImageMemoryRequirements(const TextureDescriptor &descriptor) const {
@@ -461,6 +465,16 @@ namespace Vulkyrie {
             VWARN("Vulkan extension {} isn't available, so GPU objects have no names and validation messages aren't shown.", VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         }
 
+        // For present fences. createLogicalDevice looks for the device's half.
+        if (hasExtension(availableExtensions, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) {
+            mHasSurfaceMaintenanceKHR = hasExtension(availableExtensions, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+            mHasSurfaceMaintenanceEXT = hasExtension(availableExtensions, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+
+            instanceExtensions.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+            if (mHasSurfaceMaintenanceKHR) instanceExtensions.push_back(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+            if (mHasSurfaceMaintenanceEXT) instanceExtensions.push_back(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+        }
+
         const bool showsMessages = hasDebugUtils && mDeviceCreationInfo.ValidationSettings.Enabled;
 
         const ApplicationInfo &appInfo = mDeviceCreationInfo.ApplicationInfo;
@@ -588,7 +602,7 @@ namespace Vulkyrie {
         DeviceFeatureChain enabledFeatures;
         EnableRequiredFeatures(enabledFeatures);
 
-        const void *featureChain = &enabledFeatures.Core;
+        void *featureChain = &enabledFeatures.Core;
 
         const std::span<const char *const> requiredExtensions = mDeviceRequirements.Extensions();
         RendererVector<const char *> enabledExtensions(requiredExtensions.begin(), requiredExtensions.end());
@@ -601,9 +615,25 @@ namespace Vulkyrie {
             enabledExtensions.push_back(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
 
             enabledPipelineLibraryFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT;
-            enabledPipelineLibraryFeatures.pNext = &enabledFeatures.Core;
+            enabledPipelineLibraryFeatures.pNext = featureChain;
             enabledPipelineLibraryFeatures.graphicsPipelineLibrary = VK_TRUE;
             featureChain = &enabledPipelineLibraryFeatures;
+        }
+
+        // Optional too. A device extension only works with the instance extension of its own kind.
+        const bool usesKHR = mHasSurfaceMaintenanceKHR && mCapabilities.HasExtension(VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+        const bool usesEXT = mHasSurfaceMaintenanceEXT && mCapabilities.HasExtension(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+        mHasPresentFences = mDeviceRequirements.RequirePresent && mCapabilities.Features.SwapchainMaintenance1 && (usesKHR || usesEXT);
+
+        VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR enabledSwapchainMaintenanceFeatures{};
+
+        if (mHasPresentFences) {
+            enabledExtensions.push_back(usesKHR ? VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME : VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+
+            enabledSwapchainMaintenanceFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR;
+            enabledSwapchainMaintenanceFeatures.pNext = featureChain;
+            enabledSwapchainMaintenanceFeatures.swapchainMaintenance1 = VK_TRUE;
+            featureChain = &enabledSwapchainMaintenanceFeatures;
         }
 
         VkDeviceCreateInfo deviceCreateInfo{};
@@ -739,6 +769,14 @@ namespace Vulkyrie {
         mVkGraphicsPipeline = pipeline.PipelineHandle;
 
         return StatusCode::Successful;
+    }
+
+    void VulkanContext::destroySurface() {
+        if (VK_NULL_HANDLE != mVkInstance && VK_NULL_HANDLE != mVkSurface) {
+            vkDestroySurfaceKHR(mVkInstance, mVkSurface, mHostAllocator.Callbacks());
+
+            mVkSurface = VK_NULL_HANDLE;
+        }
     }
 
 } // namespace Vulkyrie

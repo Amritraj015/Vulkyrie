@@ -183,20 +183,24 @@ transient limits.
 
 ### 17. Semaphores are destroyed while presenting
 
+**Status: fixed**, 2026-12-25.
+
 **Where:** `VulkanSwapchain::Recreate` waits for the device to go idle, destroys the present semaphores, then destroys
 the old swapchain. Waiting for the device doesn't cover presenting: with the base extension ["there is no way to provide
 feedback as to when a semaphore used for presentation can be
 freed"](https://docs.vulkan.org/features/latest/features/proposals/VK_EXT_swapchain_maintenance1.html). **Fix:** when
 `VK_KHR_swapchain_maintenance1` or the EXT version is available (your GPU has both), give each present a fence and wait
-for it before destroying. Otherwise destroy the old swapchain first, then its semaphores. **Test:** resize 100 times in
-a run with validation on; no messages.
+for it before destroying. In every case, destroy the old swapchain first, then its semaphores. **Test:** the order of
+the calls; resize 100 times in a run with validation on, with no messages.
 
 ### 18. A lost surface is treated as a lost GPU
 
+**Status: fixed**, 2026-12-25.
+
 **Where:** `Acquire`, `Present` and `Recreate` call `MarkDeviceLost()` for every unexpected result, including
-`VK_ERROR_SURFACE_LOST_KHR`. **Fix:** a pure function maps a
-`VkResult` to one of: fine, dirty, surface lost, device lost. **Test:** a table of every result in [the errors
-table](architecture.md#errors).
+`VK_ERROR_SURFACE_LOST_KHR`. **Fix:** all of them pass their result to `handleSwapchainResult`, which calls
+`MarkDeviceLost()` only for `VK_ERROR_DEVICE_LOST`. The next `Recreate` replaces a lost surface. **Test:** a table of
+every result in [the errors table](architecture.md#errors).
 
 ### 19. `PipelineCache` trusts the hash
 

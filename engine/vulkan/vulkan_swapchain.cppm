@@ -84,7 +84,8 @@ namespace Vulkyrie {
          * @param context Owner of the device and surface; must outlive the swapchain.
          * @param extents Requested size, overridden by the surface whenever it reports one of its own.
          * @param vsync Whether to cap presentation to the display refresh rate.
-         * @returns The swapchain, or the status code of the first step that failed. */
+         * @returns The swapchain, or the status code of the first step that failed. A window with no area gives an empty swapchain:
+         * its size is {0, 0}, and `Acquire` returns an invalid image until `Recreate` succeeds. */
         [[nodiscard]] static std::expected<VulkanSwapchain, StatusCode> Create(VulkanContext *context, Extent2D extents, bool vsync);
 
         /** @brief Builds the swapchain, its views and its semaphores, replacing any it already holds.
@@ -150,6 +151,10 @@ namespace Vulkyrie {
         /** @brief Indexed by image index, because a present may still be pending on any image. */
         RendererVector<VkSemaphore> mVkPresentSemaphores;
 
+        /** @brief Indexed by image index. Each is signalled once the image's last present is finished with its semaphore and the
+         * swapchain. Null where the device has no present fences. */
+        RendererVector<VkFence> mVkPresentFences;
+
         /** @brief Owner of the device and surface. Null marks a moved-from object, which destroys nothing. */
         VulkanContext *pContext{ nullptr };
 
@@ -168,10 +173,23 @@ namespace Vulkyrie {
         /** @brief Whether presentation is capped to the display refresh rate. */
         bool mVSync{ false };
 
+        /** @brief Whether the surface was lost, so that `Recreate` must replace it first. */
+        bool mSurfaceLost{ false };
+
+        /** @brief Notes a lost surface or a lost device, and logs every error. Only a lost device stops rendering: after any other
+         * error, the caller recreates the swapchain.
+         * @param result What acquiring, presenting, querying the surface or creating the swapchain returned. */
+        void handleSwapchainResult(VkResult result);
+
+        /** @brief Waits until the window system has finished with every present, then destroys their fences. Call it before destroying
+         * the swapchain, because an idle device can still be presenting. */
+        void destroyPresentFences();
+
         /** @brief Destroys the backbuffer views and empties `mVkSwapchainImages`. The device must be idle first. */
         void destroyImageViews();
 
-        /** @brief Destroys both semaphore sets and empties them. The device must be idle first. */
+        /** @brief Destroys both semaphore sets and empties them. The device must be idle and the swapchain destroyed first, because
+         * without present fences only that ends its use of them. */
         void destroySemaphores();
     };
 

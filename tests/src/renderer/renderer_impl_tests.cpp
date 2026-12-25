@@ -127,18 +127,24 @@ TEST_CASE("RendererImpl - a skipped frame changes nothing, and the next one is d
     display.Events.clear();
     display.FailAcquire = true;
 
-    // More skipped frames than slots, so each slot would be affected.
-    for (u32 skipped = 0; skipped < 5; ++skipped) {
-        CAPTURE(skipped);
+    REQUIRE(renderer.Render() == FrameResult::Skipped);
+    REQUIRE(renderer.GetStatistics().FrameIndex == 3);
+    REQUIRE(eventsOf(display) == Events{ "Wait(2)", "Acquire(0)" });
+
+    // More skipped frames than slots, so each slot would be affected. Only the swapchain and the depth image are replaced.
+    for (u32 depthImage = 1; depthImage < 5; ++depthImage) {
+        CAPTURE(depthImage);
         REQUIRE(renderer.Render() == FrameResult::Skipped);
         REQUIRE(renderer.GetStatistics().FrameIndex == 3);
-        REQUIRE(eventsOf(display) == Events{ "Wait(2)", "Acquire(0)" });
+        REQUIRE(
+            eventsOf(display) ==
+            Events{ "Recreate(640)", std::format("DestroyImage({})", depthImage), std::format("CreateImage({})", depthImage + 1), "Wait(2)", "Acquire(0)" });
     }
 
     display.FailAcquire = false;
     REQUIRE(renderer.Render() == FrameResult::Rendered);
     REQUIRE(renderer.GetStatistics().FrameIndex == 4);
-    REQUIRE(eventsOf(display) == Events{ "Wait(2)", "Acquire(1)", "Submit(4)", "Present(1)" });
+    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "DestroyImage(5)", "CreateImage(6)", "Wait(2)", "Acquire(1)", "Submit(4)", "Present(1)" });
 }
 
 TEST_CASE("RendererImpl - still draws and presents when the window only fits badly", "[renderer]") {
@@ -153,6 +159,163 @@ TEST_CASE("RendererImpl - still draws and presents when the window only fits bad
     REQUIRE(renderer.Render() == FrameResult::Rendered);
     REQUIRE(renderer.GetStatistics().FrameIndex == 1);
     REQUIRE(eventsOf(display) == Events{ "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" });
+
+    display.SubOptimal = false;
+    display.FailPresent = false;
+
+    // The next frame fixes the fit, and the one after that has nothing left to fix.
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "DestroyImage(1)", "CreateImage(2)", "Wait(0)", "Acquire(2)", "Submit(2)", "Present(2)" });
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(eventsOf(display) == Events{ "Wait(1)", "Acquire(3)", "Submit(3)", "Present(3)" });
+}
+
+TEST_CASE("RendererImpl - a resize or a VSync change does nothing until the next frame, which recreates once", "[renderer]") {
+    MockDisplay display;
+    RendererImpl<MockBackend> renderer{ windowedInfo(display) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE_FALSE(display.VSync);
+    display.Events.clear();
+
+    SECTION("resized many times") {
+        renderer.OnFrameBufferResized(Extent2D{ 100, 100 });
+        renderer.OnFrameBufferResized(Extent2D{ 200, 200 });
+        renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
+        REQUIRE(display.Events.empty());
+
+        REQUIRE(renderer.Render() == FrameResult::Rendered);
+        REQUIRE(display.Events.front() == "Recreate(300)");
+        REQUIRE_FALSE(display.VSync);
+        REQUIRE(display.LastImageSize.Width == 300);
+        REQUIRE(display.LastImageSize.Height == 200);
+    }
+
+    SECTION("VSync turned on") {
+        renderer.SetVSync(true);
+        REQUIRE(display.Events.empty());
+        REQUIRE_FALSE(display.VSync);
+
+        REQUIRE(renderer.Render() == FrameResult::Rendered);
+        REQUIRE(display.Events.front() == "Recreate(640)");
+        REQUIRE(display.VSync);
+    }
+
+    SECTION("both") {
+        renderer.SetVSync(true);
+        renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
+
+        REQUIRE(renderer.Render() == FrameResult::Rendered);
+        REQUIRE(display.Events.front() == "Recreate(300)");
+        REQUIRE(display.VSync);
+    }
+
+    REQUIRE(std::ranges::count_if(eventsOf(display), [](const std::string &event) { return event.starts_with("Recreate"); }) == 1);
+
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(eventsOf(display) == Events{ "Wait(1)", "Acquire(3)", "Submit(3)", "Present(3)" });
+}
+
+TEST_CASE("RendererImpl - the depth image has the size the window system chose, not the window's", "[renderer]") {
+    MockDisplay display;
+    display.ImposedSize = Extent2D{ 1280, 960 };
+
+    RendererImpl<MockBackend> renderer{ windowedInfo(display) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+    REQUIRE(display.LastImageSize.Width == 1280);
+    REQUIRE(display.LastImageSize.Height == 960);
+
+    display.ImposedSize = Extent2D{ 200, 150 };
+    renderer.OnFrameBufferResized(Extent2D{ 100, 75 });
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(display.LastImageSize.Width == 200);
+    REQUIRE(display.LastImageSize.Height == 150);
+}
+
+TEST_CASE("RendererImpl - skips every frame while the window is hidden", "[renderer]") {
+    MockDisplay display;
+    RendererImpl<MockBackend> renderer{ windowedInfo(display) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    display.Events.clear();
+
+    renderer.OnFrameBufferResized(Extent2D{ 0, 0 });
+
+    for (u32 frame = 0; frame < 5; ++frame) {
+        CAPTURE(frame);
+        REQUIRE(renderer.Render() == FrameResult::Skipped);
+        REQUIRE(renderer.GetStatistics().FrameIndex == 1);
+        REQUIRE(eventsOf(display) == Events{ "Recreate(0)" });
+    }
+
+    renderer.OnFrameBufferResized(Extent2D{ 640, 480 });
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "DestroyImage(1)", "CreateImage(2)", "Wait(0)", "Acquire(2)", "Submit(2)", "Present(2)" });
+}
+
+TEST_CASE("RendererImpl - can start with a hidden window", "[renderer]") {
+    MockDisplay display;
+    DeviceCreationInfo info = windowedInfo(display);
+    info.FramebufferSize = Extent2D{ 0, 0 };
+
+    RendererImpl<MockBackend> renderer{ info };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+    REQUIRE(display.Events.empty());
+
+    REQUIRE(renderer.Render() == FrameResult::Skipped);
+    REQUIRE(renderer.Render() == FrameResult::Skipped);
+    REQUIRE(eventsOf(display) == Events{ "Recreate(0)", "Recreate(0)" });
+
+    renderer.OnFrameBufferResized(Extent2D{ 640, 480 });
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "CreateImage(1)", "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" });
+}
+
+TEST_CASE("RendererImpl - tries again on the next frame after recreating fails", "[renderer]") {
+    MockDisplay display;
+    RendererImpl<MockBackend> renderer{ windowedInfo(display) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+    display.Events.clear();
+    renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
+
+    SECTION("the swapchain") {
+        display.FailRecreate = true;
+        REQUIRE(renderer.Render() == FrameResult::Skipped);
+        REQUIRE(renderer.Render() == FrameResult::Skipped);
+        REQUIRE(eventsOf(display) == Events{ "Recreate(300)", "Recreate(300)" });
+
+        display.FailRecreate = false;
+        REQUIRE(renderer.Render() == FrameResult::Rendered);
+        REQUIRE(eventsOf(display) == Events{ "Recreate(300)", "DestroyImage(1)", "CreateImage(2)", "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" });
+    }
+
+    SECTION("the depth image") {
+        display.FailCreateImage = true;
+        REQUIRE(renderer.Render() == FrameResult::Skipped);
+        REQUIRE(renderer.Render() == FrameResult::Skipped);
+        REQUIRE(eventsOf(display) == Events{ "Recreate(300)", "DestroyImage(1)", "Recreate(300)" });
+
+        display.FailCreateImage = false;
+        REQUIRE(renderer.Render() == FrameResult::Rendered);
+        REQUIRE(eventsOf(display) == Events{ "Recreate(300)", "CreateImage(2)", "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" });
+    }
+
+    REQUIRE_FALSE(renderer.DeviceLost());
+}
+
+TEST_CASE("RendererImpl - reports a device lost while recreating", "[renderer]") {
+    MockDisplay display;
+    RendererImpl<MockBackend> renderer{ windowedInfo(display) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+    display.Events.clear();
+
+    display.LoseDeviceAt = "Recreate";
+    renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
+    REQUIRE(renderer.Render() == FrameResult::DeviceLost);
+    REQUIRE(eventsOf(display) == Events{ "Recreate(300)" });
+
+    REQUIRE(renderer.Render() == FrameResult::DeviceLost);
+    REQUIRE(display.Events.empty());
 }
 
 TEST_CASE("RendererImpl - reports a lost device in the frame that loses it", "[renderer]") {
@@ -187,6 +350,10 @@ TEST_CASE("RendererImpl - submits without a window, but acquires and presents no
     RendererImpl<MockBackend> renderer{ info };
     REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
 
+    // Neither has a swapchain to change.
+    renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
+    renderer.SetVSync(true);
+
     for (u32 frame = 0; frame < 3; ++frame) {
         REQUIRE(renderer.Render() == FrameResult::Rendered);
     }
@@ -203,7 +370,7 @@ TEST_CASE("RendererImpl - keeps exactly one depth image through any number of re
         REQUIRE(renderer.Render() == FrameResult::Rendered);
 
         for (u32 size = 100; size < 105; ++size) {
-            REQUIRE(renderer.OnFrameBufferResized(Extent2D{ size, size }));
+            renderer.OnFrameBufferResized(Extent2D{ size, size });
             REQUIRE(renderer.Render() == FrameResult::Rendered);
         }
     }

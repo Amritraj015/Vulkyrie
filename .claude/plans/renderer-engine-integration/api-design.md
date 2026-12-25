@@ -132,8 +132,8 @@ public:
     /** @brief Blocks until everything created so far is on the GPU. For loading screens, tools and tests. */
     virtual void WaitForUploads() = 0;
 
-    virtual void OnWindowResize(Extent2D framebufferSize) = 0;
-    virtual void SetVSync(bool enabled) = 0;
+    virtual void OnFrameBufferResized(Extent2D extents) noexcept = 0;
+    virtual void SetVSync(bool enable) noexcept = 0;
     virtual void SetGeometryPath(GeometryPath path) = 0;   // phase 13
 
     // Meshes, textures, materials, scenes, viewports: see the sections below.

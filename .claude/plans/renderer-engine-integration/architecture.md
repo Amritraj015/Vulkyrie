@@ -289,7 +289,7 @@ slot's value already reached.
 | Misuse | `VASSERT` in Debug. Release uses the fallback | Drawing a destroyed mesh |
 
 **`VE_VK_RETURN_STATUS_ON_FAILURE` must not wrap `vkAcquireNextImageKHR` or `vkQueuePresentKHR`.** Their "error" results
-are normal:
+are normal, and only a lost device stops rendering:
 
 | Result | Semaphore | Do |
 |---|---|---|
@@ -297,7 +297,10 @@ are normal:
 | Acquire: `VK_SUBOPTIMAL_KHR` | **Signalled** | Mark the swapchain dirty, but draw and present this frame. Returning early would leave a signalled semaphore that nothing waits on |
 | Acquire: `VK_ERROR_OUT_OF_DATE_KHR` | Not signalled | Mark dirty, return `Skipped` |
 | Present: `VK_SUBOPTIMAL_KHR`, `VK_ERROR_OUT_OF_DATE_KHR` | Consumed | Mark dirty |
-| Either: `VK_ERROR_SURFACE_LOST_KHR` | Not signalled | Recreate the surface and the swapchain, not the device |
+| Acquire: `VK_ERROR_SURFACE_LOST_KHR` | Not signalled | Recreate the surface and the swapchain, not the device |
+| Present: `VK_ERROR_SURFACE_LOST_KHR` | Consumed | Same |
+| Acquire: any other error | Not signalled | Log it, mark dirty, return `Skipped` |
+| Present: any other error | [Not consumed](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html) | Log it and mark dirty. Recreating also replaces the semaphore, which stays signalled |
 | Either: `VK_ERROR_DEVICE_LOST` | — | `MarkDeviceLost()`, return `DeviceLost` |
 
 **Validation is on in Debug builds and off in Release.** `VULKYRIE_VALIDATION=1` or `=0` overrides that for one run, in

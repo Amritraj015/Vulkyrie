@@ -24,7 +24,7 @@ like: no crash, no validation message.
 | Action | Files |
 |---|---|
 | Delete | `engine/open_gl/`, `engine/renderer/backup/`, `examples/sandbox/src/sandbox_layer_*.h`, `sandbox_void_layer.h`, the old `.glsl` files in `examples/sandbox/src/assets/shaders/` |
-| Add | `engine/vulkan/vulkan_device_selection.{cppm,cpp}`, `engine/vulkan/vulkan_results.{cppm,cpp}`, `tests/src/support/gpu_test_fixture.{cppm,cpp}` (one shared windowless renderer that collects validation messages) |
+| Add | `engine/vulkan/vulkan_device_selection.{cppm,cpp}`, `tests/src/support/gpu_test_fixture.{cppm,cpp}` (one shared windowless renderer that collects validation messages) |
 | Change | `engine/vulkan/vulkan_{context,queue,swapchain,command_pool,command_list,backend,types,utilities}.*`, `engine/vulkan/vulkan_renderer.cpp`, `engine/renderer/renderer.cppm`, `renderer_impl.cppm`, `common/{frame_context,deletion_queue,device}.cppm`, `engine/rhi/backend_concepts.cppm`, `rhi_types.cppm`, `engine/application/application.{cppm,cpp}`, `engine/platform/platform.{cppm,cpp}`, `engine/core/graphics_api.cppm`, `tests/src/renderer/support/mock_backend.cppm`, `vcpkg.json`, `cmake/Dependencies.cmake`, the CMake files that name OpenGL |
 
 ## Steps
@@ -291,8 +291,8 @@ GPU](../architecture.md#lifetimes-on-the-gpu) first; both existing bugs here com
 
 ### 8. Write the frame loop
 
-**Status: done**, 2026-12-25. `mSwapchainDirty`, `updateSwapchain()` and `resultForSkippedFrame()` come with step 9. Until then
-`OnFrameBufferResized` recreates the swapchain.
+**Status: done**, 2026-12-25. `mSwapchainDirty` and `updateSwapchain()` come with step 9. `resultForSkippedFrame()` stands for
+`mDevice.DeviceLost() ? FrameResult::DeviceLost : FrameResult::Skipped`, which the code writes out.
 
 ```cpp
 FrameResult RendererImpl<B>::Render() {
@@ -341,6 +341,8 @@ FrameResult RendererImpl<B>::Render() {
 
 ### 9. Resize, minimise and errors
 
+**Status: done**, 2026-12-25.
+
 ```mermaid
 stateDiagram-v2
     [*] --> Ready
@@ -352,23 +354,49 @@ stateDiagram-v2
     SurfaceLost --> Dirty: new surface
 ```
 
-- **`OnWindowResize` stores the size and sets a flag.** Nothing else. GLFW calls it in the middle of event handling.
-- **Recreating happens in one place**, `updateSwapchain()`, at the top of `Render`. It waits for the graphics queue,
-  calls `Recreate`, and recreates the depth image at the size the swapchain **actually** got.
+- **`OnFrameBufferResized` and `SetVSync` store the new value and set `mSwapchainDirty`.** Nothing else. GLFW calls the
+  first in the middle of event handling.
+- **Recreating happens in one place**, `updateSwapchain()`, at the top of `Render`. It calls `Recreate`, which waits for
+  the GPU, and then recreates the depth image at the size the swapchain **actually** got. If either fails, the flag
+  stays set, the frame is `Skipped`, and the next one tries again.
 - If the surface reports its own size, that wins over what GLFW says. `Recreate` already does this.
-- `InvalidSizeForVulkanSwapchain` means hidden: return `Skipped` and try again next frame.
-- Use `mSwapchain->Extent()` and `ImageFormat()` everywhere. `test()` uses the window size, and the pipeline assumes
-  `Format::BGRA8Unorm`.
-- `vulkan_results.cppm` holds one pure function from `VkResult` to `{ Ok, Dirty, SurfaceLost, DeviceLost, Fatal }`.
-  Acquire, present and recreate all use it.
-- `Dirty` and `SurfaceLost` never call `MarkDeviceLost()`. Nothing clears that flag, so a resize would end rendering.
-- Fix [bug 17](../known-bugs.md#17-semaphores-are-destroyed-while-presenting): with swapchain maintenance, give each
-  present a fence. Otherwise destroy the old swapchain before its semaphores.
+- **`InvalidSizeForVulkanSwapchain` means that the window is hidden.** `Recreate` returns it and keeps the old swapchain,
+  because [a swapchain can't be 0 x
+  0](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html). `Create` returns an empty
+  swapchain instead of the error, so the app can start hidden. `InitializeContext` then sets the flag and makes no depth
+  image.
+- Use `mSwapchain->GetExtents()` everywhere, never the window's size. The pipeline keeps its hard-coded
+  `Format::BGRA8Unorm` until [phase 2](02-gpu-objects-shaders-pipelines.md#11-rebuild-the-triangle-through-these-calls)
+  rebuilds it, because it's created before the swapchain exists.
+- **`VulkanSwapchain::handleSwapchainResult` decides what a `VkResult` means**, for acquire, present, the surface query
+  and swapchain creation. `VK_ERROR_SURFACE_LOST_KHR` sets `mSurfaceLost`, and only `VK_ERROR_DEVICE_LOST` calls
+  `MarkDeviceLost()`: nothing clears that flag, so anything else would end rendering for no reason. Every other error is
+  logged and tried again on the next frame. An error that never clears therefore keeps the window open without new
+  frames, and is logged on every try.
+- **A lost surface** is replaced at the start of the next `Recreate`: destroy the swapchain, call
+  `VulkanContext::RecreateSurface()`, and go on without an old swapchain. The renderer only sees a failed acquire or
+  present.
+- **If creating a swapchain fails, destroy the old one.** Vulkan [retires it even
+  then](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html), so the next try can't use
+  it.
+- Fix [bug 17](../known-bugs.md#17-semaphores-are-destroyed-while-presenting). Always destroy the old swapchain before its
+  semaphores. With swapchain maintenance, also give each present a fence:
+  - It needs `VK_KHR_get_surface_capabilities2` and `VK_KHR_surface_maintenance1` on the instance, and
+    `VK_KHR_swapchain_maintenance1` and its feature on the device. The EXT versions work the same way, but the two kinds
+    don't mix. All of it is optional.
+  - Creating the swapchain then has to name its present mode in `VkSwapchainPresentModesCreateInfoKHR`, or validation
+    warns on every resize.
+  - One fence per swapchain image, created signalled. `Present` waits for the image's fence, which is normally done by
+    the time the image can be acquired again, resets it, and passes it on.
+  - Destroying a swapchain waits for every fence first, for at most a second each, so a window system that never answers
+    can't hang the app.
+  - If a present fails without being queued, as when memory runs out, nothing will signal its fence. Destroy it.
 
 ### 10. Run without a window
 
 - `DeviceCreationInfo::Headless`: no surface extensions, no swapchain extension, and selection doesn't require
-  presenting.
+  presenting. `createInstance` also turns on the surface maintenance extensions from step 9, which need
+  `VK_KHR_surface`; leave them out too.
 - `Render` draws into an image of the configured size, and submits with no waits and no signals.
 - Add `CapturedImage ReadBackForTest()` for now: copy to a CPU-visible buffer, wait, return the pixels. Phase 6 replaces
   it with `RequestCapture`.
@@ -404,6 +432,7 @@ stateDiagram-v2
 | `DeviceLost()` | One relaxed atomic read | No | One function call |
 | `BeginSlot` | O(freed objects) | No | None |
 | Recreating the swapchain | Only on change | Yes | — |
+| Present fence | 2 driver calls | No | None |
 
 ## Tests
 
@@ -413,12 +442,11 @@ stateDiagram-v2
 | `tests/src/vulkan/instance_layers_tests.cpp` | An installed layer is enabled; a missing one is reported and skipped |
 | `tests/src/vulkan/vulkan_context_tests.cpp` | A context with no device can be destroyed; once marked lost, it stays lost, also when many threads mark it at once |
 | `tests/src/vulkan/queue_tests.cpp` `[gpu]` | Timeline values; every list, wait and signal arrives, even past the reserved space; a submit allocates nothing itself and keeps nothing from the one before; null semaphores are skipped; waiting ends after a failure and goes on after a timeout; every kind of failure marks the device lost; every role submits, even when roles share a GPU queue; validation errors are reported; objects are named with validation on or off. Uses a hidden window; move it to the shared fixture in step 10 |
-| `tests/src/vulkan/swapchain_tests.cpp` `[gpu]` | The swapchain and its images store the size the window system chose, not the size asked for. Write it in step 7 |
+| `tests/src/vulkan/swapchain_tests.cpp` `[gpu]` | The swapchain and its images store the size the window system chose, not the size asked for. Every result in the errors table, for acquire, present, the surface query and swapchain creation; a lost surface is replaced; a hidden window gives an empty swapchain and keeps an existing one; the swapchain is destroyed after its present fences and before its semaphores; 100 resizes with frames in between give no validation message; everything works without fences |
 | `tests/src/vulkan/image_conversion_tests.cpp` | The view type, image type and valid layer counts of every shape; usage bits; the create info of a 2D image, a cube map and a cube map array |
 | `tests/src/vulkan/resource_tests.cpp` `[gpu]` | A colour image, a depth image and a cube map array can be created and destroyed, with no validation messages; destroying a null image does nothing; the `GpuVram` tag returns to zero; the driver's size for a texture with default samples isn't 0 (bug 15). Write it in step 7. Phase 2 adds the other types |
-| `tests/src/vulkan/result_mapping_tests.cpp` | Every result in the errors table |
 | `tests/src/renderer/common/deletion_queue_tests.cpp` | Bugs 3 and 14, with 2 and 3 frames in flight and 1, 4 and 16 workers; push after a skipped frame |
-| `tests/src/renderer/renderer_impl_tests.cpp` | Order of events, including [bug 2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait); failed acquire changes nothing; suboptimal still presents; dirty flag; hidden window; device lost |
+| `tests/src/renderer/renderer_impl_tests.cpp` | Order of events, including [bug 2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait); failed acquire changes nothing; suboptimal still presents; a resize or VSync change only sets a flag, and the next frame recreates once; the depth image gets the swapchain's size; a window that is hidden, also at startup; a failed recreate is tried again; device lost |
 | `tests/src/renderer/common/frame_context_tests.cpp` | A pool is reset on the first request of a frame and not again; an unused pool is never reset, and its list never begun, ended or returned; every (worker, queue) pair gets its own list; `Lists` keeps worker order; 16 threads ask at once; a failed reset still returns a list; no allocation after the first frame |
 | `tests/src/application/device_creation_info_tests.cpp` | Settings reach the renderer |
 | `tests/src/vulkan/headless_tests.cpp` `[gpu]` | Starts, draws the triangle, reads it back, shuts down, zero messages |

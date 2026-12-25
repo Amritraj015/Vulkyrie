@@ -126,7 +126,7 @@ export namespace Vulkyrie::RendererTests {
      * `DeviceCreationInfo::WindowHandle`'s `NativeDisplay` instead. It must outlive the renderer. */
     struct MockDisplay final {
         /** @brief What the backend was asked to do, in order: `Wait(value)`, `Acquire(image)`, `Submit(value)`, `Present(image)`,
-         * `CreateImage(id)` and `DestroyImage(id)`. A failed acquire is `Acquire(0)`. */
+         * `Recreate(width asked for)`, `CreateImage(id)` and `DestroyImage(id)`. A failed acquire is `Acquire(0)`. */
         std::vector<std::string> Events;
 
         /** @brief How many command lists each submit had. */
@@ -147,8 +147,20 @@ export namespace Vulkyrie::RendererTests {
         /** @brief Makes `MockSwapchain::Present` fail, as when the window was resized. */
         bool FailPresent = false;
 
+        /** @brief Makes `MockSwapchain::Recreate` fail, as when memory runs out. */
+        bool FailRecreate = false;
+
         /** @brief Makes acquired images suboptimal. */
         bool SubOptimal = false;
+
+        /** @brief If not empty, the size every swapchain gets, whatever it asks for, as when the window system decides. */
+        Extent2D ImposedSize{};
+
+        /** @brief The size of the last image from `MockContext::CreateImage`. */
+        Extent2D LastImageSize{};
+
+        /** @brief The VSync setting of the swapchain. */
+        bool VSync = false;
 
         /** @brief Adds an event, which may lose the device.
          * @param name What happened.
@@ -224,7 +236,7 @@ export namespace Vulkyrie::RendererTests {
             return StatusCode::Successful;
         }
 
-        [[nodiscard]] std::expected<MockImage, StatusCode> CreateImage(const TextureDescriptor &) {
+        [[nodiscard]] std::expected<MockImage, StatusCode> CreateImage(const TextureDescriptor &descriptor) {
             if (FailResourceCreates || (nullptr != pDisplay && pDisplay->FailCreateImage)) {
                 return std::unexpected(StatusCode::FailedToCreateVulkanImage);
             }
@@ -232,6 +244,7 @@ export namespace Vulkyrie::RendererTests {
             ++mImagesCreated;
 
             if (nullptr != pDisplay) {
+                pDisplay->LastImageSize = Extent2D{ descriptor.Extents.Width, descriptor.Extents.Height };
                 pDisplay->Record("CreateImage", mImagesCreated);
             }
 
@@ -424,8 +437,8 @@ export namespace Vulkyrie::RendererTests {
         u32 mOtherObjectsCreated = 0;
     };
 
-    /** @brief A swapchain with no window. It takes exactly the size it is asked for, and refuses an empty one, as a minimised
-     * window makes the Vulkan swapchain do. */
+    /** @brief A swapchain with no window. It takes the size it is asked for, unless `MockDisplay::ImposedSize` is set. An empty size is
+     * a hidden window: `Create` returns an empty swapchain, and `Recreate` refuses it, as the Vulkan swapchain does. */
     class MockSwapchain final {
     public:
         /** @brief One image from `Acquire`. There is no GPU to wait for, so its semaphore entries are empty. */
@@ -456,14 +469,11 @@ export namespace Vulkyrie::RendererTests {
          * @param context Its display decides which calls fail, if it has one.
          * @param extents The size to take.
          * @param vsync What `VSync` returns. Nothing is presented, so it changes nothing else.
-         * @returns The swapchain, or `InvalidSizeForVulkanSwapchain` if the size is empty. */
+         * @returns The swapchain, which is empty if the size is. */
         [[nodiscard]] static std::expected<MockSwapchain, StatusCode> Create(MockContext *context, Extent2D extents, bool vsync) {
             MockSwapchain swapchain;
             swapchain.pDisplay = context->Display();
-
-            if (const StatusCode code = swapchain.Recreate(extents, vsync); StatusCode::Successful != code) {
-                return std::unexpected(code);
-            }
+            (void)swapchain.take(extents, vsync);
 
             return swapchain;
         }
@@ -471,16 +481,18 @@ export namespace Vulkyrie::RendererTests {
         /** @brief Changes the size and the VSync setting.
          * @param extents The size to take.
          * @param vsync What `VSync` returns from now on.
-         * @returns `Successful`, or `InvalidSizeForVulkanSwapchain` if the size is empty, which leaves both as they were. */
+         * @returns `Successful`, `InvalidSizeForVulkanSwapchain` if the size is empty, or `FailedToCreateVulkanSwapchain` if the device is
+         * lost or `MockDisplay::FailRecreate` is set. A failure leaves both as they were. */
         [[nodiscard]] StatusCode Recreate(Extent2D extents, bool vsync) {
-            if (0 == extents.Width || 0 == extents.Height) {
-                return StatusCode::InvalidSizeForVulkanSwapchain;
+            if (nullptr != pDisplay) {
+                pDisplay->Record("Recreate", extents.Width);
+
+                if (pDisplay->FailRecreate || pDisplay->DeviceLost) {
+                    return StatusCode::FailedToCreateVulkanSwapchain;
+                }
             }
 
-            mExtents = extents;
-            mVSync = vsync;
-
-            return StatusCode::Successful;
+            return take(extents, vsync);
         }
 
         /** @brief Returns the size, or 0x0 once destroyed. */
@@ -539,6 +551,29 @@ export namespace Vulkyrie::RendererTests {
         }
 
     private:
+        /** @brief Stores the size and the VSync setting, unless the size is empty.
+         * @param extents The size to take.
+         * @param vsync The VSync setting to take.
+         * @returns `Successful` or `InvalidSizeForVulkanSwapchain`. */
+        [[nodiscard]] StatusCode take(Extent2D extents, bool vsync) {
+            if (0 == extents.Width || 0 == extents.Height) {
+                return StatusCode::InvalidSizeForVulkanSwapchain;
+            }
+
+            mExtents = extents;
+            mVSync = vsync;
+
+            if (nullptr != pDisplay) {
+                pDisplay->VSync = vsync;
+
+                if (0 != pDisplay->ImposedSize.Width) {
+                    mExtents = pDisplay->ImposedSize;
+                }
+            }
+
+            return StatusCode::Successful;
+        }
+
         /** @brief Records what is shown and decides which calls fail. May be null. */
         MockDisplay *pDisplay = nullptr;
 

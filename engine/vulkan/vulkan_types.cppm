@@ -424,6 +424,7 @@ namespace Vulkyrie {
         bool RayQuery = false;
         bool ExtendedDynamicState3 = false;
         bool GraphicsPipelineLibrary = false;
+        bool SwapchainMaintenance1 = false;
 
         /** @brief Formats the feature set as a human-readable block.
          * @returns One `key: value` pair per line, with no trailing newline. */

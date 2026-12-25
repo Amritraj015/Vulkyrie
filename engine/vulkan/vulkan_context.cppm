@@ -141,6 +141,15 @@ namespace Vulkyrie {
         /** @brief Blocks until the GPU has finished all its work. Uses every queue, so only call it from the thread that created them. */
         void WaitIdle() const;
 
+        /** @brief Replaces the window's surface. The old one's swapchain must be destroyed first.
+         * @returns `Successful`, or `FailedToCreateSurface`, which leaves no surface. */
+        [[nodiscard]] StatusCode RecreateSurface();
+
+        /** @brief Returns whether a present can signal a fence once its semaphore and its swapchain may be destroyed. */
+        [[nodiscard]] VE_INLINE bool HasPresentFences() const noexcept {
+            return mHasPresentFences;
+        }
+
         /** @brief Names a GPU object for tools such as RenderDoc and for validation messages, whether or not validation is on.
          *
          * The driver allocates a copy of the name, so call it when creating the object, not every frame.
@@ -192,6 +201,15 @@ namespace Vulkyrie {
 
         bool mContextCreated{ false };
 
+        /** @brief Whether the instance has `VK_KHR_surface_maintenance1`, which the KHR device extension for present fences needs. */
+        bool mHasSurfaceMaintenanceKHR{ false };
+
+        /** @brief The same for `VK_EXT_surface_maintenance1` and the EXT device extension. */
+        bool mHasSurfaceMaintenanceEXT{ false };
+
+        /** @brief Whether the device was created with either extension for present fences. */
+        bool mHasPresentFences{ false };
+
         /** @brief Atomic because every thread that records commands can fail. */
         std::atomic<bool> mDeviceLost{ false };
 
@@ -201,6 +219,9 @@ namespace Vulkyrie {
         StatusCode createLogicalDevice();
         StatusCode initializeVulkanMemoryAllocator();
         StatusCode createGraphicsPipeline();
+
+        /** @brief Destroys the surface, if there is one. Its swapchain must be destroyed first. */
+        void destroySurface();
     };
 
 } // namespace Vulkyrie

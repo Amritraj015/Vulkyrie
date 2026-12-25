@@ -408,6 +408,9 @@ namespace Vulkyrie {
         VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT pipelineLibraryFeatures{};
         pipelineLibraryFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT;
 
+        VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR swapchainMaintenanceFeatures{};
+        swapchainMaintenanceFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR;
+
         VkPhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeatures{};
         accelerationStructureFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
 
@@ -453,6 +456,9 @@ namespace Vulkyrie {
         // The EXT reuses VK_KHR_pipeline_library's linking machinery, so both have to be present.
         const bool hasGraphicsPipelineLibraryExtension =
             hasExtension(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) && hasExtension(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+        // Both report the same feature through the same structure.
+        const bool hasSwapchainMaintenanceExtension =
+            hasExtension(VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME) || hasExtension(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
 
         if (hasMeshExtension) {
             chainFeature(meshFeatures);
@@ -476,6 +482,10 @@ namespace Vulkyrie {
 
         if (hasGraphicsPipelineLibraryExtension) {
             chainFeature(pipelineLibraryFeatures);
+        }
+
+        if (hasSwapchainMaintenanceExtension) {
+            chainFeature(swapchainMaintenanceFeatures);
         }
 
         vkGetPhysicalDeviceFeatures2(device, &deviceFeatures);
@@ -556,6 +566,7 @@ namespace Vulkyrie {
 
         caps.Features.ExtendedDynamicState3 = hasExtendedDynamicState3Extension && dynamicStateFeatures.extendedDynamicState3PolygonMode;
         caps.Features.GraphicsPipelineLibrary = hasGraphicsPipelineLibraryExtension && pipelineLibraryFeatures.graphicsPipelineLibrary;
+        caps.Features.SwapchainMaintenance1 = hasSwapchainMaintenanceExtension && swapchainMaintenanceFeatures.swapchainMaintenance1;
 
         caps.MeshShaders.Supported = caps.Features.MeshShader;
         caps.MeshShaders.TaskShader = caps.Features.MeshShader && meshFeatures.taskShader;

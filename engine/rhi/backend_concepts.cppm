@@ -240,7 +240,10 @@ namespace Vulkyrie {
                                                        bool vSync,
                                                        const typename B::Swapchain::AcquiredImage &image) {
             {
-                /** `extents` is only a request; `GetExtents` has the real size. A window can have only one swapchain at a time. */
+                /**
+                 * `extents` is only a request; `GetExtents` has the real size, which is 0x0 while the window has no area. A window can
+                 * have only one swapchain at a time.
+                 */
                 B::Swapchain::Create(&context, extents, vSync)
             } -> std::same_as<std::expected<typename B::Swapchain, StatusCode>>;
 

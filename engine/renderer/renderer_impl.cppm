@@ -57,7 +57,15 @@ export namespace Vulkyrie {
                 }
 
                 mSwapchain = std::move(*swapchain);
-                VE_RETURN_ON_FAILURE(createDepthImage());
+
+                const Extent2D extents = mSwapchain->GetExtents();
+
+                // A hidden window has no size yet, so `Render` keeps trying until it does.
+                if (0 == extents.Width || 0 == extents.Height) {
+                    mSwapchainDirty = true;
+                } else {
+                    VE_RETURN_ON_FAILURE(createDepthImage());
+                }
             }
 
             for (usize i = 0; i < mFrames.size(); ++i) {
@@ -75,12 +83,14 @@ export namespace Vulkyrie {
             return mDevice.QueryCapabilities();
         }
 
-        bool OnFrameBufferResized(Extent2D extents) override {
-            if (mSwapchain.has_value()) {
-                return StatusCode::Successful == mSwapchain->Recreate(extents, mSwapchain->VSync()) && StatusCode::Successful == createDepthImage();
-            }
+        void OnFrameBufferResized(Extent2D extents) noexcept override {
+            mDeviceCreationInfo.FramebufferSize = extents;
+            mSwapchainDirty = true;
+        }
 
-            return false;
+        void SetVSync(bool enable) noexcept override {
+            mDeviceCreationInfo.EnableVSync = enable;
+            mSwapchainDirty = true;
         }
 
         FrameResult Render() override {
@@ -88,6 +98,12 @@ export namespace Vulkyrie {
             // so let the application know immediately.
             if (mDevice.DeviceLost()) {
                 return FrameResult::DeviceLost;
+            }
+
+            // If the swapchain needed updating and it failed,
+            // check if the device was lost or if we need to just skip the frame.
+            if (!updateSwapchain()) {
+                return mDevice.DeviceLost() ? FrameResult::DeviceLost : FrameResult::Skipped;
             }
 
             const u32 slot = mStats.FrameIndex % B::kFramesInFlight;
@@ -105,6 +121,8 @@ export namespace Vulkyrie {
                 // This must be done before anything below,
                 // so that a skipped frame changes nothing.
                 if (!image.Valid()) {
+                    mSwapchainDirty = true;
+
                     return mDevice.DeviceLost() ? FrameResult::DeviceLost : FrameResult::Skipped;
                 }
             }
@@ -134,7 +152,9 @@ export namespace Vulkyrie {
             mSlotTarget[slot] = queue.Submit(frame.Lists(QueueType::Graphics), waits, signals);
 
             if (mSwapchain.has_value()) {
-                (void)mSwapchain->Present(image);
+                if (!mSwapchain->Present(image) || image.SubOptimal) {
+                    mSwapchainDirty = true;
+                }
             }
 
             ++mStats.FrameIndex;
@@ -159,6 +179,28 @@ export namespace Vulkyrie {
         }
 
     private:
+        /** @brief What the renderer was created with. Its window, size and VSync setting create the swapchain. */
+        DeviceCreationInfo mDeviceCreationInfo;
+
+        Device<B> mDevice;
+
+        /** @brief Empty without a window. Declared after `mDevice`, so that it is destroyed first. */
+        std::optional<typename B::Swapchain> mSwapchain;
+
+        /** @brief Always the size of the swapchain. Null without one. */
+        typename B::Image mDepthImage{};
+
+        RendererStatistics mStats;
+        FrameGraph<B> mFrameGraph;
+        std::array<FrameContext<B>, B::kFramesInFlight> mFrames;
+
+        /** @brief What `Submit` returned for each slot's last frame. Reaching it means that the GPU has finished with the slot. 0 has
+         * always been reached. */
+        std::array<u64, B::kFramesInFlight> mSlotTarget{};
+
+        /** @brief Whether the next frame must recreate the swapchain and the depth image. Stays set until both succeed. */
+        bool mSwapchainDirty{ false };
+
         /** @brief Constructs one `FrameContext` per frame in flight, each told which slot it owns.
          *
          * A `FrameContext` is not default-constructible - it cannot size its command lists without knowing the
@@ -194,24 +236,31 @@ export namespace Vulkyrie {
             return StatusCode::Successful;
         }
 
-        /** @brief What the renderer was created with. Its window, size and VSync setting create the swapchain. */
-        DeviceCreationInfo mDeviceCreationInfo;
+        /** @brief Recreates the swapchain and the depth image if the swapchain is dirty.
+         * @returns False if this frame can't be drawn, because the window is hidden or something failed. True otherwise, also without a
+         * window. */
+        [[nodiscard]] bool updateSwapchain() {
+            // If the swapchain does not exist or is not dirty, we don't need to do anything.
+            if (!mSwapchain.has_value() || !mSwapchainDirty) {
+                return true;
+            }
 
-        Device<B> mDevice;
+            // Else, let's try to re-create the swapchain.
+            if (StatusCode::Successful != mSwapchain->Recreate(mDeviceCreationInfo.FramebufferSize, mDeviceCreationInfo.EnableVSync)) {
+                return false;
+            }
 
-        /** @brief Empty without a window. Declared after `mDevice`, so that it is destroyed first. */
-        std::optional<typename B::Swapchain> mSwapchain;
+            // Let's try to re-create the depth image as well.
+            if (StatusCode::Successful != createDepthImage()) {
+                return false;
+            }
 
-        /** @brief Always the size of the swapchain. Null without one. */
-        typename B::Image mDepthImage{};
+            // Reset the dirty status of the swapchain.
+            mSwapchainDirty = false;
 
-        RendererStatistics mStats;
-        FrameGraph<B> mFrameGraph;
-        std::array<FrameContext<B>, B::kFramesInFlight> mFrames;
-
-        /** @brief What `Submit` returned for each slot's last frame. Reaching it means that the GPU has finished with the slot. 0 has
-         * always been reached. */
-        std::array<u64, B::kFramesInFlight> mSlotTarget{};
+            // Indicate swapchain was updated successfully.
+            return true;
+        }
     };
 
 } // namespace Vulkyrie

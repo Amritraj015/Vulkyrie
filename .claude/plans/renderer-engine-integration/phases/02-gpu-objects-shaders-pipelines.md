@@ -176,6 +176,10 @@ Do this together with rebuilding the triangle, so the picture is checked once.
 
 ### 11. Rebuild the triangle through these calls
 
+Take the pipeline's colour format from `mSwapchain->ImageFormat()`. The swapchain may choose `RGBA8Unorm` where the
+window system doesn't offer `BGRA8Unorm`, and [the two must match when
+drawing](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDraw.html).
+
 Then delete the context's own shader modules, pipeline and `createGraphicsPipeline()`.
 
 ## Common mistakes

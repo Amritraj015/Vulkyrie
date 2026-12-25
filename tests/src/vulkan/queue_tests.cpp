@@ -12,6 +12,7 @@ module;
 module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
+import tests.vulkan.function_override;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
@@ -20,6 +21,7 @@ import vulkyrie.memory.memory_tracker;
 import vulkyrie.rhi.rhi_types;
 
 using namespace Vulkyrie;
+using Vulkyrie::Tests::FunctionOverride;
 
 namespace {
 
@@ -176,25 +178,6 @@ namespace {
 
         return std::ranges::any_of(layers, [](const VkLayerProperties &layer) { return std::string_view{ layer.layerName } == "VK_LAYER_KHRONOS_validation"; });
     }
-
-    /** @brief Replaces a Vulkan function until the end of the scope. Create it after the device, which loads the function. */
-    template <typename Function> class FunctionOverride final {
-    public:
-        FunctionOverride(Function &function, Function replacement)
-            : mFunction(function)
-            , mOriginal(std::exchange(function, replacement)) {
-        }
-
-        VE_DELETE_MOVE_AND_COPY(FunctionOverride);
-
-        ~FunctionOverride() {
-            mFunction = mOriginal;
-        }
-
-    private:
-        Function &mFunction;
-        Function mOriginal;
-    };
 
     /** @brief What the fake functions below return and see. */
     struct FakeCalls final {
