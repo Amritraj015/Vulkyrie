@@ -113,6 +113,30 @@ TEST_CASE("TransientPool - buffers reuse the same way images do", "[transientpoo
     REQUIRE(fixture.Pool.GetStats().BuffersCreatedThisFrame == 1);
 }
 
+TEST_CASE("TransientPool - a failed create returns nothing and is tried again", "[transientpool]") {
+    Fixture fixture;
+    fixture.Context.FailResourceCreates = true;
+
+    REQUIRE_FALSE(fixture.Pool.Acquire(fixture.SomeTexture, LifeTime{ .FirstUse = 0, .LastUse = 2 }).Image.Valid());
+    REQUIRE_FALSE(fixture.Pool.Acquire(fixture.SomeBuffer, LifeTime{ .FirstUse = 0, .LastUse = 2 }).Buffer.Valid());
+    REQUIRE(fixture.Pool.GetStats().ImagesCreatedThisFrame == 0);
+    REQUIRE(fixture.Pool.GetStats().BuffersCreatedThisFrame == 0);
+
+    fixture.Pool.ResetFrame();
+    REQUIRE(fixture.Pool.GetStats().ImageCount == 0);
+    REQUIRE(fixture.Pool.GetStats().BufferCount == 0);
+
+    fixture.Context.FailResourceCreates = false;
+
+    const auto image = fixture.Pool.Acquire(fixture.SomeTexture, LifeTime{ .FirstUse = 0, .LastUse = 2 });
+    const auto buffer = fixture.Pool.Acquire(fixture.SomeBuffer, LifeTime{ .FirstUse = 0, .LastUse = 2 });
+
+    REQUIRE(image.Image.Valid());
+    REQUIRE_FALSE(image.RequiresDiscard);
+    REQUIRE(buffer.Buffer.Valid());
+    REQUIRE_FALSE(buffer.RequiresDiscard);
+}
+
 TEST_CASE("TransientPool - TrimUnused ages out entries untouched for more than the threshold", "[transientpool]") {
     Fixture fixture;
 

@@ -191,11 +191,10 @@ namespace Vulkyrie {
             imageCount = std::min(imageCount, capabilities.maxImageCount);
         }
 
-        // STORAGE alongside COLOR_ATTACHMENT so a compute pass can write the
-        // backbuffer directly. TRANSFER_DST for a blit-to-screen path, and
-        // TRANSFER_SRC so the frame can be read back for a screenshot.
+        // TRANSFER_DST for a blit-to-screen path, and TRANSFER_SRC so the frame can
+        // be read back for a screenshot.
         constexpr VkImageUsageFlags kRequiredImageUsage =
-            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
         // Only COLOR_ATTACHMENT is guaranteed; creation is invalid if any other is missing.
         if (kRequiredImageUsage != (capabilities.supportedUsageFlags & kRequiredImageUsage)) {
@@ -400,17 +399,19 @@ namespace Vulkyrie {
         return AcquiredImage{};
     }
 
-    bool VulkanSwapchain::Present(u32 imageIndex, VkSemaphore renderFinishedSemaphore) {
+    bool VulkanSwapchain::Present(const AcquiredImage &image) {
+        VASSERT(image.Valid(), "Cannot present invalid swapchain image.");
+
         pContext->GraphicsQueue().AssertThread();
 
         const VkPresentInfoKHR presentInfo{
             .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .pNext = VK_NULL_HANDLE,
             .waitSemaphoreCount = 1,
-            .pWaitSemaphores = &renderFinishedSemaphore,
+            .pWaitSemaphores = &image.PresentSemaphore,
             .swapchainCount = 1,
             .pSwapchains = &mVkSwapchain,
-            .pImageIndices = &imageIndex,
+            .pImageIndices = &image.Index,
             .pResults = VK_NULL_HANDLE,
         };
 

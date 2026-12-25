@@ -19,18 +19,6 @@ namespace Vulkyrie {
 
     class VulkanContext;
 
-    /** @brief One semaphore to wait on or signal in a submit. */
-    struct VulkanSemaphoreSubmit final {
-        /** @brief Binary or timeline. A null semaphore is skipped. */
-        VkSemaphore Semaphore{ VK_NULL_HANDLE };
-
-        /** @brief The timeline value to wait for or signal. Ignored for a binary semaphore. */
-        u64 Value{ 0 };
-
-        /** @brief The stages that wait, or that must finish before the signal. */
-        VkPipelineStageFlags2 StageFlags{ VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT };
-    };
-
     /** @brief Names a family's queue after every role it serves, such as "GraphicsQueue | TransferQueue".
      * @param families The family that serves each role.
      * @param familyIndex The family the queue belongs to.

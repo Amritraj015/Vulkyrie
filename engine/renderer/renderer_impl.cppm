@@ -21,14 +21,17 @@ import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.common.frame_context;
 import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.rhi.capabilities;
+import vulkyrie.rhi.formats;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.resource_types;
 
 export namespace Vulkyrie {
 
     template <RendererBackend B> class RendererImpl final : public Renderer {
     public:
         explicit RendererImpl(const DeviceCreationInfo &info)
-            : mDevice(info)
+            : mDeviceCreationInfo(info)
+            , mDevice(info)
             , mFrameGraph(mDevice)
             , mFrames(makeFrames(mDevice.Context(), info, std::make_index_sequence<B::kFramesInFlight>{})) {
         }
@@ -38,13 +41,24 @@ export namespace Vulkyrie {
         ~RendererImpl() override {
             if (mDevice.ContextCreated()) {
                 mDevice.WaitIdle();
+
+                mDevice.Context().DestroyImage(mDepthImage);
             }
         }
 
         [[nodiscard]] StatusCode InitializeContext() override {
             VE_RETURN_ON_FAILURE(mDevice.Context().Initialize());
 
-            // const auto maybeSwapchain = B::Swapchain::Create();
+            if (nullptr != mDeviceCreationInfo.WindowHandle.NativeWindow) {
+                auto swapchain = B::Swapchain::Create(&mDevice.Context(), mDeviceCreationInfo.FramebufferSize, mDeviceCreationInfo.EnableVSync);
+
+                if (!swapchain.has_value()) {
+                    return swapchain.error();
+                }
+
+                mSwapchain = std::move(*swapchain);
+                VE_RETURN_ON_FAILURE(createDepthImage());
+            }
 
             for (usize i = 0; i < mFrames.size(); ++i) {
                 VE_RETURN_ON_FAILURE(mFrames[i].Initialize());
@@ -63,9 +77,7 @@ export namespace Vulkyrie {
 
         bool OnFrameBufferResized(Extent2D extents) override {
             if (mSwapchain.has_value()) {
-                typename B::Swapchain &swapchain = *mSwapchain;
-
-                return StatusCode::Successful == swapchain.Recreate(extents, swapchain.VSync());
+                return StatusCode::Successful == mSwapchain->Recreate(extents, mSwapchain->VSync()) && StatusCode::Successful == createDepthImage();
             }
 
             return false;
@@ -86,7 +98,9 @@ export namespace Vulkyrie {
             mFrameGraph.Compile();
             mFrameGraph.Execute(frame);
 
-            mDevice.Context().test(frame.AcquireCommandList(0, QueueType::Graphics));
+            if (mSwapchain.has_value()) {
+                mDevice.Context().test(frame.AcquireCommandList(0, QueueType::Graphics), *mSwapchain, mDepthImage);
+            }
 
             ++mStats.FrameIndex;
 
@@ -124,9 +138,38 @@ export namespace Vulkyrie {
             return std::array<FrameContext<B>, sizeof...(TSlots)>{ FrameContext<B>{ context, static_cast<u32>(TSlots), info.WorkerCount, 0 }... };
         }
 
+        /** @brief Replaces the depth image with one the size of the swapchain. The GPU must be finished with the old one.
+         * @returns `Successful`, or why it couldn't be created, which leaves no depth image. */
+        [[nodiscard]] StatusCode createDepthImage() {
+            mDevice.Context().DestroyImage(mDepthImage);
+            mDepthImage = {};
+
+            const auto image = mDevice.Context().CreateImage(TextureDescriptor{
+                .Extents = Extent3D{ mSwapchain->GetExtents(), 1 },
+                .Format = Format::D32Float,
+                .Usage = TextureUsage::DepthStencil,
+            });
+
+            if (!image.has_value()) {
+                return image.error();
+            }
+
+            mDepthImage = *image;
+
+            return StatusCode::Successful;
+        }
+
+        /** @brief What the renderer was created with. Its window, size and VSync setting create the swapchain. */
+        DeviceCreationInfo mDeviceCreationInfo;
+
         Device<B> mDevice;
+
+        /** @brief Empty without a window. Declared after `mDevice`, so that it is destroyed first. */
         std::optional<typename B::Swapchain> mSwapchain;
-        B::Image mDepthImage;
+
+        /** @brief Always the size of the swapchain. Null without one. */
+        typename B::Image mDepthImage{};
+
         RendererStatistics mStats;
         FrameGraph<B> mFrameGraph;
         std::array<FrameContext<B>, B::kFramesInFlight> mFrames;

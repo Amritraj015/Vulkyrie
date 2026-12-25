@@ -77,11 +77,11 @@ export namespace Vulkyrie {
 
         ~TransientPool() {
             for (auto &e : mImages.Entries) {
-                mDeletionQueue.Push(e.Handle);
+                mDeletionQueue.Push(e.Resource);
             }
 
             for (auto &e : mBuffers.Entries) {
-                mDeletionQueue.Push(e.Handle);
+                mDeletionQueue.Push(e.Resource);
             }
         }
 
@@ -93,7 +93,7 @@ export namespace Vulkyrie {
             const auto acquisition =
                 acquireFrom(mImages, id.Get(), lifetime, [&] { return mContext.CreateImage(mRegistry.Descriptor(id)); }, mStats.ImagesCreatedThisFrame);
 
-            return ImageAcquisition{ .Image = acquisition.Handle, .RequiresDiscard = acquisition.RequiresDiscard };
+            return ImageAcquisition{ .Image = acquisition.Resource, .RequiresDiscard = acquisition.RequiresDiscard };
         }
 
         /** @brief Takes a buffer for a registered descriptor.
@@ -103,7 +103,7 @@ export namespace Vulkyrie {
             const auto acquisition =
                 acquireFrom(mBuffers, id.Get(), lifetime, [&] { return mContext.CreateBuffer(mRegistry.Descriptor(id)); }, mStats.BuffersCreatedThisFrame);
 
-            return BufferAcquisition{ .Buffer = acquisition.Handle, .RequiresDiscard = acquisition.RequiresDiscard };
+            return BufferAcquisition{ .Buffer = acquisition.Resource, .RequiresDiscard = acquisition.RequiresDiscard };
         }
 
         void ResetFrame() {
@@ -135,7 +135,7 @@ export namespace Vulkyrie {
         static constexpr u32 END_OF_BUCKET = std::numeric_limits<u32>::max();
 
         template <typename TResource> struct Entry {
-            TResource Handle{};
+            TResource Resource{};
             u64 LastUsedFrame = 0;
 
             /** @brief The execution-order interval this entry was last handed out for. Only meaningful when
@@ -163,7 +163,7 @@ export namespace Vulkyrie {
 
         /** @brief One resource handed out, and whether whatever it holds belongs to someone else. */
         template <typename TResource> struct Acquisition final {
-            TResource Handle{};
+            TResource Resource{};
             bool RequiresDiscard = true;
         };
 
@@ -186,12 +186,19 @@ export namespace Vulkyrie {
                     e.LastUsedFrame = mFrameIndex;
                     e.Interval = lifetime;
 
-                    return Acquisition<TResource>{ .Handle = e.Handle, .RequiresDiscard = true };
+                    return Acquisition<TResource>{ .Resource = e.Resource, .RequiresDiscard = true };
                 }
             }
 
+            const auto maybeResource = create();
+
+            if (!maybeResource.has_value()) {
+                VERROR("Could not create a transient resource: status code - {}", std::to_underlying(maybeResource.error()));
+                return Acquisition<TResource>{};
+            }
+
             Entry<TResource> e{};
-            e.Handle = create();
+            e.Resource = *maybeResource;
             e.InUse = true;
             e.LastUsedFrame = mFrameIndex;
             e.Interval = lifetime;
@@ -203,7 +210,7 @@ export namespace Vulkyrie {
             ++createdCounter;
 
             // Brand new: nothing has ever been in it, so there is nothing to discard.
-            return Acquisition<TResource>{ .Handle = e.Handle, .RequiresDiscard = false };
+            return Acquisition<TResource>{ .Resource = e.Resource, .RequiresDiscard = false };
         }
 
         template <typename TResource> void resetPool(Pool<TResource> &pool) {
@@ -224,7 +231,7 @@ export namespace Vulkyrie {
                 const bool stale = !e.InUse && mFrameIndex >= e.LastUsedFrame && ((mFrameIndex - e.LastUsedFrame) > threshold);
 
                 if (stale) {
-                    mDeletionQueue.Push(e.Handle);
+                    mDeletionQueue.Push(e.Resource);
                     continue;
                 }
 

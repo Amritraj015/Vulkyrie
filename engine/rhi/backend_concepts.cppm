@@ -36,7 +36,6 @@ namespace Vulkyrie {
             typename B::ShaderModule;
 
             // One semaphore for `Submit` to wait on or signal.
-            // TODO: Need to do something about this, this is the odd one out here.
             typename B::SemaphoreSubmit;
         };
 
@@ -107,7 +106,13 @@ namespace Vulkyrie {
                                                      const typename B::Buffer &buffer,
                                                      const typename B::Sampler &sampler,
                                                      const typename B::Pipeline &pipeline,
-                                                     const typename B::ShaderModule &shaderModule) {
+                                                     const typename B::ShaderModule &shaderModule,
+
+                                                     /** -------------------------------------------------------------- */
+                                                     // TODO: remove this once test function is removed.
+                                                     typename B::Swapchain &s
+                                                     /** -------------------------------------------------------------- */
+        ) {
             {
                 /** Creates the device and its queues. Call it before anything that uses the GPU. */
                 c.Initialize()
@@ -171,7 +176,7 @@ namespace Vulkyrie {
             { c.TransferQueue() } -> std::same_as<typename B::Queue &>;
 
             // TODO: remove this.
-            { c.test(cl) } -> std::same_as<void>;
+            { c.test(cl, s, image) } -> std::same_as<void>;
         };
 
         /** @brief What a command list must do. Only one thread at a time may record into it. */
@@ -236,21 +241,92 @@ namespace Vulkyrie {
             } -> std::same_as<void>;
         };
 
+        /** @brief What a swapchain must do. It owns the window's images, and the window system may choose their size. */
         template <typename B>
-        concept RendererBackendSwapchainOps =
-            requires(typename B::Swapchain &s, const typename B::Swapchain &cs, typename B::Context &context, Extent2D extents, bool vSync, u64 timeoutNs) {
-                { B::Swapchain::Create(&context, extents, vSync) } -> std::same_as<std::expected<typename B::Swapchain, StatusCode>>;
-                { s.Recreate(extents, vSync) } -> std::same_as<StatusCode>;
-                { cs.GetExtents() } -> std::same_as<Extent2D>;
-                { cs.ImageFormat() } -> std::same_as<Format>;
-                { cs.ImageCount() } -> std::same_as<u32>;
-                { cs.VSync() } -> std::same_as<bool>;
+        concept RendererBackendSwapchainOps = requires(typename B::Swapchain &s,
+                                                       const typename B::Swapchain &cs,
+                                                       typename B::Context &context,
+                                                       Extent2D extents,
+                                                       bool vSync,
+                                                       const typename B::Swapchain::AcquiredImage &image) {
+            {
+                /** `extents` is only a request; `GetExtents` has the real size. A window can have only one swapchain at a time. */
+                B::Swapchain::Create(&context, extents, vSync)
+            } -> std::same_as<std::expected<typename B::Swapchain, StatusCode>>;
 
-                // { s.Acquire(timeoutNs) } -> std::same_as<AcquiredImage>;
-                // { Present(u32 imageIndex, VkSemaphore renderFinishedSemaphore) } -> std::same_as<bool>;
+            {
+                /**
+                 * Replaces the images, once the GPU has finished with the old ones. Returns `InvalidSizeForVulkanSwapchain` and
+                 * keeps the old images while the window has no area, as when it is minimised.
+                 */
+                s.Recreate(extents, vSync)
+            } -> std::same_as<StatusCode>;
 
-                { s.Destroy() } -> std::same_as<void>;
-            };
+            {
+                /** The size of the images in pixels. */
+                cs.GetExtents()
+            } -> std::same_as<Extent2D>;
+
+            {
+                /** The format of the images. */
+                cs.ImageFormat()
+            } -> std::same_as<Format>;
+
+            {
+                /** How many images there are. */
+                cs.ImageCount()
+            } -> std::same_as<u32>;
+
+            {
+                /** True if presenting waits for the display's refresh. */
+                cs.VSync()
+            } -> std::same_as<bool>;
+
+            { s.Acquire() } -> std::same_as<typename B::Swapchain::AcquiredImage>;
+            { s.Present(image) } -> std::same_as<bool>;
+
+            {
+                /** Waits for the GPU to finish everything, then frees the images. */
+                s.Destroy()
+            } -> std::same_as<void>;
+
+            { image.Image } -> std::same_as<const typename B::Image &>;
+            { image.SubOptimal } -> std::convertible_to<bool>;
+            { image.Valid() } -> std::same_as<bool>;
+            { image.AcquireWait() } -> std::same_as<typename B::SemaphoreSubmit>;
+            { image.PresentSignal() } -> std::same_as<typename B::SemaphoreSubmit>;
+        };
+
+        /** @brief What an image handle must do. `Valid` is false for a default-constructed handle, which names no image. */
+        template <typename B>
+        concept RendererBackendImageOps = requires(const typename B::Image &c) {
+            { c.Valid() } -> std::same_as<bool>;
+        };
+
+        /** @brief The same for a buffer handle. */
+        template <typename B>
+        concept RendererBackendBufferOps = requires(const typename B::Buffer &c) {
+            { c.Valid() } -> std::same_as<bool>;
+        };
+
+        /** @brief The same for a sampler handle. */
+        template <typename B>
+        concept RendererBackendSamplerOps = requires(const typename B::Sampler &c) {
+            { c.Valid() } -> std::same_as<bool>;
+        };
+
+        /** @brief The same for a pipeline handle. */
+        template <typename B>
+        concept RendererBackendPipelineOps = requires(const typename B::Pipeline &c) {
+            { c.Valid() } -> std::same_as<bool>;
+        };
+
+        /** @brief The same for a shader module handle. */
+        template <typename B>
+        concept RendererBackendShaderModuleOps = requires(const typename B::ShaderModule &c) {
+            { c.Valid() } -> std::same_as<bool>;
+        };
+
     } // namespace detail
 } // namespace Vulkyrie
 
@@ -262,6 +338,8 @@ export namespace Vulkyrie {
     template <typename B>
     concept RendererBackend = detail::RendererBackendTypes<B> && detail::RendererBackendHandlesArePOD<B> && detail::RendererBackendConstants<B> &&
                               detail::RendererBackendContextOps<B> && detail::RendererBackendCommandOps<B> && detail::RendererBackendQueueOps<B> &&
-                              detail::RendererBackendCommandPoolOps<B> && detail::RendererBackendSwapchainOps<B>;
+                              detail::RendererBackendCommandPoolOps<B> && detail::RendererBackendSwapchainOps<B> && detail::RendererBackendImageOps<B> &&
+                              detail::RendererBackendBufferOps<B> && detail::RendererBackendSamplerOps<B> && detail::RendererBackendPipelineOps<B> &&
+                              detail::RendererBackendShaderModuleOps<B>;
 
 } // namespace Vulkyrie

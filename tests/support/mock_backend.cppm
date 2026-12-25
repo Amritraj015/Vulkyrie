@@ -25,23 +25,53 @@ import vulkyrie.core.types.handle;
 export namespace Vulkyrie::RendererTests {
 
     struct MockImage final {
+        /** @brief Counts up from 1. 0 is null. */
         u32 Id = 0;
+
+        /** @brief Returns whether this names a created object. */
+        [[nodiscard]] bool Valid() const noexcept {
+            return 0 != Id;
+        }
     };
 
     struct MockBuffer final {
+        /** @brief Counts up from 1. 0 is null. */
         u32 Id = 0;
+
+        /** @brief Returns whether this names a created object. */
+        [[nodiscard]] bool Valid() const noexcept {
+            return 0 != Id;
+        }
     };
 
     struct MockSampler final {
+        /** @brief Counts up from 1. 0 is null. */
         u32 Id = 0;
+
+        /** @brief Returns whether this names a created object. */
+        [[nodiscard]] bool Valid() const noexcept {
+            return 0 != Id;
+        }
     };
 
     struct MockPipeline final {
+        /** @brief Counts up from 1. 0 is null. */
         u32 Id = 0;
+
+        /** @brief Returns whether this names a created object. */
+        [[nodiscard]] bool Valid() const noexcept {
+            return 0 != Id;
+        }
     };
 
     struct MockShaderModule final {
+        /** @brief Counts up from 1. 0 is null. */
         u32 Id = 0;
+
+        /** @brief Returns whether this names a created object. */
+        [[nodiscard]] bool Valid() const noexcept {
+            return 0 != Id;
+        }
     };
 
     static_assert(std::is_trivially_copyable_v<MockImage>);
@@ -116,6 +146,8 @@ export namespace Vulkyrie::RendererTests {
         QueueType mType;
     };
 
+    class MockSwapchain;
+
     /** @brief Hands out ids rather than real GPU handles, and counts how many of each resource kind it created -
      * that count is what the pool tests assert on to prove reuse actually happened. */
     class MockContext final {
@@ -128,27 +160,35 @@ export namespace Vulkyrie::RendererTests {
         }
 
         [[nodiscard]] std::expected<MockImage, StatusCode> CreateImage(const TextureDescriptor &) {
+            if (FailResourceCreates) {
+                return std::unexpected(StatusCode::FailedToCreateVulkanImage);
+            }
+
             return MockImage{ .Id = ++mImagesCreated };
         }
 
         [[nodiscard]] std::expected<MockBuffer, StatusCode> CreateBuffer(const BufferDescriptor &) {
+            if (FailResourceCreates) {
+                return std::unexpected(StatusCode::FailedToCreateVulkanImage);
+            }
+
             return MockBuffer{ .Id = ++mBuffersCreated };
         }
 
         [[nodiscard]] std::expected<MockSampler, StatusCode> CreateSampler(const SamplerDescriptor &) {
-            return MockSampler{};
+            return MockSampler{ .Id = ++mOtherObjectsCreated };
         }
 
         [[nodiscard]] std::expected<MockShaderModule, StatusCode> CreateShaderModule(const ShaderBlob &) {
-            return MockShaderModule{};
+            return MockShaderModule{ .Id = ++mOtherObjectsCreated };
         }
 
         [[nodiscard]] std::expected<MockPipeline, StatusCode> CreateGraphicsPipeline(const GraphicsPipelineDescriptor &) {
-            return MockPipeline{};
+            return MockPipeline{ .Id = ++mOtherObjectsCreated };
         }
 
         [[nodiscard]] std::expected<MockPipeline, StatusCode> CreateComputePipeline(const ComputePipelineDescriptor &) {
-            return MockPipeline{};
+            return MockPipeline{ .Id = ++mOtherObjectsCreated };
         }
 
         void DestroyImage(MockImage image) {
@@ -178,7 +218,7 @@ export namespace Vulkyrie::RendererTests {
         }
 
         /** @brief Templated on the list type for the same reason as `MockQueue::Submit`. */
-        template <typename TCommandList> void test(TCommandList &) {
+        template <typename TCommandList> void test(TCommandList &, MockSwapchain &, const MockImage &) {
         }
 
         [[nodiscard]] MockQueue &GraphicsQueue() {
@@ -262,6 +302,9 @@ export namespace Vulkyrie::RendererTests {
          * because workers reset their own pools at the same time. */
         std::vector<u32> PoolResets;
 
+        /** @brief Makes `CreateImage` and `CreateBuffer` fail. */
+        bool FailResourceCreates = false;
+
         /** @brief Makes `MockCommandPool::Create` fail. */
         bool FailPoolCreates = false;
 
@@ -297,12 +340,39 @@ export namespace Vulkyrie::RendererTests {
 
         u32 mImagesCreated = 0;
         u32 mBuffersCreated = 0;
+
+        /** @brief How many samplers, shader modules and pipelines were created. */
+        u32 mOtherObjectsCreated = 0;
     };
 
     /** @brief A swapchain with no window. It takes exactly the size it is asked for, and refuses an empty one, as a minimised
      * window makes the Vulkan swapchain do. */
     class MockSwapchain final {
     public:
+        /** @brief One image from `Acquire`. There is no GPU to wait for, so its semaphore entries are empty. */
+        struct AcquiredImage final {
+            /** @brief The image to draw into. Null if `Acquire` failed. */
+            MockImage Image{};
+
+            /** @brief Always false: the size never stops matching a window. */
+            bool SubOptimal = false;
+
+            /** @brief Returns whether `Acquire` succeeded. */
+            [[nodiscard]] bool Valid() const noexcept {
+                return Image.Valid();
+            }
+
+            /** @brief Returns an empty entry for the frame's first submit to wait on. */
+            [[nodiscard]] MockSemaphoreSubmit AcquireWait() const noexcept {
+                return {};
+            }
+
+            /** @brief Returns an empty entry for the frame's last submit to signal. */
+            [[nodiscard]] MockSemaphoreSubmit PresentSignal() const noexcept {
+                return {};
+            }
+        };
+
         /** @brief Creates a swapchain.
          * @param context Ignored, because there is no device to create anything on.
          * @param extents The size to take.
@@ -353,7 +423,27 @@ export namespace Vulkyrie::RendererTests {
             return mVSync;
         }
 
-        /** @brief Forgets the size. */
+        /** @brief Hands out the images in turn, with ids counting up from 1.
+         * @returns The next image, or an invalid one once destroyed. */
+        [[nodiscard]] AcquiredImage Acquire() {
+            if (0 == mExtents.Width) {
+                return {};
+            }
+
+            const u32 id = mNextImage + 1;
+            mNextImage = id % ImageCount();
+
+            return AcquiredImage{ .Image = MockImage{ .Id = id } };
+        }
+
+        /** @brief Shows nothing.
+         * @param image The image to present.
+         * @returns Whether the image is valid. */
+        [[nodiscard]] bool Present(const AcquiredImage &image) {
+            return image.Valid();
+        }
+
+        /** @brief Forgets the size, so `Acquire` fails. */
         void Destroy() {
             mExtents = {};
         }
@@ -361,6 +451,9 @@ export namespace Vulkyrie::RendererTests {
     private:
         /** @brief The size last accepted by `Recreate`. */
         Extent2D mExtents{};
+
+        /** @brief Position of the image `Acquire` hands out next. */
+        u32 mNextImage = 0;
 
         /** @brief The VSync setting last accepted by `Recreate`. */
         bool mVSync = false;

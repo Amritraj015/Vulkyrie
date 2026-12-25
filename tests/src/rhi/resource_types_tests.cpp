@@ -6,6 +6,7 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.rhi.formats;
 import vulkyrie.rhi.resource_types;
+import vulkyrie.rhi.rhi_types;
 
 using namespace Vulkyrie;
 

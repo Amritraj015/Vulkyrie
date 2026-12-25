@@ -248,6 +248,8 @@ GPU](../architecture.md#lifetimes-on-the-gpu) first; both existing bugs here com
 
 ### 7. Move the swapchain and depth image into `RendererImpl`
 
+**Status: done**, 2026-12-25.
+
 - `std::optional<typename B::Swapchain> mSwapchain`, created in `Initialize` unless running without a window.
 - **Write `CreateImage` and `DestroyImage` in `VulkanContext`.** `RendererImpl` works with any backend, so it can only
   make the depth image through them. Buffers, samplers, shader modules and pipelines wait for [phase

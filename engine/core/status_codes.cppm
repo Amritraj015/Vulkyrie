@@ -58,8 +58,6 @@ export namespace Vulkyrie {
         FailedToCreateVulkanSwapchainImageView,
         FailedToCreateVulkanPresentSemaphore,
         FailedToCreateVulkanAcquireSwapchainImageSemaphore,
-        FailedToCreateDepthImage,
-        FailedToCreateDepthImageView,
         FailedToReadSpirvShader,
         FailedToCreateVulkanShaderModule,
         FailedToCreateVulkanPipelineLayout,

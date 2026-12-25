@@ -152,11 +152,9 @@ namespace Vulkyrie {
         StatusCode SetDebugName(StaticString name, VkObjectType objectType, u64 objectHandle);
 
         // TODO: remove this.
-        void test(VulkanCommandList &list);
+        void test(VulkanCommandList &list, VulkanSwapchain &swapchain, const VulkanImage &depthImage);
 
     private:
-        constexpr static VkFormat DEPTH_FORMAT{ VK_FORMAT_D32_SFLOAT };
-
         VulkanHostAllocator mHostAllocator{};
         VulkanDeviceCapabilities mCapabilities{};
         DeviceCreationInfo mDeviceCreationInfo;
@@ -180,14 +178,7 @@ namespace Vulkyrie {
 
         // ------------------------------------
         // TODO: May need to remove these from here.
-        VulkanSwapchain mSwapchain{};
         VulkanPipelineBuilder mPipelineBuilder{ this };
-
-        // ------------------------------------
-        // TODO: Move to VulkanSwapchain class.
-        VkImage mVkDepthImage{ VK_NULL_HANDLE };
-        VkImageView mVkDepthImageView{ VK_NULL_HANDLE };
-        VmaAllocation mVmaDepthImageAllocation{ VK_NULL_HANDLE };
 
         // TODO: Shader modules.
         VulkanDescriptorHeap mHeap{};
@@ -210,10 +201,7 @@ namespace Vulkyrie {
         StatusCode selectPhysicalDevice();
         StatusCode createLogicalDevice();
         StatusCode initializeVulkanMemoryAllocator();
-        StatusCode createSwapchain();
         StatusCode createGraphicsPipeline();
-
-        void destroySwapchain();
     };
 
 } // namespace Vulkyrie

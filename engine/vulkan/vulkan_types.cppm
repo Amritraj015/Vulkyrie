@@ -39,8 +39,21 @@ namespace Vulkyrie {
         }
     };
 
-    struct VulkanBuffer final {};
-    struct VulkanSampler final {};
+    struct VulkanBuffer final {
+        VkBuffer BufferHandle{ VK_NULL_HANDLE };
+
+        [[nodiscard]] VE_INLINE bool Valid() const noexcept {
+            return VK_NULL_HANDLE != BufferHandle;
+        }
+    };
+
+    struct VulkanSampler final {
+        VkSampler SamplerHandle{ VK_NULL_HANDLE };
+
+        [[nodiscard]] VE_INLINE bool Valid() const noexcept {
+            return VK_NULL_HANDLE != SamplerHandle;
+        }
+    };
 
     struct VulkanPipeline final {
         VkPipeline PipelineHandle{ VK_NULL_HANDLE };
@@ -65,6 +78,18 @@ namespace Vulkyrie {
     static_assert(std::is_trivially_copyable_v<VulkanSampler>, "VulkanSampler must be trivially copyable");
     static_assert(std::is_trivially_copyable_v<VulkanPipeline>, "VulkanPipeline must be trivially copyable");
     static_assert(std::is_trivially_copyable_v<VulkanShaderModule>, "VulkanShaderModule must be trivially copyable");
+
+    /** @brief One semaphore to wait on or signal in a submit. */
+    struct VulkanSemaphoreSubmit final {
+        /** @brief Binary or timeline. A null semaphore is skipped. */
+        VkSemaphore Semaphore{ VK_NULL_HANDLE };
+
+        /** @brief The timeline value to wait for or signal. Ignored for a binary semaphore. */
+        u64 Value{ 0 };
+
+        /** @brief The stages that wait, or that must finish before the signal. */
+        VkPipelineStageFlags2 StageFlags{ VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT };
+    };
 
     struct ValidationConfig final {
         // Core correctness — cheap, on by default

@@ -205,13 +205,6 @@ namespace Vulkyrie {
             vkDestroyShaderModule(mVkDevice, mVkFragmentShaderModule, mHostAllocator.Callbacks());
         }
 
-        // TODO: Will need to be moved
-        {
-            // Destroy the depth image allocation.
-            mSwapchain.Destroy();
-            destroySwapchain();
-        }
-
         // Destroy Vulkan memory allocator instance.
         if (VK_NULL_HANDLE != mVmaAllocator) {
             vmaDestroyAllocator(mVmaAllocator);
@@ -270,9 +263,6 @@ namespace Vulkyrie {
 
         // Try to initialize Vulkan memory allocator.
         VE_RETURN_ON_FAILURE(initializeVulkanMemoryAllocator());
-
-        // Try to create swapchain.
-        VE_RETURN_ON_FAILURE(createSwapchain());
 
         // Try to create shader module and the graphics pipeline.
         VE_RETURN_ON_FAILURE(createGraphicsPipeline());
@@ -751,78 +741,13 @@ namespace Vulkyrie {
         return StatusCode::Successful;
     }
 
-    StatusCode VulkanContext::createSwapchain() {
-        const u32 swapchainWidth = mDeviceCreationInfo.FramebufferSize.Width;
-        const u32 swapchainHeight = mDeviceCreationInfo.FramebufferSize.Height;
-
-        Extent2D swapchainExtents{ swapchainWidth, swapchainHeight };
-        std::expected<VulkanSwapchain, StatusCode> swapchain = VulkanSwapchain::Create(this, swapchainExtents, mDeviceCreationInfo.EnableVSync);
-
-        if (!swapchain.has_value()) {
-            return swapchain.error();
-        }
-
-        mSwapchain = std::move(*swapchain);
-
-        // Try to create depth image.
-        VkImageCreateInfo depthImageCreateInfo{};
-        depthImageCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        depthImageCreateInfo.imageType = VK_IMAGE_TYPE_2D;
-        depthImageCreateInfo.format = DEPTH_FORMAT;
-        depthImageCreateInfo.extent = { .width = swapchainWidth, .height = swapchainHeight, .depth = 1 };
-        depthImageCreateInfo.mipLevels = 1;
-        depthImageCreateInfo.arrayLayers = 1;
-        depthImageCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-        depthImageCreateInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-        depthImageCreateInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-        depthImageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-        VmaAllocationCreateInfo allocationinfo{};
-        allocationinfo.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
-        allocationinfo.usage = VMA_MEMORY_USAGE_AUTO;
-
-        VE_VK_RETURN_STATUS_ON_FAILURE(
-            vmaCreateImage(mVmaAllocator, &depthImageCreateInfo, &allocationinfo, &mVkDepthImage, &mVmaDepthImageAllocation, nullptr),
-            StatusCode::FailedToCreateDepthImage);
-
-        // Try to create depth image view.
-        VkImageViewCreateInfo depthImageViewCreateInfo{};
-        depthImageViewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        depthImageViewCreateInfo.image = mVkDepthImage;
-        depthImageViewCreateInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        depthImageViewCreateInfo.format = DEPTH_FORMAT;
-        depthImageViewCreateInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        depthImageViewCreateInfo.subresourceRange.levelCount = 1;
-        depthImageViewCreateInfo.subresourceRange.layerCount = 1;
-
-        VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateImageView(mVkDevice, &depthImageViewCreateInfo, mHostAllocator.Callbacks(), &mVkDepthImageView),
-                                       StatusCode::FailedToCreateDepthImageView);
-
-        return StatusCode::Successful;
-    }
-
-    void VulkanContext::destroySwapchain() {
-        // If the device hasn't been initialized yet,
-        // we can't destroy anything.
-        if (VK_NULL_HANDLE == mVkDevice) {
-            return;
-        }
-
-        // Destroy swapchain images and views.
-        if (VK_NULL_HANDLE != mVkDepthImageView && VK_NULL_HANDLE != mVkDepthImage) {
-            vkDestroyImageView(mVkDevice, mVkDepthImageView, mHostAllocator.Callbacks());
-            vmaDestroyImage(mVmaAllocator, mVkDepthImage, mVmaDepthImageAllocation);
-            mVkDepthImageView = nullptr;
-        }
-    }
-
-    void VulkanContext::test(VulkanCommandList &list) {
+    void VulkanContext::test(VulkanCommandList &list, VulkanSwapchain &swapchain, const VulkanImage &depthImage) {
         const u64 signalValue = nextSignalValue++;
 
         const VkSemaphore graphicsTimeline = mGraphicsQueue.Timeline();
 
         // Acquire the swapchain image.
-        const VulkanSwapchain::AcquiredImage acquiredImage = mSwapchain.Acquire();
+        const VulkanSwapchain::AcquiredImage acquiredImage = swapchain.Acquire();
 
         // transition the color and depth images
         VkImageMemoryBarrier2 barrier1{};
@@ -850,7 +775,7 @@ namespace Vulkyrie {
         barrier2.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         barrier2.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         barrier2.newLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-        barrier2.image = mVkDepthImage;
+        barrier2.image = depthImage.ImageHandle;
         barrier2.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
         barrier2.subresourceRange.baseMipLevel = 0;
         barrier2.subresourceRange.levelCount = 1;
@@ -875,14 +800,15 @@ namespace Vulkyrie {
 
         VkRenderingAttachmentInfo depthAttachInfo{};
         depthAttachInfo.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        depthAttachInfo.imageView = mVkDepthImageView;
+        depthAttachInfo.imageView = depthImage.ImageViewHandle;
         depthAttachInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
         depthAttachInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;       // clear the depth data
         depthAttachInfo.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; // don't care after rendering
         depthAttachInfo.clearValue.depthStencil = { 1.0f, 0 };
 
-        const u32 swapchainWidth = mDeviceCreationInfo.FramebufferSize.Width;
-        const u32 swapchainHeight = mDeviceCreationInfo.FramebufferSize.Height;
+        const auto extents = swapchain.GetExtents();
+        const u32 swapchainWidth = extents.Width;
+        const u32 swapchainHeight = extents.Height;
 
         VkRenderingInfo renderingInfo{};
         renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
@@ -977,7 +903,7 @@ namespace Vulkyrie {
         vkQueueSubmit2(mGraphicsQueue.Handle(), 1, &submitInfo, VK_NULL_HANDLE);
 
         // present the image
-        const bool success = mSwapchain.Present(acquiredImage.Index, acquiredImage.PresentSemaphore);
+        const bool success = swapchain.Present(acquiredImage);
         (void)success;
     }
 

@@ -49,6 +49,18 @@ namespace Vulkyrie {
             [[nodiscard]] VE_INLINE bool Valid() const noexcept {
                 return kInvalidRendererIndex != Index;
             }
+
+            /** @brief Makes a submit wait until the image is safe to write. For the frame's first submit.
+             * @returns An entry for the submit's list of waits. */
+            [[nodiscard]] VE_INLINE VulkanSemaphoreSubmit AcquireWait() const noexcept {
+                return VulkanSemaphoreSubmit{ .Semaphore = AcquireSemaphore };
+            }
+
+            /** @brief Makes a submit signal that the image can be presented. For the frame's last submit.
+             * @returns An entry for the submit's list of signals. */
+            [[nodiscard]] VE_INLINE VulkanSemaphoreSubmit PresentSignal() const noexcept {
+                return VulkanSemaphoreSubmit{ .Semaphore = PresentSemaphore };
+            }
         };
 
         /** @brief Constructs an empty swapchain that owns nothing; only assignment from `Create` makes it usable. */
@@ -116,10 +128,9 @@ namespace Vulkyrie {
         [[nodiscard]] AcquiredImage Acquire(u64 timeoutNs = std::numeric_limits<u64>::max());
 
         /** @brief Queues an acquired backbuffer for presentation. Only call it from the thread that created the queues.
-         * @param imageIndex `Index` from the matching `Acquire`.
-         * @param renderFinishedSemaphore Signalled by the frame's last submission.
+         * @param image The acquired swapchain image.
          * @returns False when the swapchain needs recreating, which a presented-but-outdated frame also reports. */
-        [[nodiscard]] bool Present(u32 imageIndex, VkSemaphore renderFinishedSemaphore);
+        [[nodiscard]] bool Present(const AcquiredImage &image);
 
         /** @brief Waits for the device to go idle, then releases everything this object owns. */
         void Destroy();
