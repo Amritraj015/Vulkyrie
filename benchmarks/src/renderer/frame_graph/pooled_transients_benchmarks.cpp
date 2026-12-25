@@ -12,6 +12,7 @@ import benchmarks.support.benchmark_support;
 import vulkyrie.renderer.frame_graph.frame_graph;
 import vulkyrie.renderer.frame_graph.resources.frame_graph_texture;
 import tests.support.mock_backend;
+import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.static_string;
@@ -65,6 +66,9 @@ namespace {
         std::vector<TransientTextureID> Ids;
 
         PooledFixture() {
+            REQUIRE(Frame.Initialize() == StatusCode::Successful);
+            Frame.BeginFrame(0);
+
             for (u32 i = 0; i < DESCRIPTOR_COUNT; ++i) {
                 Ids.push_back(
                     Dev.GetRegistry().Register(TextureDescriptor{ .Width = 256U + (i * 128U), .Height = 256U + (i * 128U), .Format = Format::RGBA8Unorm }));

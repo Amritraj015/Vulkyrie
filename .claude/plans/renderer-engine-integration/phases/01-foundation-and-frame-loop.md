@@ -156,12 +156,12 @@ struct VulkanSemaphoreSubmit final {
   storage once.
 - **The wait stage defaults to `ALL_COMMANDS`.** `COLOR_ATTACHMENT_OUTPUT` breaks as soon as a compute or copy operation
   touches the window image. Narrow it only after measuring.
-- **If `vkQueueSubmit2` fails, record why with `SetDeviceStatus`** and still return the value. The first failure sticks,
-  and `DeviceLost()` is true after any failure. `WaitValue` returns at once when it is: a failed submit never signals
-  its value, so waiting for it would hang.
+- **If `vkQueueSubmit2` fails, log the error, call `MarkDeviceLost()`** and still return the value. `WaitValue` returns
+  at once when the device is lost: a failed submit never signals its value, so waiting for it would hang.
 - **`WaitValue` waits 5 seconds at a time** and logs a warning after each, so a hung GPU shows in the log instead of
   freezing the app silently.
-- **`SetDeviceStatus` is only for failures that stop rendering.** Anything recoverable goes back to the caller.
+- **`MarkDeviceLost` is only for failures that stop rendering:** recording, submitting and waiting, whatever the error.
+  Anything recoverable goes back to the caller, such as running out of memory while creating a texture.
 - **One `VulkanQueue` per role, each with its own timeline.** Roles can use the same GPU queue: on the RX 6900 XT,
   transfer uses the graphics queue until [phase 4](04-bindless-and-uploads.md#8-uploader-data-that-stays) moves it to
   the compute family; on llvmpipe, all three roles use one queue. Never compare timeline values from two
@@ -177,6 +177,8 @@ struct VulkanSemaphoreSubmit final {
   until step 8 replaces it.
 
 ### 5. Command pools in `FrameContext`
+
+**Status: done**, 2026-12-24.
 
 `FrameContext<B>` owns one `B::CommandPool` per (worker, queue type). Use `VulkanCommandPool`, which is written and
 unused. A pool belongs to one queue family.
@@ -196,17 +198,17 @@ void EndFrame();                                                             // 
   ending all of them is 144 driver calls per frame, and almost every list stays empty. This way it's 3 calls per list
   that's used. `Submit` gets no empty lists either.
 - **Workers reset their own pools,** so the first request can come from any thread. Each touches only its own entry.
-- **So a failure can be recorded from any thread.** Make `VulkanContext::mStatus` a `std::atomic<DeviceStatus>`, read
-  and written with relaxed order. `SetDeviceStatus` uses a compare-and-swap loop, so the first failure still sticks when
-  two threads fail at once. Reading it costs the same as reading a plain variable on x86-64.
-- **If a reset or `Acquire()` fails,** the pool has already recorded why. Return the list it handed out last, so callers
-  need no check. The frame then ends as `DeviceLost`.
+- **So any thread can fail.** `VulkanContext` keeps one `std::atomic<bool>`, read and written with relaxed order.
+  `MarkDeviceLost()` sets it and nothing clears it. Reading it costs the same as reading a plain variable on x86-64. Why
+  it failed is only in the log: no code acts on it.
+- **If a reset or `Acquire()` fails,** the pool has already marked the device lost. Return the list it handed out last,
+  so callers need no check. The frame then ends as `DeviceLost`.
 - Reset the whole pool. Resetting single command buffers is slower and needs an extra flag.
 - `EndFrame` collects the used lists into arrays sized in the constructor, so nothing allocates.
 - Call `Initialize()` from the renderer's own initialisation, after the context's.
 
-**Pool creation** takes what [api-design.md](../api-design.md#the-backend-interface) says: `Create(Context &, QueueType,
-u32 capacity)`, returning `std::expected`. The pool finds the queue family and the host allocator through the context,
+**Pool creation** takes what [api-design.md](../api-design.md#the-backend-interface) says: `Create(Context *, QueueType,
+usize capacity)`, returning `std::expected`. The pool finds the queue family and the host allocator through the context,
 which needs a getter for the allocator.
 
 **`Begin()` must work.** The body of `VulkanCommandList::Begin()` is commented out today.
@@ -221,10 +223,10 @@ that frees them. Until step 8:
   `list.End()` before submitting.
 - Don't call `EndFrame` yet: it would end that list a second time.
 
-**The concept and the mocks** gain `GraphicsQueue()`, `Queue::WaitValue`, `test(CommandList &)`, and the pool's
-`Create`, `Acquire` and `ResetAll`. The mock pool counts resets and can be told to fail. Everything that builds a
-`FrameContext` over a mock must now call `Initialize()` and `BeginFrame(0)` first: the frame graph's test fixture and
-both of its benchmarks.
+**The concept and the mocks** gain `GraphicsQueue()`, `ComputeQueue()`, `TransferQueue()`, `Queue::WaitValue`,
+`test(CommandList &)`, and the pool's `Create`, `Acquire` and `ResetAll`. The mock pool counts resets and can be told to
+fail. Everything that builds a `FrameContext` over a mock must now call `Initialize()` and `BeginFrame(0)` first: the
+frame graph's test fixture and both of its benchmarks.
 
 ### 6. Rework `DeletionQueue`
 
@@ -252,6 +254,11 @@ GPU](../architecture.md#lifetimes-on-the-gpu) first; both existing bugs here com
   reused while something still waits on it.
 - Drop `STORAGE` from the required image usage. Nothing writes the window image from a compute shader, and requiring it
   rejects surfaces that would work.
+- **Test the size the swapchain stores,** in `tests/src/vulkan/swapchain_tests.cpp`. It must be the size the window
+  system chose, which can differ from the size that was asked for. Ask for 0×0 on a hidden window, so the two always
+  differ. The expected size is the surface's `currentExtent`, or its `minImageExtent` where `currentExtent` is
+  `0xFFFFFFFF`, as on Wayland. Check both `GetExtents()` and an acquired image's `Extents`. The test can't be written
+  before this step: a window can have only one swapchain, and the context keeps it private.
 
 ### 8. Write the frame loop
 
@@ -318,8 +325,7 @@ stateDiagram-v2
   `Format::BGRA8Unorm`.
 - `vulkan_results.cppm` holds one pure function from `VkResult` to `{ Ok, Dirty, SurfaceLost, DeviceLost, Fatal }`.
   Acquire, present and recreate all use it.
-- Don't add those results to `DeviceStatus`. The next successful wait would overwrite them with `Ok`, and the swapchain
-  would never be recreated.
+- `Dirty` and `SurfaceLost` never call `MarkDeviceLost()`. Nothing clears that flag, so a resize would end rendering.
 - Fix [bug 17](../known-bugs.md#17-semaphores-are-destroyed-while-presenting): with swapchain maintenance, give each
   present a fence. Otherwise destroy the old swapchain before its semaphores.
 
@@ -371,8 +377,9 @@ stateDiagram-v2
 |---|---|
 | `tests/src/vulkan/device_selection_tests.cpp` | One missing feature at a time; scoring order; separate present family; headless requirements |
 | `tests/src/vulkan/instance_layers_tests.cpp` | An installed layer is enabled; a missing one is reported and skipped |
-| `tests/src/vulkan/vulkan_context_tests.cpp` | A context with no device can be destroyed; the first failure sticks, also when many threads fail at once |
-| `tests/src/vulkan/queue_tests.cpp` `[gpu]` | Timeline values; every list, wait and signal arrives, even past the reserved space; a submit allocates nothing itself and keeps nothing from the one before; null semaphores are skipped; waiting ends after a failure and goes on after a timeout; every failure is recorded; every role submits, even when roles share a GPU queue; validation errors are reported; objects are named with validation on or off. Uses a hidden window; move it to the shared fixture in step 10 |
+| `tests/src/vulkan/vulkan_context_tests.cpp` | A context with no device can be destroyed; once marked lost, it stays lost, also when many threads mark it at once |
+| `tests/src/vulkan/queue_tests.cpp` `[gpu]` | Timeline values; every list, wait and signal arrives, even past the reserved space; a submit allocates nothing itself and keeps nothing from the one before; null semaphores are skipped; waiting ends after a failure and goes on after a timeout; every kind of failure marks the device lost; every role submits, even when roles share a GPU queue; validation errors are reported; objects are named with validation on or off. Uses a hidden window; move it to the shared fixture in step 10 |
+| `tests/src/vulkan/swapchain_tests.cpp` `[gpu]` | The swapchain and its images store the size the window system chose, not the size asked for. Write it in step 7 |
 | `tests/src/vulkan/result_mapping_tests.cpp` | Every result in the errors table |
 | `tests/src/renderer/common/deletion_queue_tests.cpp` | Bugs 2, 3 and 14, with 2 and 3 frames in flight and 1, 4 and 16 workers; push after a skipped frame |
 | `tests/src/renderer/renderer_impl_tests.cpp` | Order of events; failed acquire changes nothing; suboptimal still presents; dirty flag; hidden window; device lost |

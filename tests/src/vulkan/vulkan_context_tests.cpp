@@ -2,12 +2,12 @@ module;
 
 #include <volk.h>
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 
 // Part of this module, so that it can use its private code.
 module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
+import vulkyrie.core.types;
 import vulkyrie.rhi.rhi_types;
 
 using namespace Vulkyrie;
@@ -24,35 +24,36 @@ TEST_CASE("VulkanContext - can be destroyed without a device", "[vulkan][vulkanc
     REQUIRE_FALSE(context.has_value());
 }
 
-TEST_CASE("VulkanContext - the first failure sticks", "[vulkan][vulkancontext]") {
-    const DeviceStatus failure =
-        GENERATE(DeviceStatus::Lost, DeviceStatus::OutOfDeviceMemory, DeviceStatus::OutOfHostMemory, DeviceStatus::ValidationFailed, DeviceStatus::Unknown);
-
+TEST_CASE("VulkanContext - stays lost once marked", "[vulkan][vulkancontext]") {
     VulkanContext context(DeviceCreationInfo{});
     REQUIRE_FALSE(context.DeviceLost());
 
-    context.SetDeviceStatus(failure);
-    REQUIRE(context.DeviceLost());
-
-    context.SetDeviceStatus(DeviceStatus::Ok);
+    context.MarkDeviceLost();
     REQUIRE(context.DeviceLost());
 
     context.MarkDeviceLost();
-    REQUIRE(context.GetDeviceStatus() == failure);
+    REQUIRE(context.DeviceLost());
 }
 
-TEST_CASE("VulkanContext - a status that isn't a failure can change", "[vulkan][vulkancontext]") {
+TEST_CASE("VulkanContext - many threads can mark the device lost at once", "[vulkan][vulkancontext]") {
+    constexpr u32 kThreads = 16;
+
     VulkanContext context(DeviceCreationInfo{});
-    REQUIRE(context.GetDeviceStatus() == DeviceStatus::Uninitialized);
+    std::barrier start{ kThreads };
+    std::atomic<u32> sawLost{ 0 };
 
-    context.SetDeviceStatus(DeviceStatus::Timeout);
-    REQUIRE_FALSE(context.DeviceLost());
+    {
+        std::vector<std::jthread> threads;
 
-    context.SetDeviceStatus(DeviceStatus::Ok);
-    REQUIRE_FALSE(context.DeviceLost());
-    REQUIRE(context.GetDeviceStatus() == DeviceStatus::Ok);
+        for (u32 i = 0; i < kThreads; ++i) {
+            threads.emplace_back([&] {
+                start.arrive_and_wait();
+                context.MarkDeviceLost();
+                sawLost += context.DeviceLost() ? 1U : 0U;
+            });
+        }
+    }
 
-    context.MarkDeviceLost();
+    REQUIRE(sawLost.load() == kThreads);
     REQUIRE(context.DeviceLost());
-    REQUIRE(context.GetDeviceStatus() == DeviceStatus::Lost);
 }

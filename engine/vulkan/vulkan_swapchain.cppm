@@ -7,7 +7,6 @@ module;
 export module vulkyrie.vulkan.vulkan_renderer:internal.vulkan_swapchain;
 
 import std;
-import :internal.vulkan_host_allocator;
 import vulkyrie.rhi.constants;
 import vulkyrie.rhi.formats;
 import :internal.vulkan_types;
@@ -15,7 +14,6 @@ import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.static_string;
-import vulkyrie.memory.allocators.tracked_std_allocator;
 
 namespace Vulkyrie {
 
@@ -74,21 +72,13 @@ namespace Vulkyrie {
          * @param context Owner of the device and surface; must outlive the swapchain.
          * @param extents Requested size, overridden by the surface whenever it reports one of its own.
          * @param vsync Whether to cap presentation to the display refresh rate.
-         * @param allocator Host allocation callbacks, forwarded to every Vulkan object created here.
          * @returns The swapchain, or the status code of the first step that failed. */
-        [[nodiscard]] static std::expected<VulkanSwapchain, StatusCode>
-        Create(VulkanContext *context, Extent2D extents, bool vsync, VulkanHostAllocator *allocator);
+        [[nodiscard]] static std::expected<VulkanSwapchain, StatusCode> Create(VulkanContext *context, Extent2D extents, bool vsync);
 
-        /** @brief Height of the swapchain images in pixels.
-         * @returns The height, 0 before the first successful `Recreate`. */
-        [[nodiscard]] VE_INLINE u32 Height() const noexcept {
-            return mHeight;
-        }
-
-        /** @brief Width of the swapchain images in pixels.
-         * @returns The width, 0 before the first successful `Recreate`. */
-        [[nodiscard]] VE_INLINE u32 Width() const noexcept {
-            return mWidth;
+        /** @brief Extents of the swapchain images in pixels.
+         * @returns The extents, {0, 0} before the first successful `Recreate`. */
+        [[nodiscard]] VE_INLINE Extent2D GetExtents() const noexcept {
+            return mSwapchainExtents;
         }
 
         /** @brief Format the backbuffers were created with.
@@ -130,8 +120,8 @@ namespace Vulkyrie {
     private:
         /** @brief Records the owners an empty swapchain needs before `Recreate` can build against them.
          * @param context Owner of the device and surface.
-         * @param allocator Host allocation callbacks. */
-        VulkanSwapchain(VulkanContext *context, VulkanHostAllocator *allocator);
+         */
+        VulkanSwapchain(VulkanContext *context);
 
         /** @brief The backbuffers and the view each one is rendered through. The images belong to the driver, the views to this class. */
         RendererVector<VulkanImage> mVkSwapchainImages;
@@ -145,17 +135,11 @@ namespace Vulkyrie {
         /** @brief Owner of the device and surface. Null marks a moved-from object, which destroys nothing. */
         VulkanContext *pContext{ nullptr };
 
-        /** @brief Host allocation callbacks, passed to every Vulkan object this class creates and destroys. */
-        VulkanHostAllocator *pHostAllocator{ nullptr };
-
         /** @brief The swapchain itself, null until the first successful `Recreate`. */
         VkSwapchainKHR mVkSwapchain{ VK_NULL_HANDLE };
 
-        /** @brief Width the backbuffers were built at, which the surface may have chosen instead of the caller. */
-        u32 mWidth{ 0 };
-
-        /** @brief Height the backbuffers were built at, which the surface may have chosen instead of the caller. */
-        u32 mHeight{ 0 };
+        /** @brief Extents (width and height) the backbuffers were built with, which the surface may have chosen instead of the caller. */
+        Extent2D mSwapchainExtents{};
 
         /** @brief Next acquire semaphore to hand out, advanced only when an acquire actually signalled one. */
         u32 mSemaphoreCursor{ 0 };

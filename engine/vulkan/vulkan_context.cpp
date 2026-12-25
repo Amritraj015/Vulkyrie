@@ -193,19 +193,6 @@ namespace Vulkyrie {
         // Device functions are null until a device exists.
         // TODO: Will need to be moved
         if (VK_NULL_HANDLE != mVkDevice) {
-            // Destroy timeline semaphore.
-            // vkDestroySemaphore(mVkDevice, mVkTimelineSemaphore, mHostAllocator.Callbacks());
-
-            for (auto &resources : mFrameResources) {
-                // if (VK_NULL_HANDLE != resources.ImageAcquiredSemaphore) {
-                //     vkDestroySemaphore(mVkDevice, resources.ImageAcquiredSemaphore, mHostAllocator.Callbacks());
-                // }
-
-                if (VK_NULL_HANDLE != resources.CommandPool) {
-                    vkDestroyCommandPool(mVkDevice, resources.CommandPool, mHostAllocator.Callbacks());
-                }
-            }
-
             // Destroy pipeline layout.
             // vkDestroyPipelineLayout(mVkDevice, mVkPipelineLayout, mHostAllocator.Callbacks());
             mPipelineBuilder.Destroy();
@@ -289,12 +276,6 @@ namespace Vulkyrie {
 
         // Try to create shader module and the graphics pipeline.
         VE_RETURN_ON_FAILURE(createGraphicsPipeline());
-
-        // Create synchronization resources.
-        VE_RETURN_ON_FAILURE(createSynchronizationResources());
-
-        // Create command pool nad buffer.
-        VE_RETURN_ON_FAILURE(createCommandBuffers());
 
         mContextCreated = true;
 
@@ -622,7 +603,11 @@ namespace Vulkyrie {
         // NOTE: volkLoadDevice is recommended for applications that only use 1 vkDevice: https://github.com/zeux/volk#optimizing-device-calls
         volkLoadDevice(mVkDevice);
 
-        return VulkanQueue::CreateAll(this, mCapabilities.Queues, &mHostAllocator, mGraphicsQueue, mComputeQueue, mTransferQueue);
+        VE_RETURN_ON_FAILURE(mGraphicsQueue.Initialize(this));
+        VE_RETURN_ON_FAILURE(mComputeQueue.Initialize(this));
+        VE_RETURN_ON_FAILURE(mTransferQueue.Initialize(this));
+
+        return StatusCode::Successful;
     }
 
     StatusCode VulkanContext::initializeVulkanMemoryAllocator() {
@@ -737,47 +722,12 @@ namespace Vulkyrie {
         return StatusCode::Successful;
     }
 
-    StatusCode VulkanContext::createSynchronizationResources() {
-        // for (FrameResources &resources : mFrameResources) {
-        //     VkSemaphoreCreateInfo semaphoreInfo{};
-        //     semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-        //
-        //     VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateSemaphore(mVkDevice, &semaphoreInfo, mHostAllocator.Callbacks(), &resources.ImageAcquiredSemaphore),
-        //                 StatusCode::FailedToCreateVulkanImageAcquisitionSemaphore);
-        // }
-
-        return StatusCode::Successful;
-    }
-
-    StatusCode VulkanContext::createCommandBuffers() {
-        for (FrameResources &resources : mFrameResources) {
-            VkCommandPoolCreateInfo commandPoolInfo{};
-            commandPoolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-            commandPoolInfo.queueFamilyIndex = mCapabilities.Queues.GraphicsFamily;
-
-            VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateCommandPool(mVkDevice, &commandPoolInfo, mHostAllocator.Callbacks(), &resources.CommandPool),
-                                           StatusCode::FailedToCreateCommandPool);
-
-            VkCommandBufferAllocateInfo cmdBufferAllocateInfo{};
-            cmdBufferAllocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-            cmdBufferAllocateInfo.commandPool = resources.CommandPool;
-            cmdBufferAllocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-            cmdBufferAllocateInfo.commandBufferCount = 1;
-
-            VE_VK_RETURN_STATUS_ON_FAILURE(vkAllocateCommandBuffers(mVkDevice, &cmdBufferAllocateInfo, &resources.CommandBuffer),
-                                           StatusCode::FailedToAllocateCommandBuffer);
-        }
-
-        return StatusCode::Successful;
-    }
-
     StatusCode VulkanContext::createSwapchain() {
         const u32 swapchainWidth = mDeviceCreationInfo.FramebufferSize.Width;
         const u32 swapchainHeight = mDeviceCreationInfo.FramebufferSize.Height;
 
         Extent2D swapchainExtents{ swapchainWidth, swapchainHeight };
-        std::expected<VulkanSwapchain, StatusCode> swapchain =
-            VulkanSwapchain::Create(this, swapchainExtents, mDeviceCreationInfo.EnableVSync, &mHostAllocator);
+        std::expected<VulkanSwapchain, StatusCode> swapchain = VulkanSwapchain::Create(this, swapchainExtents, mDeviceCreationInfo.EnableVSync);
 
         if (!swapchain.has_value()) {
             return swapchain.error();
@@ -837,26 +787,13 @@ namespace Vulkyrie {
         }
     }
 
-    void VulkanContext::test() {
-        const u32 frameResIndex = static_cast<u32>(frameIndex++ % MaxFramesInFlight);
+    void VulkanContext::test(VulkanCommandList &list) {
         const u64 signalValue = nextSignalValue++;
-        const u64 waitValue = signalValue - MaxFramesInFlight;
 
-        mGraphicsQueue.WaitValue(waitValue);
         const VkSemaphore graphicsTimeline = mGraphicsQueue.Timeline();
-
-        // now its safe to start recording commands
-        FrameResources &res = mFrameResources[frameResIndex];
-        vkResetCommandPool(mVkDevice, res.CommandPool, 0);
 
         // Acquire the swapchain image.
         const VulkanSwapchain::AcquiredImage acquiredImage = mSwapchain.Acquire();
-
-        // begin recording commands
-        VkCommandBufferBeginInfo cmdBeginInfo{};
-        cmdBeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        cmdBeginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(res.CommandBuffer, &cmdBeginInfo);
 
         // transition the color and depth images
         VkImageMemoryBarrier2 barrier1{};
@@ -896,7 +833,7 @@ namespace Vulkyrie {
         depInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         depInfo.imageMemoryBarrierCount = static_cast<u32>(layoutBarriers.size());
         depInfo.pImageMemoryBarriers = layoutBarriers.data();
-        vkCmdPipelineBarrier2(res.CommandBuffer, &depInfo);
+        vkCmdPipelineBarrier2(list.Handle(), &depInfo);
 
         // setup the attachments (color and depth) and begin rendering (dynamic)
         VkRenderingAttachmentInfo colorAttachInfo{};
@@ -927,7 +864,7 @@ namespace Vulkyrie {
         renderingInfo.pDepthAttachment = &depthAttachInfo;
 
         // begin dynamic rendering
-        vkCmdBeginRendering(res.CommandBuffer, &renderingInfo);
+        vkCmdBeginRendering(list.Handle(), &renderingInfo);
         {
             // set the viewport and scissor state
             VkViewport viewport{};
@@ -937,17 +874,17 @@ namespace Vulkyrie {
             viewport.height = static_cast<f32>(swapchainHeight);
             viewport.minDepth = 0.0f;
             viewport.maxDepth = 1.0f;
-            vkCmdSetViewport(res.CommandBuffer, 0, 1, &viewport);
+            vkCmdSetViewport(list.Handle(), 0, 1, &viewport);
 
             VkRect2D scissor{ .offset{ .x = 0, .y = 0 }, .extent{ .width = swapchainWidth, .height = swapchainHeight } };
-            vkCmdSetScissor(res.CommandBuffer, 0, 1, &scissor);
+            vkCmdSetScissor(list.Handle(), 0, 1, &scissor);
 
             // draw our triangle
-            vkCmdBindPipeline(res.CommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mVkGraphicsPipeline);
-            vkCmdDraw(res.CommandBuffer, 3, 1, 0, 0);
+            vkCmdBindPipeline(list.Handle(), VK_PIPELINE_BIND_POINT_GRAPHICS, mVkGraphicsPipeline);
+            vkCmdDraw(list.Handle(), 3, 1, 0, 0);
         }
         // end dynamic rendering
-        vkCmdEndRendering(res.CommandBuffer);
+        vkCmdEndRendering(list.Handle());
 
         // transition the image from color attachment to presentation so we can show it
         VkImageMemoryBarrier2 presentLayoutBarrier{};
@@ -971,9 +908,7 @@ namespace Vulkyrie {
         presentDepInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         presentDepInfo.imageMemoryBarrierCount = 1;
         presentDepInfo.pImageMemoryBarriers = &presentLayoutBarrier;
-        vkCmdPipelineBarrier2(res.CommandBuffer, &presentDepInfo);
-
-        vkEndCommandBuffer(res.CommandBuffer);
+        vkCmdPipelineBarrier2(list.Handle(), &presentDepInfo);
 
         // ensure swapchain image is actually viable to start color output
         VkSemaphoreSubmitInfo imageAcquireWaitInfo{};
@@ -996,9 +931,11 @@ namespace Vulkyrie {
         semSignal2.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         RendererVector<VkSemaphoreSubmitInfo> semaphoreSignals{ semSignal1, semSignal2 };
 
+        list.End();
+
         VkCommandBufferSubmitInfo cmdSubmitInfo{};
         cmdSubmitInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-        cmdSubmitInfo.commandBuffer = res.CommandBuffer;
+        cmdSubmitInfo.commandBuffer = list.Handle();
 
         VkSubmitInfo2 submitInfo{};
         submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;

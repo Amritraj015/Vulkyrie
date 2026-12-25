@@ -75,9 +75,8 @@ namespace Vulkyrie {
 
     } // namespace
 
-    VulkanPipelineBuilder::VulkanPipelineBuilder(VulkanContext *context, VulkanHostAllocator *allocator) noexcept
-        : pContext(context)
-        , pHostAllocator(allocator) {
+    VulkanPipelineBuilder::VulkanPipelineBuilder(VulkanContext *context) noexcept
+        : pContext(context) {
         mLayouts.reserve(kExpectedLayoutCount);
     }
 
@@ -316,7 +315,8 @@ namespace Vulkyrie {
 
         VulkanPipeline out{};
 
-        const VkResult r = vkCreateGraphicsPipelines(pContext->Device(), pContext->PipelineCache(), 1, &info, pHostAllocator->Callbacks(), &out.PipelineHandle);
+        const VkResult r =
+            vkCreateGraphicsPipelines(pContext->Device(), pContext->PipelineCache(), 1, &info, pContext->HostAllocator().Callbacks(), &out.PipelineHandle);
 
         if (VK_SUCCESS != r) {
             VERROR("vkCreateGraphicsPipelines failed with Vulkan error code: {}", std::to_underlying(r));
@@ -366,7 +366,8 @@ namespace Vulkyrie {
 
         VulkanPipeline out{};
 
-        const VkResult r = vkCreateComputePipelines(pContext->Device(), pContext->PipelineCache(), 1, &info, pHostAllocator->Callbacks(), &out.PipelineHandle);
+        const VkResult r =
+            vkCreateComputePipelines(pContext->Device(), pContext->PipelineCache(), 1, &info, pContext->HostAllocator().Callbacks(), &out.PipelineHandle);
 
         if (VK_SUCCESS != r) {
             VERROR("vkCreateComputePipelines failed with Vulkan error code: {}", std::to_underlying(r));
@@ -388,7 +389,7 @@ namespace Vulkyrie {
 
         for (const LayoutEntry &entry : mLayouts) {
             if (VK_NULL_HANDLE != entry.Layout) {
-                vkDestroyPipelineLayout(pContext->Device(), entry.Layout, pHostAllocator->Callbacks());
+                vkDestroyPipelineLayout(pContext->Device(), entry.Layout, pContext->HostAllocator().Callbacks());
             }
         }
 
@@ -435,7 +436,7 @@ namespace Vulkyrie {
 
         VkPipelineLayout layout = VK_NULL_HANDLE;
 
-        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkCreatePipelineLayout(pContext->Device(), &layoutCreateInfo, pHostAllocator->Callbacks(), &layout),
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkCreatePipelineLayout(pContext->Device(), &layoutCreateInfo, pContext->HostAllocator().Callbacks(), &layout),
                                            StatusCode::FailedToCreateVulkanPipelineLayout);
 
         pContext->SetDebugName("PipelineLayout", VK_OBJECT_TYPE_PIPELINE_LAYOUT, reinterpret_cast<u64>(layout));

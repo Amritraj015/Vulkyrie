@@ -1,8 +1,7 @@
 module;
 
 #include "vulkyrie_macros.hpp"
-
-#include <vulkan/vulkan_core.h>
+#include "vulkan_macros.hpp"
 
 #include <volk.h>
 
@@ -26,7 +25,8 @@ namespace Vulkyrie {
         /** @brief How long `WaitValue` waits before it logs a warning and waits again. */
         inline constexpr u64 kWaitSeconds = 5;
 
-        inline constexpr std::array<StaticString, static_cast<usize>(QueueType::Count)> kRoleNames{
+        // Unused in Release, where the only log line that needs it is compiled out.
+        [[maybe_unused]] inline constexpr std::array<StaticString, static_cast<usize>(QueueType::Count)> kRoleNames{
 #define X(name) #name,
             VE_RENDERER_QUEUE_TYPES(X)
 #undef X
@@ -80,6 +80,10 @@ namespace Vulkyrie {
 
     } // namespace
 
+    VulkanQueue::VulkanQueue(QueueType queueType) noexcept
+        : mQueueType(queueType) {
+    }
+
     StaticString QueueDebugName(const VulkanDeviceQueueCapabilities &families, u32 familyIndex) {
         usize roles = 0;
 
@@ -94,37 +98,41 @@ namespace Vulkyrie {
         Release();
     }
 
-    StatusCode VulkanQueue::CreateAll(VulkanContext *context,
-                                      const VulkanDeviceQueueCapabilities &families,
-                                      VulkanHostAllocator *allocator,
-                                      VulkanQueue &graphics,
-                                      VulkanQueue &compute,
-                                      VulkanQueue &transfer) {
-        if (!graphics.initialize(context, families, QueueType::Graphics, families.GraphicsFamily, allocator)) {
-            return StatusCode::FailedToGetVulkanGraphicsQueue;
+    StatusCode VulkanQueue::Initialize(VulkanContext *context) {
+        VASSERT(VK_NULL_HANDLE == mVkTimelineSemaphore, "This queue is already set up. QueueType: {}.", static_cast<u8>(mQueueType));
+
+        const auto &capabilities = context->GetVulkanDeviceCapabilities();
+        u32 queueFamilyIndex = kInvalidQueueFamilyIndex;
+
+        switch (mQueueType) {
+            case QueueType::Graphics:
+                queueFamilyIndex = capabilities.Queues.GraphicsFamily;
+                break;
+            case QueueType::Compute:
+                queueFamilyIndex = capabilities.Queues.ComputeFamily;
+                break;
+            case QueueType::Transfer:
+                queueFamilyIndex = capabilities.Queues.TransferFamily;
+                break;
+            default:
+                return StatusCode::FailedToGetVulkanQueue;
         }
-
-        if (!compute.initialize(context, families, QueueType::Compute, families.ComputeFamily, allocator)) {
-            return StatusCode::FailedToGetVulkanComputeQueue;
-        }
-
-        if (!transfer.initialize(context, families, QueueType::Transfer, families.TransferFamily, allocator)) {
-            return StatusCode::FailedToGetVulkanTransferQueue;
-        }
-
-        return StatusCode::Successful;
-    }
-
-    bool VulkanQueue::initialize(
-        VulkanContext *context, const VulkanDeviceQueueCapabilities &families, QueueType queueType, u32 queueFamilyIndex, VulkanHostAllocator *allocator) {
-        VASSERT(VK_NULL_HANDLE == mVkTimelineSemaphore, "This queue is already set up. QueueType: {}.", static_cast<u8>(queueType));
 
         VkQueue queue = VK_NULL_HANDLE;
 
         vkGetDeviceQueue(context->Device(), queueFamilyIndex, 0, &queue);
 
         if (VK_NULL_HANDLE == queue) {
-            return false;
+            switch (mQueueType) {
+                case QueueType::Graphics:
+                    return StatusCode::FailedToGetVulkanGraphicsQueue;
+                case QueueType::Compute:
+                    return StatusCode::FailedToGetVulkanComputeQueue;
+                case QueueType::Transfer:
+                    return StatusCode::FailedToGetVulkanTransferQueue;
+                default:
+                    return StatusCode::FailedToGetVulkanQueue;
+            }
         }
 
         // mNextValue must start above this: a signal has to raise the timeline.
@@ -145,28 +153,35 @@ namespace Vulkyrie {
 
         VkSemaphore timelineSemaphore = VK_NULL_HANDLE;
 
-        if (VK_SUCCESS != vkCreateSemaphore(context->Device(), &timelineSemaphoreCreateInfo, allocator->Callbacks(), &timelineSemaphore)) {
-            return false;
+        if (VK_SUCCESS != vkCreateSemaphore(context->Device(), &timelineSemaphoreCreateInfo, context->HostAllocator().Callbacks(), &timelineSemaphore)) {
+            switch (mQueueType) {
+                case QueueType::Graphics:
+                    return StatusCode::FailedToCreateGraphicsQueueTimelineSemaphore;
+                case QueueType::Compute:
+                    return StatusCode::FailedToCreateComputeQueueTimelineSemaphore;
+                case QueueType::Transfer:
+                    return StatusCode::FailedToCreateTransferQueueTimelineSemaphore;
+                default:
+                    return StatusCode::FailedToCreateQueueTimelineSemaphore;
+            }
         }
 
         // Every role that shares this GPU queue gives it the same name.
-        context->SetDebugName(QueueDebugName(families, queueFamilyIndex), VK_OBJECT_TYPE_QUEUE, reinterpret_cast<u64>(queue));
-        context->SetDebugName(toTimelineDebugName(queueType), VK_OBJECT_TYPE_SEMAPHORE, reinterpret_cast<u64>(timelineSemaphore));
+        context->SetDebugName(QueueDebugName(capabilities.Queues, queueFamilyIndex), VK_OBJECT_TYPE_QUEUE, reinterpret_cast<u64>(queue));
+        context->SetDebugName(toTimelineDebugName(mQueueType), VK_OBJECT_TYPE_SEMAPHORE, reinterpret_cast<u64>(timelineSemaphore));
 
-        pHostAllocator = allocator;
         pContext = context;
         mVkQueueHandle = queue;
         mVkTimelineSemaphore = timelineSemaphore;
         mNextValue = kInitialValue + 1;
         mFamilyIndex = queueFamilyIndex;
         mSubmitThread = std::this_thread::get_id();
-        mQueueType = queueType;
 
         mListInfos.reserve(kReservedLists);
         mWaitInfos.reserve(kReservedSemaphores);
         mSignalInfos.reserve(kReservedSemaphores + 1); // + 1 for this queue's timeline
 
-        return true;
+        return StatusCode::Successful;
     }
 
     void VulkanQueue::Release() {
@@ -174,7 +189,7 @@ namespace Vulkyrie {
             return;
         }
 
-        vkDestroySemaphore(pContext->Device(), mVkTimelineSemaphore, pHostAllocator->Callbacks());
+        vkDestroySemaphore(pContext->Device(), mVkTimelineSemaphore, pContext->HostAllocator().Callbacks());
 
         mVkTimelineSemaphore = VK_NULL_HANDLE;
         mVkQueueHandle = VK_NULL_HANDLE;
@@ -214,78 +229,32 @@ namespace Vulkyrie {
             .pSignalSemaphoreInfos = mSignalInfos.data(),
         };
 
-        const VkResult result = vkQueueSubmit2(mVkQueueHandle, 1, &submitInfo, VK_NULL_HANDLE);
-
-        if (VK_SUCCESS != result) {
-            recordFailure(result, "submitting");
-        }
+        VE_VK_MARK_DEVICE_LOST_ON_FAILURE(pContext, vkQueueSubmit2(mVkQueueHandle, 1, &submitInfo, VK_NULL_HANDLE));
 
         return value;
     }
 
     void VulkanQueue::WaitValue(u64 value) const {
-        // A failed submit never signals its value, so waiting for it would never end.
-        if (pContext->DeviceLost()) {
-            return;
-        }
-
         const VkSemaphoreWaitInfo waitInfo{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
-            .pNext = VK_NULL_HANDLE,
+            .pNext = nullptr,
             .flags = 0,
             .semaphoreCount = 1,
             .pSemaphores = &mVkTimelineSemaphore,
             .pValues = &value,
         };
 
-        while (true) {
-            const VkResult result = vkWaitSemaphores(pContext->Device(), &waitInfo, kWaitSeconds * 1'000'000'000);
+        while (!pContext->DeviceLost()) {
+            const VkResult r = vkWaitSemaphores(pContext->Device(), &waitInfo, kWaitSeconds * 1'000'000'000);
 
-            if (VK_SUCCESS == result) {
-                pContext->SetDeviceStatus(DeviceStatus::Ok);
-                return;
+            if (VK_TIMEOUT == r) {
+                VWARN("{} queue: GPU hasn't reached value {} after another {} seconds.", kRoleNames[static_cast<usize>(mQueueType)], value, kWaitSeconds);
+                continue;
             }
 
-            if (VK_TIMEOUT != result) {
-                recordFailure(result, "waiting for the GPU");
-                return;
-            }
-
-            pContext->SetDeviceStatus(DeviceStatus::Timeout);
-            VWARN("{} queue: the GPU hasn't reached value {} after another {} seconds. It may be hung.",
-                  kRoleNames[static_cast<usize>(mQueueType)],
-                  value,
-                  kWaitSeconds);
+            VE_VK_MARK_DEVICE_LOST_ON_FAILURE(pContext, r);
+            return;
         }
-    }
-
-    void VulkanQueue::recordFailure(VkResult result, StaticString action) const {
-        DeviceStatus status = DeviceStatus::Unknown;
-        StaticString reason = "unknown error";
-
-        switch (result) {
-            case VK_ERROR_DEVICE_LOST:
-                status = DeviceStatus::Lost;
-                reason = "device lost";
-                break;
-            case VK_ERROR_OUT_OF_DEVICE_MEMORY:
-                status = DeviceStatus::OutOfDeviceMemory;
-                reason = "out of GPU memory";
-                break;
-            case VK_ERROR_OUT_OF_HOST_MEMORY:
-                status = DeviceStatus::OutOfHostMemory;
-                reason = "out of CPU memory";
-                break;
-            case VK_ERROR_VALIDATION_FAILED:
-                status = DeviceStatus::ValidationFailed;
-                reason = "validation failed";
-                break;
-            default:
-                break;
-        }
-
-        pContext->SetDeviceStatus(status);
-        VFATAL("{} queue: {} while {}.", kRoleNames[static_cast<usize>(mQueueType)], reason, action);
     }
 
 } // namespace Vulkyrie

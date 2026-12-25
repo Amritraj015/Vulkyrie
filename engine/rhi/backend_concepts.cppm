@@ -16,55 +16,76 @@ namespace Vulkyrie {
 
     namespace detail {
 
+        /** @brief The types a backend must name. */
         template <typename B>
         concept RendererBackendTypes = requires {
-            // Types.
+            // Objects that do the work.
             typename B::Context;
             typename B::Queue;
             typename B::CommandList;
             typename B::CommandPool;
             typename B::Swapchain;
 
-            // Handles.
+            // Handles to GPU objects.
             typename B::Image;
             typename B::Buffer;
             typename B::Sampler;
             typename B::Pipeline;
             typename B::ShaderModule;
 
-            // Types
+            // One semaphore for `Submit` to wait on or signal.
             typename B::SemaphoreSubmit;
         };
 
+        /** @brief Handles are copied freely, and only the context frees what they name, so a handle must not own anything. */
         template <typename B>
         concept RendererBackendHandlesArePOD = std::is_trivially_copyable_v<typename B::Image> && std::is_trivially_copyable_v<typename B::Buffer> &&
                                                std::is_trivially_copyable_v<typename B::Sampler> && std::is_trivially_copyable_v<typename B::Pipeline> &&
                                                std::is_trivially_copyable_v<typename B::ShaderModule>;
 
+        /** @brief The constants that describe a backend. They never depend on which GPU is used. */
         template <typename B>
         concept RendererBackendConstants = requires {
             { B::kName } -> std::convertible_to<StaticString>;
             { B::kType } -> std::convertible_to<GraphicsAPI>;
-            { B::kFramesInFlight } -> std::convertible_to<u32>;
 
-            // Binding model. Not a device query: whether a given adapter can support
-            // the chosen model is a PRECONDITION checked during device selection --
-            // a Vulkan device without adequate descriptor indexing is rejected there,
-            // because a GPU-driven meshlet renderer has no degraded path.
-            { B::kUsesBindlessHeap } -> std::convertible_to<bool>;
-            // False for a backend with no monotonic u64 timeline values: it has nothing for
-            // TimelineTarget() to return.
-            { B::kHasTimelineSync } -> std::convertible_to<bool>;
-            // False for a backend that tracks hazards itself; its EmitBarriers has an empty body.
-            { B::kHasExplicitBarriers } -> std::convertible_to<bool>;
-            // False for a backend that cannot place two textures on one allocation.
-            { B::kHasMemoryAliasing } -> std::convertible_to<bool>;
-            // False for a backend that records on one thread only.
-            { B::kRecordsInParallel } -> std::convertible_to<bool>;
+            {
+                /** How many frames can be in progress at once, counting the one being recorded. */
+                B::kFramesInFlight
+            } -> std::convertible_to<u32>;
+
+            {
+                /** True if shaders reach every resource through one big table. A GPU that can't do that is rejected at startup. */
+                B::kUsesBindlessHeap
+            } -> std::convertible_to<bool>;
+
+            {
+                /** TODO: remove this, nothing reads it. True if a queue counts its submits for `WaitValue`. */
+                B::kHasTimelineSync
+            } -> std::convertible_to<bool>;
+
+            {
+                /** False if the API orders reads and writes by itself. `EmitBarriers` then does nothing. */
+                B::kHasExplicitBarriers
+            } -> std::convertible_to<bool>;
+
+            {
+                /** True if two resources can share the same memory. */
+                B::kHasMemoryAliasing
+            } -> std::convertible_to<bool>;
+
+            {
+                /** False if only one thread can record commands. */
+                B::kRecordsInParallel
+            } -> std::convertible_to<bool>;
         };
 
+        /** @brief What the context must do. It owns the device and the queues, and creates and frees GPU resources.
+         *
+         * The `Destroy` functions free at once, so the GPU must be finished with the resource. `DeletionQueue` delays them until then. */
         template <typename B>
         concept RendererBackendContextOps = requires(typename B::Context &c,
+                                                     typename B::CommandList &cl,
                                                      const typename B::Context &cb,
                                                      const TextureDescriptor &td,
                                                      const BufferDescriptor &bd,
@@ -77,7 +98,11 @@ namespace Vulkyrie {
                                                      const typename B::Sampler &sampler,
                                                      const typename B::Pipeline &pipeline,
                                                      const typename B::ShaderModule &shaderModule) {
-            { c.Initialize() } -> std::same_as<StatusCode>;
+            {
+                /** Creates the device and its queues. Call it before anything that uses the GPU. */
+                c.Initialize()
+            } -> std::same_as<StatusCode>;
+
             { c.CreateImage(td) } -> std::same_as<typename B::Image>;
             { c.CreateBuffer(bd) } -> std::same_as<typename B::Buffer>;
             { c.CreateSampler(sd) } -> std::same_as<typename B::Sampler>;
@@ -91,49 +116,114 @@ namespace Vulkyrie {
             { c.DestroyShaderModule(shaderModule) } -> std::same_as<void>;
             { c.DestroyPipeline(pipeline) } -> std::same_as<void>;
 
-            // Answered by the driver from a descriptor, without creating anything: Vulkan has
-            // vkGetDeviceImageMemoryRequirements / vkGetDeviceBufferMemoryRequirements for exactly
-            // this. A packer fed a CPU-side guess is unsound -- guess low and it places two
-            // resources overlapping when their real extents do not fit. A backend that cannot
-            // alias (kHasMemoryAliasing == false) may return an estimate, because there it only
-            // feeds the report.
-            { cb.GetImageMemoryRequirements(td) } -> std::same_as<ResourceMemoryRequirements>;
-            { cb.GetBufferMemoryRequirements(bd) } -> std::same_as<ResourceMemoryRequirements>;
+            {
+                /**
+                 * How much memory an image needs, asked without creating one. The answer must come from the driver:
+                 * if it is too small, two resources that share memory overwrite each other. Only a backend without
+                 * `kHasMemoryAliasing` may estimate it.
+                 */
+                cb.GetImageMemoryRequirements(td)
+            } -> std::same_as<ResourceMemoryRequirements>;
 
-            { cb.WaitIdle() } -> std::same_as<void>;
-            { cb.QueryCapabilities() } -> std::convertible_to<const DeviceCapabilities &>;
-            { cb.DeviceLost() } -> std::same_as<bool>;
-            { c.MarkDeviceLost() } -> std::same_as<void>;
-            { cb.ContextCreated() } -> std::same_as<bool>;
+            {
+                /** The same for a buffer. */
+                cb.GetBufferMemoryRequirements(bd)
+            } -> std::same_as<ResourceMemoryRequirements>;
+
+            {
+                /** Blocks until the GPU has finished everything. Only call it from the thread that created the queues. */
+                cb.WaitIdle()
+            } -> std::same_as<void>;
+
+            {
+                /** What the chosen GPU supports. */
+                cb.QueryCapabilities()
+            } -> std::convertible_to<const DeviceCapabilities &>;
+
+            {
+                /** True once rendering must stop for good, after any failed submit, wait or recording. */
+                cb.DeviceLost()
+            } -> std::same_as<bool>;
+
+            {
+                /** Makes `DeviceLost` return true from now on. Any thread may call it. */
+                c.MarkDeviceLost()
+            } -> std::same_as<void>;
+
+            {
+                /** True once `Initialize` has succeeded. */
+                cb.ContextCreated()
+            } -> std::same_as<bool>;
+
+            // Several of these can use the same GPU queue, so only the thread that created them may use any of them.
+            { c.GraphicsQueue() } -> std::same_as<typename B::Queue &>;
+            { c.ComputeQueue() } -> std::same_as<typename B::Queue &>;
+            { c.TransferQueue() } -> std::same_as<typename B::Queue &>;
 
             // TODO: remove this.
-            { c.test() } -> std::same_as<void>;
+            { c.test(cl) } -> std::same_as<void>;
         };
 
+        /** @brief What a command list must do. Only one thread at a time may record into it. */
         template <typename B>
         concept RendererBackendCommandOps = requires(typename B::CommandList &cl, std::span<const ResourceBarrier> barriers) {
-            { cl.Begin() } -> std::same_as<void>;
-            { cl.End() } -> std::same_as<void>;
+            {
+                /** Opens the list for recording. If it was used before, its pool must have been reset since. */
+                cl.Begin()
+            } -> std::same_as<void>;
 
-            // One call per pass carrying every transition, rather than one per resource. A backend without
-            // barrier objects (kHasExplicitBarriers == false) implements this as an empty body -- the
-            // requirement is on the shape, not on the work.
-            { cl.EmitBarriers(barriers) } -> std::same_as<void>;
+            {
+                /** Closes the list. Only closed lists can be submitted. */
+                cl.End()
+            } -> std::same_as<void>;
+
+            {
+                /** Called at most once per pass, with every barrier the pass needs. */
+                cl.EmitBarriers(barriers)
+            } -> std::same_as<void>;
         };
 
+        /** @brief What a queue must do. Only the thread that created it may submit. */
         template <typename B>
         concept RendererBackendQueueOps = requires(B::Queue &b,
                                                    const B::Queue &cb,
                                                    std::span<const typename B::CommandList *const> lists,
                                                    std::span<const typename B::SemaphoreSubmit> waits,
-                                                   std::span<const typename B::SemaphoreSubmit> signals) {
-            { b.Submit(lists, waits, signals) } -> std::same_as<u64>;
-            { cb.Type() } noexcept -> std::same_as<QueueType>;
+                                                   std::span<const typename B::SemaphoreSubmit> signals,
+                                                   u64 v) {
+            {
+                /** Runs the lists in order on the GPU. Returns the value that `WaitValue` takes to wait for them. */
+                b.Submit(lists, waits, signals)
+            } -> std::same_as<u64>;
+
+            {
+                /** The role the queue serves. */
+                cb.Type()
+            } noexcept -> std::same_as<QueueType>;
+
+            {
+                /** Blocks until the submit that returned `v` has finished. Must also return once the device is lost: a failed submit never finishes. */
+                cb.WaitValue(v)
+            } -> std::same_as<void>;
         };
 
+        /** @brief What a command pool must do. Only one thread at a time may use a pool or record into its lists. */
         template <typename B>
-        concept RendererBackendQueueTimelineOps = requires(const typename B::Queue &cb, u64 v) {
-            { cb.WaitValue(v) } -> std::same_as<void>;
+        concept RendererBackendCommandPoolOps = requires(B::CommandPool &pool, B::Context &context, QueueType queueType, usize capacity) {
+            {
+                /** `capacity` is how many lists the pool can hand out between resets. */
+                B::CommandPool::Create(&context, queueType, capacity)
+            } -> std::same_as<std::expected<typename B::CommandPool, StatusCode>>;
+
+            {
+                /** Hands out a list, which the pool still owns. Null if none is left or the driver fails. */
+                pool.Acquire()
+            } -> std::same_as<typename B::CommandList *>;
+
+            {
+                /** Takes every list back. The GPU must be finished with all of them. */
+                pool.ResetAll()
+            } -> std::same_as<void>;
         };
 
     } // namespace detail
@@ -142,9 +232,12 @@ namespace Vulkyrie {
 
 export namespace Vulkyrie {
 
+    /** @brief Everything the renderer needs from a graphics API.
+     *
+     * Change it together with `VulkanBackend` and the mocks in `tests/support/mock_backend.cppm`. */
     template <typename B>
     concept RendererBackend = detail::RendererBackendTypes<B> && detail::RendererBackendHandlesArePOD<B> && detail::RendererBackendConstants<B> &&
                               detail::RendererBackendContextOps<B> && detail::RendererBackendCommandOps<B> && detail::RendererBackendQueueOps<B> &&
-                              (!B::kHasTimelineSync || detail::RendererBackendQueueTimelineOps<B>);
+                              detail::RendererBackendCommandPoolOps<B>;
 
 } // namespace Vulkyrie

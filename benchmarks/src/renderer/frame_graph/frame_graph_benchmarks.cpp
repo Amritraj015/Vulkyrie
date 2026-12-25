@@ -7,6 +7,7 @@ import std;
 import benchmarks.support.benchmark_support;
 import vulkyrie.renderer.frame_graph.frame_graph;
 import tests.support.mock_backend;
+import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.jobs.job_system;
 import vulkyrie.core.types.application_types;
@@ -78,6 +79,11 @@ namespace {
         // has workers - two passes sharing a list would race.
         FrameContext<Backend> Frame{ Dev.Context(), 0, JobSystem::WorkerCount(), 0 };
         FrameGraphContext<Backend> Context{ Dev, Frame };
+
+        BenchDevice() {
+            REQUIRE(Frame.Initialize() == StatusCode::Successful);
+            Frame.BeginFrame(0);
+        }
     };
 
     /** @brief Pass data for a body doing a fixed amount of busy work. Pass bodies are function pointers, so what

@@ -14,7 +14,6 @@ import vulkyrie.core.status_codes;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
-import vulkyrie.memory.allocators.tracked_std_allocator;
 import vulkyrie.rhi.constants;
 import vulkyrie.rhi.formats;
 
@@ -76,7 +75,7 @@ namespace Vulkyrie {
             return VK_PRESENT_MODE_FIFO_KHR;
         }
 
-        [[nodiscard]] VkSemaphore tryCreateBinarySemaphore(VkDevice device, VulkanHostAllocator *allocator) {
+        [[nodiscard]] VkSemaphore tryCreateBinarySemaphore(VulkanContext *context) {
             const VkSemaphoreCreateInfo semaphoreCreateInfo{
                 .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
                 .pNext = VK_NULL_HANDLE,
@@ -85,16 +84,15 @@ namespace Vulkyrie {
 
             VkSemaphore semaphore = VK_NULL_HANDLE;
 
-            vkCreateSemaphore(device, &semaphoreCreateInfo, allocator->Callbacks(), &semaphore);
+            vkCreateSemaphore(context->Device(), &semaphoreCreateInfo, context->HostAllocator().Callbacks(), &semaphore);
 
             return semaphore;
         }
 
     } // namespace
 
-    VulkanSwapchain::VulkanSwapchain(VulkanContext *context, VulkanHostAllocator *allocator)
-        : pContext(context)
-        , pHostAllocator(allocator) {
+    VulkanSwapchain::VulkanSwapchain(VulkanContext *context)
+        : pContext(context) {
     }
 
     VulkanSwapchain::VulkanSwapchain(VulkanSwapchain &&other) noexcept
@@ -102,10 +100,8 @@ namespace Vulkyrie {
         , mVkAcquireSemaphores(std::move(other.mVkAcquireSemaphores))
         , mVkPresentSemaphores(std::move(other.mVkPresentSemaphores))
         , pContext(other.pContext)
-        , pHostAllocator(other.pHostAllocator)
         , mVkSwapchain(other.mVkSwapchain)
-        , mWidth(other.mWidth)
-        , mHeight(other.mHeight)
+        , mSwapchainExtents(other.mSwapchainExtents)
         , mSemaphoreCursor(other.mSemaphoreCursor)
         , mFormat(other.mFormat)
         , mVSync(other.mVSync) {
@@ -128,10 +124,8 @@ namespace Vulkyrie {
         mVkAcquireSemaphores = std::move(other.mVkAcquireSemaphores);
         mVkPresentSemaphores = std::move(other.mVkPresentSemaphores);
         pContext = other.pContext;
-        pHostAllocator = other.pHostAllocator;
         mVkSwapchain = other.mVkSwapchain;
-        mWidth = other.mWidth;
-        mHeight = other.mHeight;
+        mSwapchainExtents = other.mSwapchainExtents;
         mSemaphoreCursor = other.mSemaphoreCursor;
         mFormat = other.mFormat;
         mVSync = other.mVSync;
@@ -146,8 +140,8 @@ namespace Vulkyrie {
         Destroy();
     }
 
-    std::expected<VulkanSwapchain, StatusCode> VulkanSwapchain::Create(VulkanContext *context, Extent2D extents, bool vsync, VulkanHostAllocator *allocator) {
-        VulkanSwapchain swapchain{ context, allocator };
+    std::expected<VulkanSwapchain, StatusCode> VulkanSwapchain::Create(VulkanContext *context, Extent2D extents, bool vsync) {
+        VulkanSwapchain swapchain{ context };
 
         if (const StatusCode code = swapchain.Recreate(extents, vsync); StatusCode::Successful != code) {
             return std::unexpected(code);
@@ -243,7 +237,7 @@ namespace Vulkyrie {
         VkSwapchainKHR newSwapchain = VK_NULL_HANDLE;
 
         // Try to create the new swapchain.
-        const VkResult result = vkCreateSwapchainKHR(pContext->Device(), &swapchainCreateInfo, pHostAllocator->Callbacks(), &newSwapchain);
+        const VkResult result = vkCreateSwapchainKHR(pContext->Device(), &swapchainCreateInfo, pContext->HostAllocator().Callbacks(), &newSwapchain);
 
         if (VK_SUCCESS != result) {
             pContext->MarkDeviceLost();
@@ -255,8 +249,7 @@ namespace Vulkyrie {
 
         mVkSwapchain = newSwapchain;
         mFormat = ToRhiFormat(surfaceFormat->format);
-        mWidth = imageExtents.width;
-        mHeight = imageExtents.height;
+        mSwapchainExtents = { imageExtents.width, imageExtents.height };
         mVSync = vsync;
 
         // In-flight submissions and the presentation engine can still reference the
@@ -267,7 +260,7 @@ namespace Vulkyrie {
             destroyImageViews();
             destroySemaphores();
 
-            vkDestroySwapchainKHR(pContext->Device(), oldSwapchain, pHostAllocator->Callbacks());
+            vkDestroySwapchainKHR(pContext->Device(), oldSwapchain, pContext->HostAllocator().Callbacks());
         }
 
         // Try to get swapchain images.
@@ -308,7 +301,7 @@ namespace Vulkyrie {
 
             VkImageView imageView = VK_NULL_HANDLE;
 
-            VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateImageView(pContext->Device(), &imageViewCreateInfo, pHostAllocator->Callbacks(), &imageView),
+            VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateImageView(pContext->Device(), &imageViewCreateInfo, pContext->HostAllocator().Callbacks(), &imageView),
                                            StatusCode::FailedToCreateVulkanSwapchainImageView);
 
             pContext->SetDebugName("SwapchainImage", VK_OBJECT_TYPE_IMAGE, reinterpret_cast<u64>(rawImages[i]));
@@ -319,9 +312,7 @@ namespace Vulkyrie {
                 .ImageViewHandle = imageView,
                 .ImageAllocation = VK_NULL_HANDLE,
                 .Format = surfaceFormat->format,
-                .Width = imageExtents.width,
-                .Height = imageExtents.height,
-                .Depth = 1,
+                .Extents = { mSwapchainExtents, 1 },
                 .BindlessIndex = kInvalidRendererIndex,
                 .Mips = 1,
                 .Layers = 1,
@@ -344,7 +335,7 @@ namespace Vulkyrie {
         mVkPresentSemaphores.reserve(swapchainImageCount);
 
         for (u32 i = 0; i < swapchainImageCount; ++i) {
-            const VkSemaphore semaphore = tryCreateBinarySemaphore(pContext->Device(), pHostAllocator);
+            const VkSemaphore semaphore = tryCreateBinarySemaphore(pContext);
 
             if (VK_NULL_HANDLE == semaphore) {
                 return StatusCode::FailedToCreateVulkanPresentSemaphore;
@@ -359,7 +350,7 @@ namespace Vulkyrie {
         mVkAcquireSemaphores.reserve(acquireCount);
 
         for (u32 i = 0; i < acquireCount; ++i) {
-            const VkSemaphore semaphore = tryCreateBinarySemaphore(pContext->Device(), pHostAllocator);
+            const VkSemaphore semaphore = tryCreateBinarySemaphore(pContext);
 
             if (VK_NULL_HANDLE == semaphore) {
                 return StatusCode::FailedToCreateVulkanAcquireSwapchainImageSemaphore;
@@ -444,7 +435,7 @@ namespace Vulkyrie {
         destroySemaphores();
 
         if (VK_NULL_HANDLE != mVkSwapchain) {
-            vkDestroySwapchainKHR(pContext->Device(), mVkSwapchain, pHostAllocator->Callbacks());
+            vkDestroySwapchainKHR(pContext->Device(), mVkSwapchain, pContext->HostAllocator().Callbacks());
         }
 
         mVkSwapchain = VK_NULL_HANDLE;
@@ -453,7 +444,7 @@ namespace Vulkyrie {
     void VulkanSwapchain::destroyImageViews() {
         for (const VulkanImage &image : mVkSwapchainImages) {
             if (VK_NULL_HANDLE != image.ImageViewHandle) {
-                vkDestroyImageView(pContext->Device(), image.ImageViewHandle, pHostAllocator->Callbacks());
+                vkDestroyImageView(pContext->Device(), image.ImageViewHandle, pContext->HostAllocator().Callbacks());
             }
         }
 
@@ -463,13 +454,13 @@ namespace Vulkyrie {
     void VulkanSwapchain::destroySemaphores() {
         for (const VkSemaphore semaphore : mVkAcquireSemaphores) {
             if (VK_NULL_HANDLE != semaphore) {
-                vkDestroySemaphore(pContext->Device(), semaphore, pHostAllocator->Callbacks());
+                vkDestroySemaphore(pContext->Device(), semaphore, pContext->HostAllocator().Callbacks());
             }
         }
 
         for (const VkSemaphore semaphore : mVkPresentSemaphores) {
             if (VK_NULL_HANDLE != semaphore) {
-                vkDestroySemaphore(pContext->Device(), semaphore, pHostAllocator->Callbacks());
+                vkDestroySemaphore(pContext->Device(), semaphore, pContext->HostAllocator().Callbacks());
             }
         }
 

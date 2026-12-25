@@ -133,7 +133,7 @@ namespace {
         /** @brief Records a graphics list that sets one new event, so a test can see that the list ran. */
         [[nodiscard]] std::pair<const VulkanCommandList *, VkEvent> RecordListWithEvent() {
             if (!mPool.has_value()) {
-                auto pool = VulkanCommandPool::Create(&*mContext, mContext->GraphicsQueue().FamilyIndex(), QueueType::Graphics, &mAllocator, kManyLists);
+                auto pool = VulkanCommandPool::Create(&*mContext, QueueType::Graphics, kManyLists);
                 REQUIRE(pool.has_value());
                 mPool = std::move(*pool);
             }
@@ -161,7 +161,6 @@ namespace {
 
     private:
         GLFWwindow *mWindow{ nullptr };
-        VulkanHostAllocator mAllocator{};
         std::optional<VulkanContext> mContext;
         std::optional<VulkanCommandPool> mPool;
         std::vector<VkSemaphore> mSemaphores;
@@ -226,11 +225,7 @@ namespace {
     }
 
     constexpr std::array kFailures{
-        std::pair{ VK_ERROR_DEVICE_LOST, DeviceStatus::Lost },
-        std::pair{ VK_ERROR_OUT_OF_DEVICE_MEMORY, DeviceStatus::OutOfDeviceMemory },
-        std::pair{ VK_ERROR_OUT_OF_HOST_MEMORY, DeviceStatus::OutOfHostMemory },
-        std::pair{ VK_ERROR_VALIDATION_FAILED, DeviceStatus::ValidationFailed },
-        std::pair{ VK_ERROR_UNKNOWN, DeviceStatus::Unknown },
+        VK_ERROR_DEVICE_LOST, VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_OUT_OF_HOST_MEMORY, VK_ERROR_VALIDATION_FAILED, VK_ERROR_UNKNOWN,
     };
 
     struct RecordedName {
@@ -318,7 +313,7 @@ TEST_CASE("VulkanQueue - every submit signals the next timeline value", "[gpu][v
 
     queue.WaitValue(second);
     REQUIRE(device.TimelineValue(queue.Timeline()) == second);
-    REQUIRE(device.Context().GetDeviceStatus() == DeviceStatus::Ok);
+    REQUIRE_FALSE(device.Context().DeviceLost());
 }
 
 TEST_CASE("VulkanQueue - runs every list, even more than it reserves space for", "[gpu][vulkan][vulkanqueue]") {
@@ -512,23 +507,23 @@ TEST_CASE("VulkanQueue - allocates nothing for a submit it reserved space for", 
     REQUIRE(allocated == baseline);
 }
 
-TEST_CASE("VulkanQueue - WaitValue returns once the device has failed", "[gpu][vulkan][vulkanqueue]") {
+TEST_CASE("VulkanQueue - WaitValue returns once the device is lost", "[gpu][vulkan][vulkanqueue]") {
     QueueTestDevice device;
     VulkanQueue &queue = device.Context().GraphicsQueue();
 
     const u64 value = queue.Submit({}, {}, {});
     queue.WaitValue(value);
 
-    device.Context().SetDeviceStatus(DeviceStatus::OutOfDeviceMemory);
+    device.Context().MarkDeviceLost();
 
     // Nothing signals this value, as after a failed submit. Without the check this never returns.
     queue.WaitValue(value + 1);
     REQUIRE(device.TimelineValue(queue.Timeline()) == value);
-    REQUIRE(device.Context().GetDeviceStatus() == DeviceStatus::OutOfDeviceMemory);
+    REQUIRE(device.Context().DeviceLost());
 }
 
-TEST_CASE("VulkanQueue - a failed submit records why and still returns its value", "[gpu][vulkan][vulkanqueue]") {
-    const auto [result, status] = kFailures[GENERATE(range(usize{ 0 }, kFailures.size()))];
+TEST_CASE("VulkanQueue - a failed submit marks the device lost and still returns its value", "[gpu][vulkan][vulkanqueue]") {
+    const VkResult result = kFailures[GENERATE(range(usize{ 0 }, kFailures.size()))];
 
     QueueTestDevice device;
     VulkanQueue &queue = device.Context().GraphicsQueue();
@@ -539,12 +534,11 @@ TEST_CASE("VulkanQueue - a failed submit records why and still returns its value
     const FunctionOverride submit(vkQueueSubmit2, &failingSubmit);
 
     REQUIRE(queue.Submit({}, {}, {}) == first + 1);
-    REQUIRE(device.Context().GetDeviceStatus() == status);
     REQUIRE(device.Context().DeviceLost());
 }
 
-TEST_CASE("VulkanQueue - a failed wait records why and returns", "[gpu][vulkan][vulkanqueue]") {
-    const auto [result, status] = kFailures[GENERATE(range(usize{ 0 }, kFailures.size()))];
+TEST_CASE("VulkanQueue - a failed wait marks the device lost and returns", "[gpu][vulkan][vulkanqueue]") {
+    const VkResult result = kFailures[GENERATE(range(usize{ 0 }, kFailures.size()))];
 
     QueueTestDevice device;
     VulkanQueue &queue = device.Context().GraphicsQueue();
@@ -554,7 +548,6 @@ TEST_CASE("VulkanQueue - a failed wait records why and returns", "[gpu][vulkan][
     const FunctionOverride wait(vkWaitSemaphores, &failingWait);
     queue.WaitValue(value);
 
-    REQUIRE(device.Context().GetDeviceStatus() == status);
     REQUIRE(device.Context().DeviceLost());
 }
 
@@ -570,7 +563,7 @@ TEST_CASE("VulkanQueue - WaitValue keeps waiting after a timeout", "[gpu][vulkan
 
     // Never an endless wait, which would hide a hung GPU.
     REQUIRE(FakeCalls::sWaitTimeouts == std::vector<u64>(3, 5'000'000'000));
-    REQUIRE(device.Context().GetDeviceStatus() == DeviceStatus::Ok);
+    REQUIRE_FALSE(device.Context().DeviceLost());
 }
 
 TEST_CASE("VulkanContext - every role submits on its own timeline, even when roles share a GPU queue", "[gpu][vulkan][vulkancontext]") {

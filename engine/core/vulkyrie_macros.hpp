@@ -69,8 +69,7 @@
 
 #define VE_RETURN_ON_FAILURE(expr)                                                                                                                             \
     do {                                                                                                                                                       \
-        Vulkyrie::StatusCode _s = (expr);                                                                                                                      \
-        if (Vulkyrie::StatusCode::Successful != _s) return _s;                                                                                                 \
+        if (const Vulkyrie::StatusCode _s = (expr); Vulkyrie::StatusCode::Successful != _s) return _s;                                                         \
     } while (false)
 
 // -------------------------------------------------------------------------------------------------------------------
@@ -286,7 +285,9 @@
 #define VE_RENDERER_QUEUE_TYPES(X)                                                                                                                             \
     X(Graphics)                                                                                                                                                \
     X(Compute)                                                                                                                                                 \
-    X(Transfer)                                                                                                                                                \
-    X(SparseBinding)                                                                                                                                           \
-    X(VideoEncode)                                                                                                                                             \
-    X(VideoDecode)
+    X(Transfer)
+
+// NOTE: Will enable the following when needed.
+// X(SparseBinding)
+// X(VideoEncode)
+// X(VideoDecode)

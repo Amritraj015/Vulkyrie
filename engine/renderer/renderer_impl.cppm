@@ -41,7 +41,13 @@ export namespace Vulkyrie {
         }
 
         [[nodiscard]] StatusCode InitializeContext() override {
-            return mDevice.Context().Initialize();
+            VE_RETURN_ON_FAILURE(mDevice.Context().Initialize());
+
+            for (usize i = 0; i < mFrames.size(); ++i) {
+                VE_RETURN_ON_FAILURE(mFrames[i].Initialize());
+            }
+
+            return StatusCode::Successful;
         }
 
         [[nodiscard]] VE_INLINE GraphicsAPI BackendType() const noexcept override {
@@ -59,16 +65,18 @@ export namespace Vulkyrie {
         }
 
         FrameResult Render() override {
+            mDevice.Context().GraphicsQueue().WaitValue(mStats.FrameIndex + 1);
             mDevice.GetDeletionQueue().Collect(mStats.FrameIndex);
             mDevice.Transients().ResetFrame();
             mFrameGraph.Reset();
 
             auto &frame = mFrames[mStats.FrameIndex % B::kFramesInFlight];
+            frame.BeginFrame(mStats.FrameIndex);
 
             mFrameGraph.Compile();
             mFrameGraph.Execute(frame);
 
-            mDevice.Context().test();
+            mDevice.Context().test(frame.AcquireCommandList(0, QueueType::Graphics));
 
             ++mStats.FrameIndex;
 

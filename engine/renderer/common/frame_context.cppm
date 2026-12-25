@@ -8,6 +8,7 @@ export module vulkyrie.renderer.common.frame_context;
 
 import std;
 import vulkyrie.core.logger;
+import vulkyrie.core.status_codes;
 import vulkyrie.rhi.backend_concepts;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
@@ -15,17 +16,16 @@ import vulkyrie.rhi.rhi_types;
 
 export namespace Vulkyrie {
 
-    /** @brief Everything scoped to one frame in flight: the command lists each worker records into, and the slot
-     * that identifies which set of per-frame resources this frame owns.
+    /** @brief Everything scoped to one frame in flight: the command pools and lists each worker records with, and the
+     * slot that identifies which set of per-frame resources this frame owns.
      *
-     * Command lists are held one per `(worker, queue type)` pair, because recording fans out across workers while
-     * submission stays ordered - two workers must never touch the same list. The pair is flattened into a single
-     * vector sized once at construction, so acquiring a list during recording is an index rather than an
-     * allocation or a lock. */
+     * Every `(worker, queue type)` pair has its own pool and list, because workers record at the same time and must
+     * never touch the same one. The pairs are flattened into vectors sized once at construction, so acquiring a list
+     * is an index rather than an allocation or a lock. */
     template <RendererBackend B> class FrameContext final {
     public:
-        /** @brief Constructs the frame's per-worker recording storage.
-         * @param context The backend context, retained for the command lists' eventual pool allocation.
+        /** @brief Sizes the frame's per-worker storage. Needs no device: `Initialize` creates the pools.
+         * @param context The backend context the pools are created from. Must outlive this object.
          * @param slot Which frame-in-flight slot this context owns; `[0, B::kFramesInFlight)`.
          * @param workerCount How many threads may record concurrently. A backend that cannot record in parallel
          * (`B::kRecordsInParallel == false`) is clamped to one.
@@ -38,39 +38,94 @@ export namespace Vulkyrie {
 
             VASSERT(slot < B::kFramesInFlight, "FrameContext slot is outside the frames-in-flight range.");
 
-            mLists.resize(static_cast<size_t>(mWorkerCount) * QUEUE_TYPE_COUNT);
+            const usize count = static_cast<usize>(mWorkerCount) * QUEUE_TYPE_COUNT;
+
+            mCommandPools.reserve(count);
+            mCommandLists.resize(count);
+            mUsed.resize(count);
+
+            for (auto &lists : mUsedLists) {
+                lists.reserve(mWorkerCount);
+            }
         }
 
         VE_DELETE_MOVE_AND_COPY(FrameContext);
 
         ~FrameContext() = default;
 
-        /** @brief Opens the frame, readying every command list for recording.
+        /** @brief Creates every command pool and its one list. Call it once, after the context is initialised and before
+         * the first `BeginFrame`.
+         * @returns The first error, or `Successful`. */
+        [[nodiscard]] StatusCode Initialize() {
+            for (usize i = 0; i < mCommandLists.size(); ++i) {
+                auto expectedPool = B::CommandPool::Create(&mContext, static_cast<QueueType>(i % QUEUE_TYPE_COUNT), 1);
+
+                if (!expectedPool.has_value()) {
+                    return expectedPool.error();
+                }
+
+                mCommandPools.push_back(std::move(*expectedPool));
+                mCommandLists[i] = mCommandPools[i].Acquire();
+
+                if (nullptr == mCommandLists[i]) {
+                    return StatusCode::FailedToAllocateCommandBuffer;
+                }
+            }
+
+            return StatusCode::Successful;
+        }
+
+        /** @brief Opens the frame by marking every command list unused. Makes no driver calls.
+         *
+         * The GPU must have finished this slot's previous frame, because `AcquireCommandList` resets the pools that
+         * frame's lists came from. Must not run while a worker is recording.
          * @param frameIndex The monotonic frame number this slot is being used for. */
-        void BeginFrame(u32 frameIndex) {
+        void BeginFrame(u64 frameIndex) {
             mFrameIndex = frameIndex;
 
-            for (auto &list : mLists) {
-                list.Begin();
+            std::ranges::fill(mUsed, u8{ 0 });
+
+            for (auto &list : mUsedLists) {
+                list.clear();
             }
         }
 
-        /** @brief Closes every command list the frame recorded into. Submission is the queue's business. */
+        /** @brief Ends the command lists the frame used and collects them for `Lists`. Call it once per frame, after every
+         * worker has finished recording. Submission is the queue's business. */
         void EndFrame() {
-            for (auto &list : mLists) {
-                list.End();
+            for (usize i = 0; i < mCommandLists.size(); ++i) {
+                if (0 != mUsed[i]) {
+                    mCommandLists[i]->End();
+                    mUsedLists[i % QUEUE_TYPE_COUNT].push_back(mCommandLists[i]);
+                }
             }
         }
 
-        /** @brief Returns the command list a worker records into for one queue. Each `(worker, queue)` pair has its
-         * own list, so concurrent recording needs no synchronization.
+        /** @brief Returns the command list a worker records into for one queue, ready for recording.
+         *
+         * The first request of a frame resets the pair's pool and begins its list; later ones return the same list.
+         * Several threads may call it at once, each with its own `workerIndex`. If the driver fails, the backend marks
+         * the device lost and a list is still returned, so callers need no check.
          * @param workerIndex The recording thread's index; must be below `GetWorkerCount()`.
          * @param queueType Which queue the work is destined for. */
         [[nodiscard]] VE_INLINE typename B::CommandList &AcquireCommandList(u32 workerIndex, QueueType queueType) {
             VASSERT(workerIndex < mWorkerCount, "FrameContext::AcquireCommandList: worker index is out of range.");
             VASSERT(queueType != QueueType::Count, "FrameContext::AcquireCommandList: QueueType::Count is not a queue.");
 
-            return mLists[(static_cast<size_t>(workerIndex) * QUEUE_TYPE_COUNT) + static_cast<size_t>(queueType)];
+            const usize i = static_cast<usize>(workerIndex) * QUEUE_TYPE_COUNT + static_cast<usize>(queueType);
+
+            if (0 == mUsed[i]) {
+                mUsed[i] = 1;
+                mCommandPools[i].ResetAll();
+
+                if (auto *list = mCommandPools[i].Acquire()) {
+                    mCommandLists[i] = list;
+                }
+
+                mCommandLists[i]->Begin();
+            }
+
+            return *mCommandLists[i];
         }
 
         /** @brief Returns how many threads may record into this frame concurrently. */
@@ -84,21 +139,38 @@ export namespace Vulkyrie {
         }
 
         /** @brief Returns the monotonic frame number set by the last `BeginFrame`. */
-        [[nodiscard]] VE_INLINE u32 GetFrameIndex() const noexcept {
+        [[nodiscard]] VE_INLINE u64 GetFrameIndex() const noexcept {
             return mFrameIndex;
         }
 
+        /** @brief Returns the command lists the frame used for one queue, in worker order, ready to submit. Empty until
+         * `EndFrame`, and valid until the next `BeginFrame`.
+         * @param queueType Which queue the lists are for. */
+        [[nodiscard]] VE_INLINE std::span<const typename B::CommandList *const> Lists(QueueType queueType) const {
+            return mUsedLists[static_cast<usize>(queueType)];
+        }
+
     private:
-        static constexpr size_t QUEUE_TYPE_COUNT = static_cast<size_t>(QueueType::Count);
+        static constexpr usize QUEUE_TYPE_COUNT = static_cast<size_t>(QueueType::Count);
 
         typename B::Context &mContext;
 
-        /** @brief One list per `(worker, queue type)`, flattened as `worker * QUEUE_TYPE_COUNT + queueType`. */
-        std::vector<typename B::CommandList> mLists;
+        /** @brief One command pool per `(worker, queue type)`, flattened as `worker * QUEUE_TYPE_COUNT + queueType`. */
+        std::vector<typename B::CommandPool> mCommandPools;
+
+        /** @brief The list each pool handed out, indexed like `mCommandPools`. The pools own them. */
+        std::vector<typename B::CommandList *> mCommandLists;
+
+        /** @brief 1 once a list was asked for this frame, indexed like `mCommandPools`. Not `std::vector<bool>`: workers
+         * write to it at the same time, and its flags share bytes. */
+        std::vector<u8> mUsed;
+
+        /** @brief What `Lists` returns, per queue type. Reserved for every worker, so `EndFrame` never allocates. */
+        std::array<std::vector<const typename B::CommandList *>, QUEUE_TYPE_COUNT> mUsedLists;
 
         u32 mSlot = 0;
         u32 mWorkerCount = 1;
-        u32 mFrameIndex = 0;
+        u64 mFrameIndex = 0;
         u64 mUploadBytes = 0;
     };
 

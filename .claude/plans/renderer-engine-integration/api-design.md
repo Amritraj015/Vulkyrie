@@ -708,12 +708,12 @@ u64  CompletedValue() const;
 SemaphoreSubmit TimelineWait(u64 value) const;      // lets another queue wait for this one
 
 // CommandPool: one per worker, queue type and frame slot
-static std::expected<CommandPool, StatusCode> Create(Context &, QueueType, u32 capacity);
+static std::expected<CommandPool, StatusCode> Create(Context *, QueueType, usize capacity);
 CommandList *Acquire();
 void ResetAll();
 
 // Swapchain
-static std::expected<Swapchain, StatusCode> Create(Context &, Extent2D, bool vsync);
+static std::expected<Swapchain, StatusCode> Create(Context *, Extent2D, bool vsync);
 AcquiredImage Acquire();                            // .Valid(), .Image, .AcquireWait(), .PresentSignal(), .SubOptimal
 bool          Present(const AcquiredImage &);       // false: recreate soon
 StatusCode    Recreate(Extent2D, bool vsync);

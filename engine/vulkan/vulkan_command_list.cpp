@@ -57,24 +57,18 @@ namespace Vulkyrie {
     }
 
     void VulkanCommandList::Begin() {
-        // const VkCommandBufferBeginInfo beginInfo{
-        //     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        //     .pNext = VK_NULL_HANDLE,
-        //     .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-        //     .pInheritanceInfo = VK_NULL_HANDLE,
-        // };
-        //
-        // if (VK_SUCCESS != vkBeginCommandBuffer(mVkCommandBufferHandle, &beginInfo)) {
-        //     pContext->MarkDeviceLost();
-        //
-        //     return;
-        // }
+        const VkCommandBufferBeginInfo beginInfo{
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+            .pNext = VK_NULL_HANDLE,
+            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+            .pInheritanceInfo = VK_NULL_HANDLE,
+        };
+
+        VE_VK_MARK_DEVICE_LOST_ON_FAILURE(pContext, vkBeginCommandBuffer(mVkCommandBufferHandle, &beginInfo));
     }
 
     void VulkanCommandList::End() {
-        if (VK_SUCCESS != vkEndCommandBuffer(mVkCommandBufferHandle)) {
-            pContext->MarkDeviceLost();
-        }
+        VE_VK_MARK_DEVICE_LOST_ON_FAILURE(pContext, vkEndCommandBuffer(mVkCommandBufferHandle));
     }
 
     void VulkanCommandList::EmitBarriers(std::span<const ResourceBarrier> barriers) {

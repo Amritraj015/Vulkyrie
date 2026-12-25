@@ -51,9 +51,11 @@ export namespace Vulkyrie::RendererTests {
     class MockCommandList final {
     public:
         void Begin() {
+            ++Begins;
         }
 
         void End() {
+            ++Ends;
         }
 
         /** @brief Records one entry per call describing the batch it carried, so a test can assert on the exact
@@ -76,12 +78,24 @@ export namespace Vulkyrie::RendererTests {
 
         /** @brief One entry per `EmitBarriers` call, in order. */
         std::vector<std::string> BarrierBatches;
+
+        /** @brief How many times `Begin` was called. */
+        u32 Begins = 0;
+
+        /** @brief How many times `End` was called. */
+        u32 Ends = 0;
     };
 
     struct MockSemaphoreSubmit final {};
 
     class MockQueue final {
     public:
+        /** @brief Constructs the queue for one role.
+         * @param type The role `Type` returns. */
+        explicit MockQueue(QueueType type)
+            : mType(type) {
+        }
+
         /** @brief Templated on the list type so one queue serves every mock backend, whichever command list it
          * pairs with. */
         template <typename TCommandList>
@@ -89,12 +103,16 @@ export namespace Vulkyrie::RendererTests {
             return 0;
         }
 
-        [[nodiscard]] QueueType Type() const noexcept {
-            return QueueType::Graphics;
+        void WaitValue(u64) const {
         }
-    };
 
-    class MockCommandPool final {};
+        [[nodiscard]] QueueType Type() const noexcept {
+            return mType;
+        }
+
+    private:
+        QueueType mType;
+    };
 
     class MockSwapchain final {};
 
@@ -159,7 +177,20 @@ export namespace Vulkyrie::RendererTests {
         void MarkDeviceLost() {
         }
 
-        void test() {
+        /** @brief Templated on the list type for the same reason as `MockQueue::Submit`. */
+        template <typename TCommandList> void test(TCommandList &) {
+        }
+
+        [[nodiscard]] MockQueue &GraphicsQueue() {
+            return mGraphicsQueue;
+        }
+
+        [[nodiscard]] MockQueue &ComputeQueue() {
+            return mComputeQueue;
+        }
+
+        [[nodiscard]] MockQueue &TransferQueue() {
+            return mTransferQueue;
         }
 
         /** @brief Sizes an image the way a driver would be asked to, so the resource types that route through the
@@ -213,6 +244,19 @@ export namespace Vulkyrie::RendererTests {
         /** @brief How many buffers, samplers, shader modules and pipelines were destroyed. */
         u32 OtherObjectsDestroyed = 0;
 
+        /** @brief How many times each command pool was reset, in creation order. One entry per pool rather than one total,
+         * because workers reset their own pools at the same time. */
+        std::vector<u32> PoolResets;
+
+        /** @brief Makes `MockCommandPool::Create` fail. */
+        bool FailPoolCreates = false;
+
+        /** @brief Makes `MockCommandPool::Acquire` fail. */
+        bool FailPoolAcquires = false;
+
+        /** @brief Makes `MockCommandPool::ResetAll` fail. */
+        bool FailPoolResets = false;
+
         /** @brief Returns only the acquire/release events, for lifetime assertions that should not be disturbed by
          * the access hooks. */
         [[nodiscard]] std::vector<std::string> Lifecycle() const {
@@ -230,6 +274,10 @@ export namespace Vulkyrie::RendererTests {
     private:
         DeviceCapabilities mCapabilities{};
 
+        MockQueue mGraphicsQueue{ QueueType::Graphics };
+        MockQueue mComputeQueue{ QueueType::Compute };
+        MockQueue mTransferQueue{ QueueType::Transfer };
+
         /** @brief Mutable because the sizing queries are const, the way a real backend's are. */
         mutable u32 mMemoryQueries = 0;
 
@@ -237,11 +285,60 @@ export namespace Vulkyrie::RendererTests {
         u32 mBuffersCreated = 0;
     };
 
+    /** @brief Hands out command lists that live as long as the pool, and reports its resets to `MockContext::PoolResets`.
+     * @tparam TCommandList The backend's command list. */
+    template <typename TCommandList> class MockCommandPool final {
+    public:
+        /** @brief Creates a pool and gives it the next entry in `MockContext::PoolResets`. Not safe to call from several threads.
+         * @param context Counts the resets and decides which calls fail. Must outlive the pool.
+         * @param capacity How many lists `Acquire` can hand out between resets.
+         * @returns `FailedToCreateCommandPool` if `MockContext::FailPoolCreates` is set. */
+        [[nodiscard]] static std::expected<MockCommandPool, StatusCode> Create(MockContext *context, QueueType, usize capacity) {
+            if (context->FailPoolCreates) {
+                return std::unexpected(StatusCode::FailedToCreateCommandPool);
+            }
+
+            MockCommandPool pool;
+            pool.pContext = context;
+            pool.mIndex = context->PoolResets.size();
+            pool.mLists.resize(capacity);
+
+            context->PoolResets.push_back(0);
+
+            return pool;
+        }
+
+        /** @brief Returns the next free list, or null if all of them are handed out or `MockContext::FailPoolAcquires` is set. */
+        [[nodiscard]] TCommandList *Acquire() {
+            if (pContext->FailPoolAcquires || mNextFree == mLists.size()) {
+                return nullptr;
+            }
+
+            return &mLists[mNextFree++];
+        }
+
+        /** @brief Makes every list free again. If `MockContext::FailPoolResets` is set, it only counts the call, so the next
+         * `Acquire` returns null, like the Vulkan pool. */
+        void ResetAll() {
+            ++pContext->PoolResets[mIndex];
+
+            if (!pContext->FailPoolResets) {
+                mNextFree = 0;
+            }
+        }
+
+    private:
+        MockContext *pContext = nullptr;
+        std::vector<TCommandList> mLists;
+        usize mIndex = 0;
+        usize mNextFree = 0;
+    };
+
     struct MockBackend final {
         using Context = MockContext;
         using Queue = MockQueue;
         using CommandList = MockCommandList;
-        using CommandPool = MockCommandPool;
+        using CommandPool = MockCommandPool<MockCommandList>;
         using Swapchain = MockSwapchain;
 
         using Image = MockImage;
@@ -269,7 +366,7 @@ export namespace Vulkyrie::RendererTests {
         using Context = MockContext;
         using Queue = MockQueue;
         using CommandList = MockCommandList;
-        using CommandPool = MockCommandPool;
+        using CommandPool = MockCommandPool<MockCommandList>;
         using Swapchain = MockSwapchain;
 
         using Image = MockImage;
@@ -316,7 +413,7 @@ export namespace Vulkyrie::RendererTests {
         using Context = MockContext;
         using Queue = MockQueue;
         using CommandList = MockSilentCommandList;
-        using CommandPool = MockCommandPool;
+        using CommandPool = MockCommandPool<MockSilentCommandList>;
         using Swapchain = MockSwapchain;
 
         using Image = MockImage;

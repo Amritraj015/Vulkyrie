@@ -920,7 +920,8 @@ template <RendererBackend B> struct FrameGraphPassContext {  // per-pass: record
 from the device it was constructed with and the `FrameContext` you hand to `Execute` / `Record` /
 `Submit` / `Reset`. It builds a `FrameGraphPassContext` per pass and hands *that* to the body, taking
 the command list from `FrameContext<B>::AcquireCommandList(workerIndex, queueType)` — which is why
-`RecordParallel` is safe: each worker records into its own list, never a shared one.
+`RecordParallel` is safe: each worker records into its own list, never a shared one. Call
+`FrameContext<B>::Initialize()` once and `BeginFrame()` every frame before handing it to the graph.
 
 A pass body therefore takes two parameters, not three: its own data, and this one context carrying
 everything ambient it can reach.
@@ -1289,8 +1290,6 @@ capture can inflate behind their back.
 - **Pass bodies cannot record much.** `B::CommandList` requires only `Begin`, `End` and
   `EmitBarriers`; there is no `BindPipeline` / `Draw` / `Dispatch` surface yet, so a pass can reach
   its command list but has almost nothing to say to it.
-- **Command lists are not pooled.** `FrameContext<B>` holds a fixed vector of one list per
-  `(worker, queue type)` and hands them out by index. `B::CommandPool` is still an empty struct.
 - **Barriers name a resource the backend cannot resolve.** `ResourceBarrier::Entry` is the graph's
   entry id, not a handle, so a backend receiving a batch has no way to get from a barrier to the
   `B::Image` it applies to. That mapping has to exist before barriers can actually be emitted.

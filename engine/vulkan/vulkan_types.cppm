@@ -29,9 +29,7 @@ namespace Vulkyrie {
         VkImageView ImageViewHandle{ VK_NULL_HANDLE };
         VmaAllocation ImageAllocation{ VK_NULL_HANDLE };
         VkFormat Format{ VK_FORMAT_UNDEFINED };
-        u32 Width{ 0 };
-        u32 Height{ 0 };
-        u32 Depth{ 0 };
+        Extent3D Extents{ 0, 0, 0 };
         u32 BindlessIndex{ kInvalidRendererIndex };
         u16 Mips{ 0 };
         u16 Layers{ 0 };

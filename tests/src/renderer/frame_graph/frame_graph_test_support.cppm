@@ -217,6 +217,11 @@ export namespace Vulkyrie::FrameGraphTests {
     public:
         explicit GraphFixtureFor(const FrameGraphConfig &config = {})
             : Graph(Dev, config) {
+            if (StatusCode::Successful != Frame.Initialize()) {
+                throw std::runtime_error("The frame's command pools could not be created.");
+            }
+
+            Frame.BeginFrame(0);
         }
 
         DeviceCreationInfo Info{

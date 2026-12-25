@@ -283,7 +283,7 @@ slot's value already reached.
 |---|---|---|
 | Startup fails | `StatusCode`, which becomes the exit code of `main`. Append new values; inserting one renumbers the rest | No GPU with the needed features |
 | A frame can't be drawn right now | `FrameResult::Skipped`. Normal, not logged | Window minimised |
-| The GPU is lost | `FrameResult::DeviceLost`. The application saves and stops | Driver reset |
+| The GPU is lost, or recording, submitting or waiting fails for any reason | `FrameResult::DeviceLost`. The application saves and stops | Driver reset; a submit that runs out of memory |
 | A resource can't be created | An error in the log with its name, and an invalid handle. Draws use a visible fallback | A corrupt texture |
 | An import fails | The old version stays loaded and the error shows in the editor | A half-saved file |
 | Misuse | `VASSERT` in Debug. Release uses the fallback | Drawing a destroyed mesh |

@@ -8,7 +8,6 @@ export module vulkyrie.vulkan.vulkan_renderer:internal.vulkan_pipeline_builder;
 
 import std;
 import vulkyrie.rhi.pipeline_types;
-import :internal.vulkan_host_allocator;
 import :internal.vulkan_types;
 import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
@@ -39,8 +38,8 @@ namespace Vulkyrie {
 
         /** @brief Binds the builder to the device it creates pipelines on.
          * @param context Owner of the device, pipeline cache and descriptor heap; must outlive the builder.
-         * @param allocator Host allocation callbacks, forwarded to every Vulkan object created here. */
-        explicit VulkanPipelineBuilder(VulkanContext *context, VulkanHostAllocator *allocator) noexcept;
+         */
+        explicit VulkanPipelineBuilder(VulkanContext *context) noexcept;
 
         /** @brief Calls `Destroy`. */
         ~VulkanPipelineBuilder();
@@ -90,9 +89,6 @@ namespace Vulkyrie {
 
         /** @brief A pointer to the Vulkan context. */
         VulkanContext *pContext{ nullptr };
-
-        /** @brief A pointer to the Host memory allocator. */
-        VulkanHostAllocator *pHostAllocator{ nullptr };
 
         /** @brief The list of created pipeline layouts and the push-constant size it was created for. */
         RendererVector<LayoutEntry> mLayouts;

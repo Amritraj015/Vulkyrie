@@ -17,15 +17,31 @@ export namespace Vulkyrie {
         void *NativeDisplay;
     };
 
-    struct Extent2D final {
-        u32 Width = 0;
-        u32 Height = 0;
+    struct Extent2D {
+        u32 Width{ 0 };
+        u32 Height{ 0 };
 
         Extent2D() = default;
 
         Extent2D(u32 width, u32 height)
             : Width(width)
             , Height(height) {
+        }
+    };
+
+    struct Extent3D final : Extent2D {
+        u32 Depth{ 0 };
+
+        Extent3D() = default;
+
+        Extent3D(Extent2D extent2D, u32 depth)
+            : Extent2D(extent2D.Width, extent2D.Height)
+            , Depth(depth) {
+        }
+
+        Extent3D(u32 width, u32 height, u32 depth)
+            : Extent2D(width, height)
+            , Depth(depth) {
         }
     };
 

@@ -14,7 +14,6 @@ import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.logger;
 import vulkyrie.core.types.static_string;
-import vulkyrie.memory.allocators.tracked_std_allocator;
 import vulkyrie.rhi.rhi_types;
 
 namespace Vulkyrie {
@@ -33,10 +32,8 @@ namespace Vulkyrie {
 
     } // namespace
 
-    VulkanCommandPool::VulkanCommandPool(
-        VulkanHostAllocator *allocator, VulkanContext *context, VkCommandPool pool, QueueType queueType, u32 queueFamilyIndex, size_t commandListCapacity)
+    VulkanCommandPool::VulkanCommandPool(VulkanContext *context, VkCommandPool pool, QueueType queueType, u32 queueFamilyIndex, size_t commandListCapacity)
         : mCommandList()
-        , pHostAllocator(allocator)
         , pContext(context)
         , mCommandPoolHandle(pool)
         , mCapacity(commandListCapacity)
@@ -47,7 +44,6 @@ namespace Vulkyrie {
 
     VulkanCommandPool::VulkanCommandPool(VulkanCommandPool &&other) noexcept
         : mCommandList(std::move(other.mCommandList))
-        , pHostAllocator(other.pHostAllocator)
         , pContext(other.pContext)
         , mCommandPoolHandle(other.mCommandPoolHandle)
         , mCapacity(other.mCapacity)
@@ -64,10 +60,9 @@ namespace Vulkyrie {
         }
 
         if (nullptr != pContext && VK_NULL_HANDLE != pContext->Device() && VK_NULL_HANDLE != mCommandPoolHandle) {
-            vkDestroyCommandPool(pContext->Device(), mCommandPoolHandle, pHostAllocator->Callbacks());
+            vkDestroyCommandPool(pContext->Device(), mCommandPoolHandle, pContext->HostAllocator().Callbacks());
         }
 
-        pHostAllocator = other.pHostAllocator;
         mCommandList = std::move(other.mCommandList);
         pContext = other.pContext;
         mCommandPoolHandle = other.mCommandPoolHandle;
@@ -86,13 +81,28 @@ namespace Vulkyrie {
             return;
         }
 
-        vkDestroyCommandPool(pContext->Device(), mCommandPoolHandle, pHostAllocator->Callbacks());
+        vkDestroyCommandPool(pContext->Device(), mCommandPoolHandle, pContext->HostAllocator().Callbacks());
 
         mCommandPoolHandle = VK_NULL_HANDLE;
     }
 
-    std::expected<VulkanCommandPool, StatusCode>
-    VulkanCommandPool::Create(VulkanContext *context, u32 queueFamilyIndex, QueueType queueType, VulkanHostAllocator *allocator, size_t commandListCapacity) {
+    std::expected<VulkanCommandPool, StatusCode> VulkanCommandPool::Create(VulkanContext *context, QueueType queueType, size_t commandListCapacity) {
+        u32 queueFamilyIndex = kInvalidQueueFamilyIndex;
+
+        switch (queueType) {
+            case QueueType::Graphics:
+                queueFamilyIndex = context->GraphicsQueue().FamilyIndex();
+                break;
+            case QueueType::Compute:
+                queueFamilyIndex = context->ComputeQueue().FamilyIndex();
+                break;
+            case QueueType::Transfer:
+                queueFamilyIndex = context->TransferQueue().FamilyIndex();
+                break;
+            default:
+                return std::unexpected(StatusCode::FailedToCreateCommandPool);
+        }
+
         const VkCommandPoolCreateInfo info{
             .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
             .pNext = VK_NULL_HANDLE,
@@ -102,12 +112,12 @@ namespace Vulkyrie {
 
         VkCommandPool commandPool = VK_NULL_HANDLE;
 
-        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkCreateCommandPool(context->Device(), &info, allocator->Callbacks(), &commandPool),
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkCreateCommandPool(context->Device(), &info, context->HostAllocator().Callbacks(), &commandPool),
                                            StatusCode::FailedToCreateCommandPool);
 
         context->SetDebugName(toCommandPoolDebugName(queueType), VK_OBJECT_TYPE_COMMAND_POOL, reinterpret_cast<u64>(commandPool));
 
-        return VulkanCommandPool{ allocator, context, commandPool, queueType, queueFamilyIndex, commandListCapacity };
+        return VulkanCommandPool{ context, commandPool, queueType, queueFamilyIndex, commandListCapacity };
     }
 
     VulkanCommandList *VulkanCommandPool::Acquire() {
@@ -137,8 +147,10 @@ namespace Vulkyrie {
     }
 
     void VulkanCommandPool::ResetAll() {
-        if (VK_SUCCESS != vkResetCommandPool(pContext->Device(), mCommandPoolHandle, 0)) {
+        if (const auto result = vkResetCommandPool(pContext->Device(), mCommandPoolHandle, 0); VK_SUCCESS != result) {
             pContext->MarkDeviceLost();
+
+            VERROR("Failed to reset command pool for queue type {}, Vulkan ErrorCode: {}", std::to_underlying(mQueueType), std::to_underlying(result));
 
             return;
         }
@@ -147,7 +159,6 @@ namespace Vulkyrie {
     }
 
     void VulkanCommandPool::reset(VulkanCommandPool &pool) {
-        pool.pHostAllocator = nullptr;
         pool.pContext = nullptr;
         pool.mCommandPoolHandle = VK_NULL_HANDLE;
         pool.mCapacity = 0;

@@ -27,12 +27,6 @@ import :internal.vulkan_swapchain;
 
 namespace Vulkyrie {
 
-    struct FrameResources {
-        VkCommandPool CommandPool = VK_NULL_HANDLE;
-        VkCommandBuffer CommandBuffer = VK_NULL_HANDLE;
-        // VkSemaphore ImageAcquiredSemaphore = VK_NULL_HANDLE;
-    };
-
     class VulkanContext final {
     public:
         explicit VulkanContext(const DeviceCreationInfo &info);
@@ -60,36 +54,14 @@ namespace Vulkyrie {
             return mComputeQueue;
         }
 
-        /** @brief Returns whether rendering must stop. True after any failure, not only `DeviceStatus::Lost`. */
+        /** @brief Returns whether rendering must stop, for good. True after any failed submit, wait or recording, not only when the GPU is lost. */
         [[nodiscard]] VE_INLINE bool DeviceLost() const noexcept {
-            switch (mStatus) {
-                case DeviceStatus::Lost:
-                case DeviceStatus::OutOfDeviceMemory:
-                case DeviceStatus::OutOfHostMemory:
-                case DeviceStatus::ValidationFailed:
-                case DeviceStatus::Unknown:
-                    return true;
-                default:
-                    return false;
-            }
+            return mDeviceLost.load(std::memory_order_relaxed);
         }
 
-        /** @brief Returns the device's status. Once `DeviceLost` is true, this is the first failure. */
-        [[nodiscard]] VE_INLINE DeviceStatus GetDeviceStatus() const noexcept {
-            return mStatus;
-        }
-
-        /** @brief Records the device's status. The first failure sticks, because later ones follow from it.
-         * @param status The new status. Return a recoverable error to the caller instead of recording it here. */
-        VE_INLINE void SetDeviceStatus(DeviceStatus status) noexcept {
-            if (!DeviceLost()) {
-                mStatus = status;
-            }
-        }
-
-        /** @brief Records `DeviceStatus::Lost`. */
+        /** @brief Stops rendering for good. Return a recoverable error to the caller instead of calling this. Any thread may call it. */
         VE_INLINE void MarkDeviceLost() noexcept {
-            SetDeviceStatus(DeviceStatus::Lost);
+            mDeviceLost.store(true, std::memory_order_relaxed);
         }
 
         /** @brief Returns how many errors the validation layer has reported. Always 0 without the layer. */
@@ -123,6 +95,12 @@ namespace Vulkyrie {
 
         [[nodiscard]] VE_INLINE VkPipelineCache PipelineCache() const noexcept {
             return mVkPipelineCache;
+        }
+
+        /** @brief Returns the allocator for the driver's own CPU memory. An object created with its `Callbacks()` must be destroyed
+         * with them too. */
+        [[nodiscard]] VE_INLINE VulkanHostAllocator &HostAllocator() noexcept {
+            return mHostAllocator;
         }
 
         StatusCode Initialize();
@@ -167,7 +145,7 @@ namespace Vulkyrie {
         StatusCode SetDebugName(StaticString name, VkObjectType objectType, u64 objectHandle);
 
         // TODO: remove this.
-        void test();
+        void test(VulkanCommandList &list);
 
     private:
         constexpr static VkFormat DEPTH_FORMAT{ VK_FORMAT_D32_SFLOAT };
@@ -187,16 +165,16 @@ namespace Vulkyrie {
         VkPhysicalDevice mVkPhysicalDevice{ VK_NULL_HANDLE };
         VkDevice mVkDevice{ VK_NULL_HANDLE };
 
-        VulkanQueue mGraphicsQueue{};
-        VulkanQueue mComputeQueue{};
-        VulkanQueue mTransferQueue{};
+        VulkanQueue mGraphicsQueue{ QueueType::Graphics };
+        VulkanQueue mComputeQueue{ QueueType::Compute };
+        VulkanQueue mTransferQueue{ QueueType::Transfer };
 
         VmaAllocator mVmaAllocator{ VK_NULL_HANDLE };
 
         // ------------------------------------
         // TODO: May need to remove these from here.
         VulkanSwapchain mSwapchain{};
-        VulkanPipelineBuilder mPipelineBuilder{ this, &mHostAllocator };
+        VulkanPipelineBuilder mPipelineBuilder{ this };
 
         // ------------------------------------
         // TODO: Move to VulkanSwapchain class.
@@ -210,16 +188,15 @@ namespace Vulkyrie {
         VkShaderModule mVkFragmentShaderModule{ VK_NULL_HANDLE };
         VkPipeline mVkGraphicsPipeline{ VK_NULL_HANDLE };
         VkPipelineCache mVkPipelineCache{ VK_NULL_HANDLE };
-        std::array<FrameResources, 2> mFrameResources{}; // TODO: Change the size of this array to Backend::kFramesInFlight
 
-        u64 frameIndex{ 0 };
         u32 MaxFramesInFlight{ 2 };
         u32 nextSignalValue{ MaxFramesInFlight + 1 };
-        // bool requireSwapchainRecreate{ false };
         // ------------------------------------
 
         bool mContextCreated{ false };
-        DeviceStatus mStatus{ DeviceStatus::Uninitialized };
+
+        /** @brief Atomic because every thread that records commands can fail. */
+        std::atomic<bool> mDeviceLost{ false };
 
         StatusCode createInstance();
         StatusCode createSurface();
@@ -228,8 +205,6 @@ namespace Vulkyrie {
         StatusCode initializeVulkanMemoryAllocator();
         StatusCode createSwapchain();
         StatusCode createGraphicsPipeline();
-        StatusCode createSynchronizationResources();
-        StatusCode createCommandBuffers();
 
         void destroySwapchain();
     };

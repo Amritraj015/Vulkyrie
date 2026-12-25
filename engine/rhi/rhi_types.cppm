@@ -30,17 +30,6 @@ export namespace Vulkyrie {
 
     enum class CompareOp : u8 { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
 
-    enum class DeviceStatus : u8 {
-        Uninitialized,     // Nothing has been waited for yet
-        Unknown,           // The driver failed without a reason; stop rendering
-        Ok,                // Device OK
-        Lost,              // Unrecoverable for this device; recreate everything
-        OutOfDeviceMemory, // A submit or a wait ran out of GPU memory; stop rendering
-        OutOfHostMemory,   // A submit or a wait ran out of CPU memory; stop rendering
-        ValidationFailed,  // The graphics API's validation rejected the call; stop rendering
-        Timeout,           // A wait gave up before the GPU finished
-    };
-
     enum class QueueType : u8 {
 #define X(name) name,
         VE_RENDERER_QUEUE_TYPES(X)
