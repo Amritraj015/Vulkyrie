@@ -656,8 +656,6 @@ export namespace Vulkyrie::RendererTests {
         static constexpr StaticString kName = "Mock";
         static constexpr GraphicsAPI kType = GraphicsAPI::None;
         static constexpr u32 kFramesInFlight = 2;
-        static constexpr bool kUsesBindlessHeap = false;
-        static constexpr bool kHasTimelineSync = false;
         static constexpr bool kHasExplicitBarriers = false;
         static constexpr bool kHasMemoryAliasing = false;
         static constexpr bool kRecordsInParallel = false;
@@ -689,8 +687,6 @@ export namespace Vulkyrie::RendererTests {
         static constexpr StaticString kName = "MockAliasing";
         static constexpr GraphicsAPI kType = GraphicsAPI::None;
         static constexpr u32 kFramesInFlight = 2;
-        static constexpr bool kUsesBindlessHeap = false;
-        static constexpr bool kHasTimelineSync = false;
         static constexpr bool kHasExplicitBarriers = true;
         static constexpr bool kHasMemoryAliasing = true;
         static constexpr bool kRecordsInParallel = false;
@@ -736,8 +732,6 @@ export namespace Vulkyrie::RendererTests {
         static constexpr StaticString kName = "MockParallel";
         static constexpr GraphicsAPI kType = GraphicsAPI::None;
         static constexpr u32 kFramesInFlight = 2;
-        static constexpr bool kUsesBindlessHeap = false;
-        static constexpr bool kHasTimelineSync = false;
         static constexpr bool kHasExplicitBarriers = true;
         static constexpr bool kHasMemoryAliasing = false;
         static constexpr bool kRecordsInParallel = true;

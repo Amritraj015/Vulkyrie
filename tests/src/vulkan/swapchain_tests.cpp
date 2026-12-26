@@ -376,6 +376,14 @@ TEST_CASE("VulkanSwapchain - an empty one has no size and acquires nothing", "[v
     REQUIRE_FALSE(swapchain.Acquire().Valid());
 }
 
+TEST_CASE("AcquiredImage - is valid once it has an index, also the first", "[vulkan][vulkanswapchain]") {
+    VulkanSwapchain::AcquiredImage image{};
+    REQUIRE_FALSE(image.Valid());
+
+    image.Index = 0;
+    REQUIRE(image.Valid());
+}
+
 TEST_CASE("AcquiredImage - turns each semaphore into its own submit entry", "[vulkan][vulkanswapchain]") {
     const VkSemaphore acquireSemaphore = reinterpret_cast<VkSemaphore>(u64{ 1 });
     const VkSemaphore presentSemaphore = reinterpret_cast<VkSemaphore>(u64{ 2 });

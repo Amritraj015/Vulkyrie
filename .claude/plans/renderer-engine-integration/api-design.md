@@ -674,7 +674,8 @@ trivially copyable `Image`, `Buffer`, `Sampler`, `Pipeline`, `ShaderModule`, `Se
 | `kTextureRowAlignment`, `kTextureOffsetAlignment` | For texture uploads: 1 and 16 on Vulkan, [256 and 512](https://learn.microsoft.com/en-us/windows/win32/direct3d12/upload-and-readback-of-texture-data) on Direct3D 12 |
 | `kShaderTarget` | Which compiled shader format it loads |
 
-`kUsesBindlessHeap` and `kHasTimelineSync` go away with OpenGL: Vulkan, Direct3D 12 and Metal all have both.
+Nothing says whether a backend has bindless resources or timelines: Vulkan, Direct3D 12 and Metal all have both, so the
+renderer relies on them.
 
 **Functions.**
 

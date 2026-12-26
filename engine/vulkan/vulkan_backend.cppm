@@ -9,29 +9,28 @@ import vulkyrie.core.types;
 
 namespace Vulkyrie {
 
+    /** @brief Tells the renderer's templates which types to use for Vulkan, and what Vulkan can do. `RendererBackend` explains each. */
     struct VulkanBackend final {
-        // Types.
+        // Objects that do the work.
         using Context = VulkanContext;
         using Queue = VulkanQueue;
         using CommandList = VulkanCommandList;
         using CommandPool = VulkanCommandPool;
         using Swapchain = VulkanSwapchain;
 
-        // Handles.
+        // Handles to GPU objects.
         using Image = VulkanImage;
         using Buffer = VulkanBuffer;
         using Sampler = VulkanSampler;
         using Pipeline = VulkanPipeline;
         using ShaderModule = VulkanShaderModule;
 
-        // Types
+        // One semaphore for `Submit` to wait on or signal.
         using SemaphoreSubmit = VulkanSemaphoreSubmit;
 
         static constexpr StaticString kName = "Vulkan";
         static constexpr GraphicsAPI kType = GraphicsAPI::Vulkan;
         static constexpr u32 kFramesInFlight = 2;
-        static constexpr bool kUsesBindlessHeap = true;
-        static constexpr bool kHasTimelineSync = true;
         static constexpr bool kHasExplicitBarriers = true;
         static constexpr bool kHasMemoryAliasing = true;
         static constexpr bool kRecordsInParallel = true;

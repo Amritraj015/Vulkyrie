@@ -7,8 +7,7 @@ is copied to the GPU in the background, without ever making a frame wait.
 
 **Needs first:** phase 3.
 
-**Bugs fixed:** the `Device::Heap` and `UploadRing` parts of
-[12](../known-bugs.md#12-templates-that-dont-compile-once-used).
+**Bugs fixed:** the `UploadRing` part of [12](../known-bugs.md#12-templates-that-dont-compile-once-used).
 
 ## Files
 
@@ -56,7 +55,7 @@ void FreeTexture(u32 index);           // only DeletionQueue calls this
 - **Slot 0 of each array is the fallback:** a magenta and black checkerboard, and a linear sampler. An index of 0 in a
   zeroed struct then shows something obviously wrong instead of crashing.
 - In Debug, freed texture slots are overwritten with the fallback, so using a freed texture is visible at once.
-- `VulkanContext::Heap()` returns a reference, and `Device::Heap()` calls it by that name.
+- `VulkanContext::Heap()` returns a reference. Add `Device::Heap()`, which returns the same one.
 - The heap is full: log once, return slot 0.
 
 ### 3. Put textures and samplers in the heap

@@ -64,16 +64,6 @@ namespace Vulkyrie {
             } -> std::convertible_to<u32>;
 
             {
-                /** True if shaders reach every resource through one big table. A GPU that can't do that is rejected at startup. */
-                B::kUsesBindlessHeap
-            } -> std::convertible_to<bool>;
-
-            {
-                /** TODO: remove this, nothing reads it. True if a queue counts its submits for `WaitValue`. */
-                B::kHasTimelineSync
-            } -> std::convertible_to<bool>;
-
-            {
                 /** False if the API orders reads and writes by itself. `EmitBarriers` then does nothing. */
                 B::kHasExplicitBarriers
             } -> std::convertible_to<bool>;

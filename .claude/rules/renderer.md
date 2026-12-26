@@ -30,7 +30,8 @@ A green build proves the templates compile, not that anything renders: run the s
 - **Below it, everything is a template over the backend:** `RendererImpl<B>`, `Device<B>`, `FrameGraph<B>`. The
   `RendererBackend` concept (`rhi/backend_concepts.cppm`) says what a backend must provide.
 - **Vulkan is the only backend.** `VulkanBackend` (`vulkan/vulkan_backend.cppm`) is checked against the concept in
-  `vulkan/vulkan_renderer.cpp`, which also instantiates `RendererImpl<VulkanBackend>`.
+  `vulkan/vulkan_renderer.cpp`, which also instantiates the renderer's templates for it. **Add a `template class` line there for
+  every new one,** or an error in a function that nothing calls yet stays hidden.
 - **No Vulkan type appears outside `engine/vulkan/`.** All of that library except its factory is private, so it is one module,
   `vulkyrie.vulkan.vulkan_renderer`. Its `VE_VK_*` macros are in `vulkan/vulkan_macros.hpp`.
 - Shaders are written in Slang.

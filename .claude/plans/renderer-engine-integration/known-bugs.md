@@ -33,6 +33,8 @@ regression test first and see it fail; if it passes, the entry is wrong and shou
 
 ### 1. `AcquiredImage::Valid()` is inverted
 
+**Status: fixed**, 2026-12-25.
+
 **Where:** `engine/vulkan/vulkan_swapchain.cppm`. It returns `kInvalidRendererIndex == Index`. **Fix:** `!=`.
 **Test:** a default-constructed `AcquiredImage` isn't valid; one with `Index = 0` is.
 
@@ -139,11 +141,13 @@ A template's member functions compile only when something calls them, which hid 
 |---|---|---|
 | `ShaderModuleCache::Invalidate` | `mDeletionQueue->Push`, but it's a reference | 2 |
 | `FrameGraphTexture`, `FrameGraphBuffer` | Call `GetTransients()` and `GetRegistry()`; `Device` has `Transients()` and `GetTransientRegistry()` | 3 |
-| `Device::Heap()` | Calls `GetHeap()`; the context has `Heap()`, which also returns a copy | 4 |
 | `UploadRing` | Initialises a pointer from a reference; its destructor has no body | 4 |
 
 **Fix:** correct them, and instantiate every renderer template explicitly for `VulkanBackend` in `vulkan_renderer.cpp`,
-so the next one fails the build. **Test:** the explicit instantiation.
+so the next one fails the build. [Phase 1, step
+11](phases/01-foundation-and-frame-loop.md#11-finish-rendererbackend) does that for the templates that compile already,
+and [phase 3, step 1](phases/03-frame-graph-on-vulkan.md#1-make-the-resource-types-compile) for the rest. **Test:** the
+explicit instantiation.
 `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp` returns to the build in phase 3.
 
 ### 13. Entities can be destroyed twice

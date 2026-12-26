@@ -167,7 +167,8 @@ template over a backend trait struct, checked by the `RendererBackend` concept (
 - `RendererImpl<B>` lives in `renderer/renderer_impl.cppm`, a public module so the backends can import it, and
   outside the renderer umbrella. Each backend instantiates it in its factory's file
   (`template class RendererImpl<VulkanBackend>;` in `vulkan/vulkan_renderer.cpp`), next to the `static_assert`s that
-  its trait struct satisfies the concepts.
+  its trait struct satisfies the concepts. The same file instantiates the templates below it, such as `Device<B>`,
+  because `RendererImpl` alone compiles only the functions of theirs that something calls.
 - `application.cpp` is the only file that knows every backend. A new backend needs its own library with a factory
   module, a `GraphicsAPI` value (`core/graphics_api.cppm`), a case in `CreateRenderer`, and a PRIVATE link from
   `Vulkyrie::Application`.

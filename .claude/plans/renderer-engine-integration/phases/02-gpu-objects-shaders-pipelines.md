@@ -18,7 +18,7 @@ come from a cache that survives restarts.
 |---|---|
 | Add | `cmake/Shaders.cmake`, `engine/renderer/shaders/triangle.slang`, `engine/renderer/shaders/shader_library.{cppm,cpp}`, `engine/renderer/math/projection.cppm`, `tests/src/support/golden_image.{cppm,cpp}` ([golden images](../testing.md#golden-images)) |
 | Change | `engine/vulkan/vulkan_{types,context,pipeline_builder}.*`, `engine/rhi/{backend_concepts,resource_types,shader_types,pipeline_types}.cppm`, `engine/renderer/common/{shader_module_cache,pipeline_cache,device}.cppm`, the mocks, `vcpkg.json` |
-| Delete | The checked-in `.spv` files, the shader copy steps at the end of `editor/CMakeLists.txt` and `tests/CMakeLists.txt`, `triangle.slang` in the sandbox, `engine/renderer/shaders/glsl/`, `shader_compiler.{cppm,cpp}` (its job moves to the `shader_compiler` library in phase 7) |
+| Delete | The checked-in `.spv` files, the shader copy steps at the end of `editor/CMakeLists.txt` and `tests/CMakeLists.txt`, `triangle.slang` in the sandbox, `engine/renderer/shaders/glsl/` (ask Raj first, who keeps old shaders for reference), `shader_compiler.{cppm,cpp}` (its job moves to the `shader_compiler` library in phase 7) |
 
 ## Steps
 

@@ -26,7 +26,7 @@ checks](testing.md#speed-checks) say what is measured at the end of which phase.
 
 | # | Phase | You can see | Status |
 |---|---|---|---|
-| 1 | [Clean foundation and frame loop](phases/01-foundation-and-frame-loop.md) | The triangle survives resizing and minimising | In progress: steps 1 to 10 of 11 done |
+| 1 | [Clean foundation and frame loop](phases/01-foundation-and-frame-loop.md) | The triangle survives resizing and minimising | Done, 2026-12-25 |
 | 2 | [GPU objects, shaders, pipelines](phases/02-gpu-objects-shaders-pipelines.md) | Same triangle; a shader edit rebuilds | Not started |
 | 3 | [Frame graph on Vulkan](phases/03-frame-graph-on-vulkan.md) | Same triangle, no hand-written barriers, GPU timings | Not started |
 | 4 | [Bindless and uploads](phases/04-bindless-and-uploads.md) | A textured quad | Not started |
@@ -135,7 +135,7 @@ This plan replaces `docs/renderer/next_steps.md`. Item 3.2 is the second checkbo
 | 1.6 | The loop in `Render()` | [Phase 1](phases/01-foundation-and-frame-loop.md), step 8 |
 | 1.7 | `RecordTriangle` | [Phase 1](phases/01-foundation-and-frame-loop.md), step 8 |
 | 1.8 | `DeletionQueue::Collect` after the wait | [Phase 1](phases/01-foundation-and-frame-loop.md), step 6 |
-| 1.9 | Swapchain and `Submit` in the concept | [Phase 1](phases/01-foundation-and-frame-loop.md), step 11 |
+| 1.9 | Swapchain and `Submit` in the concept | [Phase 1](phases/01-foundation-and-frame-loop.md), steps 4 to 9 |
 | 1.10 | Delete per-frame members from the context | [Phase 1](phases/01-foundation-and-frame-loop.md), step 11 |
 | 2.1 | Resize sets a flag | [Phase 1](phases/01-foundation-and-frame-loop.md), step 9 |
 | 2.2 | Out-of-date sets the same flag | [Phase 1](phases/01-foundation-and-frame-loop.md), step 9 |

@@ -4,7 +4,7 @@
 that survives resizing, minimising and errors.
 
 **You'll see:** the same triangle, in the sandbox and the editor. Resize, minimise and restore the window as fast as you
-like: no crash, no validation message.
+like: no crash, no validation error.
 
 **Needs first:** nothing.
 
@@ -23,7 +23,7 @@ like: no crash, no validation message.
 
 | Action | Files |
 |---|---|
-| Delete | `engine/open_gl/`, `engine/renderer/backup/`, `examples/sandbox/src/sandbox_layer_*.h`, `sandbox_void_layer.h`, the old `.glsl` files in `examples/sandbox/src/assets/shaders/` |
+| Delete | `engine/open_gl/`, `engine/renderer/backup/`, `examples/sandbox/src/sandbox_layer_*.h`, `sandbox_void_layer.h` |
 | Add | `engine/vulkan/vulkan_device_selection.{cppm,cpp}`, `tests/src/vulkan/gpu_test_support.cppm` (skips a test on a machine without a GPU), `tests/src/vulkan/headless_tests.cpp` |
 | Change | `engine/vulkan/vulkan_{context,queue,swapchain,command_pool,command_list,backend,types,utilities}.*`, `engine/vulkan/vulkan_renderer.cpp`, `engine/renderer/renderer.cppm`, `renderer_impl.cppm`, `common/{frame_context,deletion_queue,device}.cppm`, `engine/rhi/backend_concepts.cppm`, `rhi_types.cppm`, `engine/application/application.{cppm,cpp}`, `engine/platform/platform.{cppm,cpp}`, `engine/core/graphics_api.cppm`, `tests/src/renderer/support/mock_backend.cppm`, `vcpkg.json`, `cmake/Dependencies.cmake`, the CMake files that name OpenGL |
 
@@ -46,6 +46,9 @@ like: no crash, no validation message.
   folder. Phase 2 deletes the copy step.
 - Update `docs/architecture.md` (table, graph, seam), `CLAUDE.md`, and comments that explain a design by contrast with
   OpenGL.
+
+- **Keep the old `.glsl` files in `examples/sandbox/src/assets/shaders/`.** Raj uses them for reference, and nothing
+  builds or loads them.
 
 Do this first. Every later step would otherwise need a second, empty version for OpenGL.
 
@@ -415,14 +418,21 @@ stateDiagram-v2
 - The triangle's shaders are copied next to the tests, as for the editor. `headless_tests.cpp` finds them from any
   working directory. Phase 2 deletes the copy.
 
-### 11. Redesign `RendererBackend`
+### 11. Finish `RendererBackend`
 
-- Add the queue, pool, swapchain and context functions from [api-design.md](../api-design.md#the-backend-interface) that
-  exist after steps 4–8. Command functions arrive in phase 3 with the passes that need them.
-- Remove `kUsesBindlessHeap` and `kHasTimelineSync`.
-- Update the mocks to match.
+**Status: done**, 2026-12-25.
+
+- **The concept already has the queue, pool, swapchain and context functions:** steps 4 to 9 each added what they
+  needed. The rest of [api-design.md](../api-design.md#the-backend-interface) arrives with the code that uses it, such as
+  the command functions in phase 3.
+- Remove `kUsesBindlessHeap` and `kHasTimelineSync`, also from the mocks.
+- Remove `Device::Heap()`. Nothing calls it, and it doesn't compile for Vulkan. [Phase
+  4](04-bindless-and-uploads.md#2-the-descriptor-heap) adds one that does.
 - In `vulkan_renderer.cpp`, add `template class` lines for `Device`, `FrameContext`, `DeletionQueue`, `TransientPool`
-  and `TransientRegistry` with `VulkanBackend`.
+  and `TransientRegistry` with `VulkanBackend`. `RendererImpl<VulkanBackend>` alone compiles only the functions of these
+  that something calls, so an error in any other one, such as `TransientPool::Acquire`, stays hidden until its first
+  use. `ShaderModuleCache` and `PipelineCache` don't compile yet; [phase
+  3](03-frame-graph-on-vulkan.md#1-make-the-resource-types-compile) adds their lines, with the frame graph's.
 
 ## Common mistakes
 
@@ -473,9 +483,13 @@ start with `VULKYRIE_DEVICE=llvmpipe`.
 
 ## Done when
 
-- [ ] `vulkan_context.cppm` has no per-frame members and no `test()`
-- [ ] Resizing, minimising and restoring give zero validation messages
-- [ ] The old `.glsl` files are gone from `examples/sandbox/src/assets/shaders/`
-- [ ] No file in the repo mentions OpenGL or glad, apart from past plans
-- [ ] The triangle is drawn and read back without a window, on both drivers
-- [ ] Every bug listed at the top has a test that failed before its fix
+- [x] `vulkan_context.cppm` has no per-frame members and no `test()`
+- [x] Resizing, minimising and restoring give zero validation errors. The layer's warning that a present returned
+  `VK_SUBOPTIMAL_KHR` is expected: the window changed size after the frame's image was acquired, and the next frame
+  recreates the swapchain
+- [x] No code or build file uses OpenGL or glad
+- [x] The triangle is drawn and read back without a window, on both drivers
+- [x] Every bug listed at the top has a test that fails without its fix, with two exceptions. Part of [bug
+  2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait)'s test comes with [phase 3, step
+  8](03-frame-graph-on-vulkan.md), and the null check of [bug 4](../known-bugs.md#4-settings-dont-reach-the-renderer)
+  can't be tested
