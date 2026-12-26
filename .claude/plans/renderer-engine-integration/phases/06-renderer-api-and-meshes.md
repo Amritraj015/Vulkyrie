@@ -289,6 +289,12 @@ after the slot's wait, so the result arrives two frames later without stalling. 
 `ReadbackColorImage` and `ReadbackImage`. Remove the padding a row alignment adds. Picking uses the same ring in
 phase 11.
 
+**Keep the two steps `ReadbackImage` takes before the CPU reads,** or the CPU may see old data on some GPUs:
+
+1. After the copy, a barrier from the copy's writes to reads by the CPU (`VK_PIPELINE_STAGE_2_HOST_BIT`,
+   `VK_ACCESS_2_HOST_READ_BIT`). Waiting for the slot doesn't replace it.
+2. After the slot's wait, invalidate memory that isn't coherent (`vmaInvalidateAllocation`).
+
 **The GPU's counts come back the same way:** objects tested, off screen, too small and drawn, draw commands, and
 triangles per level of detail. Add them to `RendererStatistics`. They're two frames old, which doesn't matter.
 

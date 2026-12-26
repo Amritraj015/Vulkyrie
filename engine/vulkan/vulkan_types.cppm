@@ -67,7 +67,7 @@ namespace Vulkyrie {
         /** @brief The buffer's memory. */
         VmaAllocation BufferAllocation{ VK_NULL_HANDLE };
 
-        /** @brief Where the CPU reads or writes the buffer. Null if it can't, which can also happen with `MemoryDomain::DeviceUpload`. */
+        /** @brief Where the CPU reads or writes the buffer. Null if it can't. */
         std::byte *Mapped{ nullptr };
 
         /** @brief The pointer shaders read the buffer through. 0 unless it was created with `BufferUsage::DeviceAddress`. */

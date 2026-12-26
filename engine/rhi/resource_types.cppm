@@ -64,17 +64,17 @@ export namespace Vulkyrie {
         DeviceLocal,  // VRAM. Everything the GPU reads more than once.
         HostUpload,   // write-combined, CPU-write / GPU-read. Staging + per-frame constants.
         HostReadback, // cached, GPU-write / CPU-read. Query results, screenshots, GPU feedback.
-        DeviceUpload, // resizable BAR: VRAM the CPU can write directly. Best for small hot updates.
+        DeviceUpload, // resizable BAR: VRAM the CPU can write directly, or system memory when that is full. Best for small hot updates.
     };
 
     struct TextureDescriptor final {
         Extent3D Extents{ 1, 1, 1 };
-        u32 Mips = 1;
-        u32 Layers = 1;
-        Vulkyrie::Format Format = Format::Undefined;
-        TextureDimensions Dimension = TextureDimensions::Texture2D;
-        SampleCount Samples = SampleCount::X1;
-        TextureUsage Usage = TextureUsage::Sampled;
+        u32 Mips{ 1 };
+        u32 Layers{ 1 };
+        Vulkyrie::Format Format{ Format::Undefined };
+        TextureDimensions Dimension{ TextureDimensions::Texture2D };
+        SampleCount Samples{ SampleCount::X1 };
+        TextureUsage Usage{ TextureUsage::Sampled };
 
         // StaticString DebugName;
 
@@ -82,9 +82,9 @@ export namespace Vulkyrie {
     };
 
     struct BufferDescriptor final {
-        u64 Size = 0;
-        BufferUsage Usage = BufferUsage::None;
-        MemoryDomain Domain = MemoryDomain::DeviceLocal;
+        u64 Size{ 0 };
+        BufferUsage Usage{ BufferUsage::None };
+        MemoryDomain Domain{ MemoryDomain::DeviceLocal };
 
         // StaticString DebugName;
 

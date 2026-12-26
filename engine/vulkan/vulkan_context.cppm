@@ -127,11 +127,12 @@ namespace Vulkyrie {
          * @returns The image, which `DestroyImage` must destroy, or the status code of the step that failed. */
         [[nodiscard]] std::expected<VulkanImage, StatusCode> CreateImage(const TextureDescriptor &descriptor);
 
-        // TODO: Not implemented yet. These create nothing and return a null object.
-        /** @brief Creates a buffer and its memory.
-         * @param descriptor The buffer to create. */
+        /** @brief Creates a buffer and its memory. `Mapped` is null for `MemoryDomain::DeviceLocal`, and never null for the other domains.
+         * @param descriptor The buffer to create. It needs a size and at least one usage.
+         * @returns The buffer, which `DestroyBuffer` must destroy, or `FailedToCreateVulkanBuffer`. */
         [[nodiscard]] std::expected<VulkanBuffer, StatusCode> CreateBuffer(const BufferDescriptor &descriptor);
 
+        // TODO: Not implemented yet. These create nothing and return a null object.
         /** @brief Creates a sampler.
          * @param descriptor The sampler to create. */
         [[nodiscard]] std::expected<VulkanSampler, StatusCode> CreateSampler(const SamplerDescriptor &descriptor);
@@ -152,11 +153,11 @@ namespace Vulkyrie {
          * @param image An image from `CreateImage`, never one of the swapchain's. A null image is ignored. */
         void DestroyImage(VulkanImage image);
 
-        // TODO: Not implemented yet. These do nothing.
         /** @brief Destroys a buffer and its memory at once, so the GPU must be finished with it.
-         * @param buffer A buffer from `CreateBuffer`. */
+         * @param buffer A buffer from `CreateBuffer`. A null buffer is ignored. */
         void DestroyBuffer(VulkanBuffer buffer);
 
+        // TODO: Not implemented yet. These do nothing.
         /** @brief Destroys a sampler at once, so the GPU must be finished with it.
          * @param sampler A sampler from `CreateSampler`. */
         void DestroySampler(VulkanSampler sampler);
@@ -214,8 +215,8 @@ namespace Vulkyrie {
         /** @brief Copies an image to the CPU, and waits for the graphics queue. Submits, so only call it from the thread that created the
          * queues.
          * @param image A BGRA8 image created with `TextureUsage::CopySrc`, in the layout for copying from it.
-         * @returns The picture, `FailedToCreateCommandPool`, `FailedToAllocateCommandBuffer`, or `FailedToReadbackVulkanImage` if the image is
-         * null or the copy failed. */
+         * @returns The picture, `FailedToCreateCommandPool`, `FailedToAllocateCommandBuffer`, `FailedToCreateVulkanBuffer`, or
+         * `FailedToReadbackVulkanImage` if the image is null or the copy failed. */
         [[nodiscard]] std::expected<CapturedImage, StatusCode> ReadbackImage(VulkanImage image);
         // -----------------------------------------------------------------------------------------------
 

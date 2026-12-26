@@ -364,8 +364,62 @@ namespace Vulkyrie {
     }
 
     std::expected<VulkanBuffer, StatusCode> VulkanContext::CreateBuffer(const BufferDescriptor &descriptor) {
-        (void)descriptor;
-        return {};
+        VASSERT(descriptor.Size > 0 && descriptor.Usage != BufferUsage::None,
+                "Invalid Vulkan Buffer Creation Size: {} or Usage: {}",
+                descriptor.Size,
+                std::to_underlying(descriptor.Usage));
+
+        VkBufferCreateInfo bufferCreateInfo{};
+        bufferCreateInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bufferCreateInfo.size = descriptor.Size;
+        bufferCreateInfo.usage = ToVkBufferUsage(descriptor.Usage);
+
+        VmaAllocationCreateInfo allocationCreateInfo{};
+
+        switch (descriptor.Domain) {
+            case MemoryDomain::DeviceLocal:
+                allocationCreateInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                break;
+            case MemoryDomain::HostUpload:
+                allocationCreateInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+                allocationCreateInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+                break;
+            case MemoryDomain::HostReadback:
+                allocationCreateInfo.usage = VMA_MEMORY_USAGE_AUTO;
+                allocationCreateInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+                break;
+            case MemoryDomain::DeviceUpload:
+                allocationCreateInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                allocationCreateInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+                break;
+        }
+
+        VkBuffer buffer{ VK_NULL_HANDLE };
+        VmaAllocation allocation{ VK_NULL_HANDLE };
+        VmaAllocationInfo allocationInfo{};
+
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vmaCreateBuffer(mVmaAllocator, &bufferCreateInfo, &allocationCreateInfo, &buffer, &allocation, &allocationInfo),
+                                           StatusCode::FailedToCreateVulkanBuffer);
+
+        VkDeviceAddress deviceAddress{ 0 };
+
+        if (HasFlag(descriptor.Usage, BufferUsage::DeviceAddress)) {
+            VkBufferDeviceAddressInfo bufferDeviceAddressInfo{
+                .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+                .pNext = VK_NULL_HANDLE,
+                .buffer = buffer,
+            };
+
+            deviceAddress = vkGetBufferDeviceAddress(mVkDevice, &bufferDeviceAddressInfo);
+        }
+
+        return VulkanBuffer{
+            .BufferHandle = buffer,
+            .BufferAllocation = allocation,
+            .Mapped = static_cast<std::byte *>(allocationInfo.pMappedData),
+            .Address = deviceAddress,
+            .Size = descriptor.Size,
+        };
     }
 
     std::expected<VulkanSampler, StatusCode> VulkanContext::CreateSampler(const SamplerDescriptor &descriptor) {
@@ -399,8 +453,11 @@ namespace Vulkyrie {
     }
 
     void VulkanContext::DestroyBuffer(VulkanBuffer buffer) {
-        // TODO: vkDestroyBuffer / free the allocation once buffers are real.
-        (void)buffer;
+        if (!buffer.Valid()) {
+            return;
+        }
+
+        vmaDestroyBuffer(mVmaAllocator, buffer.BufferHandle, buffer.BufferAllocation);
     }
 
     void VulkanContext::DestroySampler(VulkanSampler sampler) {
@@ -442,6 +499,10 @@ namespace Vulkyrie {
     }
 
     std::expected<CapturedImage, StatusCode> VulkanContext::ReadbackImage(VulkanImage image) {
+        if (!image.Valid()) {
+            return std::unexpected(StatusCode::FailedToReadbackVulkanImage);
+        }
+
         const u32 width = image.Extents.Width;
         const u32 height = image.Extents.Height;
 
@@ -457,22 +518,16 @@ namespace Vulkyrie {
             return std::unexpected(StatusCode::FailedToAllocateCommandBuffer);
         }
 
-        // A buffer the CPU can read.
-        VkBufferCreateInfo bufferInfo{};
-        bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bufferInfo.size = u64{ width } * height * sizeof(Rgba8);
-        bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        BufferDescriptor bufferDescriptor{
+            .Size = u64{ width } * height * sizeof(Rgba8),
+            .Usage = BufferUsage::CopyDst,
+            .Domain = MemoryDomain::HostReadback,
+        };
 
-        VmaAllocationCreateInfo allocationCreateInfo{};
-        allocationCreateInfo.usage = VMA_MEMORY_USAGE_AUTO;
-        allocationCreateInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-        VkBuffer buffer = VK_NULL_HANDLE;
-        VmaAllocation allocation = VK_NULL_HANDLE;
-        VmaAllocationInfo allocationInfo{};
-
-        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vmaCreateBuffer(mVmaAllocator, &bufferInfo, &allocationCreateInfo, &buffer, &allocation, &allocationInfo),
-                                           StatusCode::FailedToReadbackVulkanImage);
+        auto expectedBuffer = CreateBuffer(bufferDescriptor);
+        if (!expectedBuffer.has_value()) {
+            return std::unexpected(expectedBuffer.error());
+        }
 
         VkBufferImageCopy region{};
         region.imageSubresource = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1 };
@@ -493,7 +548,7 @@ namespace Vulkyrie {
 
         list->Begin();
         {
-            vkCmdCopyImageToBuffer(list->Handle(), image.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
+            vkCmdCopyImageToBuffer(list->Handle(), image.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, expectedBuffer->BufferHandle, 1, &region);
             vkCmdPipelineBarrier2(list->Handle(), &dependency);
         }
         list->End();
@@ -501,14 +556,14 @@ namespace Vulkyrie {
         const std::array<const VulkanCommandList *, 1> lists{ list };
         mGraphicsQueue.WaitValue(mGraphicsQueue.Submit(lists, {}, {}));
 
-        if (DeviceLost() || VK_SUCCESS != vmaInvalidateAllocation(mVmaAllocator, allocation, 0, VK_WHOLE_SIZE)) {
-            vmaDestroyBuffer(mVmaAllocator, buffer, allocation);
+        if (DeviceLost() || VK_SUCCESS != vmaInvalidateAllocation(mVmaAllocator, expectedBuffer->BufferAllocation, 0, VK_WHOLE_SIZE)) {
+            DestroyBuffer(*expectedBuffer);
             return std::unexpected(StatusCode::FailedToReadbackVulkanImage);
         }
 
         CapturedImage captured{ .Extents = Extent2D{ width, height }, .Pixels = std::vector<Rgba8>(usize(width) * height) };
-        std::memcpy(captured.Pixels.data(), allocationInfo.pMappedData, captured.Pixels.size() * sizeof(Rgba8));
-        vmaDestroyBuffer(mVmaAllocator, buffer, allocation);
+        std::memcpy(captured.Pixels.data(), expectedBuffer->Mapped, captured.Pixels.size() * sizeof(Rgba8));
+        DestroyBuffer(*expectedBuffer);
 
         // The image is BGRA.
         for (Rgba8 &pixel : captured.Pixels) {

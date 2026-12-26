@@ -94,6 +94,45 @@ namespace {
         };
     }
 
+    /** @brief Copies `source` to `middle` and `middle` to `target` on the GPU, and waits until the CPU can read `target`. */
+    void copyThrough(VulkanContext &context, const VulkanBuffer &source, const VulkanBuffer &middle, const VulkanBuffer &target) {
+        auto pool = VulkanCommandPool::Create(&context, QueueType::Graphics, 1);
+        REQUIRE(pool.has_value());
+
+        VulkanCommandList *list = pool->Acquire();
+        REQUIRE(nullptr != list);
+
+        const auto addBarrier = [&](VkPipelineStageFlags2 nextStage, VkAccessFlags2 nextAccess) {
+            VkMemoryBarrier2 barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+            barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            barrier.dstStageMask = nextStage;
+            barrier.dstAccessMask = nextAccess;
+
+            VkDependencyInfo dependency{};
+            dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dependency.memoryBarrierCount = 1;
+            dependency.pMemoryBarriers = &barrier;
+
+            vkCmdPipelineBarrier2(list->Handle(), &dependency);
+        };
+
+        const VkBufferCopy region{ .srcOffset = 0, .dstOffset = 0, .size = source.Size };
+
+        list->Begin();
+        {
+            vkCmdCopyBuffer(list->Handle(), source.BufferHandle, middle.BufferHandle, 1, &region);
+            addBarrier(VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+            vkCmdCopyBuffer(list->Handle(), middle.BufferHandle, target.BufferHandle, 1, &region);
+            addBarrier(VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+        }
+        list->End();
+
+        const std::array<const VulkanCommandList *, 1> lists{ list };
+        context.GraphicsQueue().WaitValue(context.GraphicsQueue().Submit(lists, {}, {}));
+    }
+
     VKAPI_ATTR VkResult VKAPI_CALL failingCreateImageView(VkDevice, const VkImageViewCreateInfo *, const VkAllocationCallbacks *, VkImageView *) {
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
@@ -181,4 +220,102 @@ TEST_CASE("VulkanContext::GetImageMemoryRequirements - asks the driver, which ne
     REQUIRE(requirements.Size >= 64 * 64 * 4);
     REQUIRE(std::has_single_bit(requirements.Alignment));
     REQUIRE(requirements.MemoryTypeBits != 0);
+}
+
+TEST_CASE("VulkanContext::CreateBuffer - creates every usage in every memory domain", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+
+    for (const MemoryDomain domain : { MemoryDomain::DeviceLocal, MemoryDomain::HostUpload, MemoryDomain::HostReadback, MemoryDomain::DeviceUpload }) {
+        for (const BufferUsage usage : { BufferUsage::Vertex,
+                                         BufferUsage::Index,
+                                         BufferUsage::Uniform,
+                                         BufferUsage::Storage,
+                                         BufferUsage::Indirect,
+                                         BufferUsage::CopySrc,
+                                         BufferUsage::CopyDst,
+                                         BufferUsage::DeviceAddress }) {
+            CAPTURE(std::to_underlying(domain), std::to_underlying(usage));
+
+            // A size no driver would round to.
+            const std::expected<VulkanBuffer, StatusCode> buffer =
+                device.Context().CreateBuffer(BufferDescriptor{ .Size = 1001, .Usage = usage, .Domain = domain });
+            REQUIRE(buffer.has_value());
+
+            CHECK(buffer->Valid());
+            CHECK((VK_NULL_HANDLE != buffer->BufferAllocation));
+            CHECK(buffer->Size == 1001);
+            CHECK((nullptr != buffer->Mapped) == (MemoryDomain::DeviceLocal != domain));
+            CHECK((0 != buffer->Address) == (BufferUsage::DeviceAddress == usage));
+
+            device.Context().DestroyBuffer(*buffer);
+        }
+    }
+}
+
+TEST_CASE("VulkanContext::CreateBuffer - what the CPU writes reaches the GPU and comes back", "[gpu][vulkan][vulkanresources]") {
+    const MemoryDomain uploadDomain = GENERATE(MemoryDomain::HostUpload, MemoryDomain::DeviceUpload);
+    CAPTURE(std::to_underlying(uploadDomain));
+
+    std::array<u32, 1024> written{};
+    std::iota(written.begin(), written.end(), 1u);
+
+    ResourceTestDevice device;
+    VulkanContext &context = device.Context();
+
+    const auto upload = context.CreateBuffer(BufferDescriptor{ .Size = sizeof(written), .Usage = BufferUsage::CopySrc, .Domain = uploadDomain });
+    const auto local = context.CreateBuffer(BufferDescriptor{ .Size = sizeof(written), .Usage = BufferUsage::CopySrc | BufferUsage::CopyDst });
+    const auto readback =
+        context.CreateBuffer(BufferDescriptor{ .Size = sizeof(written), .Usage = BufferUsage::CopyDst, .Domain = MemoryDomain::HostReadback });
+
+    REQUIRE(upload.has_value());
+    REQUIRE(local.has_value());
+    REQUIRE(readback.has_value());
+    REQUIRE(nullptr != upload->Mapped);
+    REQUIRE(nullptr != readback->Mapped);
+
+    // Nothing is flushed or invalidated: desktop drivers only offer coherent memory to the CPU.
+    std::memcpy(upload->Mapped, written.data(), sizeof(written));
+    copyThrough(context, *upload, *local, *readback);
+
+    std::array<u32, 1024> read{};
+    std::memcpy(read.data(), readback->Mapped, sizeof(read));
+    CHECK((read == written));
+
+    context.DestroyBuffer(*readback);
+    context.DestroyBuffer(*local);
+    context.DestroyBuffer(*upload);
+}
+
+// ResourceTestDevice checks that the memory is given back.
+TEST_CASE("VulkanContext::CreateBuffer - counts its memory as GPU memory", "[gpu][vulkan][vulkanresources]") {
+    constexpr i64 kSize = 1024 * 1024;
+
+    ResourceTestDevice device;
+    const i64 before = MemoryTracker::CurrentBytes(MemoryTag::GpuVram);
+
+    const std::expected<VulkanBuffer, StatusCode> buffer =
+        device.Context().CreateBuffer(BufferDescriptor{ .Size = static_cast<u64>(kSize), .Usage = BufferUsage::Storage });
+    REQUIRE(buffer.has_value());
+    CHECK(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) >= before + kSize);
+
+    device.Context().DestroyBuffer(*buffer);
+}
+
+TEST_CASE("VulkanContext::DestroyBuffer - ignores a null buffer", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+    const i64 before = MemoryTracker::CurrentBytes(MemoryTag::GpuVram);
+
+    device.Context().DestroyBuffer(VulkanBuffer{});
+
+    REQUIRE(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) == before);
+}
+
+// There is no allocator yet, so reaching it would crash.
+TEST_CASE("VulkanContext::DestroyBuffer - ignores a null buffer without a device", "[vulkan][vulkanresources]") {
+    VulkanContext context(DeviceCreationInfo{});
+    REQUIRE(context.Device() == VK_NULL_HANDLE);
+
+    context.DestroyBuffer(VulkanBuffer{});
+
+    REQUIRE_FALSE(context.DeviceLost());
 }

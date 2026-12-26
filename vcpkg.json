@@ -7,8 +7,15 @@
       "name": "imgui",
       "features": ["docking-experimental", "glfw-binding", "vulkan-binding"]
     },
-    { "name": "glfw3", "features": ["wayland"], "platform": "linux" },
-    { "name": "glfw3", "platform": "!linux" },
+    {
+      "name": "glfw3",
+      "features": ["wayland"],
+      "platform": "linux"
+    },
+    {
+      "name": "glfw3",
+      "platform": "!linux"
+    },
     "glm",
     "stb",
     "openal-soft",

@@ -69,5 +69,6 @@ export namespace Vulkyrie {
         FailedToAllocateCommandBuffer,
         FailedToCreateVulkanWaitInfoForTimelineSemaphore,
         FailedToReadbackVulkanImage,
+        FailedToCreateVulkanBuffer,
     };
 } // namespace Vulkyrie

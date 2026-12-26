@@ -470,4 +470,24 @@ namespace Vulkyrie {
         return VK_FRONT_FACE_COUNTER_CLOCKWISE;
     }
 
+    /**
+     * @brief Maps RHI buffer usages to the Vulkan usage mask.
+     * @param usage Usages to map, in any combination.
+     * @returns The mask, with one bit for each usage.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkBufferUsageFlags ToVkBufferUsage(BufferUsage usage) noexcept {
+        VkBufferUsageFlags flags = 0;
+
+        if (HasFlag(usage, BufferUsage::Vertex)) flags |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        if (HasFlag(usage, BufferUsage::Index)) flags |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        if (HasFlag(usage, BufferUsage::Uniform)) flags |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        if (HasFlag(usage, BufferUsage::Storage)) flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        if (HasFlag(usage, BufferUsage::Indirect)) flags |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+        if (HasFlag(usage, BufferUsage::CopySrc)) flags |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        if (HasFlag(usage, BufferUsage::CopyDst)) flags |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        if (HasFlag(usage, BufferUsage::DeviceAddress)) flags |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+
+        return flags;
+    }
+
 } // namespace Vulkyrie

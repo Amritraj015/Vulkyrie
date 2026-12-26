@@ -1,7 +1,7 @@
 # Engine architecture
 
 How the engine is divided into libraries, the rules that keep that division sound, and where each kind of code goes.
-This document covers structure only. The job system and the frame graph describe their behaviour in their own
+This document covers structure only. The job system and the frame graph describe their behavior in their own
 documents: [`jobs/job_system.md`](jobs/job_system.md) and
 [`renderer/frame_graph/frame_graph.md`](renderer/frame_graph/frame_graph.md).
 
@@ -11,23 +11,23 @@ Each folder under `engine/` builds one static library, `vulkyrie_<folder>`, whic
 the table. Everything links statically. A library lists every engine library it imports. Every library also links
 `Vulkyrie::Core` PUBLIC, which carries the global compile definitions ([Third-party code](#third-party-code)).
 
-| Folder | Alias | Holds | PUBLIC deps | PRIVATE deps | Third-party |
-|---|---|---|---|---|---|
-| `core/` | `Vulkyrie::Core` | The vocabulary types (`vulkyrie.core.types`), `vulkyrie_macros.hpp`, logging, profiling, utilities, the engine version | — | — | `Threads::Threads`, `glm_module` (both PUBLIC) |
-| `memory/` | `Vulkyrie::Memory` | Allocators, memory tags and scopes, allocation tracking, the global `operator new`/`delete` replacements | Core | — | — |
-| `jobs/` | `Vulkyrie::Jobs` | The job system: work-stealing workers, job dependencies, `ParallelFor` | Core, Memory | — | — |
-| `ecs/` | `Vulkyrie::ECS` | `Entity` and `EntityManager` | Core | — | — |
-| `platform/` | `Vulkyrie::Platform` | The window, OS events, input polling | Core | — | `vulkyrie_glfw` |
-| `rhi/` | `Vulkyrie::RHI` | Backend-neutral rendering types (handles, formats, resource, pipeline and barrier descriptions) and the `RendererBackend` concept | Core | — | — |
-| `renderer/` | `Vulkyrie::Renderer` | `Renderer`, `RendererImpl<B>`, `Device<B>` with its caches and pools, the frame graph, shader compilation, materials | Core, Memory, Jobs, RHI | — | stb, `unofficial::spirv-reflect`, `assimp::assimp` |
-| `vulkan/` | `Vulkyrie::Vulkan` | The Vulkan backend and its factory, `CreateVulkanRenderer` | Core, RHI, Renderer | Memory | `vulkyrie_vulkan_sdk`, `vulkyrie_glfw` |
-| `physics/` | `Vulkyrie::Physics` | `PhysicsWorld`: collision detection, islands, constraint solvers, integration | Core, ECS | Memory | — |
-| `audio/` | `Vulkyrie::Audio` | Audio clips and sources, the audio system | Core | Memory | `OpenAL::OpenAL` |
-| `networking/` | `Vulkyrie::Networking` | Client and server | Core | — | — |
-| `scene/` | `Vulkyrie::Scene` | The camera | Core, Platform | — | — |
-| `application/` | `Vulkyrie::Application` | `Application`, layers and the layer stack, the choice of renderer backend | Core, Platform, Renderer | Jobs, RHI, Vulkan | — |
-| `main/` | `Vulkyrie::Main` | The program's `main` | Core | Memory, Jobs, Application | — |
-| `engine/*.cppm` | `Vulkyrie::Engine` | The umbrella modules | The twelve libraries the umbrellas re-export: all but `vulkan` and `main` | — | — |
+| Folder          | Alias                   | Holds                                                                                                                             | PUBLIC deps                                                               | PRIVATE deps              | Third-party                                        |
+| --------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------- | -------------------------------------------------- |
+| `core/`         | `Vulkyrie::Core`        | The vocabulary types (`vulkyrie.core.types`), `vulkyrie_macros.hpp`, logging, profiling, utilities, the engine version            | —                                                                         | —                         | `Threads::Threads`, `glm_module` (both PUBLIC)     |
+| `memory/`       | `Vulkyrie::Memory`      | Allocators, memory tags and scopes, allocation tracking, the global `operator new`/`delete` replacements                          | Core                                                                      | —                         | —                                                  |
+| `jobs/`         | `Vulkyrie::Jobs`        | The job system: work-stealing workers, job dependencies, `ParallelFor`                                                            | Core, Memory                                                              | —                         | —                                                  |
+| `ecs/`          | `Vulkyrie::ECS`         | `Entity` and `EntityManager`                                                                                                      | Core                                                                      | —                         | —                                                  |
+| `platform/`     | `Vulkyrie::Platform`    | The window, OS events, input polling                                                                                              | Core                                                                      | —                         | `vulkyrie_glfw`                                    |
+| `rhi/`          | `Vulkyrie::RHI`         | Backend-neutral rendering types (handles, formats, resource, pipeline and barrier descriptions) and the `RendererBackend` concept | Core                                                                      | —                         | —                                                  |
+| `renderer/`     | `Vulkyrie::Renderer`    | `Renderer`, `RendererImpl<B>`, `Device<B>` with its caches and pools, the frame graph, shader compilation, materials              | Core, Memory, Jobs, RHI                                                   | —                         | stb, `unofficial::spirv-reflect`, `assimp::assimp` |
+| `vulkan/`       | `Vulkyrie::Vulkan`      | The Vulkan backend and its factory, `CreateVulkanRenderer`                                                                        | Core, RHI, Renderer                                                       | Memory                    | `vulkyrie_vulkan_sdk`, `vulkyrie_glfw`             |
+| `physics/`      | `Vulkyrie::Physics`     | `PhysicsWorld`: collision detection, islands, constraint solvers, integration                                                     | Core, ECS                                                                 | Memory                    | —                                                  |
+| `audio/`        | `Vulkyrie::Audio`       | Audio clips and sources, the audio system                                                                                         | Core                                                                      | Memory                    | `OpenAL::OpenAL`                                   |
+| `networking/`   | `Vulkyrie::Networking`  | Client and server                                                                                                                 | Core                                                                      | —                         | —                                                  |
+| `scene/`        | `Vulkyrie::Scene`       | The camera                                                                                                                        | Core, Platform                                                            | —                         | —                                                  |
+| `application/`  | `Vulkyrie::Application` | `Application`, layers and the layer stack, the choice of renderer backend                                                         | Core, Platform, Renderer                                                  | Jobs, RHI, Vulkan         | —                                                  |
+| `main/`         | `Vulkyrie::Main`        | The program's `main`                                                                                                              | Core                                                                      | Memory, Jobs, Application | —                                                  |
+| `engine/*.cppm` | `Vulkyrie::Engine`      | The umbrella modules                                                                                                              | The twelve libraries the umbrellas re-export: all but `vulkan` and `main` | —                         | —                                                  |
 
 Third-party libraries are linked PRIVATE unless marked. stb is an include folder, not a target.
 
@@ -118,14 +118,14 @@ graph BT
   partition. Modules that share private code are clusters too. A partition is named after its path below the cluster's
   folder: `vulkyrie.physics.world:body.rigid_body` is `physics/body/rigid_body.cppm`.
 
-  | Cluster | Public partitions |
-  |---|---|
-  | `vulkyrie.physics.world` (`physics/world.cppm`) | `physics_world`, `body.body`, `body.rigid_body`, `collision.collider`, `constraint.joint`, `constraint.ball_and_socket_joint`, `constraint.fixed_joint`, `constraint.hinge_joint`, `constraint.slider_joint`, `physics_context` |
-  | `vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms` | `capsule_vs_convex_polyhedron_algorithm`, `convex_polyhedron_vs_convex_polyhedron_algorithm`, `sphere_vs_convex_polyhedron_algorithm` |
-  | `vulkyrie.platform.platform` | `input.inputs` |
-  | `vulkyrie.application.application` | `layer`, `layer_stack` |
-  | `vulkyrie.renderer.frame_graph.frame_graph` | `frame_graph_concepts`, `frame_graph_context`, `frame_graph_resources`, `pass_node`, `resource_entry`, `resource_node` |
-  | `vulkyrie.core.logger` | `log_sink` |
+  | Cluster                                                               | Public partitions                                                                                                                                                                                                               |
+  | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `vulkyrie.physics.world` (`physics/world.cppm`)                       | `physics_world`, `body.body`, `body.rigid_body`, `collision.collider`, `constraint.joint`, `constraint.ball_and_socket_joint`, `constraint.fixed_joint`, `constraint.hinge_joint`, `constraint.slider_joint`, `physics_context` |
+  | `vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms` | `capsule_vs_convex_polyhedron_algorithm`, `convex_polyhedron_vs_convex_polyhedron_algorithm`, `sphere_vs_convex_polyhedron_algorithm`                                                                                           |
+  | `vulkyrie.platform.platform`                                          | `input.inputs`                                                                                                                                                                                                                  |
+  | `vulkyrie.application.application`                                    | `layer`, `layer_stack`                                                                                                                                                                                                          |
+  | `vulkyrie.renderer.frame_graph.frame_graph`                           | `frame_graph_concepts`, `frame_graph_context`, `frame_graph_resources`, `pass_node`, `resource_entry`, `resource_node`                                                                                                          |
+  | `vulkyrie.core.logger`                                                | `log_sink`                                                                                                                                                                                                                      |
 
 - **Apps, tests and benchmarks** name their modules `<target>.<path under the target's src/>`, such as
   `tests.jobs.jobs_test_support`. Their folders under `src/` follow the engine's library folders:
@@ -157,12 +157,12 @@ graph BT
 `Renderer` (`renderer/renderer.cppm`) is the engine's only virtual dispatch boundary. Below it, everything is a
 template over a backend trait struct, checked by the `RendererBackend` concept (`rhi/backend_concepts.cppm`).
 
-| Library | Its part |
-|---|---|
-| `application` | `CreateRenderer`, in `application.cpp`, calls the factory that matches the `GraphicsAPI` setting. |
-| `vulkan` | The trait struct `VulkanBackend` and the backend types, all private. The library's one public module declares its factory. |
-| `renderer` | `Renderer`, `RendererImpl<B>`, `Device<B>`, `FrameGraph<B>`. |
-| `rhi` | The types every layer above shares, and the `RendererBackend` concept. |
+| Library       | Its part                                                                                                                   |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `application` | `CreateRenderer`, in `application.cpp`, calls the factory that matches the `GraphicsAPI` setting.                          |
+| `vulkan`      | The trait struct `VulkanBackend` and the backend types, all private. The library's one public module declares its factory. |
+| `renderer`    | `Renderer`, `RendererImpl<B>`, `Device<B>`, `FrameGraph<B>`.                                                               |
+| `rhi`         | The types every layer above shares, and the `RendererBackend` concept.                                                     |
 
 - `RendererImpl<B>` lives in `renderer/renderer_impl.cppm`, a public module so the backends can import it, and
   outside the renderer umbrella. Each backend instantiates it in its factory's file
@@ -215,7 +215,7 @@ If step 1 or 3 fails, `main` returns its status code. If `CreateApplication()` r
 
 1. Create `engine/<lib>/<path>.cppm` declaring `export module vulkyrie.<lib>.<path, with dots>;`. If no other library
    or client needs it, make it private: declare `export module <module that uses it>:internal.<path below that module's
-   folder, with dots>;`, export nothing else, and add `export import :internal.<…>;` to that module's main file.
+folder, with dots>;`, export nothing else, and add `export import :internal.<…>;` to that module's main file.
 2. Implement it in a `.cpp` beside it (`module <module name>;`), or in the `.cppm` itself.
 3. In the global module fragment (`module;` before `export module`), include `vulkyrie_macros.hpp` if the file uses a
    macro, and every third-party header it uses. Import `std`, `glm` and each module whose names it uses.

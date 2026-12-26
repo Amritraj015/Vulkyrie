@@ -47,20 +47,30 @@ Both must stay trivially copyable; the concept checks.
 
 ### 2. Create buffers
 
+**Status: done**, 2026-12-26.
+
 `CreateImage` and `DestroyImage` come from [phase 1, step
 7](01-foundation-and-frame-loop.md#7-move-the-swapchain-and-depth-image-into-rendererimpl).
 
 - `CreateBuffer`: `vmaCreateBuffer`. Map it for its whole life when the memory domain is CPU-visible.
+  `Mapped` is null for `DeviceLocal`, and never null for the other three.
+- `DestroyBuffer`: `vmaDestroyBuffer`. A null buffer is ignored.
 
 | `MemoryDomain` | VMA flags |
 |---|---|
 | `DeviceLocal` | `AUTO_PREFER_DEVICE` |
-| `HostUpload` | `AUTO` + `HOST_ACCESS_SEQUENTIAL_WRITE` + `MAPPED` |
+| `HostUpload` | `AUTO_PREFER_HOST` + `HOST_ACCESS_SEQUENTIAL_WRITE` + `MAPPED` |
 | `HostReadback` | `AUTO` + `HOST_ACCESS_RANDOM` + `MAPPED` |
-| `DeviceUpload` | `HostUpload`'s flags + `AUTO_PREFER_DEVICE` + `HOST_ACCESS_ALLOW_TRANSFER_INSTEAD` |
+| `DeviceUpload` | `AUTO_PREFER_DEVICE` + `HOST_ACCESS_SEQUENTIAL_WRITE` + `MAPPED` |
 
-- After `DeviceUpload`, check `Mapped`: VMA may choose memory the CPU can't see, and then the caller must go through a
-  staging buffer.
+- **`HostUpload` must not use plain `AUTO`.** For a buffer the GPU reads directly, such as a uniform or storage buffer,
+  `AUTO` prefers the GPU memory that the CPU can write to. There may be only 256 MB of it, and [phase 4, step
+  6](04-bindless-and-uploads.md#6-uploadring-data-that-changes-every-frame) keeps it for `DeviceUpload`.
+- **`DeviceUpload` must not set `HOST_ACCESS_ALLOW_TRANSFER_INSTEAD`.** With it, VMA may choose memory the CPU can't
+  see, and `Mapped` would be null. Phase 4's `UploadRing` and [phase 6's
+  `MirroredBuffer`](06-renderer-api-and-meshes.md#4-mirroredbuffert-mesh-and-material-records) write straight through
+  `Mapped`. Without it, VMA falls back to system memory when the CPU-writable GPU memory is full. The GPU reads that more
+  slowly, but the CPU can always write it.
 - VRAM is already reported to the `GpuVram` tag through VMA's callbacks. Extend phase 1's test, that it returns to zero
   after shutdown, to buffers.
 
@@ -213,6 +223,7 @@ Then delete the context's own shader modules, pipeline and `createGraphicsPipeli
 | `tests/src/renderer/math/projection_tests.cpp` | Near is 1, far tends to 0, Y is up, aspect |
 | `tests/src/rhi/resource_types_tests.cpp` | Bug 15; every field of a description changes its hash |
 | `tests/src/vulkan/pipeline_cache_file_tests.cpp` | Header check: wrong vendor, device, UUID, version, short file |
+| `tests/src/vulkan/buffer_conversion_tests.cpp` | Each buffer usage sets its own Vulkan flag |
 | `tests/src/vulkan/resource_tests.cpp` `[gpu]` | Create and destroy every type; mapped memory works; `GpuVram` returns to zero |
 | Golden image | `triangle.png` |
 
