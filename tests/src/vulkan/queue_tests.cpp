@@ -3,7 +3,6 @@ module;
 #include "vulkyrie_macros.hpp"
 
 #include <volk.h>
-#include <GLFW/glfw3.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
@@ -13,15 +12,16 @@ module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
 import tests.vulkan.function_override;
+import tests.vulkan.gpu_test_support;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
-import vulkyrie.core.types.application_types;
 import vulkyrie.memory.memory_tag;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.rhi.rhi_types;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
+using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
 
@@ -32,28 +32,18 @@ namespace {
     constexpr usize kManySemaphores = 40;
     constexpr u64 kShortWaitNs = 20'000'000;
 
-    /** @brief A device on a hidden window. Skips the test on a machine that can't have one. */
+    /** @brief A device without a window. Skips the test on a machine that can't have one. */
     class QueueTestDevice final {
     public:
         explicit QueueTestDevice(bool enableValidation = true) {
-            if (GLFW_TRUE != glfwInit()) SKIP("GLFW can't start; is there a display?");
-            if (GLFW_TRUE != glfwVulkanSupported()) SKIP("No Vulkan driver.");
-
-            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-            mWindow = glfwCreateWindow(64, 64, "VulkanQueue tests", nullptr, nullptr);
-            REQUIRE(nullptr != mWindow);
-
             DeviceCreationInfo info{};
-            info.WindowHandle.NativeWindow = mWindow;
-            info.FramebufferSize = Extent2D{ 64, 64 };
+            info.Headless = true;
             info.ValidationSettings.Enabled = enableValidation;
             mContext.emplace(info);
 
-            const StatusCode status = mContext->Initialize();
-            if (StatusCode::NoPhysicalDevicesFound == status || StatusCode::NoSuitablePhysicalDeviceFound == status) SKIP("No suitable GPU.");
+            SkipWithoutGpu(mContext->Initialize());
 
-            // Initialize stops at the pipeline, whose shaders aren't next to the tests. The queues exist by then.
+            // Without the triangle's shaders in the working directory, Initialize stops at the pipeline. The queues exist by then.
             REQUIRE(VK_NULL_HANDLE != mContext->Device());
             REQUIRE(VK_NULL_HANDLE != mContext->GraphicsQueue().Handle());
         }
@@ -77,7 +67,6 @@ namespace {
 
             mPool.reset();
             mContext.reset();
-            glfwDestroyWindow(mWindow);
         }
 
         [[nodiscard]] VulkanContext &Context() {
@@ -162,7 +151,6 @@ namespace {
         }
 
     private:
-        GLFWwindow *mWindow{ nullptr };
         std::optional<VulkanContext> mContext;
         std::optional<VulkanCommandPool> mPool;
         std::vector<VkSemaphore> mSemaphores;

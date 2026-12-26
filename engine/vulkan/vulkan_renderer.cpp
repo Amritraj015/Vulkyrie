@@ -27,7 +27,7 @@ namespace Vulkyrie {
                   "FrameGraphBuffer does not satisfy the frame graph resource concept for VulkanBackend.");
 
     // TODO: This is temporary and is only used for testing while the rendering is being built.
-    void RecordTriangle(VulkanCommandList &list, const VulkanContext &context, const VulkanImage &acquiredImage, const VulkanImage &depthImage) {
+    void RecordTriangle(bool presents, VulkanCommandList &list, const VulkanContext &context, const VulkanImage &acquiredImage, const VulkanImage &depthImage) {
         // transition the color and depth images
         VkImageMemoryBarrier2 barrier1{};
         barrier1.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
@@ -126,10 +126,10 @@ namespace Vulkyrie {
         presentLayoutBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
         presentLayoutBarrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
         presentLayoutBarrier.dstStageMask =
-            VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT; // presentation engine reads outside the pipeline; this just needs to be ordered last
-        presentLayoutBarrier.dstAccessMask = 0;
+            presents ? VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        presentLayoutBarrier.dstAccessMask = presents ? VK_ACCESS_2_NONE : VK_ACCESS_2_TRANSFER_READ_BIT;
         presentLayoutBarrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        presentLayoutBarrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        presentLayoutBarrier.newLayout = presents ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         presentLayoutBarrier.image = acquiredImage.ImageHandle;
         presentLayoutBarrier.subresourceRange = {
             .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,

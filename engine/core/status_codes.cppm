@@ -28,6 +28,7 @@ export namespace Vulkyrie {
         NoSuitablePhysicalDeviceFound,
         FailedToQueryVulkanDeviceExtensions,
         FailedToFindRequiredVulkanDeviceExtension,
+        CannotCreateSurfaceWithoutWindowHandle,
         FailedToCreateSurface,
         FailedToQueryVulkanPhysicalDevices,
         FailedToQueryVulkanLogicalDevices,
@@ -67,6 +68,6 @@ export namespace Vulkyrie {
         FailedToCreateCommandPool,
         FailedToAllocateCommandBuffer,
         FailedToCreateVulkanWaitInfoForTimelineSemaphore,
-
+        FailedToReadbackVulkanImage,
     };
 } // namespace Vulkyrie

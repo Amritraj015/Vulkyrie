@@ -141,6 +141,9 @@ export namespace Vulkyrie::RendererTests {
         /** @brief Makes `MockContext::CreateImage` fail. */
         bool FailCreateImage = false;
 
+        /** @brief How many images `MockContext::CreateImage` creates before it fails. */
+        u32 MaxImages = std::numeric_limits<u32>::max();
+
         /** @brief Makes `MockSwapchain::Acquire` fail, as when the window was resized. */
         bool FailAcquire = false;
 
@@ -156,8 +159,8 @@ export namespace Vulkyrie::RendererTests {
         /** @brief If not empty, the size every swapchain gets, whatever it asks for, as when the window system decides. */
         Extent2D ImposedSize{};
 
-        /** @brief The size of the last image from `MockContext::CreateImage`. */
-        Extent2D LastImageSize{};
+        /** @brief What each image from `MockContext::CreateImage` was created with, in order. */
+        std::vector<TextureDescriptor> CreatedImages;
 
         /** @brief The VSync setting of the swapchain. */
         bool VSync = false;
@@ -237,14 +240,14 @@ export namespace Vulkyrie::RendererTests {
         }
 
         [[nodiscard]] std::expected<MockImage, StatusCode> CreateImage(const TextureDescriptor &descriptor) {
-            if (FailResourceCreates || (nullptr != pDisplay && pDisplay->FailCreateImage)) {
+            if (FailResourceCreates || (nullptr != pDisplay && (pDisplay->FailCreateImage || mImagesCreated >= pDisplay->MaxImages))) {
                 return std::unexpected(StatusCode::FailedToCreateVulkanImage);
             }
 
             ++mImagesCreated;
 
             if (nullptr != pDisplay) {
-                pDisplay->LastImageSize = Extent2D{ descriptor.Extents.Width, descriptor.Extents.Height };
+                pDisplay->CreatedImages.push_back(descriptor);
                 pDisplay->Record("CreateImage", mImagesCreated);
             }
 

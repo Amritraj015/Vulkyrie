@@ -19,7 +19,7 @@ something again after step 12.
 
 | Action | Files |
 |---|---|
-| Add | `engine/renderer/frame_packet.cppm`, `engine/renderer/frame_packet_builder.cppm`, `engine/renderer/gpu_types.cppm`, `engine/renderer/common/{range_allocator,geometry_pool,mirrored_buffer,readback_ring,instance_table,draw_groups}.cppm`, `engine/renderer/object_selection.{cppm,cpp}`, `engine/renderer/draw_list.{cppm,cpp}`, `engine/renderer/math/packing.cppm`, `engine/renderer/geometry/primitives.{cppm,cpp}`, `engine/renderer/passes/{instance_update_pass,select_objects_pass,mesh_pass,debug_line_pass}.cppm`, `engine/renderer/shaders/{instance_update,select_objects,mesh,debug_line}.slang`, `engine/renderer/shaders/shared/gpu_types.slang`, `tests/support/dense_scene.cppm`, `benchmarks/src/renderer/scene_benchmarks.cpp` |
+| Add | `engine/renderer/frame_packet.cppm`, `engine/renderer/frame_packet_builder.cppm`, `engine/renderer/gpu_types.cppm`, `engine/renderer/common/{range_allocator,geometry_pool,mirrored_buffer,readback_ring,instance_table,draw_groups}.cppm`, `engine/renderer/object_selection.{cppm,cpp}`, `engine/renderer/draw_list.{cppm,cpp}`, `engine/renderer/math/packing.cppm`, `engine/renderer/geometry/primitives.{cppm,cpp}`, `engine/renderer/passes/{instance_update_pass,select_objects_pass,mesh_pass,debug_line_pass}.cppm`, `engine/renderer/shaders/{instance_update,select_objects,mesh,debug_line}.slang`, `engine/renderer/shaders/shared/gpu_types.slang`, `tests/support/dense_scene.cppm`, `tests/src/support/gpu_test_fixture.{cppm,cpp}` ([one shared windowless renderer](../testing.md#rendering-without-a-window)), `benchmarks/src/renderer/scene_benchmarks.cpp` |
 | Change | `engine/renderer/renderer.cppm`, `renderer_impl.cppm`, `engine/renderer/shaders/shared/gpu_ptr.slang`, `engine/application/application.*`, `engine/vulkan/vulkan_{device_selection,command_list}.*`, `engine/rhi/capabilities.cppm`, `examples/sandbox/`, the mocks, `engine/vulkyrie.cppm` |
 | Delete | `engine/rhi/frame_packet.cppm` (`DrawItem` and today's `ViewInfo`), `engine/renderer/materials/lighting_props.cppm`, the triangle and quad passes |
 
@@ -285,8 +285,9 @@ VertexOutput vertexMain(uint vertexIndex : SV_VertexID, InstanceInput input)
 ### 13. Capture and counts
 
 `RequestCapture` copies the viewport into a buffer in that frame. `ReadbackRing` has one buffer per slot, read right
-after the slot's wait, so the result arrives two frames later without stalling. It replaces phase 1's `ReadBackForTest`.
-Remove the padding a row alignment adds. Picking uses the same ring in phase 11.
+after the slot's wait, so the result arrives two frames later without stalling. It replaces phase 1's
+`ReadbackColorImage` and `ReadbackImage`. Remove the padding a row alignment adds. Picking uses the same ring in
+phase 11.
 
 **The GPU's counts come back the same way:** objects tested, off screen, too small and drawn, draw commands, and
 triangles per level of detail. Add them to `RendererStatistics`. They're two frames old, which doesn't matter.

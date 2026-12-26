@@ -12,6 +12,7 @@ module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
 import tests.vulkan.function_override;
+import tests.vulkan.gpu_test_support;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
@@ -20,6 +21,7 @@ import vulkyrie.rhi.rhi_types;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
+using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
 
@@ -49,10 +51,9 @@ namespace {
             info.ValidationSettings.Enabled = enableValidation;
             mContext.emplace(info);
 
-            const StatusCode status = mContext->Initialize();
-            if (StatusCode::NoPhysicalDevicesFound == status || StatusCode::NoSuitablePhysicalDeviceFound == status) SKIP("No suitable GPU.");
+            SkipWithoutGpu(mContext->Initialize());
 
-            // Initialize stops at the pipeline, whose shaders aren't next to the tests. The device exists by then.
+            // Without the triangle's shaders in the working directory, Initialize stops at the pipeline. The device exists by then.
             REQUIRE(VK_NULL_HANDLE != mContext->Device());
         }
 

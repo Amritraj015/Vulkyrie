@@ -24,7 +24,7 @@ like: no crash, no validation message.
 | Action | Files |
 |---|---|
 | Delete | `engine/open_gl/`, `engine/renderer/backup/`, `examples/sandbox/src/sandbox_layer_*.h`, `sandbox_void_layer.h`, the old `.glsl` files in `examples/sandbox/src/assets/shaders/` |
-| Add | `engine/vulkan/vulkan_device_selection.{cppm,cpp}`, `tests/src/support/gpu_test_fixture.{cppm,cpp}` (one shared windowless renderer that collects validation messages) |
+| Add | `engine/vulkan/vulkan_device_selection.{cppm,cpp}`, `tests/src/vulkan/gpu_test_support.cppm` (skips a test on a machine without a GPU), `tests/src/vulkan/headless_tests.cpp` |
 | Change | `engine/vulkan/vulkan_{context,queue,swapchain,command_pool,command_list,backend,types,utilities}.*`, `engine/vulkan/vulkan_renderer.cpp`, `engine/renderer/renderer.cppm`, `renderer_impl.cppm`, `common/{frame_context,deletion_queue,device}.cppm`, `engine/rhi/backend_concepts.cppm`, `rhi_types.cppm`, `engine/application/application.{cppm,cpp}`, `engine/platform/platform.{cppm,cpp}`, `engine/core/graphics_api.cppm`, `tests/src/renderer/support/mock_backend.cppm`, `vcpkg.json`, `cmake/Dependencies.cmake`, the CMake files that name OpenGL |
 
 ## Steps
@@ -394,12 +394,26 @@ stateDiagram-v2
 
 ### 10. Run without a window
 
-- `DeviceCreationInfo::Headless`: no surface extensions, no swapchain extension, and selection doesn't require
-  presenting. `createInstance` also turns on the surface maintenance extensions from step 9, which need
-  `VK_KHR_surface`; leave them out too.
-- `Render` draws into an image of the configured size, and submits with no waits and no signals.
-- Add `CapturedImage ReadBackForTest()` for now: copy to a CPU-visible buffer, wait, return the pixels. Phase 6 replaces
-  it with `RequestCapture`.
+**Status: done**, 2026-12-25.
+
+- **`DeviceCreationInfo::Headless` decides, not the window handle.** No surface extensions, no swapchain extension, and
+  selection doesn't require presenting. `createInstance` also turns on the surface maintenance extensions from step 9,
+  which need `VK_KHR_surface`; leave them out too. With neither a window nor `Headless`, `Initialize` returns
+  `CannotCreateSurfaceWithoutWindowHandle`.
+- `InitializeContext` creates a colour image and a depth image of `FramebufferSize`, and no swapchain. Every frame draws
+  into the same colour image. `Render` submits with no waits and no signals, and a resize or a VSync change does nothing.
+- **`RecordTriangle` leaves the image ready to be copied instead of presented.** Its last barrier names the drawing stage
+  as well as the copy, because the next frame draws into the same image. Vulkan runs layout changes on one queue in
+  order, but [says not to rely on that to order anything
+  else](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-image-barrier-layout-transition-order).
+  Tests can't catch a missing stage here: the validation layer doesn't report it.
+- `RendererImpl::ReadbackColorImage()` returns a `CapturedImage`, for tests only: it copies to a CPU-visible buffer,
+  waits, and returns the pixels. It isn't part of `Renderer`, so apps can't call it. The Vulkan half is
+  `VulkanContext::ReadbackImage(image)`. Phase 6 replaces both with `RequestCapture`.
+- **Tests create their own device or renderer,** because many of them lose it, turn validation off or count its memory.
+  Only `swapchain_tests.cpp` still opens a window, so the other `[gpu]` tests run on a machine without a display.
+- The triangle's shaders are copied next to the tests, as for the editor. `headless_tests.cpp` finds them from any
+  working directory. Phase 2 deletes the copy.
 
 ### 11. Redesign `RendererBackend`
 
@@ -441,15 +455,15 @@ stateDiagram-v2
 | `tests/src/vulkan/device_selection_tests.cpp` | One missing feature at a time; scoring order; separate present family; headless requirements |
 | `tests/src/vulkan/instance_layers_tests.cpp` | An installed layer is enabled; a missing one is reported and skipped |
 | `tests/src/vulkan/vulkan_context_tests.cpp` | A context with no device can be destroyed; once marked lost, it stays lost, also when many threads mark it at once |
-| `tests/src/vulkan/queue_tests.cpp` `[gpu]` | Timeline values; every list, wait and signal arrives, even past the reserved space; a submit allocates nothing itself and keeps nothing from the one before; null semaphores are skipped; waiting ends after a failure and goes on after a timeout; every kind of failure marks the device lost; every role submits, even when roles share a GPU queue; validation errors are reported; objects are named with validation on or off. Uses a hidden window; move it to the shared fixture in step 10 |
+| `tests/src/vulkan/queue_tests.cpp` `[gpu]` | Timeline values; every list, wait and signal arrives, even past the reserved space; a submit allocates nothing itself and keeps nothing from the one before; null semaphores are skipped; waiting ends after a failure and goes on after a timeout; every kind of failure marks the device lost; every role submits, even when roles share a GPU queue; validation errors are reported; objects are named with validation on or off |
 | `tests/src/vulkan/swapchain_tests.cpp` `[gpu]` | The swapchain and its images store the size the window system chose, not the size asked for. Every result in the errors table, for acquire, present, the surface query and swapchain creation; a lost surface is replaced; a hidden window gives an empty swapchain and keeps an existing one; the swapchain is destroyed after its present fences and before its semaphores; 100 resizes with frames in between give no validation message; everything works without fences |
 | `tests/src/vulkan/image_conversion_tests.cpp` | The view type, image type and valid layer counts of every shape; usage bits; the create info of a 2D image, a cube map and a cube map array |
 | `tests/src/vulkan/resource_tests.cpp` `[gpu]` | A colour image, a depth image and a cube map array can be created and destroyed, with no validation messages; destroying a null image does nothing; the `GpuVram` tag returns to zero; the driver's size for a texture with default samples isn't 0 (bug 15). Write it in step 7. Phase 2 adds the other types |
 | `tests/src/renderer/common/deletion_queue_tests.cpp` | Bugs 3 and 14, with 2 and 3 frames in flight and 1, 4 and 16 workers; push after a skipped frame |
-| `tests/src/renderer/renderer_impl_tests.cpp` | Order of events, including [bug 2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait); failed acquire changes nothing; suboptimal still presents; a resize or VSync change only sets a flag, and the next frame recreates once; the depth image gets the swapchain's size; a window that is hidden, also at startup; a failed recreate is tried again; device lost |
+| `tests/src/renderer/renderer_impl_tests.cpp` | Order of events, including [bug 2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait); failed acquire changes nothing; suboptimal still presents; a resize or VSync change only sets a flag, and the next frame recreates once; the depth image gets the swapchain's size; a window that is hidden, also at startup; a failed recreate is tried again; device lost; without a window, every frame draws into one image of the configured size, and nothing is acquired or presented |
 | `tests/src/renderer/common/frame_context_tests.cpp` | A pool is reset on the first request of a frame and not again; an unused pool is never reset, and its list never begun, ended or returned; every (worker, queue) pair gets its own list; `Lists` keeps worker order; 16 threads ask at once; a failed reset still returns a list; no allocation after the first frame |
 | `tests/src/application/device_creation_info_tests.cpp` | Settings reach the renderer |
-| `tests/src/vulkan/headless_tests.cpp` `[gpu]` | Starts, draws the triangle, reads it back, shuts down, zero messages |
+| `tests/src/vulkan/headless_tests.cpp` `[gpu]` | Every pixel of the triangle, at four sizes, with one or several frames between two copies; a resize changes nothing; no surface or swapchain function is loaded; every way reading back can fail; starting with neither a window nor `Headless` fails. Each test also checks that there were no validation messages, up to and including shutdown, and that all GPU memory was given back |
 
 The tests in `tests/src/vulkan/` join the Vulkan library's module to reach its private code: see [Testing private
 modules](../testing.md#testing-private-modules).

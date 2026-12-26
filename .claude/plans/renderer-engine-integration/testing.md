@@ -59,7 +59,8 @@ for that header.
 ## Rendering without a window
 
 `DeviceCreationInfo::Headless = true` creates no surface and no swapchain. Everything else is the same code. The
-renderer draws into viewports, and `RequestCapture` brings the picture back.
+renderer draws into viewports, and `RequestCapture` brings the picture back. Until phase 6 adds both, it draws into one
+image, and `RendererImpl::ReadbackColorImage` brings that back; `tests/src/vulkan/headless_tests.cpp` shows how.
 
 This is how a test looks once viewports exist, from phase 6:
 
@@ -77,9 +78,11 @@ TEST_CASE("Renderer - A red quad fills the centre", "[gpu][renderer]") {
 }
 ```
 
-- **Choosing the driver.** `VULKYRIE_TEST_DEVICE=llvmpipe` picks the software driver, which is installed here and has
+- **Choosing the driver.** `VULKYRIE_DEVICE=llvmpipe` picks the software driver, which is installed here and has
   every feature this plan requires. Without it, the tests use the GPU the engine would choose.
-- **No driver:** `[gpu]` tests report themselves as skipped, with the reason. They must not pass silently.
+- **No driver:** `[gpu]` tests report themselves as skipped, with the reason. They must not pass silently. Pass what
+  starting Vulkan returned to `SkipWithoutGpu`, from `tests.vulkan.gpu_test_support`: it skips only if the machine is the
+  reason, and leaves every other failure to the test.
 - **Run on both** before finishing a phase. A test that passes only on the GPU is often a missing barrier.
 
 ## Validation

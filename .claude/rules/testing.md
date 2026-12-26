@@ -37,6 +37,8 @@ import std;
 ## Tests
 
 - Tag each test with its area, such as `[physics]`, `[jobs]` or `[vulkan]`.
+- Tag a test that needs a Vulkan driver `[gpu]` too, set `DeviceCreationInfo::Headless` unless it tests presenting, and call
+  `SkipWithoutGpu` (`tests/src/vulkan/gpu_test_support.cppm`) with what starting Vulkan returned.
 - A listener starts the job system for the whole run (`tests/src/jobs/jobs_test_listener.cpp`), so a test can use it
   without starting it.
 - `tests/CMakeLists.txt` leaves `renderer/frame_graph/frame_graph_resource_tests.cpp` out of the build until it is rewritten.

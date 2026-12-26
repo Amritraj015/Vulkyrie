@@ -18,9 +18,10 @@ document before working on it, and check `known-bugs.md` before trusting existin
 ## What works today
 
 The renderer draws one triangle. `RendererImpl<B>::Render()` runs the frame: recreate the swapchain if the window changed, wait,
-acquire, record, submit, present. Its frame graph has no passes yet, so `RecordTriangle` in `vulkan/vulkan_renderer.cpp` draws the
-picture until phase 3. Many classes are still stubs, and the editor's UI layer is empty. A green build proves the templates
-compile, not that anything renders: run the sandbox and the editor.
+acquire, record, submit, present. With `DeviceCreationInfo::Headless` it draws into its own image instead, without acquiring or
+presenting, and `[gpu]` tests read the picture back. Its frame graph has no passes yet, so `RecordTriangle` in
+`vulkan/vulkan_renderer.cpp` draws the picture until phase 3. Many classes are still stubs, and the editor's UI layer is empty.
+A green build proves the templates compile, not that anything renders: run the sandbox and the editor.
 
 ## Structure
 

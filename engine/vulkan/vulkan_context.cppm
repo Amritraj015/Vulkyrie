@@ -27,14 +27,20 @@ import :internal.vulkan_swapchain;
 
 namespace Vulkyrie {
 
+    /** @brief The Vulkan instance, the GPU and its queues. Creates and destroys GPU objects, and knows nothing about frames. */
     class VulkanContext final {
     public:
+        /** @brief Stores the settings. Nothing reaches the driver before `Initialize`.
+         * @param info The settings. The window must outlive the context. */
         explicit VulkanContext(const DeviceCreationInfo &info);
 
         VE_DELETE_MOVE_AND_COPY(VulkanContext);
 
+        /** @brief Waits for the GPU to finish, then destroys the device, the surface and the instance. Anything made with them must be gone
+         * by then. */
         ~VulkanContext();
 
+        /** @brief Returns whether `Initialize` succeeded. */
         [[nodiscard]] VE_INLINE bool ContextCreated() const noexcept {
             return mContextCreated;
         }
@@ -69,30 +75,37 @@ namespace Vulkyrie {
             return mValidationErrorCount.load(std::memory_order_relaxed);
         }
 
+        /** @brief Returns what the selected GPU supports, in terms that suit any graphics API. */
         [[nodiscard]] VE_INLINE const DeviceCapabilities &QueryCapabilities() const {
             return mCapabilities.ToDeviceCapabilities();
         }
 
+        /** @brief Returns what the selected GPU supports, in Vulkan's terms. */
         [[nodiscard]] VE_INLINE const VulkanDeviceCapabilities &GetVulkanDeviceCapabilities() const noexcept {
             return mCapabilities;
         }
 
+        /** @brief Returns the device, null before `Initialize`. */
         [[nodiscard]] VE_INLINE VkDevice Device() const noexcept {
             return mVkDevice;
         }
 
+        /** @brief Returns the selected GPU, null before `Initialize`. */
         [[nodiscard]] VE_INLINE VkPhysicalDevice PhysicalDevice() const noexcept {
             return mVkPhysicalDevice;
         }
 
+        /** @brief Returns the window's surface. Always null if headless. */
         [[nodiscard]] VE_INLINE VkSurfaceKHR Surface() const noexcept {
             return mVkSurface;
         }
 
+        /** @brief Returns the descriptor heap, which is empty so far. */
         [[nodiscard]] VE_INLINE VulkanDescriptorHeap Heap() const noexcept {
             return mHeap;
         }
 
+        /** @brief Returns the pipeline cache, which is always null so far. */
         [[nodiscard]] VE_INLINE VkPipelineCache PipelineCache() const noexcept {
             return mVkPipelineCache;
         }
@@ -103,6 +116,8 @@ namespace Vulkyrie {
             return mHostAllocator;
         }
 
+        /** @brief Creates the instance, the surface unless headless, the device, its queues and the triangle's pipeline. Call it once.
+         * @returns `Successful`, or the status code of the first step that failed. */
         StatusCode Initialize();
 
         /** @brief Creates an image, its memory, and one view of all its mips and layers.
@@ -111,18 +126,47 @@ namespace Vulkyrie {
          * @param descriptor The image to create. `Layers` must suit `Dimension`, and a cube map's width and height must be equal.
          * @returns The image, which `DestroyImage` must destroy, or the status code of the step that failed. */
         [[nodiscard]] std::expected<VulkanImage, StatusCode> CreateImage(const TextureDescriptor &descriptor);
+
+        // TODO: Not implemented yet. These create nothing and return a null object.
+        /** @brief Creates a buffer and its memory.
+         * @param descriptor The buffer to create. */
         [[nodiscard]] std::expected<VulkanBuffer, StatusCode> CreateBuffer(const BufferDescriptor &descriptor);
+
+        /** @brief Creates a sampler.
+         * @param descriptor The sampler to create. */
         [[nodiscard]] std::expected<VulkanSampler, StatusCode> CreateSampler(const SamplerDescriptor &descriptor);
+
+        /** @brief Creates a shader module.
+         * @param blob The compiled shader. */
         [[nodiscard]] std::expected<VulkanShaderModule, StatusCode> CreateShaderModule(const ShaderBlob &blob);
+
+        /** @brief Creates a pipeline that draws.
+         * @param descriptor The pipeline to create. */
         [[nodiscard]] std::expected<VulkanPipeline, StatusCode> CreateGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor);
+
+        /** @brief Creates a pipeline that computes.
+         * @param descriptor The pipeline to create. */
         [[nodiscard]] std::expected<VulkanPipeline, StatusCode> CreateComputePipeline(const ComputePipelineDescriptor &descriptor);
 
         /** @brief Destroys an image, its view and its memory at once, so the GPU must be finished with it.
          * @param image An image from `CreateImage`, never one of the swapchain's. A null image is ignored. */
         void DestroyImage(VulkanImage image);
+
+        // TODO: Not implemented yet. These do nothing.
+        /** @brief Destroys a buffer and its memory at once, so the GPU must be finished with it.
+         * @param buffer A buffer from `CreateBuffer`. */
         void DestroyBuffer(VulkanBuffer buffer);
+
+        /** @brief Destroys a sampler at once, so the GPU must be finished with it.
+         * @param sampler A sampler from `CreateSampler`. */
         void DestroySampler(VulkanSampler sampler);
+
+        /** @brief Destroys a shader module. Pipelines made from it still work.
+         * @param shaderModule A module from `CreateShaderModule`. */
         void DestroyShaderModule(VulkanShaderModule shaderModule);
+
+        /** @brief Destroys a pipeline at once, so the GPU must be finished with it.
+         * @param pipeline A pipeline from `CreateGraphicsPipeline` or `CreateComputePipeline`. */
         void DestroyPipeline(VulkanPipeline pipeline);
 
         /** @brief Returns what an image of this shape costs, straight from the driver.
@@ -141,7 +185,7 @@ namespace Vulkyrie {
         /** @brief Blocks until the GPU has finished all its work. Uses every queue, so only call it from the thread that created them. */
         void WaitIdle() const;
 
-        /** @brief Replaces the window's surface. The old one's swapchain must be destroyed first.
+        /** @brief Replaces the window's surface. The old one's swapchain must be destroyed first. Never call it if headless.
          * @returns `Successful`, or `FailedToCreateSurface`, which leaves no surface. */
         [[nodiscard]] StatusCode RecreateSurface();
 
@@ -160,45 +204,85 @@ namespace Vulkyrie {
          * otherwise, even if this machine can't store names. */
         StatusCode SetDebugName(StaticString name, VkObjectType objectType, u64 objectHandle);
 
-        // TODO: remove this.
+        // -----------------------------------------------------------------------------------------------
+        // TODO: The following methods are temporary, only meant for testing, remove them once done.
         /** @brief Returns the triangle's pipeline. Only for `RecordTriangle`. */
         [[nodiscard]] VE_INLINE VkPipeline GetGraphicsPipeline() const noexcept {
             return mVkGraphicsPipeline;
         }
 
+        /** @brief Copies an image to the CPU, and waits for the graphics queue. Submits, so only call it from the thread that created the
+         * queues.
+         * @param image A BGRA8 image created with `TextureUsage::CopySrc`, in the layout for copying from it.
+         * @returns The picture, `FailedToCreateCommandPool`, `FailedToAllocateCommandBuffer`, or `FailedToReadbackVulkanImage` if the image is
+         * null or the copy failed. */
+        [[nodiscard]] std::expected<CapturedImage, StatusCode> ReadbackImage(VulkanImage image);
+        // -----------------------------------------------------------------------------------------------
+
     private:
+        /** @brief Counts the driver's own CPU memory. Declared first, so that it outlives everything created with it. */
         VulkanHostAllocator mHostAllocator{};
+
+        /** @brief What the selected GPU supports. */
         VulkanDeviceCapabilities mCapabilities{};
+
+        /** @brief What the context was created with. */
         DeviceCreationInfo mDeviceCreationInfo;
+
+        /** @brief What a GPU must support to be selected. */
         DeviceRequirements mDeviceRequirements{};
+
+        /** @brief What the validation layer checks. */
         ValidationConfig mValidationConfig{};
 
-        /** @brief Atomic because the layer reports from whichever thread made the call. */
+        /** @brief How many errors the validation layer has reported. Atomic because the layer reports from whichever thread made the call. */
         std::atomic<u32> mValidationErrorCount{ 0 };
 
+        /** @brief Vulkan itself, before any GPU is chosen. */
         VkInstance mVkInstance{ VK_NULL_HANDLE };
+
+        /** @brief Passes validation messages to the log. Null without validation. */
         VkDebugUtilsMessengerEXT mVkDebugMessenger{ VK_NULL_HANDLE };
+
+        /** @brief The window's surface. Null if headless. */
         VkSurfaceKHR mVkSurface{ VK_NULL_HANDLE };
+
+        /** @brief The selected GPU. */
         VkPhysicalDevice mVkPhysicalDevice{ VK_NULL_HANDLE };
+
+        /** @brief The connection to the selected GPU. */
         VkDevice mVkDevice{ VK_NULL_HANDLE };
 
+        /** @brief Draws and presents. */
         VulkanQueue mGraphicsQueue{ QueueType::Graphics };
+
+        /** @brief Runs compute work. */
         VulkanQueue mComputeQueue{ QueueType::Compute };
+
+        /** @brief Copies. */
         VulkanQueue mTransferQueue{ QueueType::Transfer };
 
+        /** @brief Hands out GPU memory. */
         VmaAllocator mVmaAllocator{ VK_NULL_HANDLE };
 
         // ------------------------------------
         // TODO: May need to remove these from here.
+        /** @brief Builds the triangle's pipeline. */
         VulkanPipelineBuilder mPipelineBuilder{ this };
 
         // TODO: Shader modules.
+        /** @brief Empty so far. */
         VulkanDescriptorHeap mHeap{};
+
+        /** @brief The triangle's shaders and pipeline. */
         VkShaderModule mVkVertexShaderModule{ VK_NULL_HANDLE };
         VkShaderModule mVkFragmentShaderModule{ VK_NULL_HANDLE };
         VkPipeline mVkGraphicsPipeline{ VK_NULL_HANDLE };
+
+        /** @brief Always null so far. */
         VkPipelineCache mVkPipelineCache{ VK_NULL_HANDLE };
 
+        /** @brief Whether `Initialize` succeeded. */
         bool mContextCreated{ false };
 
         /** @brief Whether the instance has `VK_KHR_surface_maintenance1`, which the KHR device extension for present fences needs. */
@@ -210,14 +294,26 @@ namespace Vulkyrie {
         /** @brief Whether the device was created with either extension for present fences. */
         bool mHasPresentFences{ false };
 
-        /** @brief Atomic because every thread that records commands can fail. */
+        /** @brief Whether rendering must stop, for good. Atomic because every thread that records commands can fail. */
         std::atomic<bool> mDeviceLost{ false };
 
+        // The steps of `Initialize`, in order. Each needs the ones before it, and returns `Successful` or why it failed.
+        /** @brief Loads Vulkan and creates the instance, with the validation layer if it's wanted and installed. */
         StatusCode createInstance();
+
+        /** @brief Creates the window's surface. Fails without a window, so a headless context skips it. */
         StatusCode createSurface();
+
+        /** @brief Selects the best GPU that meets `mDeviceRequirements`. */
         StatusCode selectPhysicalDevice();
+
+        /** @brief Creates the device and its queues. */
         StatusCode createLogicalDevice();
+
+        /** @brief Creates `mVmaAllocator`. */
         StatusCode initializeVulkanMemoryAllocator();
+
+        /** @brief Creates the triangle's shaders and pipeline, from files in the working directory. */
         StatusCode createGraphicsPipeline();
 
         /** @brief Destroys the surface, if there is one. Its swapchain must be destroyed first. */

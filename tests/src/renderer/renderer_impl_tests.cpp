@@ -10,6 +10,8 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.renderer_impl;
+import vulkyrie.rhi.formats;
+import vulkyrie.rhi.resource_types;
 import vulkyrie.rhi.rhi_types;
 
 using namespace Vulkyrie;
@@ -25,15 +27,17 @@ namespace Vulkyrie::RendererTests {
     /** @brief What the renderer passed to `RecordTriangle` last. */
     struct RecordedTriangle final {
         static inline const MockCommandList *sList{ nullptr };
-        static inline u32 sWindowImage{ 0 };
+        static inline bool sPresents{ false };
+        static inline u32 sColorImage{ 0 };
         static inline u32 sDepthImage{ 0 };
         static inline u32 sEndsWhileRecording{ 0 };
     };
 
     /** @brief Stands in for the Vulkan backend's function. The renderer finds it through the types of its arguments. */
-    void RecordTriangle(MockCommandList &list, MockContext &, const MockImage &windowImage, const MockImage &depthImage) {
+    void RecordTriangle(bool presents, MockCommandList &list, MockContext &, const MockImage &colorImage, const MockImage &depthImage) {
         RecordedTriangle::sList = &list;
-        RecordedTriangle::sWindowImage = windowImage.Id;
+        RecordedTriangle::sPresents = presents;
+        RecordedTriangle::sColorImage = colorImage.Id;
         RecordedTriangle::sDepthImage = depthImage.Id;
         RecordedTriangle::sEndsWhileRecording = list.Ends;
     }
@@ -57,6 +61,17 @@ namespace {
         return info;
     }
 
+    /** @brief Returns the settings for a 640x480 renderer without a window that `display` records.
+     * @param display Must outlive the renderer. */
+    [[nodiscard]] DeviceCreationInfo headlessInfo(MockDisplay &display) {
+        DeviceCreationInfo info{};
+        info.WindowHandle = WindowHandle{ nullptr, &display };
+        info.FramebufferSize = Extent2D{ 640, 480 };
+        info.Headless = true;
+
+        return info;
+    }
+
     /** @brief Returns the events so far, and forgets them. */
     [[nodiscard]] Events eventsOf(MockDisplay &display) {
         return std::exchange(display.Events, {});
@@ -66,7 +81,7 @@ namespace {
 
 TEST_CASE("RendererImpl - renders with any number of workers", "[renderer]") {
     const u32 workerCount = GENERATE(1U, 4U, 16U);
-    RendererImpl<MockParallelBackend> renderer{ DeviceCreationInfo{ .WorkerCount = workerCount } };
+    RendererImpl<MockParallelBackend> renderer{ DeviceCreationInfo{ .WorkerCount = workerCount, .Headless = true } };
     REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
 
     for (u32 frame = 0; frame < MockParallelBackend::kFramesInFlight * 3; ++frame) {
@@ -110,7 +125,8 @@ TEST_CASE("RendererImpl - ends the frame's list before submitting it", "[rendere
         REQUIRE(display.SubmittedLists == std::vector<usize>(frame + 1, 1));
         REQUIRE(RecordedTriangle::sList->Ends == RecordedTriangle::sEndsWhileRecording + 1);
         REQUIRE(RecordedTriangle::sList->Begins == RecordedTriangle::sList->Ends);
-        REQUIRE(RecordedTriangle::sWindowImage == frame % 3 + 1);
+        REQUIRE(RecordedTriangle::sPresents);
+        REQUIRE(RecordedTriangle::sColorImage == frame % 3 + 1);
         REQUIRE(RecordedTriangle::sDepthImage == 1);
     }
 }
@@ -187,8 +203,8 @@ TEST_CASE("RendererImpl - a resize or a VSync change does nothing until the next
         REQUIRE(renderer.Render() == FrameResult::Rendered);
         REQUIRE(display.Events.front() == "Recreate(300)");
         REQUIRE_FALSE(display.VSync);
-        REQUIRE(display.LastImageSize.Width == 300);
-        REQUIRE(display.LastImageSize.Height == 200);
+        REQUIRE(display.CreatedImages.back().Extents.Width == 300);
+        REQUIRE(display.CreatedImages.back().Extents.Height == 200);
     }
 
     SECTION("VSync turned on") {
@@ -222,14 +238,14 @@ TEST_CASE("RendererImpl - the depth image has the size the window system chose, 
 
     RendererImpl<MockBackend> renderer{ windowedInfo(display) };
     REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
-    REQUIRE(display.LastImageSize.Width == 1280);
-    REQUIRE(display.LastImageSize.Height == 960);
+    REQUIRE(display.CreatedImages.back().Extents.Width == 1280);
+    REQUIRE(display.CreatedImages.back().Extents.Height == 960);
 
     display.ImposedSize = Extent2D{ 200, 150 };
     renderer.OnFrameBufferResized(Extent2D{ 100, 75 });
     REQUIRE(renderer.Render() == FrameResult::Rendered);
-    REQUIRE(display.LastImageSize.Width == 200);
-    REQUIRE(display.LastImageSize.Height == 150);
+    REQUIRE(display.CreatedImages.back().Extents.Width == 200);
+    REQUIRE(display.CreatedImages.back().Extents.Height == 150);
 }
 
 TEST_CASE("RendererImpl - skips every frame while the window is hidden", "[renderer]") {
@@ -344,11 +360,9 @@ TEST_CASE("RendererImpl - reports a lost device in the frame that loses it", "[r
 
 TEST_CASE("RendererImpl - submits without a window, but acquires and presents nothing", "[renderer]") {
     MockDisplay display;
-    DeviceCreationInfo info{};
-    info.WindowHandle = WindowHandle{ nullptr, &display };
-
-    RendererImpl<MockBackend> renderer{ info };
+    RendererImpl<MockBackend> renderer{ headlessInfo(display) };
     REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+    display.Events.clear();
 
     // Neither has a swapchain to change.
     renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
@@ -359,6 +373,57 @@ TEST_CASE("RendererImpl - submits without a window, but acquires and presents no
     }
 
     REQUIRE(eventsOf(display) == Events{ "Wait(0)", "Submit(1)", "Wait(0)", "Submit(2)", "Wait(1)", "Submit(3)" });
+}
+
+TEST_CASE("RendererImpl - without a window, draws every frame into its own image", "[renderer]") {
+    MockDisplay display;
+
+    {
+        RendererImpl<MockTriangleBackend> renderer{ headlessInfo(display) };
+        REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+        REQUIRE(eventsOf(display) == Events{ "CreateImage(1)", "CreateImage(2)" });
+
+        for (u32 frame = 0; frame < 4; ++frame) {
+            CAPTURE(frame);
+            REQUIRE(renderer.Render() == FrameResult::Rendered);
+
+            REQUIRE(display.SubmittedLists == std::vector<usize>(frame + 1, 1));
+            REQUIRE_FALSE(RecordedTriangle::sPresents);
+            REQUIRE(RecordedTriangle::sDepthImage == 1);
+            REQUIRE(RecordedTriangle::sColorImage == 2);
+        }
+
+        display.Events.clear();
+    }
+
+    std::ranges::sort(display.Events);
+    REQUIRE(display.Events == Events{ "DestroyImage(1)", "DestroyImage(2)" });
+}
+
+TEST_CASE("RendererImpl - without a window, creates images of the configured size that can be drawn into and copied", "[renderer]") {
+    MockDisplay display;
+    RendererImpl<MockBackend> renderer{ headlessInfo(display) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    const Extent3D size{ 640, 480, 1 };
+    const TextureDescriptor depth{ .Extents = size, .Format = Format::D32Float, .Usage = TextureUsage::DepthStencil };
+    const TextureDescriptor color{ .Extents = size, .Format = Format::BGRA8Unorm, .Usage = TextureUsage::RenderTarget | TextureUsage::CopySrc };
+
+    REQUIRE(display.CreatedImages == std::vector{ depth, color });
+}
+
+TEST_CASE("RendererImpl - without a window, reports a device lost by a submit", "[renderer]") {
+    MockDisplay display;
+    RendererImpl<MockBackend> renderer{ headlessInfo(display) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+    display.Events.clear();
+    display.LoseDeviceAt = "Submit";
+
+    REQUIRE(renderer.Render() == FrameResult::DeviceLost);
+    REQUIRE(eventsOf(display) == Events{ "Wait(0)", "Submit(1)" });
+
+    REQUIRE(renderer.Render() == FrameResult::DeviceLost);
+    REQUIRE(display.Events.empty());
 }
 
 TEST_CASE("RendererImpl - keeps exactly one depth image through any number of resizes", "[renderer]") {
@@ -397,4 +462,27 @@ TEST_CASE("RendererImpl - doesn't start without a depth image", "[renderer]") {
     RendererImpl<MockBackend> renderer{ windowedInfo(display) };
     REQUIRE(renderer.InitializeContext() == StatusCode::FailedToCreateVulkanImage);
     REQUIRE(display.Events.empty());
+}
+
+TEST_CASE("RendererImpl - without a window, doesn't start if either image can't be created", "[renderer]") {
+    MockDisplay display;
+
+    SECTION("the first") {
+        display.MaxImages = 0;
+        RendererImpl<MockBackend> renderer{ headlessInfo(display) };
+        REQUIRE(renderer.InitializeContext() == StatusCode::FailedToCreateVulkanImage);
+        REQUIRE(display.Events.empty());
+    }
+
+    SECTION("the second, which leaves the first to be destroyed with the renderer") {
+        display.MaxImages = 1;
+
+        {
+            RendererImpl<MockBackend> renderer{ headlessInfo(display) };
+            REQUIRE(renderer.InitializeContext() == StatusCode::FailedToCreateVulkanImage);
+            REQUIRE(eventsOf(display) == Events{ "CreateImage(1)" });
+        }
+
+        REQUIRE(display.Events == Events{ "DestroyImage(1)" });
+    }
 }

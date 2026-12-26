@@ -27,8 +27,14 @@ import vulkyrie.rhi.resource_types;
 
 export namespace Vulkyrie {
 
+    /** @brief The frame loop, for any graphics API.
+     *
+     * Draws into the window's swapchain, or into an image of its own if `DeviceCreationInfo::Headless` is set.
+     * @tparam B The graphics API to draw with. */
     template <RendererBackend B> class RendererImpl final : public Renderer {
     public:
+        /** @brief Stores the settings. Nothing reaches the GPU before `InitializeContext`.
+         * @param info The settings. The window must outlive the renderer. */
         explicit RendererImpl(const DeviceCreationInfo &info)
             : mDeviceCreationInfo(info)
             , mDevice(info)
@@ -38,18 +44,28 @@ export namespace Vulkyrie {
 
         VE_DELETE_MOVE_AND_COPY(RendererImpl);
 
+        /** @brief Waits for the GPU to finish, then destroys everything. */
         ~RendererImpl() override {
             if (mDevice.ContextCreated()) {
                 mDevice.WaitIdle();
 
+                mDevice.Context().DestroyImage(mColorImage);
                 mDevice.Context().DestroyImage(mDepthImage);
             }
         }
 
+        /** @brief Selects a GPU, then creates the swapchain and the images to draw into.
+         * @returns `Successful`, or the status code of the first step that failed. */
         [[nodiscard]] StatusCode InitializeContext() override {
             VE_RETURN_ON_FAILURE(mDevice.Context().Initialize());
 
-            if (nullptr != mDeviceCreationInfo.WindowHandle.NativeWindow) {
+            if (mDeviceCreationInfo.Headless) {
+                // In headless mode, use the provided image extents for creating the color and depth images.
+                const Extent2D extents = mDeviceCreationInfo.FramebufferSize;
+
+                VE_RETURN_ON_FAILURE(createDepthImage(extents));
+                VE_RETURN_ON_FAILURE(createColorImage(extents));
+            } else {
                 auto swapchain = B::Swapchain::Create(&mDevice.Context(), mDeviceCreationInfo.FramebufferSize, mDeviceCreationInfo.EnableVSync);
 
                 if (!swapchain.has_value()) {
@@ -58,13 +74,14 @@ export namespace Vulkyrie {
 
                 mSwapchain = std::move(*swapchain);
 
+                // In present mode, use the swapchain extents to create the depth image.
                 const Extent2D extents = mSwapchain->GetExtents();
 
                 // A hidden window has no size yet, so `Render` keeps trying until it does.
                 if (0 == extents.Width || 0 == extents.Height) {
                     mSwapchainDirty = true;
                 } else {
-                    VE_RETURN_ON_FAILURE(createDepthImage());
+                    VE_RETURN_ON_FAILURE(createDepthImage(extents));
                 }
             }
 
@@ -75,24 +92,32 @@ export namespace Vulkyrie {
             return StatusCode::Successful;
         }
 
+        /** @brief Returns the graphics API of the backend. */
         [[nodiscard]] VE_INLINE GraphicsAPI BackendType() const noexcept override {
             return B::kType;
         }
 
+        /** @brief Returns what the selected GPU supports. */
         [[nodiscard]] VE_INLINE const DeviceCapabilities &QueryCapabilities() const override {
             return mDevice.QueryCapabilities();
         }
 
+        /** @brief Makes the next frame recreate the swapchain. Does nothing if headless: that image keeps its size.
+         * @param extents The size in pixels. 0x0 while the window is hidden. */
         void OnFrameBufferResized(Extent2D extents) noexcept override {
             mDeviceCreationInfo.FramebufferSize = extents;
             mSwapchainDirty = true;
         }
 
+        /** @brief Makes the next frame recreate the swapchain. Does nothing if headless.
+         * @param enable True to wait for the display's refresh when presenting. */
         void SetVSync(bool enable) noexcept override {
             mDeviceCreationInfo.EnableVSync = enable;
             mSwapchainDirty = true;
         }
 
+        /** @brief Draws one frame, and presents it if there is a window.
+         * @returns What happened to the frame. A skipped frame changes nothing. */
         FrameResult Render() override {
             // If the device is lost, we can't do anything,
             // so let the application know immediately.
@@ -111,7 +136,7 @@ export namespace Vulkyrie {
             queue.WaitValue(mSlotTarget[slot]);
 
             // Try and acquire the swapchain image:
-            // stays empty without a window,
+            // stays empty if headless,
             // and `Submit` skips its null semaphores.
             typename B::Swapchain::AcquiredImage image{};
 
@@ -140,9 +165,11 @@ export namespace Vulkyrie {
             // TODO: This is temporary for testing purposes,
             // TODO: Will need to remove this once the renderer is more generic.
             if constexpr (GraphicsAPI::Vulkan == B::kType) {
-                if (mSwapchain.has_value()) {
-                    RecordTriangle(frame.AcquireCommandList(0, QueueType::Graphics), mDevice.Context(), image.Image, mDepthImage);
-                }
+                RecordTriangle(!mDeviceCreationInfo.Headless,
+                               frame.AcquireCommandList(0, QueueType::Graphics),
+                               mDevice.Context(),
+                               mDeviceCreationInfo.Headless ? mColorImage : image.Image,
+                               mDepthImage);
             }
 
             frame.EndFrame();
@@ -162,36 +189,57 @@ export namespace Vulkyrie {
             return mDevice.DeviceLost() ? FrameResult::DeviceLost : FrameResult::Rendered;
         }
 
+        /** @brief Blocks until the GPU has finished all its work. */
         VE_INLINE void WaitIdle() override {
             mDevice.WaitIdle();
         }
 
+        /** @brief Returns whether rendering has stopped for good. */
         [[nodiscard]] VE_INLINE bool DeviceLost() const noexcept override {
             return mDevice.DeviceLost();
         }
 
+        /** @brief Returns the frame count and what the last frame cost. */
         [[nodiscard]] VE_INLINE const RendererStatistics &GetStatistics() const noexcept override {
             return mStats;
         }
 
+        /** @brief Returns whether the GPU is ready to use. */
         [[nodiscard]] VE_INLINE bool ContextCreated() const noexcept override {
             return mDevice.ContextCreated();
+        }
+
+        // TODO: Temporary: only for testing.
+        /** @brief Copies the last frame to the CPU, and waits for it. Only call it if headless, after at least one `Render`: before that,
+         * the image holds nothing and isn't ready to be copied.
+         * @returns The picture, or why it couldn't be copied. Always fails with a window. */
+        [[nodiscard]] std::expected<CapturedImage, StatusCode> ReadbackColorImage() {
+            return mDevice.Context().ReadbackImage(mColorImage);
         }
 
     private:
         /** @brief What the renderer was created with. Its window, size and VSync setting create the swapchain. */
         DeviceCreationInfo mDeviceCreationInfo;
 
+        /** @brief The GPU, and what lives as long as it does. */
         Device<B> mDevice;
 
-        /** @brief Empty without a window. Declared after `mDevice`, so that it is destroyed first. */
+        /** @brief Empty if headless. Declared after `mDevice`, so that it is destroyed first. */
         std::optional<typename B::Swapchain> mSwapchain;
 
-        /** @brief Always the size of the swapchain. Null without one. */
+        /** @brief Always the size of the image being drawn into. Null while the window has been hidden since startup. */
         typename B::Image mDepthImage{};
 
+        /** @brief What a headless renderer draws into, every frame. Null with a window. */
+        typename B::Image mColorImage{};
+
+        /** @brief What `GetStatistics` returns. */
         RendererStatistics mStats;
+
+        /** @brief Rebuilt every frame. Has no passes yet. */
         FrameGraph<B> mFrameGraph;
+
+        /** @brief The command lists of each frame in flight, indexed by slot. */
         std::array<FrameContext<B>, B::kFramesInFlight> mFrames;
 
         /** @brief What `Submit` returned for each slot's last frame. Reaching it means that the GPU has finished with the slot. 0 has
@@ -215,14 +263,15 @@ export namespace Vulkyrie {
             return std::array<FrameContext<B>, sizeof...(TSlots)>{ FrameContext<B>{ context, static_cast<u32>(TSlots), info.WorkerCount, 0 }... };
         }
 
-        /** @brief Replaces the depth image with one the size of the swapchain. The GPU must be finished with the old one.
+        /** @brief Replaces the depth image. The GPU must be finished with the old one.
+         * @param extents The size in pixels.
          * @returns `Successful`, or why it couldn't be created, which leaves no depth image. */
-        [[nodiscard]] StatusCode createDepthImage() {
+        [[nodiscard]] StatusCode createDepthImage(Extent2D extents) {
             mDevice.Context().DestroyImage(mDepthImage);
             mDepthImage = {};
 
             const auto image = mDevice.Context().CreateImage(TextureDescriptor{
-                .Extents = Extent3D{ mSwapchain->GetExtents(), 1 },
+                .Extents = Extent3D{ extents, 1 },
                 .Format = Format::D32Float,
                 .Usage = TextureUsage::DepthStencil,
             });
@@ -236,9 +285,31 @@ export namespace Vulkyrie {
             return StatusCode::Successful;
         }
 
+        /** @brief Replaces the color image. The GPU must be finished with the old one.
+         * @param extents The size in pixels.
+         * @returns `Successful`, or why it couldn't be created, which leaves no color image. */
+        [[nodiscard]] StatusCode createColorImage(Extent2D extents) {
+            mDevice.Context().DestroyImage(mColorImage);
+            mColorImage = {};
+
+            const auto image = mDevice.Context().CreateImage(TextureDescriptor{
+                .Extents = Extent3D{ extents, 1 },
+                .Format = Format::BGRA8Unorm,
+                .Usage = TextureUsage::RenderTarget | TextureUsage::CopySrc,
+            });
+
+            if (!image.has_value()) {
+                return image.error();
+            }
+
+            mColorImage = *image;
+
+            return StatusCode::Successful;
+        }
+
         /** @brief Recreates the swapchain and the depth image if the swapchain is dirty.
-         * @returns False if this frame can't be drawn, because the window is hidden or something failed. True otherwise, also without a
-         * window. */
+         * @returns False if this frame can't be drawn, because the window is hidden or something failed. True otherwise, also if
+         * headless. */
         [[nodiscard]] bool updateSwapchain() {
             // If the swapchain does not exist or is not dirty, we don't need to do anything.
             if (!mSwapchain.has_value() || !mSwapchainDirty) {
@@ -251,7 +322,7 @@ export namespace Vulkyrie {
             }
 
             // Let's try to re-create the depth image as well.
-            if (StatusCode::Successful != createDepthImage()) {
+            if (StatusCode::Successful != createDepthImage(mSwapchain->GetExtents())) {
                 return false;
             }
 

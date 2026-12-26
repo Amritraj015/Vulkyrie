@@ -182,6 +182,9 @@ namespace Vulkyrie {
     VulkanContext::VulkanContext(const DeviceCreationInfo &info)
         : mDeviceCreationInfo(info)
         , mValidationConfig(createValidationConfig(mDeviceCreationInfo)) {
+
+        // Turn off presentation if we are in headless mode.
+        mDeviceRequirements.RequirePresent = !mDeviceCreationInfo.Headless;
     }
 
     VulkanContext::~VulkanContext() {
@@ -248,8 +251,10 @@ namespace Vulkyrie {
         // Create Vulkan instance.
         VE_RETURN_ON_FAILURE(createInstance());
 
-        // Try to create Window surface.
-        VE_RETURN_ON_FAILURE(createSurface());
+        // Try to create Window surface if presentation is required.
+        if (mDeviceRequirements.RequirePresent) {
+            VE_RETURN_ON_FAILURE(createSurface());
+        }
 
         // Try and select suitable physical device.
         VE_RETURN_ON_FAILURE(selectPhysicalDevice());
@@ -436,6 +441,83 @@ namespace Vulkyrie {
         return StatusCode::Successful;
     }
 
+    std::expected<CapturedImage, StatusCode> VulkanContext::ReadbackImage(VulkanImage image) {
+        const u32 width = image.Extents.Width;
+        const u32 height = image.Extents.Height;
+
+        auto expectedPool = VulkanCommandPool::Create(this, QueueType::Graphics, 1);
+
+        if (!expectedPool.has_value()) {
+            return std::unexpected(expectedPool.error());
+        }
+
+        auto *list = expectedPool->Acquire();
+
+        if (nullptr == list) {
+            return std::unexpected(StatusCode::FailedToAllocateCommandBuffer);
+        }
+
+        // A buffer the CPU can read.
+        VkBufferCreateInfo bufferInfo{};
+        bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bufferInfo.size = u64{ width } * height * sizeof(Rgba8);
+        bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+
+        VmaAllocationCreateInfo allocationCreateInfo{};
+        allocationCreateInfo.usage = VMA_MEMORY_USAGE_AUTO;
+        allocationCreateInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VmaAllocation allocation = VK_NULL_HANDLE;
+        VmaAllocationInfo allocationInfo{};
+
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vmaCreateBuffer(mVmaAllocator, &bufferInfo, &allocationCreateInfo, &buffer, &allocation, &allocationInfo),
+                                           StatusCode::FailedToReadbackVulkanImage);
+
+        VkBufferImageCopy region{};
+        region.imageSubresource = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1 };
+        region.imageExtent = { .width = width, .height = height, .depth = 1 };
+
+        // Lets the CPU see what the copy wrote.
+        VkMemoryBarrier2 toCpu{};
+        toCpu.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        toCpu.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        toCpu.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        toCpu.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+        toCpu.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+
+        VkDependencyInfo dependency{};
+        dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependency.memoryBarrierCount = 1;
+        dependency.pMemoryBarriers = &toCpu;
+
+        list->Begin();
+        {
+            vkCmdCopyImageToBuffer(list->Handle(), image.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
+            vkCmdPipelineBarrier2(list->Handle(), &dependency);
+        }
+        list->End();
+
+        const std::array<const VulkanCommandList *, 1> lists{ list };
+        mGraphicsQueue.WaitValue(mGraphicsQueue.Submit(lists, {}, {}));
+
+        if (DeviceLost() || VK_SUCCESS != vmaInvalidateAllocation(mVmaAllocator, allocation, 0, VK_WHOLE_SIZE)) {
+            vmaDestroyBuffer(mVmaAllocator, buffer, allocation);
+            return std::unexpected(StatusCode::FailedToReadbackVulkanImage);
+        }
+
+        CapturedImage captured{ .Extents = Extent2D{ width, height }, .Pixels = std::vector<Rgba8>(usize(width) * height) };
+        std::memcpy(captured.Pixels.data(), allocationInfo.pMappedData, captured.Pixels.size() * sizeof(Rgba8));
+        vmaDestroyBuffer(mVmaAllocator, buffer, allocation);
+
+        // The image is BGRA.
+        for (Rgba8 &pixel : captured.Pixels) {
+            std::swap(pixel.R, pixel.B);
+        }
+
+        return captured;
+    }
+
     StatusCode VulkanContext::createInstance() {
         // Try to initialize Volk.
         VE_VK_RETURN_STATUS_ON_FAILURE(volkInitialize(), StatusCode::FailedToInitializeVolk);
@@ -453,8 +535,12 @@ namespace Vulkyrie {
         RendererVector<VkExtensionProperties> availableExtensions;
         VE_RETURN_ON_FAILURE(getAvailableInstanceExtensions(layers.Enabled, availableExtensions));
 
-        RendererVector<const char *> instanceExtensions = getRequiredInstanceExtensions();
-        VE_RETURN_ON_FAILURE(validateRequiredInstanceExtensions(availableExtensions, instanceExtensions));
+        RendererVector<const char *> instanceExtensions{};
+
+        if (mDeviceRequirements.RequirePresent) {
+            instanceExtensions = getRequiredInstanceExtensions();
+            VE_RETURN_ON_FAILURE(validateRequiredInstanceExtensions(availableExtensions, instanceExtensions));
+        }
 
         // Carries object names in every build, and validation messages when validation is on.
         const bool hasDebugUtils = hasExtension(availableExtensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
@@ -466,7 +552,7 @@ namespace Vulkyrie {
         }
 
         // For present fences. createLogicalDevice looks for the device's half.
-        if (hasExtension(availableExtensions, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) {
+        if (mDeviceRequirements.RequirePresent && hasExtension(availableExtensions, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) {
             mHasSurfaceMaintenanceKHR = hasExtension(availableExtensions, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
             mHasSurfaceMaintenanceEXT = hasExtension(availableExtensions, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
 
@@ -545,6 +631,10 @@ namespace Vulkyrie {
     }
 
     StatusCode VulkanContext::createSurface() {
+        if (nullptr == mDeviceCreationInfo.WindowHandle.NativeWindow) {
+            return StatusCode::CannotCreateSurfaceWithoutWindowHandle;
+        }
+
         auto *window = static_cast<GLFWwindow *>(mDeviceCreationInfo.WindowHandle.NativeWindow);
         VE_VK_RETURN_STATUS_ON_FAILURE(glfwCreateWindowSurface(mVkInstance, window, mHostAllocator.Callbacks(), &mVkSurface),
                                        StatusCode::FailedToCreateSurface);
