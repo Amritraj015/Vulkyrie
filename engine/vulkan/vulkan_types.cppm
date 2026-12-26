@@ -22,52 +22,103 @@ namespace Vulkyrie {
     /** @brief The Vulkan version the instance is created with, and the highest one the engine uses. */
     inline constexpr u32 VULKAN_API_VERSION{ VK_API_VERSION_1_4 };
 
+    /** @brief A `std::vector` whose memory is counted as rendering memory. */
     template <typename T> using RendererVector = TrackedVector<T, MemoryTag::Rendering>;
 
+    // The GPU objects below are plain handles. Copying one doesn't copy the object, and nothing is freed until the context destroys it.
+
+    /** @brief An image, its view and its memory. */
     struct VulkanImage final {
+        /** @brief The image. */
         VkImage ImageHandle{ VK_NULL_HANDLE };
+
+        /** @brief The view of the whole image. Null for an image that is only copied to or from. */
         VkImageView ImageViewHandle{ VK_NULL_HANDLE };
+
+        /** @brief The image's memory. Null for a swapchain image, which the window system owns. */
         VmaAllocation ImageAllocation{ VK_NULL_HANDLE };
+
+        /** @brief The format of the image and its view. */
         VkFormat Format{ VK_FORMAT_UNDEFINED };
+
+        /** @brief The size of the largest mip, in pixels. */
         Extent3D Extents{ 0, 0, 0 };
+
+        /** @brief The number shaders find the image by. `kInvalidRendererIndex` if they can't reach it. */
         u32 BindlessIndex{ kInvalidRendererIndex };
+
+        /** @brief How many mips the image has. */
         u16 Mips{ 0 };
+
+        /** @brief How many array layers the image has. A cube map has 6. */
         u16 Layers{ 0 };
 
+        /** @brief Returns whether this names an image. */
         [[nodiscard]] VE_INLINE bool Valid() const noexcept {
             return VK_NULL_HANDLE != ImageHandle;
         }
     };
 
+    /** @brief A buffer and its memory. */
     struct VulkanBuffer final {
+        /** @brief The buffer. */
         VkBuffer BufferHandle{ VK_NULL_HANDLE };
 
+        /** @brief The buffer's memory. */
+        VmaAllocation BufferAllocation{ VK_NULL_HANDLE };
+
+        /** @brief Where the CPU reads or writes the buffer. Null if it can't, which can also happen with `MemoryDomain::DeviceUpload`. */
+        std::byte *Mapped{ nullptr };
+
+        /** @brief The pointer shaders read the buffer through. 0 unless it was created with `BufferUsage::DeviceAddress`. */
+        VkDeviceAddress Address{ 0 };
+
+        /** @brief The size that was asked for, in bytes. */
+        u64 Size{ 0 };
+
+        /** @brief Returns whether this names a buffer. */
         [[nodiscard]] VE_INLINE bool Valid() const noexcept {
             return VK_NULL_HANDLE != BufferHandle;
         }
     };
 
+    /** @brief How a shader filters a texture and reads past its edges. */
     struct VulkanSampler final {
+        /** @brief The sampler. */
         VkSampler SamplerHandle{ VK_NULL_HANDLE };
 
+        /** @brief The number shaders find the sampler by. `kInvalidRendererIndex` if they can't reach it. */
+        u32 BindlessIndex{ kInvalidRendererIndex };
+
+        /** @brief Returns whether this names a sampler. */
         [[nodiscard]] VE_INLINE bool Valid() const noexcept {
             return VK_NULL_HANDLE != SamplerHandle;
         }
     };
 
+    /** @brief A pipeline, for drawing or for compute work. */
     struct VulkanPipeline final {
+        /** @brief The pipeline. */
         VkPipeline PipelineHandle{ VK_NULL_HANDLE };
+
+        /** @brief The layout it was created with. `VulkanPipelineBuilder` owns it and shares it between pipelines, so never destroy it here. */
         VkPipelineLayout LayoutHandle{ VK_NULL_HANDLE };
+
+        /** @brief True for compute work, false for drawing. */
         bool IsCompute{ false };
 
+        /** @brief Returns whether this names a pipeline. */
         [[nodiscard]] VE_INLINE bool Valid() const noexcept {
             return VK_NULL_HANDLE != PipelineHandle;
         }
     };
 
+    /** @brief A compiled shader, ready to build pipelines from. */
     struct VulkanShaderModule final {
+        /** @brief The shader module. */
         VkShaderModule ModuleHandle{ VK_NULL_HANDLE };
 
+        /** @brief Returns whether this names a shader module. */
         [[nodiscard]] VE_INLINE bool Valid() const noexcept {
             return VK_NULL_HANDLE != ModuleHandle;
         }
@@ -91,6 +142,7 @@ namespace Vulkyrie {
         VkPipelineStageFlags2 StageFlags{ VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT };
     };
 
+    /** @brief Which checks the validation layer runs. The name after each is the layer's own setting. */
     struct ValidationConfig final {
         // Core correctness — cheap, on by default
         VkBool32 Core = VK_TRUE;         // validate_core
@@ -115,6 +167,7 @@ namespace Vulkyrie {
     // Memory topology
     // -----------------------------------------------------------------------------
 
+    /** @brief One pool of physical memory, such as VRAM. `Budget` and `Usage` stay 0 if the device can't report them. */
     struct VulkanMemoryHeap final {
         u64 Size = 0;
         u64 Budget = 0;
@@ -126,6 +179,7 @@ namespace Vulkyrie {
         [[nodiscard]] std::string ToString() const;
     };
 
+    /** @brief One kind of memory: the heap it comes from, and what the CPU and GPU can do with it. */
     struct VulkanMemoryType final {
         u32 HeapIndex = 0;
         VkMemoryPropertyFlags Properties = 0;
@@ -135,6 +189,7 @@ namespace Vulkyrie {
         [[nodiscard]] std::string ToString() const;
     };
 
+    /** @brief Every memory heap and type of a device, with totals. */
     struct VulkanDeviceMemoryCapabilities final {
         RendererVector<VulkanMemoryHeap> Heaps;
         RendererVector<VulkanMemoryType> Types;
@@ -155,6 +210,7 @@ namespace Vulkyrie {
     // Queue topology
     // -----------------------------------------------------------------------------
 
+    /** @brief One queue family, and the kinds of work it takes. */
     struct VulkanQueueFamilyCapabilities final {
         u32 FamilyIndex = 0;
         u32 QueueCount = 0;
@@ -172,8 +228,10 @@ namespace Vulkyrie {
         [[nodiscard]] std::string ToString() const;
     };
 
+    /** @brief Means that no queue family was found. */
     inline constexpr u32 kInvalidQueueFamilyIndex = std::numeric_limits<u32>::max();
 
+    /** @brief Every queue family of a device, and the ones chosen for each kind of work. */
     struct VulkanDeviceQueueCapabilities final {
         RendererVector<VulkanQueueFamilyCapabilities> Families;
 
@@ -200,6 +258,7 @@ namespace Vulkyrie {
     // Device limits
     // -----------------------------------------------------------------------------
 
+    /** @brief The largest sizes and counts a device allows, and the alignments it needs. */
     struct VulkanDeviceLimits final {
         u32 MaxTexture1DDim = 0;
         u32 MaxTexture2DDim = 0;
@@ -261,6 +320,7 @@ namespace Vulkyrie {
     // Descriptor/bindless limits
     // -----------------------------------------------------------------------------
 
+    /** @brief What a device allows in the big table that shaders find resources in by number, and how large that table can be. */
     struct VulkanDeviceDescriptorCapabilities final {
         // Individual descriptor-indexing bits. A heap that only needs bindless
         // sampled images should test those bits rather than the aggregate.
@@ -311,6 +371,7 @@ namespace Vulkyrie {
     // Subgroups
     // -----------------------------------------------------------------------------
 
+    /** @brief How many shader invocations run as one group, and what they can do together. */
     struct VulkanDeviceSubgroupCapabilities final {
         u32 Size = 0;
         u32 MinSize = 0;
@@ -327,6 +388,7 @@ namespace Vulkyrie {
     // Mesh shader
     // -----------------------------------------------------------------------------
 
+    /** @brief Whether a device has mesh and task shaders, and their limits. */
     struct VulkanDeviceMeshShaderCapabilities final {
         bool Supported = false;
         bool TaskShader = false;
@@ -358,6 +420,7 @@ namespace Vulkyrie {
     // Ray tracing
     // -----------------------------------------------------------------------------
 
+    /** @brief Whether a device can trace rays, and its limits. */
     struct VulkanDeviceRayTracingCapabilities final {
         bool AccelerationStructure = false;
         bool Pipeline = false;
@@ -382,6 +445,7 @@ namespace Vulkyrie {
     // Feature set
     // -----------------------------------------------------------------------------
 
+    /** @brief The optional features a device supports. Supported doesn't mean enabled. `RequiredDeviceFeatures()` lists the ones the engine needs. */
     struct VulkanDeviceFeatureSet final {
         bool SamplerAnisotropy = false;
         bool ImageCubeArray = false;
@@ -435,6 +499,7 @@ namespace Vulkyrie {
     // Complete normalized capability set
     // -----------------------------------------------------------------------------
 
+    /** @brief Everything the engine knows about one GPU. */
     struct VulkanDeviceCapabilities final {
         DeviceIdentity Identity;
         VulkanDeviceLimits Limits;
@@ -453,6 +518,8 @@ namespace Vulkyrie {
         // min(instance apiVersion, device apiVersion).
         u32 EffectiveApiVersion = VK_API_VERSION_1_0;
 
+        /** @brief Returns whether the device supports an extension. Compares names one by one, so keep it out of per-frame code.
+         * @param name The extension's full name. */
         [[nodiscard]] bool HasExtension(const char *name) const {
             for (const auto &extension : Extensions) {
                 if (std::strcmp(extension.extensionName, name) == 0) return true;
@@ -470,11 +537,13 @@ namespace Vulkyrie {
          * Must run before `ToDeviceCapabilities`, which only hands back what this wrote. */
         void Normalize();
 
+        /** @brief Returns the part that every backend reports, as `Normalize` last wrote it. */
         [[nodiscard]] const DeviceCapabilities &ToDeviceCapabilities() const {
             return mCapabilities;
         }
 
     private:
+        /** @brief What `ToDeviceCapabilities` returns. */
         DeviceCapabilities mCapabilities;
     };
 

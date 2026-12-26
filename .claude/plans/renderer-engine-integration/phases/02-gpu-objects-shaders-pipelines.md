@@ -24,13 +24,15 @@ come from a cache that survives restarts.
 
 ### 1. Give the empty types real members
 
-`VulkanBuffer` and `VulkanSampler` are empty structs.
+**Status: done**, 2026-12-25.
+
+The members of `VulkanBuffer` and `VulkanSampler`:
 
 ```cpp
 struct VulkanBuffer final {
     VkBuffer BufferHandle{ VK_NULL_HANDLE };
     VmaAllocation BufferAllocation{ VK_NULL_HANDLE };
-    std::byte *Mapped{ nullptr };          // null unless the CPU can write it
+    std::byte *Mapped{ nullptr };          // null unless the CPU can access it
     VkDeviceAddress Address{ 0 };          // 0 unless created with BufferUsage::DeviceAddress
     u64 Size{ 0 };
 };
