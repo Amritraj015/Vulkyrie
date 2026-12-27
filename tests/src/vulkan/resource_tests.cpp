@@ -332,6 +332,40 @@ TEST_CASE("VulkanContext::GetImageMemoryRequirements - asks the driver, which ne
     REQUIRE(requirements.MemoryTypeBits != 0);
 }
 
+TEST_CASE("VulkanContext::GetBufferMemoryRequirements - answers what a created buffer needs", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+
+    for (const BufferUsage usage : { BufferUsage::Vertex,
+                                     BufferUsage::Index,
+                                     BufferUsage::Uniform,
+                                     BufferUsage::Storage,
+                                     BufferUsage::Indirect,
+                                     BufferUsage::CopySrc,
+                                     BufferUsage::CopyDst,
+                                     BufferUsage::DeviceAddress }) {
+        CAPTURE(std::to_underlying(usage));
+
+        const BufferDescriptor descriptor{ .Size = 1001, .Usage = usage };
+        const ResourceMemoryRequirements requirements = device.Context().GetBufferMemoryRequirements(descriptor);
+
+        CHECK(requirements.Size >= descriptor.Size);
+        CHECK(std::has_single_bit(requirements.Alignment));
+        CHECK(requirements.MemoryTypeBits != 0);
+
+        const std::expected<VulkanBuffer, StatusCode> buffer = device.Context().CreateBuffer(descriptor);
+        REQUIRE(buffer.has_value());
+
+        VkMemoryRequirements created{};
+        vkGetBufferMemoryRequirements(device.Context().Device(), buffer->BufferHandle, &created);
+
+        CHECK(requirements.Size == created.size);
+        CHECK(requirements.Alignment == created.alignment);
+        CHECK(requirements.MemoryTypeBits == created.memoryTypeBits);
+
+        device.Context().DestroyBuffer(*buffer);
+    }
+}
+
 TEST_CASE("VulkanContext::CreateBuffer - creates every usage in every memory domain", "[gpu][vulkan][vulkanresources]") {
     ResourceTestDevice device;
 

@@ -293,21 +293,37 @@ namespace Vulkyrie {
         query.sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS;
         query.pCreateInfo = &imageCreateInfo;
 
-        VkMemoryRequirements2 requirements{};
-        requirements.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+        VkMemoryRequirements2 memoryRequirements{};
+        memoryRequirements.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
 
-        vkGetDeviceImageMemoryRequirements(mVkDevice, &query, &requirements);
+        vkGetDeviceImageMemoryRequirements(mVkDevice, &query, &memoryRequirements);
 
         return ResourceMemoryRequirements{
-            .Size = requirements.memoryRequirements.size,
-            .Alignment = requirements.memoryRequirements.alignment,
-            .MemoryTypeBits = requirements.memoryRequirements.memoryTypeBits,
+            .Size = memoryRequirements.memoryRequirements.size,
+            .Alignment = memoryRequirements.memoryRequirements.alignment,
+            .MemoryTypeBits = memoryRequirements.memoryRequirements.memoryTypeBits,
         };
     }
 
     ResourceMemoryRequirements VulkanContext::GetBufferMemoryRequirements(const BufferDescriptor &descriptor) const {
-        // TODO: vkGetDeviceBufferMemoryRequirements, as above.
-        return ResourceMemoryRequirements{ .Size = descriptor.Size, .Alignment = 256 };
+        const VkBufferCreateInfo bufferCreateInfo = ToVkBufferCreateInfo(descriptor);
+
+        VkDeviceBufferMemoryRequirements query{
+            .sType = VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS,
+            .pNext = VK_NULL_HANDLE,
+            .pCreateInfo = &bufferCreateInfo,
+        };
+
+        VkMemoryRequirements2 memoryRequirements{};
+        memoryRequirements.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+
+        vkGetDeviceBufferMemoryRequirements(mVkDevice, &query, &memoryRequirements);
+
+        return ResourceMemoryRequirements{
+            .Size = memoryRequirements.memoryRequirements.size,
+            .Alignment = memoryRequirements.memoryRequirements.alignment,
+            .MemoryTypeBits = memoryRequirements.memoryRequirements.memoryTypeBits,
+        };
     }
 
     std::expected<VulkanImage, StatusCode> VulkanContext::CreateImage(const TextureDescriptor &descriptor) {
@@ -369,11 +385,7 @@ namespace Vulkyrie {
                 descriptor.Size,
                 std::to_underlying(descriptor.Usage));
 
-        VkBufferCreateInfo bufferCreateInfo{};
-        bufferCreateInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bufferCreateInfo.size = descriptor.Size;
-        bufferCreateInfo.usage = ToVkBufferUsage(descriptor.Usage);
-
+        const VkBufferCreateInfo bufferCreateInfo = ToVkBufferCreateInfo(descriptor);
         VmaAllocationCreateInfo allocationCreateInfo{};
 
         switch (descriptor.Domain) {

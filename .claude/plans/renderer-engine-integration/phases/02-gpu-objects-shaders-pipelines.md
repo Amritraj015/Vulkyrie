@@ -93,6 +93,8 @@ Both must stay trivially copyable; the concept checks.
 
 ### 4. Memory requirements
 
+**Status: done**, 2026-12-26.
+
 `GetBufferMemoryRequirements` uses `vkGetDeviceBufferMemoryRequirements`, as the image version uses its counterpart.
 Both answer from a description without creating anything.
 

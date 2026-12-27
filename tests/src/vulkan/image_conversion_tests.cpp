@@ -14,6 +14,20 @@ import vulkyrie.rhi.resource_types;
 
 using namespace Vulkyrie;
 
+namespace {
+
+    [[nodiscard]] VkImageType imageTypeOf(TextureDimensions dimension) {
+        const bool isCube = TextureDimensions::CubeMap == dimension || TextureDimensions::CubeMapArray == dimension;
+
+        return ToVkImageCreateInfo(TextureDescriptor{ .Layers = isCube ? 6u : 1u, .Dimension = dimension }).imageType;
+    }
+
+    [[nodiscard]] VkImageUsageFlags usageOf(TextureUsage usage) {
+        return ToVkImageCreateInfo(TextureDescriptor{ .Usage = usage }).usage;
+    }
+
+} // namespace
+
 TEST_CASE("ToVkImageViewType - every shape has its own view type", "[vulkan][imageconversion]") {
     CHECK(ToVkImageViewType(TextureDimensions::Texture1D) == VK_IMAGE_VIEW_TYPE_1D);
     CHECK(ToVkImageViewType(TextureDimensions::Texture1DArray) == VK_IMAGE_VIEW_TYPE_1D_ARRAY);
@@ -24,14 +38,14 @@ TEST_CASE("ToVkImageViewType - every shape has its own view type", "[vulkan][ima
     CHECK(ToVkImageViewType(TextureDimensions::CubeMapArray) == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY);
 }
 
-TEST_CASE("ToVkImageType - an array has the type of its elements", "[vulkan][imageconversion]") {
-    CHECK(ToVkImageType(TextureDimensions::Texture1D) == VK_IMAGE_TYPE_1D);
-    CHECK(ToVkImageType(TextureDimensions::Texture1DArray) == VK_IMAGE_TYPE_1D);
-    CHECK(ToVkImageType(TextureDimensions::Texture2D) == VK_IMAGE_TYPE_2D);
-    CHECK(ToVkImageType(TextureDimensions::Texture2DArray) == VK_IMAGE_TYPE_2D);
-    CHECK(ToVkImageType(TextureDimensions::Texture3D) == VK_IMAGE_TYPE_3D);
-    CHECK(ToVkImageType(TextureDimensions::CubeMap) == VK_IMAGE_TYPE_2D);
-    CHECK(ToVkImageType(TextureDimensions::CubeMapArray) == VK_IMAGE_TYPE_2D);
+TEST_CASE("ToVkImageCreateInfo - an array has the type of its elements", "[vulkan][imageconversion]") {
+    CHECK(imageTypeOf(TextureDimensions::Texture1D) == VK_IMAGE_TYPE_1D);
+    CHECK(imageTypeOf(TextureDimensions::Texture1DArray) == VK_IMAGE_TYPE_1D);
+    CHECK(imageTypeOf(TextureDimensions::Texture2D) == VK_IMAGE_TYPE_2D);
+    CHECK(imageTypeOf(TextureDimensions::Texture2DArray) == VK_IMAGE_TYPE_2D);
+    CHECK(imageTypeOf(TextureDimensions::Texture3D) == VK_IMAGE_TYPE_3D);
+    CHECK(imageTypeOf(TextureDimensions::CubeMap) == VK_IMAGE_TYPE_2D);
+    CHECK(imageTypeOf(TextureDimensions::CubeMapArray) == VK_IMAGE_TYPE_2D);
 }
 
 TEST_CASE("HasValidLayers - only arrays have a free number of layers", "[vulkan][imageconversion]") {
@@ -72,17 +86,17 @@ TEST_CASE("ToVkSampleCount - None and combined counts mean one sample", "[vulkan
     CHECK(ToVkSampleCount(SampleCount::X64) == VK_SAMPLE_COUNT_64_BIT);
 }
 
-TEST_CASE("ToVkImageUsage - each usage sets its own bit", "[vulkan][imageconversion]") {
-    CHECK(ToVkImageUsage(TextureUsage::None) == 0);
-    CHECK(ToVkImageUsage(TextureUsage::Sampled) == VK_IMAGE_USAGE_SAMPLED_BIT);
-    CHECK(ToVkImageUsage(TextureUsage::Storage) == VK_IMAGE_USAGE_STORAGE_BIT);
-    CHECK(ToVkImageUsage(TextureUsage::RenderTarget) == VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
-    CHECK(ToVkImageUsage(TextureUsage::DepthStencil) == VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
-    CHECK(ToVkImageUsage(TextureUsage::CopySrc) == VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    CHECK(ToVkImageUsage(TextureUsage::CopyDst) == VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-    CHECK(ToVkImageUsage(TextureUsage::TransientAttach) == VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
+TEST_CASE("ToVkImageCreateInfo - each usage sets its own bit", "[vulkan][imageconversion]") {
+    CHECK(usageOf(TextureUsage::None) == 0);
+    CHECK(usageOf(TextureUsage::Sampled) == VK_IMAGE_USAGE_SAMPLED_BIT);
+    CHECK(usageOf(TextureUsage::Storage) == VK_IMAGE_USAGE_STORAGE_BIT);
+    CHECK(usageOf(TextureUsage::RenderTarget) == VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+    CHECK(usageOf(TextureUsage::DepthStencil) == VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    CHECK(usageOf(TextureUsage::CopySrc) == VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    CHECK(usageOf(TextureUsage::CopyDst) == VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    CHECK(usageOf(TextureUsage::TransientAttach) == VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
 
-    CHECK(ToVkImageUsage(TextureUsage::Sampled | TextureUsage::CopyDst) == VkImageUsageFlags{ VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT });
+    CHECK(usageOf(TextureUsage::Sampled | TextureUsage::CopyDst) == VkImageUsageFlags{ VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT });
 }
 
 TEST_CASE("ToVkImageCreateInfo - takes every value from the descriptor", "[vulkan][imageconversion]") {

@@ -123,28 +123,6 @@ namespace Vulkyrie {
     } // namespace detail
 
     /**
-     * @brief Maps RHI texture dimensions to the Vulkan image type.
-     * @param dimensions Dimensions to map.
-     * @returns The matching VkImageType; VK_IMAGE_TYPE_2D for a cube map, whose faces are 2D layers.
-     */
-    [[nodiscard]] VE_INLINE constexpr VkImageType ToVkImageType(TextureDimensions dimensions) noexcept {
-        switch (dimensions) {
-            case TextureDimensions::Texture1D:
-            case TextureDimensions::Texture1DArray:
-                return VK_IMAGE_TYPE_1D;
-            case TextureDimensions::Texture2D:
-            case TextureDimensions::Texture2DArray:
-            case TextureDimensions::CubeMap:
-            case TextureDimensions::CubeMapArray:
-                return VK_IMAGE_TYPE_2D;
-            case TextureDimensions::Texture3D:
-                return VK_IMAGE_TYPE_3D;
-        }
-
-        std::unreachable();
-    }
-
-    /**
      * @brief Maps RHI texture dimensions to the type of a Vulkan view that covers the whole image.
      * @param dimensions Dimensions to map.
      * @returns The matching VkImageViewType.
@@ -192,25 +170,6 @@ namespace Vulkyrie {
         }
 
         return false;
-    }
-
-    /**
-     * @brief Maps RHI texture usages to the Vulkan usage mask.
-     * @param usage Usages to map, in any combination.
-     * @returns The mask, with one bit for each usage.
-     */
-    [[nodiscard]] VE_INLINE constexpr VkImageUsageFlags ToVkImageUsage(TextureUsage usage) noexcept {
-        VkImageUsageFlags flags = 0;
-
-        if (HasFlag(usage, TextureUsage::Sampled)) flags |= VK_IMAGE_USAGE_SAMPLED_BIT;
-        if (HasFlag(usage, TextureUsage::Storage)) flags |= VK_IMAGE_USAGE_STORAGE_BIT;
-        if (HasFlag(usage, TextureUsage::RenderTarget)) flags |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        if (HasFlag(usage, TextureUsage::DepthStencil)) flags |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-        if (HasFlag(usage, TextureUsage::CopySrc)) flags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        if (HasFlag(usage, TextureUsage::CopyDst)) flags |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        if (HasFlag(usage, TextureUsage::TransientAttach)) flags |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
-
-        return flags;
     }
 
     /**
@@ -281,17 +240,62 @@ namespace Vulkyrie {
         VkImageCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         info.flags = isCube ? VkImageCreateFlags{ VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT } : VkImageCreateFlags{ 0 };
-        info.imageType = ToVkImageType(descriptor.Dimension);
         info.format = ToVkFormat(descriptor.Format);
         info.extent = { .width = descriptor.Extents.Width, .height = descriptor.Extents.Height, .depth = descriptor.Extents.Depth };
         info.mipLevels = descriptor.Mips;
         info.arrayLayers = descriptor.Layers;
         info.samples = ToVkSampleCount(descriptor.Samples);
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = ToVkImageUsage(descriptor.Usage);
         info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
+        switch (descriptor.Dimension) {
+            case TextureDimensions::Texture1D:
+            case TextureDimensions::Texture1DArray:
+                info.imageType = VK_IMAGE_TYPE_1D;
+                break;
+            // A cube map's faces are 2D layers.
+            case TextureDimensions::Texture2D:
+            case TextureDimensions::Texture2DArray:
+            case TextureDimensions::CubeMap:
+            case TextureDimensions::CubeMapArray:
+                info.imageType = VK_IMAGE_TYPE_2D;
+                break;
+            case TextureDimensions::Texture3D:
+                info.imageType = VK_IMAGE_TYPE_3D;
+                break;
+        }
+
+        if (HasFlag(descriptor.Usage, TextureUsage::Sampled)) info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (HasFlag(descriptor.Usage, TextureUsage::Storage)) info.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        if (HasFlag(descriptor.Usage, TextureUsage::RenderTarget)) info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (HasFlag(descriptor.Usage, TextureUsage::DepthStencil)) info.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        if (HasFlag(descriptor.Usage, TextureUsage::CopySrc)) info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        if (HasFlag(descriptor.Usage, TextureUsage::CopyDst)) info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (HasFlag(descriptor.Usage, TextureUsage::TransientAttach)) info.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+
         return info;
+    }
+
+    /**
+     * @brief Describes a buffer to Vulkan, both to create it and to ask how much memory it needs.
+     * @param descriptor The buffer to describe. Its `Domain` isn't part of the create info: it decides the memory, not the buffer.
+     * @returns The create info, with one usage bit for each usage.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkBufferCreateInfo ToVkBufferCreateInfo(const BufferDescriptor &descriptor) noexcept {
+        VkBufferCreateInfo bufferCreateInfo{};
+        bufferCreateInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bufferCreateInfo.size = descriptor.Size;
+
+        if (HasFlag(descriptor.Usage, BufferUsage::Vertex)) bufferCreateInfo.usage |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        if (HasFlag(descriptor.Usage, BufferUsage::Index)) bufferCreateInfo.usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        if (HasFlag(descriptor.Usage, BufferUsage::Uniform)) bufferCreateInfo.usage |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        if (HasFlag(descriptor.Usage, BufferUsage::Storage)) bufferCreateInfo.usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        if (HasFlag(descriptor.Usage, BufferUsage::Indirect)) bufferCreateInfo.usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+        if (HasFlag(descriptor.Usage, BufferUsage::CopySrc)) bufferCreateInfo.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        if (HasFlag(descriptor.Usage, BufferUsage::CopyDst)) bufferCreateInfo.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        if (HasFlag(descriptor.Usage, BufferUsage::DeviceAddress)) bufferCreateInfo.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+
+        return bufferCreateInfo;
     }
 
     /**
@@ -470,26 +474,6 @@ namespace Vulkyrie {
         }
 
         std::unreachable();
-    }
-
-    /**
-     * @brief Maps RHI buffer usages to the Vulkan usage mask.
-     * @param usage Usages to map, in any combination.
-     * @returns The mask, with one bit for each usage.
-     */
-    [[nodiscard]] VE_INLINE constexpr VkBufferUsageFlags ToVkBufferUsage(BufferUsage usage) noexcept {
-        VkBufferUsageFlags flags = 0;
-
-        if (HasFlag(usage, BufferUsage::Vertex)) flags |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-        if (HasFlag(usage, BufferUsage::Index)) flags |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-        if (HasFlag(usage, BufferUsage::Uniform)) flags |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-        if (HasFlag(usage, BufferUsage::Storage)) flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        if (HasFlag(usage, BufferUsage::Indirect)) flags |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-        if (HasFlag(usage, BufferUsage::CopySrc)) flags |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-        if (HasFlag(usage, BufferUsage::CopyDst)) flags |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        if (HasFlag(usage, BufferUsage::DeviceAddress)) flags |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-
-        return flags;
     }
 
     /**

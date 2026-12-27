@@ -185,11 +185,13 @@ namespace Vulkyrie {
          * `VkImageCreateInfo` without creating an image, which is what makes it usable while the frame graph is
          * still planning. It is also the only sound source: tiling, mip-tail packing and alignment are the
          * driver's, and a packer fed a CPU-side guess places resources overlapping.
-         * @param descriptor The descriptor to size. */
+         * @param descriptor The descriptor to size.
+         * @returns The size, the alignment and the memory types that an image from `CreateImage` needs. */
         [[nodiscard]] ResourceMemoryRequirements GetImageMemoryRequirements(const TextureDescriptor &descriptor) const;
 
         /** @brief Returns what a buffer of this shape costs, via `vkGetDeviceBufferMemoryRequirements`.
-         * @param descriptor The descriptor to size. */
+         * @param descriptor The descriptor to size. It needs a size and at least one usage.
+         * @returns The size, the alignment and the memory types that a buffer from `CreateBuffer` needs. */
         [[nodiscard]] ResourceMemoryRequirements GetBufferMemoryRequirements(const BufferDescriptor &descriptor) const;
 
         /** @brief Blocks until the GPU has finished all its work. Uses every queue, so only call it from the thread that created them. */
