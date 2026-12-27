@@ -64,18 +64,7 @@ add_custom_command(
     COMMENT "Copying test assets"
 )
 
-# TODO: Delete in phase 2 of the renderer plan (.claude/plans/renderer-engine-integration/), which builds the shaders.
-# VulkanContext reads the triangle's shaders from assets/shaders/ in the working directory.
-add_custom_command(
-    TARGET tests
-    POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:tests>/assets/shaders
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${PROJECT_SOURCE_DIR}/examples/sandbox/src/assets/shaders/triangle.vert.spv
-        ${PROJECT_SOURCE_DIR}/examples/sandbox/src/assets/shaders/triangle.frag.spv
-        $<TARGET_FILE_DIR:tests>/assets/shaders
-    COMMENT "Copying the triangle's shaders for the tests"
-)
+vulkyrie_copy_shaders(tests)
 
 # Lets the tests that draw find those shaders whatever folder they are started from.
 set_source_files_properties(src/vulkan/headless_tests.cpp PROPERTIES

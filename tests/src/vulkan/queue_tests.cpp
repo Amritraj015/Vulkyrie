@@ -13,6 +13,7 @@ module vulkyrie.vulkan.vulkan_renderer;
 import std;
 import tests.vulkan.function_override;
 import tests.vulkan.gpu_test_support;
+import tests.vulkan.name_recorder;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.memory.memory_tag;
@@ -21,6 +22,7 @@ import vulkyrie.rhi.rhi_types;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
+using Vulkyrie::Tests::NameRecorder;
 using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
@@ -197,45 +199,6 @@ namespace {
 
     constexpr std::array kFailures{
         VK_ERROR_DEVICE_LOST, VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_OUT_OF_HOST_MEMORY, VK_ERROR_VALIDATION_FAILED, VK_ERROR_UNKNOWN,
-    };
-
-    struct RecordedName {
-        VkObjectType Type;
-        u64 Handle;
-        std::string Name;
-
-        bool operator==(const RecordedName &) const = default;
-    };
-
-    /** @brief Records every object name on its way to the driver; Vulkan can't read one back. Create it after the device,
-     * which loads the function this replaces. */
-    class NameRecorder final {
-    public:
-        NameRecorder() {
-            REQUIRE(nullptr != vkSetDebugUtilsObjectNameEXT);
-            sNames.clear();
-            sDriver = std::exchange(vkSetDebugUtilsObjectNameEXT, &record);
-        }
-
-        VE_DELETE_MOVE_AND_COPY(NameRecorder);
-
-        ~NameRecorder() {
-            vkSetDebugUtilsObjectNameEXT = sDriver;
-        }
-
-        [[nodiscard]] bool Contains(const RecordedName &name) const {
-            return std::ranges::contains(sNames, name);
-        }
-
-    private:
-        static VKAPI_ATTR VkResult VKAPI_CALL record(VkDevice device, const VkDebugUtilsObjectNameInfoEXT *info) {
-            sNames.push_back({ info->objectType, info->objectHandle, info->pObjectName });
-
-            return sDriver(device, info);
-        }
-
-        static inline PFN_vkSetDebugUtilsObjectNameEXT sDriver{ nullptr };
-        static inline std::vector<RecordedName> sNames{};
     };
 
 } // namespace
@@ -610,6 +573,33 @@ TEST_CASE("VulkanContext - naming a null object fails without reaching the drive
 
     REQUIRE(StatusCode::FailedToCreateVulkanObjectDebugName == device.Context().SetDebugName("Nothing", VK_OBJECT_TYPE_SEMAPHORE, 0));
     REQUIRE_FALSE(names.Contains({ VK_OBJECT_TYPE_SEMAPHORE, 0, "Nothing" }));
+}
+
+TEST_CASE("VulkanContext - a long name is cut off between two characters", "[gpu][vulkan][vulkancontext]") {
+    QueueTestDevice device;
+    const NameRecorder names;
+    const u64 semaphore = reinterpret_cast<u64>(device.CreateTimeline());
+
+    const auto arrivesAs = [&](std::string_view name, const std::string &expected) {
+        REQUIRE(StatusCode::Successful == device.Context().SetDebugName(name, VK_OBJECT_TYPE_SEMAPHORE, semaphore));
+
+        return names.Contains({ VK_OBJECT_TYPE_SEMAPHORE, semaphore, expected });
+    };
+
+    // Part of a longer string, so there is no null where the name ends.
+    CHECK(arrivesAs(std::string_view{ "ShadowMapAtlas" }.substr(0, 9), "ShadowMap"));
+    CHECK(arrivesAs("", ""));
+
+    CHECK(arrivesAs(std::string(255, 'a'), std::string(255, 'a')));
+    CHECK(arrivesAs(std::string(256, 'b'), std::string(255, 'b')));
+
+    // Characters of two and four bytes that end at the limit or cross it.
+    const std::string twoBytes = "\xC3\xA9";
+    const std::string fourBytes = "\xF0\x9F\x98\x80";
+    CHECK(arrivesAs(std::string(253, 'c') + twoBytes, std::string(253, 'c') + twoBytes));
+    CHECK(arrivesAs(std::string(254, 'd') + twoBytes, std::string(254, 'd')));
+    CHECK(arrivesAs(std::string(251, 'e') + fourBytes, std::string(251, 'e') + fourBytes));
+    CHECK(arrivesAs(std::string(252, 'f') + fourBytes, std::string(252, 'f')));
 }
 
 TEST_CASE("VulkanContext - naming does nothing on a machine that can't store names", "[gpu][vulkan][vulkancontext]") {

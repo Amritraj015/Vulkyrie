@@ -11,7 +11,7 @@ find_path(GLM_MODULE_DIR "glm/glm.cppm" REQUIRED)
 find_package(imgui CONFIG REQUIRED)
 find_package(assimp CONFIG REQUIRED)
 find_package(OpenAL CONFIG REQUIRED)
-# find_package(slang CONFIG REQUIRED)
+find_package(slang CONFIG REQUIRED)
 
 # STB Image header path.
 find_path(STB_INCLUDE_DIRS "stb_image.h")

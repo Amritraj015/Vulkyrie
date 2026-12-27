@@ -34,7 +34,8 @@ A green build proves the templates compile, not that anything renders: run the s
   every new one,** or an error in a function that nothing calls yet stays hidden.
 - **No Vulkan type appears outside `engine/vulkan/`.** All of that library except its factory is private, so it is one module,
   `vulkyrie.vulkan.vulkan_renderer`. Its `VE_VK_*` macros are in `vulkan/vulkan_macros.hpp`.
-- Shaders are written in Slang.
+- Shaders are written in Slang, in `engine/renderer/shaders/`. The build compiles each file directly in that folder; files in
+  its subfolders are only imported.
 
 ## Frame graph
 

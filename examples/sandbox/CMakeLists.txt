@@ -32,3 +32,5 @@ add_custom_command(
         $<TARGET_FILE_DIR:sandbox>/assets
     COMMENT "Copying sandbox assets"
 )
+
+vulkyrie_copy_shaders(sandbox)

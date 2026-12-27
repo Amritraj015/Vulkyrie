@@ -100,23 +100,34 @@ Both answer from a description without creating anything.
 
 ### 5. Destroy everything, name everything
 
+**Status: done**, 2026-12-27.
+
 - Implement every other `Destroy*`. Destroying a null handle does nothing.
 - Every `Create*` takes a name and calls `SetDebugName`, which works in every build, with validation on or off. It costs
   about 0.1 µs per object in Release and 0.6 µs in Debug (RX 6900 XT), including freeing the name with the object.
   **Name an object once, when it's created**: the driver allocates a copy each time, so naming every frame would break
   the no-allocation rule.
-- In Debug, count live objects per type. Shutdown logs any that remain, by name.
+- The engine keeps no list of live objects. With validation on, destroying the device logs every object that is still
+  alive, by name (the first 10 by default).
+- In Debug, VMA logs a leaked image or buffer instead of stopping the app (`VMA_ASSERT_LEAK` in
+  `vulkan/vulkan_memory_allocator_impl.cpp`). Its allocator is destroyed before the device, so stopping there would hide
+  the names. A leak can still stop the app after the names are logged, when `HeapAllocator` finds the driver's memory for
+  the object.
 
 ### 6. Compile shaders during the build
 
-`cmake/Shaders.cmake`:
+**Status: done**, 2026-12-27.
+
+`cmake/Shaders.cmake` has two functions. `vulkyrie_add_shaders(<target> SOURCES <file.slang>...)` compiles each file, with
+all its entry points, to one `.spv` beside the target's binary. The renderer calls it once, for every `.slang` file directly
+in `engine/renderer/shaders/`; files in its subfolders are for other shaders to import.
+`vulkyrie_copy_shaders(<app>)` copies the results to `assets/shaders/` beside an app or the tests.
 
 ```cmake
-# vulkyrie_add_shaders(<target> SOURCES <file.slang>...)
-# Compiles every entry point of each file to SPIR-V beside the target's binary.
 add_custom_command(
     OUTPUT ${output}
-    COMMAND ${SLANGC} ${source}
+    BYPRODUCTS ${output}.json
+    COMMAND slang::slangc ${source}
             -target spirv -profile spirv_1_6
             -fvk-use-entrypoint-name -fvk-use-scalar-layout -matrix-layout-column-major
             -DVE_TARGET_SPIRV
@@ -124,9 +135,11 @@ add_custom_command(
             -depfile ${output}.d -reflection-json ${output}.json
             $<$<CONFIG:Debug>:-g> $<IF:$<BOOL:${VULKYRIE_UNOPTIMIZED_SHADERS}>,-O0,-O2>
             -o ${output}
+    ${validate}
     DEPENDS ${source}
     DEPFILE ${output}.d
-    COMMENT "Compiling ${name}"
+    COMMENT "Compiling shader ${name}"
+    COMMAND_EXPAND_LISTS
     VERBATIM)
 ```
 
@@ -136,11 +149,16 @@ add_custom_command(
   optimised code would skip lines.
 - `-depfile` lists the source and every imported file, so editing a shared file rebuilds what uses it. I tested both
   that and that `slangc` returns an error code, which stops the build.
-- **Get `slangc` from vcpkg** (`shader-slang`, which installs it under `tools/shader-slang`), so everyone compiles with
-  one version. Your Vulkan SDK's copy is newer.
-- Copy the outputs next to each app and the tests.
-- Check generated SPIR-V with `spirv-val --target-env vulkan1.3 --scalar-block-layout` when it's installed.
-- Shaders move to `engine/renderer/shaders/`: they belong to the renderer, not to the sandbox.
+- **`COMMAND_EXPAND_LISTS` is required.** Outside Debug, `$<$<CONFIG:Debug>:-g>` is an empty argument, and `slangc` 2026.24.2
+  crashes on one. This drops it.
+- **Get `slangc` from vcpkg** (`shader-slang`, whose CMake package defines `slang::slangc`), so everyone compiles with one
+  version, whatever their Vulkan SDK has.
+- **Copy the outputs with their own build rule, not a `POST_BUILD` step.** `POST_BUILD` runs only when the app is linked, so
+  after editing only a shader the app would keep the old one.
+- `${validate}` checks the SPIR-V with `spirv-val --target-env vulkan1.3 --scalar-block-layout` when that's installed. An
+  error stops the build.
+- Shaders move to `engine/renderer/shaders/`: they belong to the renderer, not to the sandbox. The triangle's entry points
+  are `vertexMain` and `fragmentMain`, the names that step 7 looks up.
 
 ### 7. Real shader keys
 
@@ -244,4 +262,4 @@ Then delete the context's own shader modules, pipeline and `createGraphicsPipeli
 - [ ] The temporary shader copy steps are gone from `editor/CMakeLists.txt` and `tests/CMakeLists.txt`, and the editor
   still starts
 - [ ] The second start loads its pipelines from the cache file
-- [ ] The log reports no live objects at shutdown
+- [ ] With validation on, the log reports no leaked objects at shutdown

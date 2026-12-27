@@ -327,8 +327,6 @@ namespace Vulkyrie {
         out.LayoutHandle = *layout;
         out.IsCompute = false;
 
-        pContext->SetDebugName(descriptor.DebugName, VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(out.PipelineHandle));
-
         return out;
     }
 
@@ -378,8 +376,6 @@ namespace Vulkyrie {
 
         out.LayoutHandle = *layout;
         out.IsCompute = true;
-
-        pContext->SetDebugName(descriptor.DebugName, VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(out.PipelineHandle));
 
         return out;
     }

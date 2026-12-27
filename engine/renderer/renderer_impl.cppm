@@ -270,11 +270,12 @@ export namespace Vulkyrie {
             mDevice.Context().DestroyImage(mDepthImage);
             mDepthImage = {};
 
-            const auto image = mDevice.Context().CreateImage(TextureDescriptor{
-                .Extents = Extent3D{ extents, 1 },
-                .Format = Format::D32Float,
-                .Usage = TextureUsage::DepthStencil,
-            });
+            const auto image = mDevice.Context().CreateImage("DepthImage",
+                                                             TextureDescriptor{
+                                                                 .Extents = Extent3D{ extents, 1 },
+                                                                 .Format = Format::D32Float,
+                                                                 .Usage = TextureUsage::DepthStencil,
+                                                             });
 
             if (!image.has_value()) {
                 return image.error();
@@ -292,11 +293,12 @@ export namespace Vulkyrie {
             mDevice.Context().DestroyImage(mColorImage);
             mColorImage = {};
 
-            const auto image = mDevice.Context().CreateImage(TextureDescriptor{
-                .Extents = Extent3D{ extents, 1 },
-                .Format = Format::BGRA8Unorm,
-                .Usage = TextureUsage::RenderTarget | TextureUsage::CopySrc,
-            });
+            const auto image = mDevice.Context().CreateImage("ColorImage",
+                                                             TextureDescriptor{
+                                                                 .Extents = Extent3D{ extents, 1 },
+                                                                 .Format = Format::BGRA8Unorm,
+                                                                 .Usage = TextureUsage::RenderTarget | TextureUsage::CopySrc,
+                                                             });
 
             if (!image.has_value()) {
                 return image.error();

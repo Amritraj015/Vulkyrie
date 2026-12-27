@@ -326,7 +326,7 @@ namespace Vulkyrie {
         };
     }
 
-    std::expected<VulkanImage, StatusCode> VulkanContext::CreateImage(const TextureDescriptor &descriptor) {
+    std::expected<VulkanImage, StatusCode> VulkanContext::CreateImage(std::string_view name, const TextureDescriptor &descriptor) {
         VulkanImage image{
             .Format = ToVkFormat(descriptor.Format),
             .Extents = descriptor.Extents,
@@ -348,6 +348,8 @@ namespace Vulkyrie {
         VE_VK_RETURN_UNEXPECTED_ON_FAILURE(
             vmaCreateImage(mVmaAllocator, &imageCreateInfo, &allocationCreateInfo, &image.ImageHandle, &image.ImageAllocation, nullptr),
             StatusCode::FailedToCreateVulkanImage);
+
+        SetDebugName(name, VK_OBJECT_TYPE_IMAGE, reinterpret_cast<u64>(image.ImageHandle));
 
         // Vulkan forbids a view of an image that is only copied.
         if (!HasFlag(descriptor.Usage, TextureUsage::Sampled | TextureUsage::Storage | TextureUsage::RenderTarget | TextureUsage::DepthStencil)) {
@@ -376,10 +378,12 @@ namespace Vulkyrie {
 
         image.ImageViewHandle = imageView;
 
+        SetDebugName(name, VK_OBJECT_TYPE_IMAGE_VIEW, reinterpret_cast<u64>(image.ImageViewHandle));
+
         return image;
     }
 
-    std::expected<VulkanBuffer, StatusCode> VulkanContext::CreateBuffer(const BufferDescriptor &descriptor) {
+    std::expected<VulkanBuffer, StatusCode> VulkanContext::CreateBuffer(std::string_view name, const BufferDescriptor &descriptor) {
         VASSERT(descriptor.Size > 0 && descriptor.Usage != BufferUsage::None,
                 "Invalid Vulkan Buffer Creation Size: {} or Usage: {}",
                 descriptor.Size,
@@ -425,6 +429,8 @@ namespace Vulkyrie {
             deviceAddress = vkGetBufferDeviceAddress(mVkDevice, &bufferDeviceAddressInfo);
         }
 
+        SetDebugName(name, VK_OBJECT_TYPE_BUFFER, reinterpret_cast<u64>(buffer));
+
         return VulkanBuffer{
             .BufferHandle = buffer,
             .BufferAllocation = allocation,
@@ -434,7 +440,7 @@ namespace Vulkyrie {
         };
     }
 
-    std::expected<VulkanSampler, StatusCode> VulkanContext::CreateSampler(const SamplerDescriptor &descriptor) {
+    std::expected<VulkanSampler, StatusCode> VulkanContext::CreateSampler(std::string_view name, const SamplerDescriptor &descriptor) {
         VkSamplerCreateInfo samplerCreateInfo{
             .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
             .pNext = VK_NULL_HANDLE,
@@ -460,10 +466,12 @@ namespace Vulkyrie {
         VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkCreateSampler(mVkDevice, &samplerCreateInfo, mHostAllocator.Callbacks(), &sampler),
                                            StatusCode::FailedToCreateVulkanSampler);
 
+        SetDebugName(name, VK_OBJECT_TYPE_SAMPLER, reinterpret_cast<u64>(sampler));
+
         return VulkanSampler{ .SamplerHandle = sampler };
     }
 
-    std::expected<VulkanShaderModule, StatusCode> VulkanContext::CreateShaderModule(const ShaderBlob &blob) {
+    std::expected<VulkanShaderModule, StatusCode> VulkanContext::CreateShaderModule(std::string_view name, const ShaderBlob &blob) {
         // If:
         // - there are no shader bytes OR
         // - the total bytes is not a multiple of 4 OR
@@ -487,17 +495,36 @@ namespace Vulkyrie {
         VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkCreateShaderModule(mVkDevice, &shaderModuleCreateInfo, mHostAllocator.Callbacks(), &shaderModule),
                                            StatusCode::FailedToCreateVulkanShaderModule);
 
+        SetDebugName(name, VK_OBJECT_TYPE_SHADER_MODULE, reinterpret_cast<u64>(shaderModule));
+
         return VulkanShaderModule{ .ModuleHandle = shaderModule, .EntryPoint = blob.EntryPoint };
     }
 
-    std::expected<VulkanPipeline, StatusCode> VulkanContext::CreateGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor,
+    std::expected<VulkanPipeline, StatusCode> VulkanContext::CreateGraphicsPipeline(std::string_view name,
+                                                                                    const GraphicsPipelineDescriptor &descriptor,
                                                                                     const std::span<const VulkanShaderModule> shaderModules) {
-        return mPipelineBuilder.BuildGraphicsPipeline(descriptor, shaderModules);
+        auto expectedGraphicsPipeline = mPipelineBuilder.BuildGraphicsPipeline(descriptor, shaderModules);
+
+        if (!expectedGraphicsPipeline.has_value()) {
+            return expectedGraphicsPipeline;
+        }
+
+        SetDebugName(name, VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(expectedGraphicsPipeline->PipelineHandle));
+
+        return expectedGraphicsPipeline;
     }
 
-    std::expected<VulkanPipeline, StatusCode> VulkanContext::CreateComputePipeline(const ComputePipelineDescriptor &descriptor,
-                                                                                   const VulkanShaderModule &shaderModule) {
-        return mPipelineBuilder.BuildComputePipeline(descriptor, shaderModule);
+    std::expected<VulkanPipeline, StatusCode>
+    VulkanContext::CreateComputePipeline(std::string_view name, const ComputePipelineDescriptor &descriptor, const VulkanShaderModule &shaderModule) {
+        auto expectedComputePipeline = mPipelineBuilder.BuildComputePipeline(descriptor, shaderModule);
+
+        if (!expectedComputePipeline.has_value()) {
+            return expectedComputePipeline;
+        }
+
+        SetDebugName(name, VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(expectedComputePipeline->PipelineHandle));
+
+        return expectedComputePipeline;
     }
 
     void VulkanContext::DestroyImage(VulkanImage image) {
@@ -542,22 +569,32 @@ namespace Vulkyrie {
         vkDestroyPipeline(mVkDevice, pipeline.PipelineHandle, mHostAllocator.Callbacks());
     }
 
-    StatusCode VulkanContext::SetDebugName(StaticString name, VkObjectType objectType, u64 objectHandle) {
-        if (VK_NULL_HANDLE == mVkDevice || 0 == objectHandle) {
-            return StatusCode::FailedToCreateVulkanObjectDebugName;
-        }
-
+    StatusCode VulkanContext::SetDebugName(std::string_view name, VkObjectType objectType, u64 objectHandle) {
         // Null when the debug utils extension isn't available. Names are only for tools, so that isn't a failure.
         if (nullptr == vkSetDebugUtilsObjectNameEXT) {
             return StatusCode::Successful;
         }
+
+        if (VK_NULL_HANDLE == mVkDevice || 0 == objectHandle) {
+            return StatusCode::FailedToCreateVulkanObjectDebugName;
+        }
+
+        // Vulkan needs a null at the end, which a `string_view` doesn't promise, and whole UTF-8 characters, so never cut one in half.
+        std::array<char, 256> terminatedName{};
+        usize length = std::min(name.size(), terminatedName.size() - 1);
+
+        while (length > 0 && length < name.size() && 0x80 == (static_cast<u8>(name[length]) & 0xC0)) {
+            --length;
+        }
+
+        name.copy(terminatedName.data(), length);
 
         const VkDebugUtilsObjectNameInfoEXT debugObjectNameCreateInfo{
             .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT,
             .pNext = VK_NULL_HANDLE,
             .objectType = static_cast<VkObjectType>(objectType),
             .objectHandle = objectHandle,
-            .pObjectName = name.Data(),
+            .pObjectName = terminatedName.data(),
         };
 
         VE_VK_RETURN_STATUS_ON_FAILURE(vkSetDebugUtilsObjectNameEXT(mVkDevice, &debugObjectNameCreateInfo), StatusCode::FailedToCreateVulkanObjectDebugName);
@@ -591,7 +628,7 @@ namespace Vulkyrie {
             .Domain = MemoryDomain::HostReadback,
         };
 
-        auto expectedBuffer = CreateBuffer(bufferDescriptor);
+        auto expectedBuffer = CreateBuffer("ReadbackBuffer", bufferDescriptor);
         if (!expectedBuffer.has_value()) {
             return std::unexpected(expectedBuffer.error());
         }
@@ -900,22 +937,22 @@ namespace Vulkyrie {
     }
 
     StatusCode VulkanContext::createGraphicsPipeline() {
-        const std::optional<std::vector<std::byte>> vertexShaderBytes = ReadBytesFromFile("assets/shaders/triangle.vert.spv");
-        const std::optional<std::vector<std::byte>> fragmentShaderBytes = ReadBytesFromFile("assets/shaders/triangle.frag.spv");
+        // One file with both entry points.
+        const std::optional<std::vector<std::byte>> shaderBytes = ReadBytesFromFile("assets/shaders/triangle.spv");
 
-        if (!vertexShaderBytes.has_value() || !fragmentShaderBytes.has_value()) {
+        if (!shaderBytes.has_value()) {
             VFATAL("Failed to read critical shader files. The application cannot start.");
             return StatusCode::FailedToReadSpirvShader;
         }
 
         // Try to create the vertex shader module.
         const ShaderBlob vertexShaderBlob{
-            .Bytes = *vertexShaderBytes,
+            .Bytes = *shaderBytes,
             .Stage = ShaderStage::Vertex,
-            .EntryPoint = "main",
+            .EntryPoint = "vertexMain",
         };
 
-        const auto expectedVertexShaderModule = CreateShaderModule(vertexShaderBlob);
+        const auto expectedVertexShaderModule = CreateShaderModule("TriangleVertexShaderModule", vertexShaderBlob);
 
         if (!expectedVertexShaderModule.has_value()) {
             return expectedVertexShaderModule.error();
@@ -923,12 +960,12 @@ namespace Vulkyrie {
 
         // Try to create fragment shader module.
         const ShaderBlob fragmentShaderBlob{
-            .Bytes = *fragmentShaderBytes,
+            .Bytes = *shaderBytes,
             .Stage = ShaderStage::Fragment,
-            .EntryPoint = "main",
+            .EntryPoint = "fragmentMain",
         };
 
-        const auto expectedFragmentShaderModule = CreateShaderModule(fragmentShaderBlob);
+        const auto expectedFragmentShaderModule = CreateShaderModule("TriangleFragmentShaderModule", fragmentShaderBlob);
 
         if (!expectedFragmentShaderModule.has_value()) {
             // Destroy the vertex shader module if we failed to create the fragment shader module.
@@ -975,14 +1012,13 @@ namespace Vulkyrie {
                 .Samples = SampleCount::X1, 
             }, 
             .PushConstantBytes = 0,
-            .DebugName = "GraphicsPipeline",
         };
 
         const std::array<VulkanShaderModule, 2> shaderStages{
             *expectedVertexShaderModule,
             *expectedFragmentShaderModule,
         };
-        const auto expectedPipeline = CreateGraphicsPipeline(pipelineDescriptor, shaderStages);
+        const auto expectedPipeline = CreateGraphicsPipeline("TriangleGraphicsPipeline", pipelineDescriptor, shaderStages);
 
         if (!expectedPipeline.has_value()) {
             VWARN("Failed to create graphics pipeline.");

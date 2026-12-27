@@ -90,8 +90,8 @@ export namespace Vulkyrie {
          * @param lifetime The execution-order interval the image is needed over. Two requests for the same id with
          * disjoint intervals are served by one image. */
         [[nodiscard]] ImageAcquisition Acquire(TransientTextureID id, ResourceLifetime lifetime = {}) {
-            const auto acquisition =
-                acquireFrom(mImages, id.Get(), lifetime, [&] { return mContext.CreateImage(mRegistry.Descriptor(id)); }, mStats.ImagesCreatedThisFrame);
+            const auto acquisition = acquireFrom(
+                mImages, id.Get(), lifetime, [&] { return mContext.CreateImage("TransientImage", mRegistry.Descriptor(id)); }, mStats.ImagesCreatedThisFrame);
 
             return ImageAcquisition{ .Image = acquisition.Resource, .RequiresDiscard = acquisition.RequiresDiscard };
         }
@@ -100,8 +100,12 @@ export namespace Vulkyrie {
          * @param id The registered descriptor to take a buffer for.
          * @param lifetime The execution-order interval the buffer is needed over. */
         [[nodiscard]] BufferAcquisition Acquire(TransientBufferID id, ResourceLifetime lifetime = {}) {
-            const auto acquisition =
-                acquireFrom(mBuffers, id.Get(), lifetime, [&] { return mContext.CreateBuffer(mRegistry.Descriptor(id)); }, mStats.BuffersCreatedThisFrame);
+            const auto acquisition = acquireFrom(
+                mBuffers,
+                id.Get(),
+                lifetime,
+                [&] { return mContext.CreateBuffer("TransientBuffer", mRegistry.Descriptor(id)); },
+                mStats.BuffersCreatedThisFrame);
 
             return BufferAcquisition{ .Buffer = acquisition.Resource, .RequiresDiscard = acquisition.RequiresDiscard };
         }

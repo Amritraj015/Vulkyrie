@@ -15,6 +15,7 @@ option(VULKYRIE_BUILD_EDITOR "Build Vulkyrie Editor" ON)
 option(VULKYRIE_BUILD_TESTS "Build Vulkyrie tests" ON)
 option(VULKYRIE_BUILD_BENCHMARKS "Build Vulkyrie benchmarks" OFF)
 option(VULKYRIE_EXPORT_COMPILE_COMMANDS "Export compile_commands.json" ON)
+option(VULKYRIE_UNOPTIMIZED_SHADERS "Compile shaders without optimization, to step through them" OFF)
 
 # -------------------------------------
 # Export compile commands
@@ -35,6 +36,7 @@ endif()
 # -------------------------------------
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 include(Dependencies)
+include(Shaders)
 include(VulkyrieLibrary)
 
 # -------------------------------------

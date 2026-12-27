@@ -239,7 +239,7 @@ export namespace Vulkyrie::RendererTests {
             return StatusCode::Successful;
         }
 
-        [[nodiscard]] std::expected<MockImage, StatusCode> CreateImage(const TextureDescriptor &descriptor) {
+        [[nodiscard]] std::expected<MockImage, StatusCode> CreateImage(std::string_view, const TextureDescriptor &descriptor) {
             if (FailResourceCreates || (nullptr != pDisplay && (pDisplay->FailCreateImage || mImagesCreated >= pDisplay->MaxImages))) {
                 return std::unexpected(StatusCode::FailedToCreateVulkanImage);
             }
@@ -254,7 +254,7 @@ export namespace Vulkyrie::RendererTests {
             return MockImage{ .Id = mImagesCreated };
         }
 
-        [[nodiscard]] std::expected<MockBuffer, StatusCode> CreateBuffer(const BufferDescriptor &) {
+        [[nodiscard]] std::expected<MockBuffer, StatusCode> CreateBuffer(std::string_view, const BufferDescriptor &) {
             if (FailResourceCreates) {
                 return std::unexpected(StatusCode::FailedToCreateVulkanImage);
             }
@@ -262,19 +262,21 @@ export namespace Vulkyrie::RendererTests {
             return MockBuffer{ .Id = ++mBuffersCreated };
         }
 
-        [[nodiscard]] std::expected<MockSampler, StatusCode> CreateSampler(const SamplerDescriptor &) {
+        [[nodiscard]] std::expected<MockSampler, StatusCode> CreateSampler(std::string_view, const SamplerDescriptor &) {
             return MockSampler{ .Id = ++mOtherObjectsCreated };
         }
 
-        [[nodiscard]] std::expected<MockShaderModule, StatusCode> CreateShaderModule(const ShaderBlob &) {
+        [[nodiscard]] std::expected<MockShaderModule, StatusCode> CreateShaderModule(std::string_view, const ShaderBlob &) {
             return MockShaderModule{ .Id = ++mOtherObjectsCreated };
         }
 
-        [[nodiscard]] std::expected<MockPipeline, StatusCode> CreateGraphicsPipeline(const GraphicsPipelineDescriptor &, std::span<const MockShaderModule>) {
+        [[nodiscard]] std::expected<MockPipeline, StatusCode>
+        CreateGraphicsPipeline(std::string_view, const GraphicsPipelineDescriptor &, std::span<const MockShaderModule>) {
             return MockPipeline{ .Id = ++mOtherObjectsCreated };
         }
 
-        [[nodiscard]] std::expected<MockPipeline, StatusCode> CreateComputePipeline(const ComputePipelineDescriptor &, const MockShaderModule &) {
+        [[nodiscard]] std::expected<MockPipeline, StatusCode>
+        CreateComputePipeline(std::string_view, const ComputePipelineDescriptor &, const MockShaderModule &) {
             return MockPipeline{ .Id = ++mOtherObjectsCreated };
         }
 

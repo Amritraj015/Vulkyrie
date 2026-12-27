@@ -231,6 +231,13 @@ folder, with dots>;`, export nothing else, and add `export import :internal.<…
    `engine/CMakeLists.txt`, and re-export the umbrella from `engine/vulkyrie.cppm`.
 4. Add it to the table and graph in this document.
 
+**Adding a shader**
+
+1. Create `engine/renderer/shaders/<name>.slang`. No CMake edit: the build compiles it, with all its entry points, to
+   `assets/shaders/<name>.spv` beside each app and the tests (`cmake/Shaders.cmake`).
+2. Put code that several shaders import in a subfolder. Those files aren't compiled on their own.
+3. To step through a shader, configure with `-DVULKYRIE_UNOPTIMIZED_SHADERS=ON`. Shaders are optimised in Debug too.
+
 **Adding a third-party dependency**
 
 1. Add it to `vcpkg.json`, and its `find_package` to `cmake/Dependencies.cmake`.

@@ -12,6 +12,7 @@ module vulkyrie.vulkan.vulkan_renderer;
 import std;
 import tests.vulkan.function_override;
 import tests.vulkan.gpu_test_support;
+import tests.vulkan.name_recorder;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
@@ -26,6 +27,7 @@ import vulkyrie.rhi.shader_types;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
+using Vulkyrie::Tests::NameRecorder;
 using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
@@ -40,6 +42,18 @@ namespace {
     VKAPI_ATTR void VKAPI_CALL destroyDeviceThenCount(VkDevice device, const VkAllocationCallbacks *allocator) {
         DeviceTeardown::sDestroyDevice(device, allocator);
         DeviceTeardown::sErrorCount = DeviceTeardown::sContext->ValidationErrorCount();
+    }
+
+    /** @brief A buffer that its context never destroys. */
+    struct LeakedBuffer final {
+        static inline VkBuffer sBuffer{ VK_NULL_HANDLE };
+        static inline PFN_vkDestroyDevice sDestroyDevice{ nullptr };
+    };
+
+    /** @brief Destroys the leaked buffer just before its device, because one that outlives the device stops a Debug build. */
+    VKAPI_ATTR void VKAPI_CALL destroyLeakedBufferThenDevice(VkDevice device, const VkAllocationCallbacks *allocator) {
+        vkDestroyBuffer(device, std::exchange(LeakedBuffer::sBuffer, VK_NULL_HANDLE), allocator);
+        LeakedBuffer::sDestroyDevice(device, allocator);
     }
 
     /** @brief A device without a window, to create resources on. Skips the test on a machine that can't have one. */
@@ -202,7 +216,7 @@ namespace {
         SamplerRequest::sCreateSampler = vkCreateSampler;
         const FunctionOverride createSampler(vkCreateSampler, &recordingCreateSampler);
 
-        const std::expected<VulkanSampler, StatusCode> sampler = context.CreateSampler(descriptor);
+        const std::expected<VulkanSampler, StatusCode> sampler = context.CreateSampler("TestSampler", descriptor);
         REQUIRE(sampler.has_value());
         context.DestroySampler(*sampler);
 
@@ -222,7 +236,7 @@ namespace {
 
     [[nodiscard]] VulkanShaderModule createShaderModule(VulkanContext &context, ShaderStage stage, const char *entryPoint) {
         const std::expected<VulkanShaderModule, StatusCode> shaderModule =
-            context.CreateShaderModule(ShaderBlob{ .Bytes = std::as_bytes(std::span{ kShaderCode }), .Stage = stage, .EntryPoint = entryPoint });
+            context.CreateShaderModule(entryPoint, ShaderBlob{ .Bytes = std::as_bytes(std::span{ kShaderCode }), .Stage = stage, .EntryPoint = entryPoint });
         REQUIRE(shaderModule.has_value());
 
         return *shaderModule;
@@ -255,7 +269,7 @@ TEST_CASE("VulkanContext::CreateImage - creates every kind of image and frees it
     for (const ImageCase &test : imageCases()) {
         CAPTURE(test.Name);
 
-        const std::expected<VulkanImage, StatusCode> image = device.Context().CreateImage(test.Descriptor);
+        const std::expected<VulkanImage, StatusCode> image = device.Context().CreateImage(test.Name, test.Descriptor);
         REQUIRE(image.has_value());
 
         CHECK(image->Valid());
@@ -277,7 +291,7 @@ TEST_CASE("VulkanContext::DestroyImage - gives a depth image's memory back at on
 
     // As on every resize, so nothing may add up.
     for (u32 i = 0; i < 3; ++i) {
-        const std::expected<VulkanImage, StatusCode> image = device.Context().CreateImage(descriptor);
+        const std::expected<VulkanImage, StatusCode> image = device.Context().CreateImage("TestImage", descriptor);
         REQUIRE(image.has_value());
         REQUIRE(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) >= before + 256 * 256 * 4);
 
@@ -292,7 +306,7 @@ TEST_CASE("VulkanContext::CreateImage - frees the image when its view can't be c
     const i64 before = MemoryTracker::CurrentBytes(MemoryTag::GpuVram);
 
     const PFN_vkCreateImageView driver = std::exchange(vkCreateImageView, &failingCreateImageView);
-    const std::expected<VulkanImage, StatusCode> image = device.Context().CreateImage(descriptor);
+    const std::expected<VulkanImage, StatusCode> image = device.Context().CreateImage("TestImage", descriptor);
     vkCreateImageView = driver;
 
     REQUIRE_FALSE(image.has_value());
@@ -352,7 +366,7 @@ TEST_CASE("VulkanContext::GetBufferMemoryRequirements - answers what a created b
         CHECK(std::has_single_bit(requirements.Alignment));
         CHECK(requirements.MemoryTypeBits != 0);
 
-        const std::expected<VulkanBuffer, StatusCode> buffer = device.Context().CreateBuffer(descriptor);
+        const std::expected<VulkanBuffer, StatusCode> buffer = device.Context().CreateBuffer("TestBuffer", descriptor);
         REQUIRE(buffer.has_value());
 
         VkMemoryRequirements created{};
@@ -382,7 +396,7 @@ TEST_CASE("VulkanContext::CreateBuffer - creates every usage in every memory dom
 
             // A size no driver would round to.
             const std::expected<VulkanBuffer, StatusCode> buffer =
-                device.Context().CreateBuffer(BufferDescriptor{ .Size = 1001, .Usage = usage, .Domain = domain });
+                device.Context().CreateBuffer("TestBuffer", BufferDescriptor{ .Size = 1001, .Usage = usage, .Domain = domain });
             REQUIRE(buffer.has_value());
 
             CHECK(buffer->Valid());
@@ -406,10 +420,10 @@ TEST_CASE("VulkanContext::CreateBuffer - what the CPU writes reaches the GPU and
     ResourceTestDevice device;
     VulkanContext &context = device.Context();
 
-    const auto upload = context.CreateBuffer(BufferDescriptor{ .Size = sizeof(written), .Usage = BufferUsage::CopySrc, .Domain = uploadDomain });
-    const auto local = context.CreateBuffer(BufferDescriptor{ .Size = sizeof(written), .Usage = BufferUsage::CopySrc | BufferUsage::CopyDst });
+    const auto upload = context.CreateBuffer("TestBuffer", BufferDescriptor{ .Size = sizeof(written), .Usage = BufferUsage::CopySrc, .Domain = uploadDomain });
+    const auto local = context.CreateBuffer("TestBuffer", BufferDescriptor{ .Size = sizeof(written), .Usage = BufferUsage::CopySrc | BufferUsage::CopyDst });
     const auto readback =
-        context.CreateBuffer(BufferDescriptor{ .Size = sizeof(written), .Usage = BufferUsage::CopyDst, .Domain = MemoryDomain::HostReadback });
+        context.CreateBuffer("TestBuffer", BufferDescriptor{ .Size = sizeof(written), .Usage = BufferUsage::CopyDst, .Domain = MemoryDomain::HostReadback });
 
     REQUIRE(upload.has_value());
     REQUIRE(local.has_value());
@@ -438,7 +452,7 @@ TEST_CASE("VulkanContext::CreateBuffer - counts its memory as GPU memory", "[gpu
     const i64 before = MemoryTracker::CurrentBytes(MemoryTag::GpuVram);
 
     const std::expected<VulkanBuffer, StatusCode> buffer =
-        device.Context().CreateBuffer(BufferDescriptor{ .Size = static_cast<u64>(kSize), .Usage = BufferUsage::Storage });
+        device.Context().CreateBuffer("TestBuffer", BufferDescriptor{ .Size = static_cast<u64>(kSize), .Usage = BufferUsage::Storage });
     REQUIRE(buffer.has_value());
     CHECK(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) >= before + kSize);
 
@@ -473,15 +487,16 @@ TEST_CASE("VulkanContext::CreateSampler - creates every filter, address mode and
                 for (const BorderColor border : { BorderColor::TransparentBlack, BorderColor::OpaqueBlack, BorderColor::OpaqueWhite }) {
                     CAPTURE(std::to_underlying(filter), std::to_underlying(mipmapMode), std::to_underlying(address), std::to_underlying(border));
 
-                    const std::expected<VulkanSampler, StatusCode> sampler = device.Context().CreateSampler(SamplerDescriptor{
-                        .MinFilter = filter,
-                        .MagFilter = filter,
-                        .MipmapMode = mipmapMode,
-                        .AddressU = address,
-                        .AddressV = address,
-                        .AddressW = address,
-                        .BorderColor = border,
-                    });
+                    const std::expected<VulkanSampler, StatusCode> sampler = device.Context().CreateSampler("TestSampler",
+                                                                                                            SamplerDescriptor{
+                                                                                                                .MinFilter = filter,
+                                                                                                                .MagFilter = filter,
+                                                                                                                .MipmapMode = mipmapMode,
+                                                                                                                .AddressU = address,
+                                                                                                                .AddressV = address,
+                                                                                                                .AddressW = address,
+                                                                                                                .BorderColor = border,
+                                                                                                            });
                     REQUIRE(sampler.has_value());
 
                     CHECK(sampler->Valid());
@@ -571,12 +586,14 @@ TEST_CASE("VulkanContext::CreateShaderModule - rejects a blob that can't be a sh
     for (const usize size : { 0uz, 1uz, 2uz, 3uz, 5uz, code.size() - 1 }) {
         CAPTURE(size);
 
-        const std::expected<VulkanShaderModule, StatusCode> shaderModule = context.CreateShaderModule(ShaderBlob{ .Bytes = code.first(size) });
+        const std::expected<VulkanShaderModule, StatusCode> shaderModule =
+            context.CreateShaderModule("TestShaderModule", ShaderBlob{ .Bytes = code.first(size) });
         REQUIRE_FALSE(shaderModule.has_value());
         CHECK(shaderModule.error() == StatusCode::FailedToReadSpirvShader);
     }
 
-    const std::expected<VulkanShaderModule, StatusCode> unnamed = context.CreateShaderModule(ShaderBlob{ .Bytes = code, .EntryPoint = nullptr });
+    const std::expected<VulkanShaderModule, StatusCode> unnamed =
+        context.CreateShaderModule("TestShaderModule", ShaderBlob{ .Bytes = code, .EntryPoint = nullptr });
     REQUIRE_FALSE(unnamed.has_value());
     CHECK(unnamed.error() == StatusCode::FailedToReadSpirvShader);
 }
@@ -589,7 +606,7 @@ TEST_CASE("VulkanContext::CreateGraphicsPipeline - starts each stage at its modu
         createShaderModule(context, ShaderStage::Vertex, "vertexMain"),
         createShaderModule(context, ShaderStage::Fragment, "fragmentMain"),
     };
-    const std::expected<VulkanPipeline, StatusCode> pipeline = context.CreateGraphicsPipeline(graphicsDescriptor(), shaderModules);
+    const std::expected<VulkanPipeline, StatusCode> pipeline = context.CreateGraphicsPipeline("TestGraphicsPipeline", graphicsDescriptor(), shaderModules);
 
     context.DestroyShaderModule(shaderModules[0]);
     context.DestroyShaderModule(shaderModules[1]);
@@ -607,7 +624,7 @@ TEST_CASE("VulkanContext::CreateComputePipeline - starts at the module's entry p
     VulkanContext &context = device.Context();
 
     const VulkanShaderModule shaderModule = createShaderModule(context, ShaderStage::Compute, "computeMain");
-    const std::expected<VulkanPipeline, StatusCode> pipeline = context.CreateComputePipeline(computeDescriptor(), shaderModule);
+    const std::expected<VulkanPipeline, StatusCode> pipeline = context.CreateComputePipeline("TestComputePipeline", computeDescriptor(), shaderModule);
 
     context.DestroyShaderModule(shaderModule);
 
@@ -627,7 +644,8 @@ TEST_CASE("VulkanContext::CreateGraphicsPipeline - needs one module for each sha
     const VulkanShaderModule fragment = createShaderModule(context, ShaderStage::Fragment, "fragmentMain");
 
     const auto errorOf = [&](const GraphicsPipelineDescriptor &descriptor, std::initializer_list<VulkanShaderModule> shaderModules) {
-        const std::expected<VulkanPipeline, StatusCode> pipeline = context.CreateGraphicsPipeline(descriptor, std::span{ shaderModules });
+        const std::expected<VulkanPipeline, StatusCode> pipeline =
+            context.CreateGraphicsPipeline("TestGraphicsPipeline", descriptor, std::span{ shaderModules });
         REQUIRE_FALSE(pipeline.has_value());
 
         return pipeline.error();
@@ -646,7 +664,8 @@ TEST_CASE("VulkanContext::CreateGraphicsPipeline - needs one module for each sha
 TEST_CASE("VulkanContext::CreateComputePipeline - rejects a null module", "[gpu][vulkan][vulkanresources]") {
     ResourceTestDevice device;
 
-    const std::expected<VulkanPipeline, StatusCode> pipeline = device.Context().CreateComputePipeline(computeDescriptor(), VulkanShaderModule{});
+    const std::expected<VulkanPipeline, StatusCode> pipeline =
+        device.Context().CreateComputePipeline("TestComputePipeline", computeDescriptor(), VulkanShaderModule{});
 
     REQUIRE_FALSE(pipeline.has_value());
     CHECK(pipeline.error() == StatusCode::FailedToCreateVulkanComputePipeline);
@@ -663,8 +682,9 @@ TEST_CASE("VulkanContext - a pipeline with too many push constants returns the l
     };
     const VulkanShaderModule computeModule = createShaderModule(context, ShaderStage::Compute, "computeMain");
 
-    const std::expected<VulkanPipeline, StatusCode> graphics = context.CreateGraphicsPipeline(graphicsDescriptor(tooMany), shaderModules);
-    const std::expected<VulkanPipeline, StatusCode> compute = context.CreateComputePipeline(computeDescriptor(tooMany), computeModule);
+    const std::expected<VulkanPipeline, StatusCode> graphics =
+        context.CreateGraphicsPipeline("TestGraphicsPipeline", graphicsDescriptor(tooMany), shaderModules);
+    const std::expected<VulkanPipeline, StatusCode> compute = context.CreateComputePipeline("TestComputePipeline", computeDescriptor(tooMany), computeModule);
 
     context.DestroyShaderModule(computeModule);
     context.DestroyShaderModule(shaderModules[1]);
@@ -681,8 +701,8 @@ TEST_CASE("VulkanContext::DestroyPipeline - leaves the layout to the pipelines t
     VulkanContext &context = device.Context();
     const VulkanShaderModule shaderModule = createShaderModule(context, ShaderStage::Compute, "computeMain");
 
-    const std::expected<VulkanPipeline, StatusCode> first = context.CreateComputePipeline(computeDescriptor(16), shaderModule);
-    const std::expected<VulkanPipeline, StatusCode> other = context.CreateComputePipeline(computeDescriptor(32), shaderModule);
+    const std::expected<VulkanPipeline, StatusCode> first = context.CreateComputePipeline("TestComputePipeline", computeDescriptor(16), shaderModule);
+    const std::expected<VulkanPipeline, StatusCode> other = context.CreateComputePipeline("TestComputePipeline", computeDescriptor(32), shaderModule);
     REQUIRE(first.has_value());
     REQUIRE(other.has_value());
     CHECK((first->LayoutHandle != other->LayoutHandle));
@@ -690,7 +710,7 @@ TEST_CASE("VulkanContext::DestroyPipeline - leaves the layout to the pipelines t
     context.DestroyPipeline(*first);
 
     // The validation layer reports a layout that no longer exists.
-    const std::expected<VulkanPipeline, StatusCode> second = context.CreateComputePipeline(computeDescriptor(16), shaderModule);
+    const std::expected<VulkanPipeline, StatusCode> second = context.CreateComputePipeline("TestComputePipeline", computeDescriptor(16), shaderModule);
     REQUIRE(second.has_value());
     CHECK((second->LayoutHandle == first->LayoutHandle));
 
@@ -715,18 +735,107 @@ TEST_CASE("VulkanContext - a driver failure returns the status code of what coul
         const FunctionOverride createGraphicsPipelines(vkCreateGraphicsPipelines, &failingCreateGraphicsPipelines);
         const FunctionOverride createComputePipelines(vkCreateComputePipelines, &failingCreateComputePipelines);
 
-        CHECK(context.CreateSampler(SamplerDescriptor{}).error_or(StatusCode::Successful) == StatusCode::FailedToCreateVulkanSampler);
-        CHECK(context.CreateShaderModule(ShaderBlob{ .Bytes = std::as_bytes(std::span{ kShaderCode }) }).error_or(StatusCode::Successful) ==
+        CHECK(context.CreateSampler("TestSampler", SamplerDescriptor{}).error_or(StatusCode::Successful) == StatusCode::FailedToCreateVulkanSampler);
+        CHECK(context.CreateShaderModule("TestShaderModule", ShaderBlob{ .Bytes = std::as_bytes(std::span{ kShaderCode }) }).error_or(StatusCode::Successful) ==
               StatusCode::FailedToCreateVulkanShaderModule);
-        CHECK(context.CreateGraphicsPipeline(graphicsDescriptor(), shaderModules).error_or(StatusCode::Successful) ==
+        CHECK(context.CreateGraphicsPipeline("TestGraphicsPipeline", graphicsDescriptor(), shaderModules).error_or(StatusCode::Successful) ==
               StatusCode::FailedToCreateVulkanGraphicsPipeline);
-        CHECK(context.CreateComputePipeline(computeDescriptor(), computeModule).error_or(StatusCode::Successful) ==
+        CHECK(context.CreateComputePipeline("TestComputePipeline", computeDescriptor(), computeModule).error_or(StatusCode::Successful) ==
               StatusCode::FailedToCreateVulkanComputePipeline);
     }
 
     context.DestroyShaderModule(computeModule);
     context.DestroyShaderModule(shaderModules[1]);
     context.DestroyShaderModule(shaderModules[0]);
+}
+
+TEST_CASE("VulkanContext - names everything it creates", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+    VulkanContext &context = device.Context();
+    const NameRecorder names;
+
+    const auto image = context.CreateImage("Image", TextureDescriptor{ .Extents = Extent3D{ 64, 64, 1 }, .Format = Format::RGBA8Unorm });
+    const auto copiedImage = context.CreateImage(
+        "CopiedImage",
+        TextureDescriptor{ .Extents = Extent3D{ 64, 64, 1 }, .Format = Format::RGBA8Unorm, .Usage = TextureUsage::CopySrc | TextureUsage::CopyDst });
+    const auto buffer = context.CreateBuffer("Buffer", BufferDescriptor{ .Size = 1001, .Usage = BufferUsage::Storage });
+    const auto sampler = context.CreateSampler("Sampler", SamplerDescriptor{});
+
+    const std::array<VulkanShaderModule, 2> shaderModules{
+        createShaderModule(context, ShaderStage::Vertex, "vertexMain"),
+        createShaderModule(context, ShaderStage::Fragment, "fragmentMain"),
+    };
+    const VulkanShaderModule computeModule = createShaderModule(context, ShaderStage::Compute, "computeMain");
+    const auto graphicsPipeline = context.CreateGraphicsPipeline("GraphicsPipeline", graphicsDescriptor(), shaderModules);
+    const auto computePipeline = context.CreateComputePipeline("ComputePipeline", computeDescriptor(), computeModule);
+
+    REQUIRE(image.has_value());
+    REQUIRE(copiedImage.has_value());
+    REQUIRE(buffer.has_value());
+    REQUIRE(sampler.has_value());
+    REQUIRE(graphicsPipeline.has_value());
+    REQUIRE(computePipeline.has_value());
+
+    CHECK(names.Contains({ VK_OBJECT_TYPE_IMAGE, reinterpret_cast<u64>(image->ImageHandle), "Image" }));
+    CHECK(names.Contains({ VK_OBJECT_TYPE_IMAGE_VIEW, reinterpret_cast<u64>(image->ImageViewHandle), "Image" }));
+    CHECK(names.Contains({ VK_OBJECT_TYPE_IMAGE, reinterpret_cast<u64>(copiedImage->ImageHandle), "CopiedImage" }));
+    CHECK(names.Contains({ VK_OBJECT_TYPE_BUFFER, reinterpret_cast<u64>(buffer->BufferHandle), "Buffer" }));
+    CHECK(names.Contains({ VK_OBJECT_TYPE_SAMPLER, reinterpret_cast<u64>(sampler->SamplerHandle), "Sampler" }));
+    CHECK(names.Contains({ VK_OBJECT_TYPE_SHADER_MODULE, reinterpret_cast<u64>(computeModule.ModuleHandle), "computeMain" }));
+    CHECK(names.Contains({ VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(graphicsPipeline->PipelineHandle), "GraphicsPipeline" }));
+    CHECK(names.Contains({ VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<u64>(computePipeline->PipelineHandle), "ComputePipeline" }));
+
+    context.DestroyPipeline(*computePipeline);
+    context.DestroyPipeline(*graphicsPipeline);
+    context.DestroyShaderModule(computeModule);
+    context.DestroyShaderModule(shaderModules[1]);
+    context.DestroyShaderModule(shaderModules[0]);
+    context.DestroySampler(*sampler);
+    context.DestroyBuffer(*buffer);
+    context.DestroyImage(*copiedImage);
+    context.DestroyImage(*image);
+}
+
+TEST_CASE("VulkanContext - names nothing when a pipeline can't be created", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+    VulkanContext &context = device.Context();
+
+    const std::array<VulkanShaderModule, 2> shaderModules{
+        createShaderModule(context, ShaderStage::Vertex, "vertexMain"),
+        createShaderModule(context, ShaderStage::Fragment, "fragmentMain"),
+    };
+    const VulkanShaderModule computeModule = createShaderModule(context, ShaderStage::Compute, "computeMain");
+
+    {
+        const FunctionOverride createGraphicsPipelines(vkCreateGraphicsPipelines, &failingCreateGraphicsPipelines);
+        const FunctionOverride createComputePipelines(vkCreateComputePipelines, &failingCreateComputePipelines);
+        const NameRecorder names;
+
+        CHECK_FALSE(context.CreateGraphicsPipeline("GraphicsPipeline", graphicsDescriptor(), shaderModules).has_value());
+        CHECK_FALSE(context.CreateComputePipeline("ComputePipeline", computeDescriptor(), computeModule).has_value());
+        CHECK_FALSE(names.ContainsType(VK_OBJECT_TYPE_PIPELINE));
+    }
+
+    context.DestroyShaderModule(computeModule);
+    context.DestroyShaderModule(shaderModules[1]);
+    context.DestroyShaderModule(shaderModules[0]);
+}
+
+// Destroying the device is when the validation layer names what leaked, so shutdown must get that far.
+TEST_CASE("VulkanContext - a leaked buffer doesn't stop shutdown before the device is destroyed", "[gpu][vulkan][vulkanresources]") {
+    std::optional<ResourceTestDevice> device;
+    device.emplace();
+
+    const auto buffer = device->Context().CreateBuffer("LeakedBuffer", BufferDescriptor{ .Size = 256, .Usage = BufferUsage::Storage });
+    REQUIRE(buffer.has_value());
+
+    LeakedBuffer::sBuffer = buffer->BufferHandle;
+    LeakedBuffer::sDestroyDevice = vkDestroyDevice;
+
+    const FunctionOverride destroyDevice(vkDestroyDevice, &destroyLeakedBufferThenDevice);
+    device.reset();
+
+    CHECK(VK_NULL_HANDLE == LeakedBuffer::sBuffer);
 }
 
 // There is no device, so reaching Vulkan would crash.

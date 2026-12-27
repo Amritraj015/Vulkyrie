@@ -44,6 +44,7 @@ The project supports several CMake options to control what gets built:
 - `VULKYRIE_BUILD_TESTS` - Build tests (default: ON)
 - `VULKYRIE_BUILD_BENCHMARKS` - Build benchmarks (default: OFF; the `all-*` and `benchmarks-*` presets turn it on)
 - `VULKYRIE_EXPORT_COMPILE_COMMANDS` - Export compile_commands.json (default: ON)
+- `VULKYRIE_UNOPTIMIZED_SHADERS` - Compile shaders without optimisation, to step through them (default: OFF)
 
 ### Building with CMake Presets (Recommended)
 

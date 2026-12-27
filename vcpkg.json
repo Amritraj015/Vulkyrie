@@ -22,7 +22,8 @@
     "volk",
     "vulkan-memory-allocator",
     "spirv-reflect",
-    "vulkan-validationlayers"
+    "vulkan-validationlayers",
+    "shader-slang"
   ],
   "features": {
     "tests": {
