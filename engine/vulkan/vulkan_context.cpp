@@ -979,8 +979,8 @@ namespace Vulkyrie {
         mVertexShaderModule = *expectedVertexShaderModule;
         mFragmentShaderModule = *expectedFragmentShaderModule;
 
-        const ShaderKey vKey{ .SourceHash = 1, .DefineHash = 2, .ShaderStage = ShaderStage::Vertex, .ShaderTarget = ShaderTarget::SpirV };
-        const ShaderKey fKey{ .SourceHash = 1, .DefineHash = 2, .ShaderStage = ShaderStage::Fragment, .ShaderTarget = ShaderTarget::SpirV };
+        const ShaderKey vKey{ .SourceHash = 1, .ShaderStage = ShaderStage::Vertex, .ShaderTarget = ShaderTarget::SpirV };
+        const ShaderKey fKey{ .SourceHash = 1, .ShaderStage = ShaderStage::Fragment, .ShaderTarget = ShaderTarget::SpirV };
 
         const GraphicsPipelineDescriptor pipelineDescriptor{
             .TaskShader = {},

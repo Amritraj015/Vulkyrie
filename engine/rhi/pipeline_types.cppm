@@ -103,27 +103,21 @@ export namespace Vulkyrie {
         HashBuilder hb;
 
         hb.Value(d.TaskShader.SourceHash)
-            .Value(d.TaskShader.DefineHash)
             .Value(d.TaskShader.ShaderStage)
             .Value(d.TaskShader.ShaderTarget)
             .Value(d.MeshShader.SourceHash)
-            .Value(d.MeshShader.DefineHash)
             .Value(d.MeshShader.ShaderStage)
             .Value(d.MeshShader.ShaderTarget)
             .Value(d.VertexShader.SourceHash)
-            .Value(d.VertexShader.DefineHash)
             .Value(d.VertexShader.ShaderStage)
             .Value(d.VertexShader.ShaderTarget)
             .Value(d.TessellationControlShader.SourceHash)
-            .Value(d.TessellationControlShader.DefineHash)
             .Value(d.TessellationControlShader.ShaderStage)
             .Value(d.TessellationControlShader.ShaderTarget)
             .Value(d.TessellationEvaluationShader.SourceHash)
-            .Value(d.TessellationEvaluationShader.DefineHash)
             .Value(d.TessellationEvaluationShader.ShaderStage)
             .Value(d.TessellationEvaluationShader.ShaderTarget)
             .Value(d.FragmentShader.SourceHash)
-            .Value(d.FragmentShader.DefineHash)
             .Value(d.FragmentShader.ShaderStage)
             .Value(d.FragmentShader.ShaderTarget)
             .Value(d.Topology)
@@ -165,12 +159,7 @@ export namespace Vulkyrie {
     [[nodiscard]] VE_INLINE constexpr u64 HashDescriptor(const ComputePipelineDescriptor &d) noexcept {
         HashBuilder hb;
 
-        return hb.Value(d.ComputeShader.SourceHash)
-            .Value(d.ComputeShader.DefineHash)
-            .Value(d.ComputeShader.ShaderStage)
-            .Value(d.ComputeShader.ShaderTarget)
-            .Value(d.PushConstantBytes)
-            .Finish();
+        return hb.Value(d.ComputeShader.SourceHash).Value(d.ComputeShader.ShaderStage).Value(d.ComputeShader.ShaderTarget).Value(d.PushConstantBytes).Finish();
     }
 
 } // namespace Vulkyrie

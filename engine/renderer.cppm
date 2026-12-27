@@ -22,3 +22,4 @@ export import vulkyrie.renderer.materials.lighting_props;
 export import vulkyrie.renderer.renderer;
 export import vulkyrie.renderer.renderer_statistics;
 export import vulkyrie.renderer.shaders.shader_compiler;
+export import vulkyrie.renderer.shaders.shader_library;

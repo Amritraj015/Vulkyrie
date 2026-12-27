@@ -1,19 +1,49 @@
 module;
 
+#include "vulkyrie_macros.hpp"
+
 export module vulkyrie.renderer.shaders.shader_library;
 
 import std;
 import vulkyrie.core.status_codes;
 import vulkyrie.rhi.shader_types;
 
-namespace Vulkyrie {
+export namespace Vulkyrie {
 
-    class ShaderLibrary final {
-    public:
-        std::unordered_map<std::string, ShaderBlob> Load(std::span<const std::filesystem::path> shaderPaths);
+    /** @brief One entry point of a loaded shader file. */
+    struct ShaderEntry final {
+        /** @brief What a shader module is created from. Points into the library that loaded it. */
+        ShaderBlob Blob;
 
-    private:
-        std::unordered_map<std::string, ShaderBlob> mLibrary;
+        /** @brief What identifies the shader. Changes when the file's bytes do. */
+        ShaderKey Key;
     };
 
-}
+    /** @brief The compiled shaders, found by name. */
+    class ShaderLibrary final {
+    public:
+        /** @brief Creates an empty library. */
+        ShaderLibrary() = default;
+
+        VE_DELETE_MOVE_AND_COPY(ShaderLibrary);
+
+        /** @brief Loads every SPIR-V shader (`.spv`) in a directory. Call it once. If a file is bad, the shaders loaded before it stay.
+         * @param directory The directory to load from. Its subdirectories are skipped.
+         * @returns `Successful`, `FailedToLoadSpirvShaders` if the directory or a file can't be read, `FailedToReflectSpirvShader` if a file isn't a valid
+         * shader, or `ShaderLibraryAlreadyLoaded` if the library already holds shaders, which it keeps. */
+        [[nodiscard]] StatusCode Load(const std::filesystem::path &directory);
+
+        /** @brief Finds a loaded shader.
+         * @param name The file's name without its extension, then the entry point: `"triangle.vertexMain"`.
+         * @returns The shader, or null if no loaded shader has that name. */
+        [[nodiscard]] const ShaderEntry *Find(const std::string &name) const;
+
+    private:
+        /** @brief The contents of every loaded file. The blobs point into them. */
+        std::vector<std::vector<std::byte>> mFileBytes;
+
+        /** @brief What `Find` searches. */
+        std::unordered_map<std::string, ShaderEntry> mLibrary;
+    };
+
+} // namespace Vulkyrie

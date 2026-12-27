@@ -244,7 +244,7 @@ namespace {
     }
 
     [[nodiscard]] ShaderKey shaderKey(ShaderStage stage) {
-        return ShaderKey{ .SourceHash = 1, .DefineHash = 0, .ShaderStage = stage, .ShaderTarget = ShaderTarget::SpirV };
+        return ShaderKey{ .SourceHash = 1, .ShaderStage = stage, .ShaderTarget = ShaderTarget::SpirV };
     }
 
     /** @brief A pipeline with a vertex and a fragment shader that only draws depth. `Samples` keeps its default, `None`. */

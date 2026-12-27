@@ -28,7 +28,6 @@ export namespace Vulkyrie {
 
     struct ShaderKey final {
         u64 SourceHash = 0;
-        u64 DefineHash = 0;
         Vulkyrie::ShaderStage ShaderStage = ShaderStage::None;
         Vulkyrie::ShaderTarget ShaderTarget = ShaderTarget::Count;
 
@@ -42,7 +41,7 @@ export namespace Vulkyrie {
     [[nodiscard]] VE_INLINE constexpr u64 HashShaderKey(const ShaderKey &k) noexcept {
         HashBuilder hb;
 
-        return hb.Value(k.SourceHash).Value(k.DefineHash).Value(k.ShaderStage).Value(k.ShaderTarget).Finish();
+        return hb.Value(k.SourceHash).Value(k.ShaderStage).Value(k.ShaderTarget).Finish();
     }
 
     struct ShaderKeyHasher final {

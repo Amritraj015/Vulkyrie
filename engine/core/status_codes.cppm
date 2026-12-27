@@ -72,5 +72,8 @@ export namespace Vulkyrie {
         FailedToReadbackVulkanImage,
         FailedToCreateVulkanBuffer,
         FailedToCreateVulkanSampler,
+        FailedToLoadSpirvShaders,
+        FailedToReflectSpirvShader,
+        ShaderLibraryAlreadyLoaded,
     };
 } // namespace Vulkyrie

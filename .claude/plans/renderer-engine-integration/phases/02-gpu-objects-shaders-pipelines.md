@@ -162,11 +162,20 @@ add_custom_command(
 
 ### 7. Real shader keys
 
-- `SourceHash` is a hash of the compiled bytes and the entry point's name. It changes exactly when the shader does,
-  whatever file the change was in. The triangle uses a made-up value of 1.
-- `ShaderLibrary` loads all compiled shaders at startup into a map from name (`"triangle.vertexMain"`) to `ShaderBlob`
-  and key. Passes ask for shaders by name.
-- Remove `ShaderTarget::GlslEs`. Add `Dxil` and `MetalLib` when a backend uses them.
+**Status: done**, 2026-12-27.
+
+- `SourceHash` is a hash of the compiled bytes and the entry point's name, so it changes whenever the compiled file does,
+  whichever source file the edit was in. Entry points in one file share its bytes, so editing one changes the keys of all.
+- `ShaderKey` has no hash of the `#define`s a shader was compiled with. A define that changes the shader changes its
+  compiled bytes, and so its `SourceHash`.
+- `ShaderLibrary` loads every `.spv` file directly in one folder into a map from name (`"triangle.vertexMain"`) to
+  `ShaderBlob` and key. Passes ask for shaders by name. It reads the entry points and their stages with spirv-reflect.
+- **`Load` works once.** A second call returns `ShaderLibraryAlreadyLoaded` and keeps the first shaders. The blobs and
+  their entry point names point into bytes that the library owns, so replacing them would leave those pointers dangling.
+- **spirv-reflect can crash on a file that was cut off partway.** `Load` rejects anything shorter than a SPIR-V header, but
+  not a longer file that is cut off.
+- `ShaderTarget::GlslEs` is gone. Add `Dxil` and `MetalLib` when a backend uses them.
+- The triangle keeps its made-up keys until [step 11](#11-rebuild-the-triangle-through-these-calls) deletes that code.
 
 ### 8. Finish the caches
 
@@ -246,7 +255,7 @@ Then delete the context's own shader modules, pipeline and `createGraphicsPipeli
 |---|---|
 | `tests/src/renderer/common/pipeline_cache_tests.cpp` | Hit, miss, forced hash collision, failure retried, shader invalidation rebuilds only its users |
 | `tests/src/renderer/common/shader_module_cache_tests.cpp` | Get, insert, invalidate, deletion goes through the queue |
-| `tests/src/renderer/shaders/shader_library_tests.cpp` | Finds entry points; missing file; key changes with contents |
+| `tests/src/renderer/shaders/shader_library_tests.cpp` | Finds entry points; every stage; missing folder; broken files; key changes with contents; a second `Load` is refused |
 | `tests/src/renderer/math/projection_tests.cpp` | Near is 1, far tends to 0, Y is up, aspect |
 | `tests/src/rhi/resource_types_tests.cpp` | Bug 15; every field of a description changes its hash |
 | `tests/src/vulkan/pipeline_cache_file_tests.cpp` | Header check: wrong vendor, device, UUID, version, short file |
