@@ -23,6 +23,9 @@ import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.formats;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
+import vulkyrie.rhi.captured_image;
+import vulkyrie.renderer.renderer_statistics;
 import vulkyrie.rhi.resource_types;
 
 export namespace Vulkyrie {

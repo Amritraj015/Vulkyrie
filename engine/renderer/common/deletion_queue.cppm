@@ -10,7 +10,7 @@ import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.jobs.job_system;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
 
 export namespace Vulkyrie {
 

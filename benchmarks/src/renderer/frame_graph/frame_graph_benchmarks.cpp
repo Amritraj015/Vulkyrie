@@ -19,9 +19,9 @@ import vulkyrie.renderer.common.pipeline_cache;
 import vulkyrie.renderer.common.shader_module_cache;
 import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
-import vulkyrie.rhi.barrier_types;
-import vulkyrie.rhi.resource_types;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.memory_types;
+import vulkyrie.renderer.common.resource_lifetime;
+import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 

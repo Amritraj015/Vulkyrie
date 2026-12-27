@@ -10,7 +10,6 @@ import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.shaders.shader_compiler;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
-import vulkyrie.rhi.rhi_types;
 import vulkyrie.rhi.shader_types;
 
 export namespace Vulkyrie {

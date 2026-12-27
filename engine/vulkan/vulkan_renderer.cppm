@@ -1,7 +1,7 @@
 export module vulkyrie.vulkan.vulkan_renderer;
 
 import vulkyrie.renderer.renderer;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
 import vulkyrie.core.types;
 
 // Private: nothing in these is exported.

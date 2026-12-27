@@ -9,7 +9,7 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.status_codes;
 import vulkyrie.rhi.capabilities;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.renderer.renderer_statistics;
 
 export namespace Vulkyrie {
 

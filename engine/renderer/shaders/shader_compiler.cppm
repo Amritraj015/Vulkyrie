@@ -5,7 +5,6 @@ module;
 export module vulkyrie.renderer.shaders.shader_compiler;
 
 import std;
-import vulkyrie.rhi.rhi_types;
 import vulkyrie.rhi.shader_types;
 import vulkyrie.core.types.static_string;
 

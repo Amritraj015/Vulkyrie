@@ -20,7 +20,8 @@ import vulkyrie.memory.memory_tag;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.renderer_impl;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
+import vulkyrie.rhi.captured_image;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;

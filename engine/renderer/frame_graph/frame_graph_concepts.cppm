@@ -7,7 +7,8 @@ import vulkyrie.rhi.backend_concepts;
 import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.rhi.barrier_types;
-import vulkyrie.rhi.resource_types;
+import vulkyrie.rhi.memory_types;
+import vulkyrie.renderer.common.resource_lifetime;
 
 export namespace Vulkyrie {
 

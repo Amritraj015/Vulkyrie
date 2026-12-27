@@ -15,6 +15,7 @@ import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
 import vulkyrie.rhi.barrier_types;
+import vulkyrie.rhi.memory_types;
 
 namespace Vulkyrie::detail {
 

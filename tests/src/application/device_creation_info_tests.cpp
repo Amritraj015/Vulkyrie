@@ -13,7 +13,7 @@ module vulkyrie.application.application;
 import std;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 

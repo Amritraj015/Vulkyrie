@@ -8,7 +8,7 @@ module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
 import vulkyrie.core.types;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 

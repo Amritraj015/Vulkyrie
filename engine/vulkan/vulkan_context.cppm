@@ -8,11 +8,14 @@ module;
 export module vulkyrie.vulkan.vulkan_renderer:internal.vulkan_context;
 
 import std;
-import vulkyrie.rhi.barrier_types;
+import vulkyrie.rhi.memory_types;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.pipeline_types;
 import vulkyrie.rhi.resource_types;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.shader_types;
+import vulkyrie.rhi.device_creation_info;
+import vulkyrie.rhi.captured_image;
 import :internal.vulkan_descriptor_heap;
 import :internal.vulkan_host_allocator;
 import :internal.vulkan_types;

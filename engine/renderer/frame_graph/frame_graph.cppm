@@ -23,6 +23,7 @@ import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.common.frame_context;
 import vulkyrie.renderer.common.pipeline_cache;
 import vulkyrie.rhi.barrier_types;
+import vulkyrie.rhi.memory_types;
 import vulkyrie.rhi.rhi_types;
 
 export import :frame_graph_concepts;

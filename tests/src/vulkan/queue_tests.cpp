@@ -19,6 +19,7 @@ import vulkyrie.core.types;
 import vulkyrie.memory.memory_tag;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;

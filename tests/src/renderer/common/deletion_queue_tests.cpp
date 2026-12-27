@@ -10,7 +10,7 @@ import vulkyrie.core.types;
 import vulkyrie.jobs.job;
 import vulkyrie.jobs.job_system;
 import vulkyrie.renderer.common.deletion_queue;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::RendererTests;

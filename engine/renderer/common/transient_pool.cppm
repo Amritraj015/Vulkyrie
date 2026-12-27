@@ -11,7 +11,7 @@ import vulkyrie.core.logger;
 import vulkyrie.rhi.backend_concepts;
 import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.common.transient_registry;
-import vulkyrie.rhi.resource_types;
+import vulkyrie.renderer.common.resource_lifetime;
 import vulkyrie.core.types;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;

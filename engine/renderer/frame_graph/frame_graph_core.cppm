@@ -12,10 +12,11 @@ import :resource_node;
 import vulkyrie.core.logger;
 import vulkyrie.core.types.static_string;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
-import vulkyrie.rhi.resource_types;
+import vulkyrie.renderer.common.resource_lifetime;
 import vulkyrie.core.types;
 import vulkyrie.core.types.handle;
 import vulkyrie.rhi.barrier_types;
+import vulkyrie.rhi.memory_types;
 
 namespace Vulkyrie {
 

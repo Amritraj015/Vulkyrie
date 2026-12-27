@@ -11,7 +11,7 @@ import vulkyrie.renderer.common.pipeline_cache;
 import vulkyrie.renderer.common.shader_module_cache;
 import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.renderer.common.transient_registry;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
 import vulkyrie.renderer.shaders.shader_compiler;
 import vulkyrie.core.types;
 import vulkyrie.rhi.capabilities;

@@ -16,7 +16,7 @@ import vulkyrie.renderer.frame_graph.frame_graph;
 import vulkyrie.renderer.frame_graph.resources.frame_graph_buffer;
 import vulkyrie.renderer.frame_graph.resources.frame_graph_texture;
 import vulkyrie.core.types;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
 
 namespace Vulkyrie {
 

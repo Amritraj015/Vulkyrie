@@ -12,7 +12,7 @@ import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.renderer_impl;
 import vulkyrie.rhi.formats;
 import vulkyrie.rhi.resource_types;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::RendererTests;

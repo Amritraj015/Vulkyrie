@@ -15,7 +15,6 @@ import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.formats;
 import vulkyrie.rhi.pipeline_types;
 import vulkyrie.rhi.resource_types;
-import vulkyrie.rhi.rhi_types;
 import vulkyrie.rhi.shader_types;
 
 namespace Vulkyrie {

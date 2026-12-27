@@ -1307,8 +1307,11 @@ capture can inflate behind their back.
   backend-agnostic half, commented at the point of every non-obvious decision.
 - [`resources/`](../../../engine/renderer/frame_graph/resources/) — the concrete resource types, `FrameGraphTexture<B>` and
   `FrameGraphBuffer<B>`, both backed by `TransientPool<B>`.
-- [`rhi/barrier_types.cppm`](../../../engine/rhi/barrier_types.cppm) — `ResourceUsage`, `ResourceBarrier`,
-  `ResourcePlacement` and `ResourceMemoryRequirements`, which the RHI owns rather than the graph.
+- [`rhi/barrier_types.cppm`](../../../engine/rhi/barrier_types.cppm) — `ResourceUsage` and `ResourceBarrier`, and
+  [`rhi/memory_types.cppm`](../../../engine/rhi/memory_types.cppm) — `ResourcePlacement` and
+  `ResourceMemoryRequirements`, which the RHI owns rather than the graph.
+- [`renderer/common/resource_lifetime.cppm`](../../../engine/renderer/common/resource_lifetime.cppm) — `ResourceLifetime`,
+  which the graph and `TransientPool` share.
 - [`renderer/common/transient_pool.cppm`](../../../engine/renderer/common/transient_pool.cppm) — where transients actually come
   from, and the other half of the aliasing story.
 - [`tests/src/renderer/frame_graph/`](../../../tests/src/renderer/frame_graph/) — correctness

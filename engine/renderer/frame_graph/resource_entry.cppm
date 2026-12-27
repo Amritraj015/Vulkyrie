@@ -15,7 +15,8 @@ import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.common.transient_pool;
 import :frame_graph_context;
 import vulkyrie.rhi.barrier_types;
-import vulkyrie.rhi.resource_types;
+import vulkyrie.rhi.memory_types;
+import vulkyrie.renderer.common.resource_lifetime;
 
 export namespace Vulkyrie {
 

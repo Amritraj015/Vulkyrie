@@ -6,11 +6,12 @@ export module vulkyrie.renderer.frame_graph.resources.frame_graph_buffer;
 
 import vulkyrie.core.logger;
 import vulkyrie.renderer.frame_graph.frame_graph;
-import vulkyrie.rhi.resource_types;
+import vulkyrie.renderer.common.transient_registry;
+import vulkyrie.renderer.common.resource_lifetime;
 import vulkyrie.rhi.backend_concepts;
 import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.common.transient_pool;
-import vulkyrie.rhi.barrier_types;
+import vulkyrie.rhi.memory_types;
 
 export namespace Vulkyrie {
 

@@ -13,10 +13,20 @@ import vulkyrie.rhi.resource_types;
 import vulkyrie.core.types;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
-import vulkyrie.rhi.barrier_types;
+import vulkyrie.rhi.memory_types;
 import vulkyrie.rhi.pipeline_types;
 
 export namespace Vulkyrie {
+
+    /** @brief Identifies a texture descriptor registered with the device.
+     *
+     * Registration is where a descriptor's identity is established - hashed once, deduplicated, sized by the
+     * driver - so everything afterwards is an array index. Declaring a transient every frame therefore costs no
+     * hashing and no map probing at all; see `TransientRegistry`. */
+    using TransientTextureID = Handle<struct TransientTextureTag>;
+
+    /** @brief Identifies a buffer descriptor registered with the device. See `TransientTextureID`. */
+    using TransientBufferID = Handle<struct TransientBufferTag>;
 
     /** @brief Where a transient descriptor's identity is established, once, so that nothing per-frame has to
      * re-derive it.

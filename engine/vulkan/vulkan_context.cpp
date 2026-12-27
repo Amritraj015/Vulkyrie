@@ -22,11 +22,13 @@ import vulkyrie.memory.memory_tag;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
-import vulkyrie.rhi.barrier_types;
+import vulkyrie.rhi.memory_types;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.formats;
 import vulkyrie.rhi.pipeline_types;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
+import vulkyrie.rhi.captured_image;
 import vulkyrie.rhi.shader_types;
 
 namespace Vulkyrie {

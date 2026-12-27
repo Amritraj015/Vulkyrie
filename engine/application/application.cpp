@@ -23,7 +23,7 @@ import vulkyrie.platform.events.application.frame_buffer_resized_event;
 import vulkyrie.platform.events.event;
 import vulkyrie.renderer.renderer;
 import vulkyrie.rhi.capabilities;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.device_creation_info;
 import vulkyrie.vulkan.vulkan_renderer;
 
 namespace Vulkyrie {

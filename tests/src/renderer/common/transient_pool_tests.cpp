@@ -7,7 +7,8 @@ import vulkyrie.renderer.common.transient_registry;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.resource_types;
-import vulkyrie.rhi.rhi_types;
+import vulkyrie.renderer.common.resource_lifetime;
+import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::RendererTests;

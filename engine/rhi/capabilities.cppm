@@ -2,7 +2,6 @@ export module vulkyrie.rhi.capabilities;
 
 import std;
 import vulkyrie.rhi.formats;
-import vulkyrie.rhi.rhi_types;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.static_string;
