@@ -10,6 +10,7 @@ module;
 module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
+import tests.vulkan.function_override;
 import tests.vulkan.gpu_test_support;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
@@ -18,13 +19,28 @@ import vulkyrie.memory.memory_tag;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.formats;
+import vulkyrie.rhi.pipeline_types;
 import vulkyrie.rhi.resource_types;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.shader_types;
 
 using namespace Vulkyrie;
+using Vulkyrie::Tests::FunctionOverride;
 using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
+
+    /** @brief Counts the validation layer's errors after the device is destroyed, which is when it reports the objects still alive. */
+    struct DeviceTeardown final {
+        static inline const VulkanContext *sContext{ nullptr };
+        static inline PFN_vkDestroyDevice sDestroyDevice{ nullptr };
+        static inline u32 sErrorCount{ 0 };
+    };
+
+    VKAPI_ATTR void VKAPI_CALL destroyDeviceThenCount(VkDevice device, const VkAllocationCallbacks *allocator) {
+        DeviceTeardown::sDestroyDevice(device, allocator);
+        DeviceTeardown::sErrorCount = DeviceTeardown::sContext->ValidationErrorCount();
+    }
 
     /** @brief A device without a window, to create resources on. Skips the test on a machine that can't have one. */
     class ResourceTestDevice final {
@@ -47,7 +63,17 @@ namespace {
             CHECK(mContext->ValidationErrorCount() == 0);
             CHECK_FALSE(mContext->DeviceLost());
 
-            mContext.reset();
+            DeviceTeardown::sContext = &*mContext;
+            DeviceTeardown::sDestroyDevice = vkDestroyDevice;
+            DeviceTeardown::sErrorCount = 0;
+
+            {
+                const FunctionOverride destroyDevice(vkDestroyDevice, &destroyDeviceThenCount);
+                mContext.reset();
+            }
+
+            // Nothing the test created outlived it.
+            CHECK(DeviceTeardown::sErrorCount == 0);
 
             // Every byte of GPU memory taken since the device started has been given back.
             CHECK(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) == mGpuBytesBefore);
@@ -135,6 +161,90 @@ namespace {
 
     VKAPI_ATTR VkResult VKAPI_CALL failingCreateImageView(VkDevice, const VkImageViewCreateInfo *, const VkAllocationCallbacks *, VkImageView *) {
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+
+    VKAPI_ATTR VkResult VKAPI_CALL failingCreateSampler(VkDevice, const VkSamplerCreateInfo *, const VkAllocationCallbacks *, VkSampler *) {
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+
+    VKAPI_ATTR VkResult VKAPI_CALL failingCreateShaderModule(VkDevice, const VkShaderModuleCreateInfo *, const VkAllocationCallbacks *, VkShaderModule *) {
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+
+    VKAPI_ATTR VkResult VKAPI_CALL
+    failingCreateGraphicsPipelines(VkDevice, VkPipelineCache, u32, const VkGraphicsPipelineCreateInfo *, const VkAllocationCallbacks *, VkPipeline *) {
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+
+    VKAPI_ATTR VkResult VKAPI_CALL
+    failingCreateComputePipelines(VkDevice, VkPipelineCache, u32, const VkComputePipelineCreateInfo *, const VkAllocationCallbacks *, VkPipeline *) {
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+
+    /** @brief What the last call to `recordingCreateSampler` asked the driver for. */
+    struct SamplerRequest final {
+        static inline VkSamplerCreateInfo sInfo{};
+        static inline PFN_vkCreateSampler sCreateSampler{ nullptr };
+    };
+
+    VKAPI_ATTR VkResult VKAPI_CALL recordingCreateSampler(VkDevice device,
+                                                          const VkSamplerCreateInfo *info,
+                                                          const VkAllocationCallbacks *allocator,
+                                                          VkSampler *sampler) {
+        SamplerRequest::sInfo = *info;
+
+        return SamplerRequest::sCreateSampler(device, info, allocator, sampler);
+    }
+
+    /** @brief Creates and destroys a sampler.
+     * @returns What `CreateSampler` asked the driver for. */
+    [[nodiscard]] VkSamplerCreateInfo requestFor(VulkanContext &context, const SamplerDescriptor &descriptor) {
+        SamplerRequest::sCreateSampler = vkCreateSampler;
+        const FunctionOverride createSampler(vkCreateSampler, &recordingCreateSampler);
+
+        const std::expected<VulkanSampler, StatusCode> sampler = context.CreateSampler(descriptor);
+        REQUIRE(sampler.has_value());
+        context.DestroySampler(*sampler);
+
+        return SamplerRequest::sInfo;
+    }
+
+    /** @brief SPIR-V with three entry points that do nothing: `vertexMain`, `fragmentMain` and `computeMain`. None is called `main`, so a
+     * pipeline that ignores the module's `EntryPoint` is a validation error. */
+    constexpr std::array<u32, 70> kShaderCode{
+        0x07230203, 0x00010600, 0x00070000, 0x00000009, 0x00000000, 0x00020011, 0x00000001, 0x0003000E, 0x00000000, 0x00000001, 0x0006000F, 0x00000000,
+        0x00000001, 0x74726576, 0x614D7865, 0x00006E69, 0x0007000F, 0x00000004, 0x00000002, 0x67617266, 0x746E656D, 0x6E69614D, 0x00000000, 0x0006000F,
+        0x00000005, 0x00000003, 0x706D6F63, 0x4D657475, 0x006E6961, 0x00030010, 0x00000002, 0x00000007, 0x00060010, 0x00000003, 0x00000011, 0x00000001,
+        0x00000001, 0x00000001, 0x00020013, 0x00000004, 0x00030021, 0x00000005, 0x00000004, 0x00050036, 0x00000004, 0x00000001, 0x00000000, 0x00000005,
+        0x000200F8, 0x00000006, 0x000100FD, 0x00010038, 0x00050036, 0x00000004, 0x00000002, 0x00000000, 0x00000005, 0x000200F8, 0x00000007, 0x000100FD,
+        0x00010038, 0x00050036, 0x00000004, 0x00000003, 0x00000000, 0x00000005, 0x000200F8, 0x00000008, 0x000100FD, 0x00010038,
+    };
+
+    [[nodiscard]] VulkanShaderModule createShaderModule(VulkanContext &context, ShaderStage stage, const char *entryPoint) {
+        const std::expected<VulkanShaderModule, StatusCode> shaderModule =
+            context.CreateShaderModule(ShaderBlob{ .Bytes = std::as_bytes(std::span{ kShaderCode }), .Stage = stage, .EntryPoint = entryPoint });
+        REQUIRE(shaderModule.has_value());
+
+        return *shaderModule;
+    }
+
+    [[nodiscard]] ShaderKey shaderKey(ShaderStage stage) {
+        return ShaderKey{ .SourceHash = 1, .DefineHash = 0, .ShaderStage = stage, .ShaderTarget = ShaderTarget::SpirV };
+    }
+
+    /** @brief A pipeline with a vertex and a fragment shader that only draws depth. `Samples` keeps its default, `None`. */
+    [[nodiscard]] GraphicsPipelineDescriptor graphicsDescriptor(u32 pushConstantBytes = 0) {
+        GraphicsPipelineDescriptor descriptor{};
+        descriptor.VertexShader = shaderKey(ShaderStage::Vertex);
+        descriptor.FragmentShader = shaderKey(ShaderStage::Fragment);
+        descriptor.RenderTargetLayout.DepthFormat = Format::D32Float;
+        descriptor.PushConstantBytes = pushConstantBytes;
+
+        return descriptor;
+    }
+
+    [[nodiscard]] ComputePipelineDescriptor computeDescriptor(u32 pushConstantBytes = 0) {
+        return ComputePipelineDescriptor{ .ComputeShader = shaderKey(ShaderStage::Compute), .PushConstantBytes = pushConstantBytes };
     }
 
 } // namespace
@@ -316,6 +426,283 @@ TEST_CASE("VulkanContext::DestroyBuffer - ignores a null buffer without a device
     REQUIRE(context.Device() == VK_NULL_HANDLE);
 
     context.DestroyBuffer(VulkanBuffer{});
+
+    REQUIRE_FALSE(context.DeviceLost());
+}
+
+TEST_CASE("VulkanContext::CreateSampler - creates every filter, address mode and border color", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+
+    for (const Filter filter : { Filter::Nearest, Filter::Linear }) {
+        for (const MipmapMode mipmapMode : { MipmapMode::Nearest, MipmapMode::Linear }) {
+            for (const AddressMode address : { AddressMode::Repeat, AddressMode::MirroredRepeat, AddressMode::ClampToEdge, AddressMode::ClampToBorder }) {
+                for (const BorderColor border : { BorderColor::TransparentBlack, BorderColor::OpaqueBlack, BorderColor::OpaqueWhite }) {
+                    CAPTURE(std::to_underlying(filter), std::to_underlying(mipmapMode), std::to_underlying(address), std::to_underlying(border));
+
+                    const std::expected<VulkanSampler, StatusCode> sampler = device.Context().CreateSampler(SamplerDescriptor{
+                        .MinFilter = filter,
+                        .MagFilter = filter,
+                        .MipmapMode = mipmapMode,
+                        .AddressU = address,
+                        .AddressV = address,
+                        .AddressW = address,
+                        .BorderColor = border,
+                    });
+                    REQUIRE(sampler.has_value());
+
+                    CHECK(sampler->Valid());
+                    CHECK(sampler->BindlessIndex == kInvalidRendererIndex);
+
+                    device.Context().DestroySampler(*sampler);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("VulkanContext::CreateSampler - takes every value from the descriptor", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+
+    const VkSamplerCreateInfo info = requestFor(device.Context(),
+                                                SamplerDescriptor{
+                                                    .MipLodBias = 0.5f,
+                                                    .MaxAnisotropy = 2.0f,
+                                                    .MinLod = 1.0f,
+                                                    .MaxLod = 4.0f,
+                                                    .MinFilter = Filter::Nearest,
+                                                    .MagFilter = Filter::Linear,
+                                                    .MipmapMode = MipmapMode::Nearest,
+                                                    .AddressU = AddressMode::MirroredRepeat,
+                                                    .AddressV = AddressMode::ClampToEdge,
+                                                    .AddressW = AddressMode::ClampToBorder,
+                                                    .BorderColor = BorderColor::OpaqueWhite,
+                                                    .CompareOp = CompareOp::LessEqual,
+                                                    .CompareEnable = true,
+                                                });
+
+    CHECK(info.mipLodBias == 0.5f);
+    CHECK(info.anisotropyEnable == VK_TRUE);
+    CHECK(info.maxAnisotropy == 2.0f);
+    CHECK(info.minLod == 1.0f);
+    CHECK(info.maxLod == 4.0f);
+    CHECK(info.minFilter == VK_FILTER_NEAREST);
+    CHECK(info.magFilter == VK_FILTER_LINEAR);
+    CHECK(info.mipmapMode == VK_SAMPLER_MIPMAP_MODE_NEAREST);
+    CHECK(info.addressModeU == VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT);
+    CHECK(info.addressModeV == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+    CHECK(info.addressModeW == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER);
+    CHECK(info.borderColor == VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE);
+    CHECK(info.compareOp == VK_COMPARE_OP_LESS_OR_EQUAL);
+    CHECK(info.compareEnable == VK_TRUE);
+    CHECK(info.unnormalizedCoordinates == VK_FALSE);
+}
+
+TEST_CASE("VulkanContext::CreateSampler - filters anisotropically only above 1, and no more than the GPU allows", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+    const f32 limit = device.Context().GetVulkanDeviceCapabilities().Limits.MaxSamplerAnisotropy;
+    REQUIRE(limit > 1.0f);
+
+    CHECK(requestFor(device.Context(), SamplerDescriptor{}).anisotropyEnable == VK_FALSE);
+    CHECK(requestFor(device.Context(), SamplerDescriptor{ .MaxAnisotropy = 0.0f }).anisotropyEnable == VK_FALSE);
+    CHECK(requestFor(device.Context(), SamplerDescriptor{ .MaxAnisotropy = 1.0f }).anisotropyEnable == VK_FALSE);
+
+    const VkSamplerCreateInfo atLimit = requestFor(device.Context(), SamplerDescriptor{ .MaxAnisotropy = limit });
+    CHECK(atLimit.anisotropyEnable == VK_TRUE);
+    CHECK(atLimit.maxAnisotropy == limit);
+
+    const VkSamplerCreateInfo aboveLimit = requestFor(device.Context(), SamplerDescriptor{ .MaxAnisotropy = limit * 2.0f });
+    CHECK(aboveLimit.anisotropyEnable == VK_TRUE);
+    CHECK(aboveLimit.maxAnisotropy == limit);
+}
+
+TEST_CASE("VulkanContext::CreateShaderModule - keeps the entry point name", "[gpu][vulkan][vulkanresources]") {
+    static constexpr const char *kEntryPoint = "computeMain";
+
+    ResourceTestDevice device;
+    const VulkanShaderModule shaderModule = createShaderModule(device.Context(), ShaderStage::Compute, kEntryPoint);
+
+    CHECK(shaderModule.Valid());
+    CHECK((shaderModule.EntryPoint == kEntryPoint));
+
+    device.Context().DestroyShaderModule(shaderModule);
+}
+
+// There is no device, so getting past the check would crash.
+TEST_CASE("VulkanContext::CreateShaderModule - rejects a blob that can't be a shader", "[vulkan][vulkanresources]") {
+    VulkanContext context(DeviceCreationInfo{});
+    REQUIRE(context.Device() == VK_NULL_HANDLE);
+
+    const std::span<const std::byte> code = std::as_bytes(std::span{ kShaderCode });
+
+    for (const usize size : { 0uz, 1uz, 2uz, 3uz, 5uz, code.size() - 1 }) {
+        CAPTURE(size);
+
+        const std::expected<VulkanShaderModule, StatusCode> shaderModule = context.CreateShaderModule(ShaderBlob{ .Bytes = code.first(size) });
+        REQUIRE_FALSE(shaderModule.has_value());
+        CHECK(shaderModule.error() == StatusCode::FailedToReadSpirvShader);
+    }
+
+    const std::expected<VulkanShaderModule, StatusCode> unnamed = context.CreateShaderModule(ShaderBlob{ .Bytes = code, .EntryPoint = nullptr });
+    REQUIRE_FALSE(unnamed.has_value());
+    CHECK(unnamed.error() == StatusCode::FailedToReadSpirvShader);
+}
+
+TEST_CASE("VulkanContext::CreateGraphicsPipeline - starts each stage at its module's entry point", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+    VulkanContext &context = device.Context();
+
+    const std::array<VulkanShaderModule, 2> shaderModules{
+        createShaderModule(context, ShaderStage::Vertex, "vertexMain"),
+        createShaderModule(context, ShaderStage::Fragment, "fragmentMain"),
+    };
+    const std::expected<VulkanPipeline, StatusCode> pipeline = context.CreateGraphicsPipeline(graphicsDescriptor(), shaderModules);
+
+    context.DestroyShaderModule(shaderModules[0]);
+    context.DestroyShaderModule(shaderModules[1]);
+
+    REQUIRE(pipeline.has_value());
+    CHECK(pipeline->Valid());
+    CHECK((VK_NULL_HANDLE != pipeline->LayoutHandle));
+    CHECK_FALSE(pipeline->IsCompute);
+
+    context.DestroyPipeline(*pipeline);
+}
+
+TEST_CASE("VulkanContext::CreateComputePipeline - starts at the module's entry point", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+    VulkanContext &context = device.Context();
+
+    const VulkanShaderModule shaderModule = createShaderModule(context, ShaderStage::Compute, "computeMain");
+    const std::expected<VulkanPipeline, StatusCode> pipeline = context.CreateComputePipeline(computeDescriptor(), shaderModule);
+
+    context.DestroyShaderModule(shaderModule);
+
+    REQUIRE(pipeline.has_value());
+    CHECK(pipeline->Valid());
+    CHECK((VK_NULL_HANDLE != pipeline->LayoutHandle));
+    CHECK(pipeline->IsCompute);
+
+    context.DestroyPipeline(*pipeline);
+}
+
+TEST_CASE("VulkanContext::CreateGraphicsPipeline - needs one module for each shader key", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+    VulkanContext &context = device.Context();
+
+    const VulkanShaderModule vertex = createShaderModule(context, ShaderStage::Vertex, "vertexMain");
+    const VulkanShaderModule fragment = createShaderModule(context, ShaderStage::Fragment, "fragmentMain");
+
+    const auto errorOf = [&](const GraphicsPipelineDescriptor &descriptor, std::initializer_list<VulkanShaderModule> shaderModules) {
+        const std::expected<VulkanPipeline, StatusCode> pipeline = context.CreateGraphicsPipeline(descriptor, std::span{ shaderModules });
+        REQUIRE_FALSE(pipeline.has_value());
+
+        return pipeline.error();
+    };
+
+    CHECK(errorOf(graphicsDescriptor(), {}) == StatusCode::FailedToCreateVulkanGraphicsPipeline);
+    CHECK(errorOf(graphicsDescriptor(), { vertex }) == StatusCode::FailedToCreateVulkanGraphicsPipeline);
+    CHECK(errorOf(graphicsDescriptor(), { vertex, VulkanShaderModule{} }) == StatusCode::FailedToCreateVulkanGraphicsPipeline);
+    CHECK(errorOf(graphicsDescriptor(), { vertex, fragment, fragment }) == StatusCode::FailedToCreateVulkanGraphicsPipeline);
+    CHECK(errorOf(GraphicsPipelineDescriptor{}, {}) == StatusCode::FailedToCreateVulkanGraphicsPipeline);
+
+    context.DestroyShaderModule(fragment);
+    context.DestroyShaderModule(vertex);
+}
+
+TEST_CASE("VulkanContext::CreateComputePipeline - rejects a null module", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+
+    const std::expected<VulkanPipeline, StatusCode> pipeline = device.Context().CreateComputePipeline(computeDescriptor(), VulkanShaderModule{});
+
+    REQUIRE_FALSE(pipeline.has_value());
+    CHECK(pipeline.error() == StatusCode::FailedToCreateVulkanComputePipeline);
+}
+
+TEST_CASE("VulkanContext - a pipeline with too many push constants returns the layout's status code", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+    VulkanContext &context = device.Context();
+    const u32 tooMany = context.GetVulkanDeviceCapabilities().Limits.MaxPushConstantBytes + 4;
+
+    const std::array<VulkanShaderModule, 2> shaderModules{
+        createShaderModule(context, ShaderStage::Vertex, "vertexMain"),
+        createShaderModule(context, ShaderStage::Fragment, "fragmentMain"),
+    };
+    const VulkanShaderModule computeModule = createShaderModule(context, ShaderStage::Compute, "computeMain");
+
+    const std::expected<VulkanPipeline, StatusCode> graphics = context.CreateGraphicsPipeline(graphicsDescriptor(tooMany), shaderModules);
+    const std::expected<VulkanPipeline, StatusCode> compute = context.CreateComputePipeline(computeDescriptor(tooMany), computeModule);
+
+    context.DestroyShaderModule(computeModule);
+    context.DestroyShaderModule(shaderModules[1]);
+    context.DestroyShaderModule(shaderModules[0]);
+
+    REQUIRE_FALSE(graphics.has_value());
+    CHECK(graphics.error() == StatusCode::FailedToCreateVulkanPipelineLayoutPushConstantByteLimitExceeded);
+    REQUIRE_FALSE(compute.has_value());
+    CHECK(compute.error() == StatusCode::FailedToCreateVulkanPipelineLayoutPushConstantByteLimitExceeded);
+}
+
+TEST_CASE("VulkanContext::DestroyPipeline - leaves the layout to the pipelines that share it", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+    VulkanContext &context = device.Context();
+    const VulkanShaderModule shaderModule = createShaderModule(context, ShaderStage::Compute, "computeMain");
+
+    const std::expected<VulkanPipeline, StatusCode> first = context.CreateComputePipeline(computeDescriptor(16), shaderModule);
+    const std::expected<VulkanPipeline, StatusCode> other = context.CreateComputePipeline(computeDescriptor(32), shaderModule);
+    REQUIRE(first.has_value());
+    REQUIRE(other.has_value());
+    CHECK((first->LayoutHandle != other->LayoutHandle));
+
+    context.DestroyPipeline(*first);
+
+    // The validation layer reports a layout that no longer exists.
+    const std::expected<VulkanPipeline, StatusCode> second = context.CreateComputePipeline(computeDescriptor(16), shaderModule);
+    REQUIRE(second.has_value());
+    CHECK((second->LayoutHandle == first->LayoutHandle));
+
+    context.DestroyPipeline(*second);
+    context.DestroyPipeline(*other);
+    context.DestroyShaderModule(shaderModule);
+}
+
+TEST_CASE("VulkanContext - a driver failure returns the status code of what couldn't be created", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+    VulkanContext &context = device.Context();
+
+    const std::array<VulkanShaderModule, 2> shaderModules{
+        createShaderModule(context, ShaderStage::Vertex, "vertexMain"),
+        createShaderModule(context, ShaderStage::Fragment, "fragmentMain"),
+    };
+    const VulkanShaderModule computeModule = createShaderModule(context, ShaderStage::Compute, "computeMain");
+
+    {
+        const FunctionOverride createSampler(vkCreateSampler, &failingCreateSampler);
+        const FunctionOverride createModule(vkCreateShaderModule, &failingCreateShaderModule);
+        const FunctionOverride createGraphicsPipelines(vkCreateGraphicsPipelines, &failingCreateGraphicsPipelines);
+        const FunctionOverride createComputePipelines(vkCreateComputePipelines, &failingCreateComputePipelines);
+
+        CHECK(context.CreateSampler(SamplerDescriptor{}).error_or(StatusCode::Successful) == StatusCode::FailedToCreateVulkanSampler);
+        CHECK(context.CreateShaderModule(ShaderBlob{ .Bytes = std::as_bytes(std::span{ kShaderCode }) }).error_or(StatusCode::Successful) ==
+              StatusCode::FailedToCreateVulkanShaderModule);
+        CHECK(context.CreateGraphicsPipeline(graphicsDescriptor(), shaderModules).error_or(StatusCode::Successful) ==
+              StatusCode::FailedToCreateVulkanGraphicsPipeline);
+        CHECK(context.CreateComputePipeline(computeDescriptor(), computeModule).error_or(StatusCode::Successful) ==
+              StatusCode::FailedToCreateVulkanComputePipeline);
+    }
+
+    context.DestroyShaderModule(computeModule);
+    context.DestroyShaderModule(shaderModules[1]);
+    context.DestroyShaderModule(shaderModules[0]);
+}
+
+// There is no device, so reaching Vulkan would crash.
+TEST_CASE("VulkanContext - destroying a null sampler, shader module or pipeline without a device does nothing", "[vulkan][vulkanresources]") {
+    VulkanContext context(DeviceCreationInfo{});
+    REQUIRE(context.Device() == VK_NULL_HANDLE);
+
+    context.DestroySampler(VulkanSampler{});
+    context.DestroyShaderModule(VulkanShaderModule{});
+    context.DestroyPipeline(VulkanPipeline{});
 
     REQUIRE_FALSE(context.DeviceLost());
 }

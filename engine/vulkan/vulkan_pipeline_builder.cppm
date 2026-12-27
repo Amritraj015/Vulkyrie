@@ -56,14 +56,16 @@ namespace Vulkyrie {
          *
          * @param descriptor The pipeline state to create.
          * @param stages One compiled module per filled shader key, in descriptor order.
-         * @returns The pipeline, or an invalid `VulkanPipeline` if creation failed. */
-        [[nodiscard]] VulkanPipeline BuildGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor, std::span<const VulkanShaderModule> stages);
+         * @returns The pipeline, `FailedToCreateVulkanGraphicsPipeline`, or the status code of a layout that couldn't be created. */
+        [[nodiscard]] std::expected<VulkanPipeline, StatusCode> BuildGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor,
+                                                                                      const std::span<const VulkanShaderModule> stages);
 
         /** @brief Creates a compute pipeline.
          * @param descriptor The pipeline state to create.
          * @param stage The compiled compute module.
-         * @returns The pipeline, or an invalid `VulkanPipeline` if creation failed. */
-        [[nodiscard]] VulkanPipeline BuildComputePipeline(const ComputePipelineDescriptor &descriptor, const VulkanShaderModule &stage);
+         * @returns The pipeline, `FailedToCreateVulkanComputePipeline`, or the status code of a layout that couldn't be created. */
+        [[nodiscard]] std::expected<VulkanPipeline, StatusCode> BuildComputePipeline(const ComputePipelineDescriptor &descriptor,
+                                                                                     const VulkanShaderModule &stage);
 
         /** @brief Destroys every pipeline layout this builder handed out.
          *

@@ -201,11 +201,11 @@ namespace Vulkyrie {
             mPipelineBuilder.Destroy();
 
             // Destroy graphics pipeline.
-            vkDestroyPipeline(mVkDevice, mVkGraphicsPipeline, mHostAllocator.Callbacks());
+            DestroyPipeline(mGraphicsPipeline);
 
             // Destroy shader modules.
-            vkDestroyShaderModule(mVkDevice, mVkVertexShaderModule, mHostAllocator.Callbacks());
-            vkDestroyShaderModule(mVkDevice, mVkFragmentShaderModule, mHostAllocator.Callbacks());
+            DestroyShaderModule(mVertexShaderModule);
+            DestroyShaderModule(mFragmentShaderModule);
         }
 
         // Destroy Vulkan memory allocator instance.
@@ -423,23 +423,69 @@ namespace Vulkyrie {
     }
 
     std::expected<VulkanSampler, StatusCode> VulkanContext::CreateSampler(const SamplerDescriptor &descriptor) {
-        (void)descriptor;
-        return {};
+        VkSamplerCreateInfo samplerCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .pNext = VK_NULL_HANDLE,
+            .flags = 0,
+            .magFilter = ToVkFilter(descriptor.MagFilter),
+            .minFilter = ToVkFilter(descriptor.MinFilter),
+            .mipmapMode = ToVkSamplerMipmapMode(descriptor.MipmapMode),
+            .addressModeU = ToVkSamplerAddressMode(descriptor.AddressU),
+            .addressModeV = ToVkSamplerAddressMode(descriptor.AddressV),
+            .addressModeW = ToVkSamplerAddressMode(descriptor.AddressW),
+            .mipLodBias = descriptor.MipLodBias,
+            .anisotropyEnable = descriptor.MaxAnisotropy > f32(1.0),
+            .maxAnisotropy = std::min(descriptor.MaxAnisotropy, mCapabilities.Limits.MaxSamplerAnisotropy),
+            .compareEnable = descriptor.CompareEnable,
+            .compareOp = ToVkCompareOp(descriptor.CompareOp),
+            .minLod = descriptor.MinLod,
+            .maxLod = descriptor.MaxLod,
+            .borderColor = ToVkBorderColor(descriptor.BorderColor),
+            .unnormalizedCoordinates = 0,
+        };
+
+        VkSampler sampler{ VK_NULL_HANDLE };
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkCreateSampler(mVkDevice, &samplerCreateInfo, mHostAllocator.Callbacks(), &sampler),
+                                           StatusCode::FailedToCreateVulkanSampler);
+
+        return VulkanSampler{ .SamplerHandle = sampler };
     }
 
     std::expected<VulkanShaderModule, StatusCode> VulkanContext::CreateShaderModule(const ShaderBlob &blob) {
-        (void)blob;
-        return {};
+        // If:
+        // - there are no shader bytes OR
+        // - the total bytes is not a multiple of 4 OR
+        // - there is no entry point name,
+        // then return an error straight-away.
+        if (0 == blob.Bytes.size() || 0 != blob.Bytes.size() % 4 || nullptr == blob.EntryPoint) {
+            return std::unexpected(StatusCode::FailedToReadSpirvShader);
+        }
+
+        // Else, Let's try and create the shader module.
+        const VkShaderModuleCreateInfo shaderModuleCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            .pNext = VK_NULL_HANDLE,
+            .flags = 0,
+            .codeSize = blob.Bytes.size(),
+            .pCode = reinterpret_cast<const u32 *>(blob.Bytes.data()),
+        };
+
+        VkShaderModule shaderModule{ VK_NULL_HANDLE };
+
+        VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkCreateShaderModule(mVkDevice, &shaderModuleCreateInfo, mHostAllocator.Callbacks(), &shaderModule),
+                                           StatusCode::FailedToCreateVulkanShaderModule);
+
+        return VulkanShaderModule{ .ModuleHandle = shaderModule, .EntryPoint = blob.EntryPoint };
     }
 
-    std::expected<VulkanPipeline, StatusCode> VulkanContext::CreateGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor) {
-        (void)descriptor;
-        return {};
+    std::expected<VulkanPipeline, StatusCode> VulkanContext::CreateGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor,
+                                                                                    const std::span<const VulkanShaderModule> shaderModules) {
+        return mPipelineBuilder.BuildGraphicsPipeline(descriptor, shaderModules);
     }
 
-    std::expected<VulkanPipeline, StatusCode> VulkanContext::CreateComputePipeline(const ComputePipelineDescriptor &descriptor) {
-        (void)descriptor;
-        return {};
+    std::expected<VulkanPipeline, StatusCode> VulkanContext::CreateComputePipeline(const ComputePipelineDescriptor &descriptor,
+                                                                                   const VulkanShaderModule &shaderModule) {
+        return mPipelineBuilder.BuildComputePipeline(descriptor, shaderModule);
     }
 
     void VulkanContext::DestroyImage(VulkanImage image) {
@@ -461,18 +507,27 @@ namespace Vulkyrie {
     }
 
     void VulkanContext::DestroySampler(VulkanSampler sampler) {
-        // TODO: vkDestroySampler.
-        (void)sampler;
+        if (!sampler.Valid()) {
+            return;
+        }
+
+        vkDestroySampler(mVkDevice, sampler.SamplerHandle, mHostAllocator.Callbacks());
     }
 
     void VulkanContext::DestroyShaderModule(VulkanShaderModule shaderModule) {
-        // TODO: vkDestroyShaderModule.
-        (void)shaderModule;
+        if (!shaderModule.Valid()) {
+            return;
+        }
+
+        vkDestroyShaderModule(mVkDevice, shaderModule.ModuleHandle, mHostAllocator.Callbacks());
     }
 
     void VulkanContext::DestroyPipeline(VulkanPipeline pipeline) {
-        // TODO: vkDestroyPipeline.
-        (void)pipeline;
+        if (!pipeline.Valid()) {
+            return;
+        }
+
+        vkDestroyPipeline(mVkDevice, pipeline.PipelineHandle, mHostAllocator.Callbacks());
     }
 
     StatusCode VulkanContext::SetDebugName(StaticString name, VkObjectType objectType, u64 objectHandle) {
@@ -837,34 +892,45 @@ namespace Vulkyrie {
         const std::optional<std::vector<std::byte>> fragmentShaderBytes = ReadBytesFromFile("assets/shaders/triangle.frag.spv");
 
         if (!vertexShaderBytes.has_value() || !fragmentShaderBytes.has_value()) {
+            VFATAL("Failed to read critical shader files. The application cannot start.");
             return StatusCode::FailedToReadSpirvShader;
         }
 
-        // Create Shader modules.
-        // Vertex shader module.
-        const VkShaderModuleCreateInfo vertexShaderModuleCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-            .pNext = VK_NULL_HANDLE,
-            .flags = 0,
-            .codeSize = (*vertexShaderBytes).size(),
-            .pCode = reinterpret_cast<const u32 *>((*vertexShaderBytes).data()),
+        // Try to create the vertex shader module.
+        const ShaderBlob vertexShaderBlob{
+            .Bytes = *vertexShaderBytes,
+            .Stage = ShaderStage::Vertex,
+            .EntryPoint = "main",
         };
-        VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateShaderModule(mVkDevice, &vertexShaderModuleCreateInfo, mHostAllocator.Callbacks(), &mVkVertexShaderModule),
-                                       StatusCode::FailedToCreateVulkanShaderModule);
 
-        // Fragment shader module.
-        const VkShaderModuleCreateInfo fragmentShaderModuleCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-            .pNext = VK_NULL_HANDLE,
-            .flags = 0,
-            .codeSize = (*fragmentShaderBytes).size(),
-            .pCode = reinterpret_cast<const u32 *>((*fragmentShaderBytes).data()),
+        const auto expectedVertexShaderModule = CreateShaderModule(vertexShaderBlob);
+
+        if (!expectedVertexShaderModule.has_value()) {
+            return expectedVertexShaderModule.error();
+        }
+
+        // Try to create fragment shader module.
+        const ShaderBlob fragmentShaderBlob{
+            .Bytes = *fragmentShaderBytes,
+            .Stage = ShaderStage::Fragment,
+            .EntryPoint = "main",
         };
-        VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateShaderModule(mVkDevice, &fragmentShaderModuleCreateInfo, mHostAllocator.Callbacks(), &mVkFragmentShaderModule),
-                                       StatusCode::FailedToCreateVulkanShaderModule);
+
+        const auto expectedFragmentShaderModule = CreateShaderModule(fragmentShaderBlob);
+
+        if (!expectedFragmentShaderModule.has_value()) {
+            // Destroy the vertex shader module if we failed to create the fragment shader module.
+            DestroyShaderModule(*expectedVertexShaderModule);
+
+            return expectedFragmentShaderModule.error();
+        }
+
+        mVertexShaderModule = *expectedVertexShaderModule;
+        mFragmentShaderModule = *expectedFragmentShaderModule;
 
         const ShaderKey vKey{ .SourceHash = 1, .DefineHash = 2, .ShaderStage = ShaderStage::Vertex, .ShaderTarget = ShaderTarget::SpirV };
         const ShaderKey fKey{ .SourceHash = 1, .DefineHash = 2, .ShaderStage = ShaderStage::Fragment, .ShaderTarget = ShaderTarget::SpirV };
+
         const GraphicsPipelineDescriptor pipelineDescriptor{
             .TaskShader = {},
             .MeshShader = {},
@@ -901,17 +967,17 @@ namespace Vulkyrie {
         };
 
         const std::array<VulkanShaderModule, 2> shaderStages{
-            VulkanShaderModule{ .ModuleHandle = mVkVertexShaderModule },
-            VulkanShaderModule{ .ModuleHandle = mVkFragmentShaderModule },
+            *expectedVertexShaderModule,
+            *expectedFragmentShaderModule,
         };
-        const VulkanPipeline pipeline = mPipelineBuilder.BuildGraphicsPipeline(pipelineDescriptor, shaderStages);
+        const auto expectedPipeline = CreateGraphicsPipeline(pipelineDescriptor, shaderStages);
 
-        if (!pipeline.Valid()) {
+        if (!expectedPipeline.has_value()) {
             VWARN("Failed to create graphics pipeline.");
-            return StatusCode::FailedToCreateVulkanGraphicsPipeline;
+            return expectedPipeline.error();
         }
 
-        mVkGraphicsPipeline = pipeline.PipelineHandle;
+        mGraphicsPipeline = *expectedPipeline;
 
         return StatusCode::Successful;
     }

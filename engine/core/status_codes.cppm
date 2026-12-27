@@ -64,11 +64,13 @@ export namespace Vulkyrie {
         FailedToCreateVulkanPipelineLayout,
         FailedToCreateVulkanPipelineLayoutPushConstantByteLimitExceeded,
         FailedToCreateVulkanGraphicsPipeline,
+        FailedToCreateVulkanComputePipeline,
         FailedToCreateVulkanImageAcquisitionSemaphore,
         FailedToCreateCommandPool,
         FailedToAllocateCommandBuffer,
         FailedToCreateVulkanWaitInfoForTimelineSemaphore,
         FailedToReadbackVulkanImage,
         FailedToCreateVulkanBuffer,
+        FailedToCreateVulkanSampler,
     };
 } // namespace Vulkyrie

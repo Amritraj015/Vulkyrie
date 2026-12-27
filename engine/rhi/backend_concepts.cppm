@@ -95,7 +95,8 @@ namespace Vulkyrie {
                                                      const typename B::Buffer &buffer,
                                                      const typename B::Sampler &sampler,
                                                      const typename B::Pipeline &pipeline,
-                                                     const typename B::ShaderModule &shaderModule) {
+                                                     const typename B::ShaderModule &shaderModule,
+                                                     const std::span<const typename B::ShaderModule> shaderModules) {
             {
                 /** Creates the device and its queues. Call it before anything that uses the GPU. */
                 c.Initialize()
@@ -105,8 +106,8 @@ namespace Vulkyrie {
             { c.CreateBuffer(bd) } -> std::same_as<std::expected<typename B::Buffer, StatusCode>>;
             { c.CreateSampler(sd) } -> std::same_as<std::expected<typename B::Sampler, StatusCode>>;
             { c.CreateShaderModule(blob) } -> std::same_as<std::expected<typename B::ShaderModule, StatusCode>>;
-            { c.CreateGraphicsPipeline(gpd) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
-            { c.CreateComputePipeline(cpd) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
+            { c.CreateGraphicsPipeline(gpd, shaderModules) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
+            { c.CreateComputePipeline(cpd, shaderModule) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
 
             { c.DestroyImage(image) } -> std::same_as<void>;
             { c.DestroyBuffer(buffer) } -> std::same_as<void>;

@@ -270,11 +270,11 @@ export namespace Vulkyrie::RendererTests {
             return MockShaderModule{ .Id = ++mOtherObjectsCreated };
         }
 
-        [[nodiscard]] std::expected<MockPipeline, StatusCode> CreateGraphicsPipeline(const GraphicsPipelineDescriptor &) {
+        [[nodiscard]] std::expected<MockPipeline, StatusCode> CreateGraphicsPipeline(const GraphicsPipelineDescriptor &, std::span<const MockShaderModule>) {
             return MockPipeline{ .Id = ++mOtherObjectsCreated };
         }
 
-        [[nodiscard]] std::expected<MockPipeline, StatusCode> CreateComputePipeline(const ComputePipelineDescriptor &) {
+        [[nodiscard]] std::expected<MockPipeline, StatusCode> CreateComputePipeline(const ComputePipelineDescriptor &, const MockShaderModule &) {
             return MockPipeline{ .Id = ++mOtherObjectsCreated };
         }
 

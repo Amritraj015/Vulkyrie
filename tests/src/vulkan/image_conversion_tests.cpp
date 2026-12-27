@@ -59,6 +59,19 @@ TEST_CASE("HasValidLayers - only arrays have a free number of layers", "[vulkan]
     CHECK(HasValidLayers(TextureDimensions::CubeMapArray, 12));
 }
 
+TEST_CASE("ToVkSampleCount - None and combined counts mean one sample", "[vulkan][imageconversion]") {
+    CHECK(ToVkSampleCount(SampleCount::None) == VK_SAMPLE_COUNT_1_BIT);
+    CHECK(ToVkSampleCount(static_cast<SampleCount>(std::to_underlying(SampleCount::X2) | std::to_underlying(SampleCount::X4))) == VK_SAMPLE_COUNT_1_BIT);
+
+    CHECK(ToVkSampleCount(SampleCount::X1) == VK_SAMPLE_COUNT_1_BIT);
+    CHECK(ToVkSampleCount(SampleCount::X2) == VK_SAMPLE_COUNT_2_BIT);
+    CHECK(ToVkSampleCount(SampleCount::X4) == VK_SAMPLE_COUNT_4_BIT);
+    CHECK(ToVkSampleCount(SampleCount::X8) == VK_SAMPLE_COUNT_8_BIT);
+    CHECK(ToVkSampleCount(SampleCount::X16) == VK_SAMPLE_COUNT_16_BIT);
+    CHECK(ToVkSampleCount(SampleCount::X32) == VK_SAMPLE_COUNT_32_BIT);
+    CHECK(ToVkSampleCount(SampleCount::X64) == VK_SAMPLE_COUNT_64_BIT);
+}
+
 TEST_CASE("ToVkImageUsage - each usage sets its own bit", "[vulkan][imageconversion]") {
     CHECK(ToVkImageUsage(TextureUsage::None) == 0);
     CHECK(ToVkImageUsage(TextureUsage::Sampled) == VK_IMAGE_USAGE_SAMPLED_BIT);

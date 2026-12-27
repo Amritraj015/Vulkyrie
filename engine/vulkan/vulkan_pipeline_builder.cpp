@@ -84,7 +84,8 @@ namespace Vulkyrie {
         Destroy();
     }
 
-    VulkanPipeline VulkanPipelineBuilder::BuildGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor, std::span<const VulkanShaderModule> stages) {
+    std::expected<VulkanPipeline, StatusCode> VulkanPipelineBuilder::BuildGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor,
+                                                                                           const std::span<const VulkanShaderModule> stages) {
         VASSERT(nullptr != pContext, "VulkanContext cannot be nullptr.");
 
         // Declaration order is the contract: it decides which module in `stages` each filled key claims.
@@ -114,7 +115,7 @@ namespace Vulkyrie {
 
             if (stageCount >= stages.size() || !stages[stageCount].Valid()) {
                 VERROR("Graphics pipeline: no valid shader module at index {}; modules must pair with the valid shader keys in slot order.", stageCount);
-                return {};
+                return std::unexpected(StatusCode::FailedToCreateVulkanGraphicsPipeline);
             }
 
             stageInfos[stageCount] = VkPipelineShaderStageCreateInfo{
@@ -123,7 +124,7 @@ namespace Vulkyrie {
                 .flags = 0,
                 .stage = toVkStage(slot.Stage),
                 .module = stages[stageCount].ModuleHandle,
-                .pName = "main",
+                .pName = stages[stageCount].EntryPoint,
                 .pSpecializationInfo = VK_NULL_HANDLE,
             };
 
@@ -132,7 +133,7 @@ namespace Vulkyrie {
 
         if (0 == stageCount || stageCount != stages.size()) {
             VERROR("Graphics pipeline: {} shader modules supplied for {} valid shader keys.", stages.size(), stageCount);
-            return {};
+            return std::unexpected(StatusCode::FailedToCreateVulkanGraphicsPipeline);
         }
 
         const bool hasTessellation = descriptor.TessellationControlShader.Valid() || descriptor.TessellationEvaluationShader.Valid();
@@ -140,12 +141,12 @@ namespace Vulkyrie {
         if (hasTessellation && (!descriptor.TessellationControlShader.Valid() || !descriptor.TessellationEvaluationShader.Valid() ||
                                 descriptor.PatchControlPoints == 0 || descriptor.Topology != PrimitiveTopology::PatchList)) {
             VERROR("Graphics pipeline: tessellation needs both tessellation stages, a non-zero PatchControlPoints and PatchList topology.");
-            return {};
+            return std::unexpected(StatusCode::FailedToCreateVulkanGraphicsPipeline);
         }
 
         if (descriptor.RenderTargetLayout.ColorCount > kMaxColorAttachments) {
             VERROR("Graphics pipeline: {} color attachments exceeds the {} supported.", descriptor.RenderTargetLayout.ColorCount, kMaxColorAttachments);
-            return {};
+            return std::unexpected(StatusCode::FailedToCreateVulkanGraphicsPipeline);
         }
 
         const VkPipelineVertexInputStateCreateInfo vertexInput{
@@ -287,7 +288,7 @@ namespace Vulkyrie {
         const std::expected<VkPipelineLayout, StatusCode> layout = getOrCreateLayout(descriptor.PushConstantBytes);
 
         if (!layout.has_value()) {
-            return {};
+            return std::unexpected(layout.error());
         }
 
         const VkGraphicsPipelineCreateInfo info{
@@ -320,7 +321,7 @@ namespace Vulkyrie {
 
         if (VK_SUCCESS != r) {
             VERROR("vkCreateGraphicsPipelines failed with Vulkan error code: {}", std::to_underlying(r));
-            return {};
+            return std::unexpected(StatusCode::FailedToCreateVulkanGraphicsPipeline);
         }
 
         out.LayoutHandle = *layout;
@@ -331,18 +332,19 @@ namespace Vulkyrie {
         return out;
     }
 
-    VulkanPipeline VulkanPipelineBuilder::BuildComputePipeline(const ComputePipelineDescriptor &descriptor, const VulkanShaderModule &stage) {
+    std::expected<VulkanPipeline, StatusCode> VulkanPipelineBuilder::BuildComputePipeline(const ComputePipelineDescriptor &descriptor,
+                                                                                          const VulkanShaderModule &stage) {
         VASSERT(nullptr != pContext, "VulkanContext cannot be nullptr.");
 
         if (!stage.Valid()) {
             VERROR("Compute pipeline: shader module is null.");
-            return {};
+            return std::unexpected(StatusCode::FailedToCreateVulkanComputePipeline);
         }
 
         const std::expected<VkPipelineLayout, StatusCode> layout = getOrCreateLayout(descriptor.PushConstantBytes);
 
         if (!layout.has_value()) {
-            return {};
+            return std::unexpected(layout.error());
         }
 
         const VkComputePipelineCreateInfo info{
@@ -356,7 +358,7 @@ namespace Vulkyrie {
                     .flags = 0,
                     .stage = VK_SHADER_STAGE_COMPUTE_BIT,
                     .module = stage.ModuleHandle,
-                    .pName = "main",
+                    .pName = stage.EntryPoint,
                     .pSpecializationInfo = VK_NULL_HANDLE,
                 },
             .layout = *layout,
@@ -371,7 +373,7 @@ namespace Vulkyrie {
 
         if (VK_SUCCESS != r) {
             VERROR("vkCreateComputePipelines failed with Vulkan error code: {}", std::to_underlying(r));
-            return {};
+            return std::unexpected(StatusCode::FailedToCreateVulkanComputePipeline);
         }
 
         out.LayoutHandle = *layout;

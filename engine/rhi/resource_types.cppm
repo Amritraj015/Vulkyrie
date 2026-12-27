@@ -19,7 +19,15 @@ export namespace Vulkyrie {
      *
      * An array may have a single element. `TextureDescriptor::Layers` is 1 for a shape that isn't an array, the number of
      * elements for an array, and 6 for each cube. */
-    enum class TextureDimensions : u8 { Texture1D, Texture1DArray, Texture2D, Texture2DArray, Texture3D, CubeMap, CubeMapArray };
+    enum class TextureDimensions : u8 {
+        Texture1D,
+        Texture1DArray,
+        Texture2D,
+        Texture2DArray,
+        Texture3D,
+        CubeMap,
+        CubeMapArray,
+    };
 
     enum class TextureUsage : u32 {
         None = 0,
@@ -107,22 +115,24 @@ export namespace Vulkyrie {
     using TransientBufferID = Handle<struct TransientBufferTag>;
 
     enum class Filter : u8 { Nearest, Linear };
-    enum class MipFilter : u8 { Nearest, Linear };
-    enum class AddressMode : u8 { Repeat, MirrorRepeat, ClampEdge, ClampBorder };
+    enum class MipmapMode : u8 { Nearest, Linear };
+    enum class AddressMode : u8 { Repeat, MirroredRepeat, ClampToEdge, ClampToBorder };
+    enum class BorderColor : u8 { TransparentBlack, OpaqueBlack, OpaqueWhite };
 
     struct SamplerDescriptor final {
-        f32 MipLodBias = 0.0f;
-        f32 MaxAnisotropy = 1.0f;
-        f32 MinLod = 0.0f;
-        f32 MaxLod = 1000.0f;
-        Filter MinFilter = Filter::Linear;
-        Filter MagFilter = Filter::Linear;
-        Vulkyrie::MipFilter MipFilter = MipFilter::Linear;
-        AddressMode AddressU = AddressMode::Repeat;
-        AddressMode AddressV = AddressMode::Repeat;
-        AddressMode AddressW = AddressMode::Repeat;
-        Vulkyrie::CompareOp CompareOp = CompareOp::Never;
-        bool CompareEnable = false;
+        f32 MipLodBias{ 0.0f };
+        f32 MaxAnisotropy{ 1.0f };
+        f32 MinLod{ 0.0f };
+        f32 MaxLod{ std::numeric_limits<f32>::max() };
+        Filter MinFilter{ Filter::Linear };
+        Filter MagFilter{ Filter::Linear };
+        Vulkyrie::MipmapMode MipmapMode{ MipmapMode::Linear };
+        AddressMode AddressU{ AddressMode::Repeat };
+        AddressMode AddressV{ AddressMode::Repeat };
+        AddressMode AddressW{ AddressMode::Repeat };
+        Vulkyrie::BorderColor BorderColor{ BorderColor::TransparentBlack };
+        Vulkyrie::CompareOp CompareOp{ CompareOp::Never };
+        bool CompareEnable{ false };
     };
 
     /** @brief The execution-order interval over which a transient resource is live, as positions in the order its
@@ -178,10 +188,11 @@ export namespace Vulkyrie {
             .Value(d.MaxLod)
             .Value(d.MinFilter)
             .Value(d.MagFilter)
-            .Value(d.MipFilter)
+            .Value(d.MipmapMode)
             .Value(d.AddressU)
             .Value(d.AddressV)
             .Value(d.AddressW)
+            .Value(d.BorderColor)
             .Value(d.CompareOp)
             .Value(d.CompareEnable)
             .Finish();

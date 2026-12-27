@@ -141,7 +141,7 @@ namespace Vulkyrie {
                 return VK_IMAGE_TYPE_3D;
         }
 
-        return VK_IMAGE_TYPE_2D;
+        std::unreachable();
     }
 
     /**
@@ -167,7 +167,7 @@ namespace Vulkyrie {
                 return VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
         }
 
-        return VK_IMAGE_VIEW_TYPE_2D;
+        std::unreachable();
     }
 
     /**
@@ -310,7 +310,8 @@ namespace Vulkyrie {
             case CullMode::FrontAndBack:
                 return VK_CULL_MODE_FRONT_AND_BACK;
         }
-        return VK_CULL_MODE_NONE;
+
+        std::unreachable();
     }
 
     /**
@@ -337,7 +338,8 @@ namespace Vulkyrie {
             case CompareOp::Always:
                 return VK_COMPARE_OP_ALWAYS;
         }
-        return VK_COMPARE_OP_ALWAYS;
+
+        std::unreachable();
     }
 
     /**
@@ -387,7 +389,7 @@ namespace Vulkyrie {
                 return VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
         }
 
-        return VK_BLEND_FACTOR_ONE;
+        std::unreachable();
     }
 
     /**
@@ -409,7 +411,7 @@ namespace Vulkyrie {
                 return VK_BLEND_OP_MAX;
         }
 
-        return VK_BLEND_OP_ADD;
+        std::unreachable();
     }
 
     /**
@@ -433,7 +435,7 @@ namespace Vulkyrie {
                 return VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
         }
 
-        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        std::unreachable();
     }
 
     /**
@@ -451,7 +453,7 @@ namespace Vulkyrie {
                 return VK_POLYGON_MODE_POINT;
         }
 
-        return VK_POLYGON_MODE_FILL;
+        std::unreachable();
     }
 
     /**
@@ -467,7 +469,7 @@ namespace Vulkyrie {
                 return VK_FRONT_FACE_CLOCKWISE;
         }
 
-        return VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        std::unreachable();
     }
 
     /**
@@ -488,6 +490,76 @@ namespace Vulkyrie {
         if (HasFlag(usage, BufferUsage::DeviceAddress)) flags |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
         return flags;
+    }
+
+    /**
+     * @brief Maps an RHI filter to the Vulkan filter.
+     * @param filter Filter to map.
+     * @returns The matching VkFilter.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkFilter ToVkFilter(Filter filter) noexcept {
+        switch (filter) {
+            case Filter::Linear:
+                return VK_FILTER_LINEAR;
+            case Filter::Nearest:
+                return VK_FILTER_NEAREST;
+        }
+
+        std::unreachable();
+    }
+
+    /**
+     * @brief Maps an RHI mipmap mode to the Vulkan mipmap mode.
+     * @param mipmapMode Mipmap mode to map.
+     * @returns The matching VkSamplerMipmapMode.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkSamplerMipmapMode ToVkSamplerMipmapMode(MipmapMode mipmapMode) noexcept {
+        switch (mipmapMode) {
+            case MipmapMode::Nearest:
+                return VK_SAMPLER_MIPMAP_MODE_NEAREST;
+            case MipmapMode::Linear:
+                return VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        }
+
+        std::unreachable();
+    }
+
+    /**
+     * @brief Maps an RHI address mode to the Vulkan address mode.
+     * @param addressMode Address mode to map.
+     * @returns The matching VkSamplerAddressMode.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkSamplerAddressMode ToVkSamplerAddressMode(AddressMode addressMode) noexcept {
+        switch (addressMode) {
+            case AddressMode::MirroredRepeat:
+                return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+            case AddressMode::Repeat:
+                return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            case AddressMode::ClampToEdge:
+                return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            case AddressMode::ClampToBorder:
+                return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+        }
+
+        std::unreachable();
+    }
+
+    /**
+     * @brief Maps an RHI border color to the Vulkan border color.
+     * @param borderColor Border color to map.
+     * @returns The matching VkBorderColor, always one of the floating-point ones.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkBorderColor ToVkBorderColor(BorderColor borderColor) noexcept {
+        switch (borderColor) {
+            case BorderColor::OpaqueBlack:
+                return VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
+            case BorderColor::OpaqueWhite:
+                return VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+            case BorderColor::TransparentBlack:
+                return VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+        }
+
+        std::unreachable();
     }
 
 } // namespace Vulkyrie

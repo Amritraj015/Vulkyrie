@@ -132,22 +132,32 @@ namespace Vulkyrie {
          * @returns The buffer, which `DestroyBuffer` must destroy, or `FailedToCreateVulkanBuffer`. */
         [[nodiscard]] std::expected<VulkanBuffer, StatusCode> CreateBuffer(const BufferDescriptor &descriptor);
 
-        // TODO: Not implemented yet. These create nothing and return a null object.
         /** @brief Creates a sampler.
-         * @param descriptor The sampler to create. */
+         * @param descriptor The sampler to create. `MaxAnisotropy` is lowered to what the GPU allows.
+         * @returns The sampler, which `DestroySampler` must destroy, or `FailedToCreateVulkanSampler`. */
         [[nodiscard]] std::expected<VulkanSampler, StatusCode> CreateSampler(const SamplerDescriptor &descriptor);
 
         /** @brief Creates a shader module.
-         * @param blob The compiled shader. */
+         * @param blob The compiled shader. Its entry point name isn't copied, so it must outlive the module.
+         * @returns The module, which `DestroyShaderModule` must destroy, `FailedToReadSpirvShader` for a blob without a name or whose size
+         * can't be a shader's, or `FailedToCreateVulkanShaderModule`. */
         [[nodiscard]] std::expected<VulkanShaderModule, StatusCode> CreateShaderModule(const ShaderBlob &blob);
 
         /** @brief Creates a pipeline that draws.
-         * @param descriptor The pipeline to create. */
-        [[nodiscard]] std::expected<VulkanPipeline, StatusCode> CreateGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor);
+         * @param descriptor The pipeline to create.
+         * @param shaderModules One module for each shader key that `descriptor` sets, in the order it declares them.
+         * @returns The pipeline, which `DestroyPipeline` must destroy, `FailedToCreateVulkanGraphicsPipeline`, or the status code of a layout
+         * that couldn't be created. */
+        [[nodiscard]] std::expected<VulkanPipeline, StatusCode> CreateGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor,
+                                                                                       const std::span<const VulkanShaderModule> shaderModules);
 
         /** @brief Creates a pipeline that computes.
-         * @param descriptor The pipeline to create. */
-        [[nodiscard]] std::expected<VulkanPipeline, StatusCode> CreateComputePipeline(const ComputePipelineDescriptor &descriptor);
+         * @param descriptor The pipeline to create.
+         * @param shaderModule The module of its compute shader.
+         * @returns The pipeline, which `DestroyPipeline` must destroy, `FailedToCreateVulkanComputePipeline`, or the status code of a layout
+         * that couldn't be created. */
+        [[nodiscard]] std::expected<VulkanPipeline, StatusCode> CreateComputePipeline(const ComputePipelineDescriptor &descriptor,
+                                                                                      const VulkanShaderModule &shaderModule);
 
         /** @brief Destroys an image, its view and its memory at once, so the GPU must be finished with it.
          * @param image An image from `CreateImage`, never one of the swapchain's. A null image is ignored. */
@@ -157,17 +167,16 @@ namespace Vulkyrie {
          * @param buffer A buffer from `CreateBuffer`. A null buffer is ignored. */
         void DestroyBuffer(VulkanBuffer buffer);
 
-        // TODO: Not implemented yet. These do nothing.
         /** @brief Destroys a sampler at once, so the GPU must be finished with it.
-         * @param sampler A sampler from `CreateSampler`. */
+         * @param sampler A sampler from `CreateSampler`. A null sampler is ignored. */
         void DestroySampler(VulkanSampler sampler);
 
         /** @brief Destroys a shader module. Pipelines made from it still work.
-         * @param shaderModule A module from `CreateShaderModule`. */
+         * @param shaderModule A module from `CreateShaderModule`. A null module is ignored. */
         void DestroyShaderModule(VulkanShaderModule shaderModule);
 
         /** @brief Destroys a pipeline at once, so the GPU must be finished with it.
-         * @param pipeline A pipeline from `CreateGraphicsPipeline` or `CreateComputePipeline`. */
+         * @param pipeline A pipeline from `CreateGraphicsPipeline` or `CreateComputePipeline`. A null pipeline is ignored. */
         void DestroyPipeline(VulkanPipeline pipeline);
 
         /** @brief Returns what an image of this shape costs, straight from the driver.
@@ -209,7 +218,7 @@ namespace Vulkyrie {
         // TODO: The following methods are temporary, only meant for testing, remove them once done.
         /** @brief Returns the triangle's pipeline. Only for `RecordTriangle`. */
         [[nodiscard]] VE_INLINE VkPipeline GetGraphicsPipeline() const noexcept {
-            return mVkGraphicsPipeline;
+            return mGraphicsPipeline.PipelineHandle;
         }
 
         /** @brief Copies an image to the CPU, and waits for the graphics queue. Submits, so only call it from the thread that created the
@@ -276,9 +285,9 @@ namespace Vulkyrie {
         VulkanDescriptorHeap mHeap{};
 
         /** @brief The triangle's shaders and pipeline. */
-        VkShaderModule mVkVertexShaderModule{ VK_NULL_HANDLE };
-        VkShaderModule mVkFragmentShaderModule{ VK_NULL_HANDLE };
-        VkPipeline mVkGraphicsPipeline{ VK_NULL_HANDLE };
+        VulkanShaderModule mVertexShaderModule{};
+        VulkanShaderModule mFragmentShaderModule{};
+        VulkanPipeline mGraphicsPipeline{};
 
         /** @brief Always null so far. */
         VkPipelineCache mVkPipelineCache{ VK_NULL_HANDLE };

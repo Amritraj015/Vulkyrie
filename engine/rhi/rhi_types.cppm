@@ -82,16 +82,13 @@ export namespace Vulkyrie {
     /** @brief One compiled shader. Owns nothing: the bytes and the name must outlive it. */
     struct ShaderBlob {
         /** @brief The compiled code. */
-        std::span<const std::byte> bytes;
+        std::span<const std::byte> Bytes;
 
         /** @brief The stage it runs in. */
-        ShaderStage stage = ShaderStage::Compute;
+        ShaderStage Stage{ ShaderStage::Compute };
 
         /** @brief The function the GPU starts at. */
-        std::string_view entryPoint = "main";
-
-        /** @brief Identifies the contents. Computed when the shader is compiled, not when it's loaded. */
-        u64 contentHash = 0;
+        const char *EntryPoint = "main";
     };
 
     // -------------------------------------------------------------------

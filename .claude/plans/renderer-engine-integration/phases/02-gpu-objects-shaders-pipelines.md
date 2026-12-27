@@ -76,13 +76,20 @@ Both must stay trivially copyable; the concept checks.
 
 ### 3. Samplers, shader modules, pipelines
 
-- `CreateSampler` and `CreateShaderModule`: move the code out of `createGraphicsPipeline()`.
-- `Create*Pipeline` go through `VulkanPipelineBuilder`, which exists.
+**Status: done**, 2026-12-26.
+
+- `CreateSampler`: anisotropic filtering is on when `MaxAnisotropy` is above 1, and capped at what the GPU allows.
+  `BindlessIndex` stays unset until phase 4.
+- `CreateShaderModule`: rejects a blob with no bytes, a size that isn't a multiple of 4, or no entry point name.
+- `Create*Pipeline` go through `VulkanPipelineBuilder`. The builder owns the layouts, so `DestroyPipeline` never destroys one.
 - **Who turns shader keys into modules?** `PipelineCache`. A pipeline description holds keys, but the builder needs
-  modules. The cache looks them up in `ShaderModuleCache` and passes them in, so the concept becomes
-  `CreateGraphicsPipeline(descriptor, std::span<const ShaderModule>)`. The context never needs to know the cache.
-- Pass the entry point name through `VulkanShaderModule`. The builder assumes `"main"`, but Slang files here hold
-  several entry points and are compiled with `-fvk-use-entrypoint-name`.
+  modules. The cache looks them up in `ShaderModuleCache` and passes them in ([step
+  8](#8-finish-the-caches)), so the concept has
+  `CreateGraphicsPipeline(descriptor, std::span<const ShaderModule>)` and
+  `CreateComputePipeline(descriptor, const ShaderModule &)`. The context never needs to know the cache.
+- `ShaderBlob` and `VulkanShaderModule` carry the entry point name, because Slang files here hold several entry points and
+  are compiled with `-fvk-use-entrypoint-name`. The name isn't copied: whoever creates the blob keeps it alive for as long
+  as the module.
 
 ### 4. Memory requirements
 

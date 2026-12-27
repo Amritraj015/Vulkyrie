@@ -50,3 +50,31 @@ TEST_CASE("HashDescriptor - every texture field changes the hash", "[rhi][resour
         CHECK(HashDescriptor(changed[i]) != HashDescriptor(base));
     }
 }
+
+TEST_CASE("HashDescriptor - every sampler field changes the hash", "[rhi][resourcetypes]") {
+    const SamplerDescriptor base{};
+
+    std::array<SamplerDescriptor, 13> changed{};
+    changed[0].MipLodBias = 0.5f;
+    changed[1].MaxAnisotropy = 8.0f;
+    changed[2].MinLod = 1.0f;
+    changed[3].MaxLod = 4.0f;
+    changed[4].MinFilter = Filter::Nearest;
+    changed[5].MagFilter = Filter::Nearest;
+    changed[6].MipmapMode = MipmapMode::Nearest;
+    changed[7].AddressU = AddressMode::ClampToEdge;
+    changed[8].AddressV = AddressMode::ClampToEdge;
+    changed[9].AddressW = AddressMode::ClampToEdge;
+    changed[10].BorderColor = BorderColor::OpaqueWhite;
+    changed[11].CompareOp = CompareOp::Less;
+    changed[12].CompareEnable = true;
+
+    REQUIRE(HashDescriptor(SamplerDescriptor{ base }) == HashDescriptor(base));
+
+    std::set<u64> hashes{ HashDescriptor(base) };
+
+    for (usize i = 0; i < changed.size(); ++i) {
+        CAPTURE(i);
+        CHECK(hashes.insert(HashDescriptor(changed[i])).second);
+    }
+}

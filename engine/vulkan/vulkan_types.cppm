@@ -118,6 +118,9 @@ namespace Vulkyrie {
         /** @brief The shader module. */
         VkShaderModule ModuleHandle{ VK_NULL_HANDLE };
 
+        /** @brief The name of the function the GPU starts at. Not copied, so the string must outlive the shader module. */
+        const char *EntryPoint{ nullptr };
+
         /** @brief Returns whether this names a shader module. */
         [[nodiscard]] VE_INLINE bool Valid() const noexcept {
             return VK_NULL_HANDLE != ModuleHandle;
