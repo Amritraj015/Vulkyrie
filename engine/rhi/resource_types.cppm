@@ -84,8 +84,6 @@ export namespace Vulkyrie {
         SampleCount Samples{ SampleCount::X1 };
         TextureUsage Usage{ TextureUsage::Sampled };
 
-        // StaticString DebugName;
-
         friend constexpr bool operator==(const TextureDescriptor &, const TextureDescriptor &) = default;
     };
 
@@ -93,8 +91,6 @@ export namespace Vulkyrie {
         u64 Size{ 0 };
         BufferUsage Usage{ BufferUsage::None };
         MemoryDomain Domain{ MemoryDomain::DeviceLocal };
-
-        // StaticString DebugName;
 
         friend constexpr bool operator==(const BufferDescriptor &, const BufferDescriptor &) = default;
     };

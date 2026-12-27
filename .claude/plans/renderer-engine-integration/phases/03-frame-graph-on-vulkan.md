@@ -213,35 +213,44 @@ it changes the command list interface that every later pass uses.
 which pass a barrier belongs to. Begin and end a label in the same command list, because step 9 records passes into
 several.
 
-**Labels have one switch, because they run every frame.** Mesa's driver, for one, [allocates a copy of the
+**One switch controls pass labels and object names.** Labels need it because they run every frame: Mesa's driver, for
+one, [allocates a copy of the
 text](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.2/src/vulkan/runtime/vk_debug_utils.c#L369) at each
-begin and frees it at the matching end. Object names need no switch: they cost one allocation when the object is
-created.
+begin and frees it at the matching end. Names are cheap, one allocation when the object is created, but only tools and
+validation messages show them, so a Release build doesn't need them either.
 
 ```cpp
 struct GraphicsSettings {
     // ...
-    /** @brief Whether tools such as RenderDoc show each pass by name: on in Debug builds, off in Release.
-     * Running an app with `VULKYRIE_PASS_LABELS=1` or `VULKYRIE_PASS_LABELS=0` overrides it. */
+    /** @brief Whether tools such as RenderDoc show GPU objects and passes by name: on in Debug builds, off in Release.
+     * Always on while validation is on, because its messages use the names.
+     * Running an app with `VULKYRIE_DEBUG_NAMES=1` or `VULKYRIE_DEBUG_NAMES=0` overrides it. */
 #if defined(VE_DEBUG)
-    bool EnablePassLabels = true;
+    bool EnableDebugNames = true;
 #else
-    bool EnablePassLabels = false;
+    bool EnableDebugNames = false;
 #endif
 };
 ```
 
-- **It travels like the validation switch.** Add `bool EnablePassLabels` to `DeviceCreationInfo`.
+- **It travels like the validation switch.** Add `bool EnableDebugNames` to `DeviceCreationInfo`.
   `MakeDeviceCreationInfo` copies it and applies the environment variable, as it does for `VULKYRIE_VALIDATION`.
-- **The override is for profiling.** `VULKYRIE_PASS_LABELS=1` gives a Release build named passes in a RenderDoc capture.
-  Document it in `README.md`, beside `VULKYRIE_VALIDATION`.
-- **The backend checks the switch, not the frame graph.** The context works out one `bool` at startup: the switch is on
-  and `vkCmdBeginDebugUtilsLabelEXT` isn't null, which it is when the extension isn't available. `BeginLabel` and
-  `EndLabel` both test that `bool` and return at once when it's false. If they tested different things, a list could end
-  a label it never began, which is invalid.
-- **There's no switch for the extension itself.** `createInstance` turns it on whenever it's available, for object
-  names. A separate switch would allow contradictions, such as labels on with the extension off.
-- Timestamps don't depend on labels. GPU times are reported with labels off.
+- **The override is for profiling.** `VULKYRIE_DEBUG_NAMES=1` gives a Release build named objects and passes in a
+  RenderDoc capture. Document it in `README.md`, beside `VULKYRIE_VALIDATION`.
+- **The switch acts in one place: whether `createInstance` asks for `VK_EXT_debug_utils`.** It asks when
+  `EnableDebugNames` or validation is on, and the extension is available. Validation needs it because its messages come
+  through the same extension. Change the condition, and its comment, which says names are on in every build. Log the
+  "isn't available" warning only when the extension was wanted and is missing, or every Release run would warn about
+  something it never asked for.
+- **Nothing else stores or checks the switch.** When an instance didn't ask for the extension, `vkGetInstanceProcAddr`
+  [returns null for its functions](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetInstanceProcAddr.html), so
+  volk's pointers to them are null. `SetDebugName` already returns early on that. `BeginLabel` and `EndLabel` do the
+  same, and both test `vkCmdBeginDebugUtilsLabelEXT`. If they tested different things, a list could end a label it never
+  began, which is invalid.
+- **With validation on, names and labels are on even if the switch is off.** To measure or test with them off, turn off
+  both.
+- Every `Create*` still takes a name in every build. The switch only decides whether the driver receives it.
+- Timestamps don't depend on the switch. GPU times are reported with labels off.
 
 ### 11. Count the work
 
@@ -264,7 +273,8 @@ scheduling and byte offsets remain), and document attachments, imports and recor
 | Resetting a worker's pool for its second group | The first group's commands are gone |
 | Reading timestamps before the slot's wait | The CPU stalls, or reads results from an older frame |
 | Copying or emitting barriers inside a rendering scope | Invalid. Make it a separate pass |
-| Testing the label switch in only one of `BeginLabel` and `EndLabel` | A label ends that never began. Invalid |
+| Testing different things in `BeginLabel` and `EndLabel` | A label ends that never began. Invalid |
+| Turning off `EnableDebugNames` but not validation, then expecting no labels | Labels stay on, and the driver allocates every frame |
 | Weakening an existing graph test to pass | The tests are right. Fix the graph |
 
 ## Cost
@@ -278,6 +288,7 @@ scheduling and byte offsets remain), and document attachments, imports and recor
 | Frame times | O(passes) to store; O(1,000 log 1,000) per pass while the overlay is open | No | The sort is slower; it only runs with the overlay |
 | Labels, on | 2 calls per pass: 0.06 µs in Release (RX 6900 XT) | **Yes**, in the driver: one copy of the text per pass | 0.5 µs per pass; 2.5 µs with validation on |
 | Labels, off | 2 branches per pass | No | None |
+| Object names, off | None. One branch when an object is created | No | Not applicable: names are on in Debug by default |
 
 ## Tests
 
@@ -288,8 +299,8 @@ scheduling and byte offsets remain), and document attachments, imports and recor
 | `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp` | Joined lists equal `Execute`'s events for 1, 2, 7 and 16 workers; one pass; no passes; barriers precede their pass; a worker that records two groups resets its pool once |
 | `tests/src/renderer/renderer_impl_tests.cpp` | Add: after a resize, the old depth image is destroyed only after the wait for the slot that last used it ([bug 2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait)). Replace the test that uses `RecordTriangle` |
 | `tests/src/vulkan/conversion_tests.cpp` | Every stage, access and layout value |
-| `tests/src/application/device_creation_info_tests.cpp` | Add: the label switch is passed on, is on by default in Debug only, and the environment variable overrides it |
-| `tests/src/vulkan/pass_label_tests.cpp` `[gpu]` | Intercept the two Vulkan functions, as `NameRecorder` in `queue_tests.cpp` does. Switch on: every begin has its end in the same list, with the pass's name. Switch off: neither is called. Extension not available: neither is called and nothing crashes. No validation errors |
+| `tests/src/application/device_creation_info_tests.cpp` | Add: `EnableDebugNames` is passed on, is on by default in Debug only, and `VULKYRIE_DEBUG_NAMES` overrides it |
+| `tests/src/vulkan/pass_label_tests.cpp` `[gpu]` | Intercept the two Vulkan functions, as `NameRecorder` in `queue_tests.cpp` does. Switch on: every begin has its end in the same list, with the pass's name. Switch off, validation on: the same. Both off: the naming function and the two label functions are null, `SetDebugName` still returns `Successful`, and a frame renders without crashing. Extension not available, by setting the three pointers to null: the same. No validation errors |
 | `tests/src/renderer/common/gpu_profiler_tests.cpp` | Valid bits, wrap-around, a queue without timestamps; average, 99 of 100 and worst against hand-made lists of 1, 99, 100 and 1,000 times, with one slow frame among them |
 | `tests/src/vulkan/frame_graph_tests.cpp` `[gpu]` | Compute writes a texture, another pass blurs it, a third draws it, for 10 frames with synchronisation validation; a removed barrier **is** reported |
 | Golden image | `triangle.png` still matches |
@@ -303,8 +314,10 @@ Run the frame graph benchmarks before and after. `Compile` shouldn't get slower 
       barrier
 - [ ] `frame_graph_resource_tests.cpp` is in the build and passes
 - [ ] Each pass's GPU time is in `RendererStatistics`
-- [ ] A RenderDoc capture shows the pass names in a Debug build, and in a Release build with `VULKYRIE_PASS_LABELS=1`
-- [ ] With labels off, a frame allocates nothing after warm-up
+- [ ] A RenderDoc capture shows the object and pass names in a Debug build, and in a Release build with
+      `VULKYRIE_DEBUG_NAMES=1`
+- [ ] A Release build with neither switch on doesn't ask for `VK_EXT_debug_utils`, and logs no warning about it
+- [ ] With `EnableDebugNames` and validation off, a frame allocates nothing after warm-up
 
 **Suggestion for the end of this phase:** set up automated builds. The repo has no `.github/workflows`, and from here on
 the `[gpu]` tests can run on the software driver, on any machine.

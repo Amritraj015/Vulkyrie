@@ -92,15 +92,11 @@ export namespace Vulkyrie {
         BlendState Blends[kMaxColorAttachments]{};
         Vulkyrie::RenderTargetLayout RenderTargetLayout{};
         u32 PushConstantBytes{ 0 };
-
-        StaticString DebugName{ "GraphicsPipeline" }; // not hashed
     };
 
     struct ComputePipelineDescriptor final {
         ShaderKey ComputeShader{};
         u32 PushConstantBytes{ 0 };
-
-        StaticString DebugName{ "ComputePipeline" }; // not hashed
     };
 
     [[nodiscard]] VE_INLINE constexpr u64 HashDescriptor(const GraphicsPipelineDescriptor &d) noexcept {

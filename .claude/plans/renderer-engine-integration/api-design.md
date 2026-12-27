@@ -688,12 +688,12 @@ bool DeviceLost() const;   void MarkDeviceLost();
 Queue &GraphicsQueue();    Queue &ComputeQueue();   Queue &TransferQueue();   // may use the same GPU queue
 DescriptorHeap &Heap();
 
-Image        CreateImage(const TextureDescriptor &, StaticString name);
-Buffer       CreateBuffer(const BufferDescriptor &, StaticString name);
-Sampler      CreateSampler(const SamplerDescriptor &);
-ShaderModule CreateShaderModule(const ShaderBlob &);
-Pipeline     CreateGraphicsPipeline(const GraphicsPipelineDescriptor &, std::span<const ShaderModule>);
-Pipeline     CreateComputePipeline(const ComputePipelineDescriptor &, const ShaderModule &);
+Image        CreateImage(const TextureDescriptor &, std::string_view name);
+Buffer       CreateBuffer(const BufferDescriptor &, std::string_view name);
+Sampler      CreateSampler(const SamplerDescriptor &, std::string_view name);
+ShaderModule CreateShaderModule(const ShaderBlob &, std::string_view name);
+Pipeline     CreateGraphicsPipeline(const GraphicsPipelineDescriptor &, std::span<const ShaderModule>, std::string_view name);
+Pipeline     CreateComputePipeline(const ComputePipelineDescriptor &, const ShaderModule &, std::string_view name);
 void         DestroyImage(const Image &);           // and one for each type above
 
 ResourceMemoryRequirements GetImageMemoryRequirements(const TextureDescriptor &) const;

@@ -309,11 +309,17 @@ either build.
 **Validation layers warn; they never stop the app.** A missing layer logs a warning that names the fix (install the
 layer, or set `VK_ADD_LAYER_PATH`, which a shell may export but an app started from an IDE doesn't see).
 
-**Object names are on in every build; pass labels are on in Debug and off in Release.** Both use `VK_EXT_debug_utils`,
-which works without the validation layer. The engine turns the extension on whenever it's available and starts without
-it otherwise. A name costs one small allocation when the object is created. A label costs one per pass, every frame,
-which is why labels have a switch: `GraphicsSettings::EnablePassLabels` ([phase 3, step
+**Object names and pass labels are on in Debug builds and off in Release.** One switch controls both:
+`GraphicsSettings::EnableDebugNames`. `VULKYRIE_DEBUG_NAMES=1` or `=0` overrides it for one run, in either build, so a
+Release build can still give a RenderDoc capture with names in it ([phase 3, step
 10](phases/03-frame-graph-on-vulkan.md#10-time-and-label-every-pass)).
+
+- **The switch decides whether the engine asks for `VK_EXT_debug_utils`,** the Vulkan extension that carries both.
+  Without it, Vulkan's naming and label functions are null, and the engine skips the calls.
+- **Validation turns names and labels on too,** whatever the switch says. Its messages come through the same extension,
+  and they show the names. To turn names and labels off, turn off both.
+- **The extension works without the validation layer.** If the machine doesn't have it, the engine starts without it.
+- **Cost:** a name is one small allocation when the object is created. A label is one per pass, every frame.
 
 ## Conventions
 
@@ -336,7 +342,7 @@ Checked in review for every phase.
 
 1. **Nothing in the frame loop allocates.** Use fixed arrays, the frame arena, or a vector that keeps its capacity. A
    test counts allocations after warm-up. The one exception is pass labels, where the driver allocates; the test runs
-   with them off.
+   with `EnableDebugNames` and validation off.
 2. **Above the backend, pass handles and indices**, never API pointers.
 3. **Only `RendererImpl` knows the frame index.** Everything else receives it.
 4. **Every `VkResult` in the frame loop is checked.**
