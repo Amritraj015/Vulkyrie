@@ -139,7 +139,7 @@ A template's member functions compile only when something calls them, which hid 
 
 | Where | Problem | Phase |
 |---|---|---|
-| `ShaderModuleCache::Invalidate` | `mDeletionQueue->Push`, but it's a reference | 2 |
+| `ShaderModuleCache::Invalidate` | `mDeletionQueue->Push`, but it's a reference. Fixed in phase 2 by deleting it; phase 7 writes a new one | 2 |
 | `FrameGraphTexture`, `FrameGraphBuffer` | Call `GetTransients()` and `GetRegistry()`; `Device` has `Transients()` and `GetTransientRegistry()` | 3 |
 | `UploadRing` | Initialises a pointer from a reference; its destructor has no body | 4 |
 
@@ -207,6 +207,8 @@ the calls; resize 100 times in a run with validation on, with no messages.
 every result in [the errors table](architecture.md#errors).
 
 ### 19. `PipelineCache` trusts the hash
+
+**Status: fixed**, 2026-12-27.
 
 **Where:** `PipelineCache::Get` looks up by a 64-bit hash and never compares the descriptions, so a collision returns
 the wrong pipeline. A failed creation is stored too, and never retried. **Fix:** store the description with the pipeline

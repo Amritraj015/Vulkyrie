@@ -30,9 +30,8 @@ machine. Read [`docs/renderer/frame_graph/frame_graph.md`](../../../../docs/rend
 ### 1. Make the resource types compile
 
 - `FrameGraphTexture` and `FrameGraphBuffer` use `Device::Transients()` and `Device::GetTransientRegistry()`.
-- Add `template class` lines for `FrameGraph`, `FrameGraphTexture`, `FrameGraphBuffer`, `ShaderModuleCache` and
-  `PipelineCache` with `VulkanBackend` in `vulkan_renderer.cpp`. The next mismatch then fails the build, not the first
-  use.
+- Add `template class` lines for `FrameGraph`, `FrameGraphTexture` and `FrameGraphBuffer` with `VulkanBackend` in
+  `vulkan_renderer.cpp`. The next mismatch then fails the build, not the first use.
 - Return `frame_graph_resource_tests.cpp` to the build: remove its `list(REMOVE_ITEM ...)` from `tests/CMakeLists.txt`.
 
 ### 2. Barriers that name real resources

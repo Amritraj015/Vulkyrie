@@ -48,6 +48,8 @@ export namespace Vulkyrie {
         PolygonFillMode FillMode{ PolygonFillMode::Fill };
         bool DepthClamp{ false };
         bool DepthBiasEnabled{ false };
+
+        friend constexpr bool operator==(const RasterState &, const RasterState &) = default;
     };
 
     struct DepthStencilState final {
@@ -55,6 +57,8 @@ export namespace Vulkyrie {
         bool DepthWrite{ false };
         CompareOp DepthCompare{ CompareOp::GreaterEqual };
         bool StencilTest{ false };
+
+        friend constexpr bool operator==(const DepthStencilState &, const DepthStencilState &) = default;
     };
 
     struct BlendState final {
@@ -66,6 +70,8 @@ export namespace Vulkyrie {
         BlendFactor DstAlpha{ BlendFactor::Zero };
         BlendOp AlphaOp{ BlendOp::Add };
         u8 WriteMask{ 0xF };
+
+        friend constexpr bool operator==(const BlendState &, const BlendState &) = default;
     };
 
     inline constexpr u32 kMaxColorAttachments = 8;
@@ -75,6 +81,8 @@ export namespace Vulkyrie {
         u32 ColorCount{ 0 };
         Format DepthFormat{ Format::Undefined };
         SampleCount Samples{ SampleCount::None };
+
+        friend constexpr bool operator==(const RenderTargetLayout &, const RenderTargetLayout &) = default;
     };
 
     struct GraphicsPipelineDescriptor final {
@@ -92,12 +100,20 @@ export namespace Vulkyrie {
         BlendState Blends[kMaxColorAttachments]{};
         Vulkyrie::RenderTargetLayout RenderTargetLayout{};
         u32 PushConstantBytes{ 0 };
+
+        friend constexpr bool operator==(const GraphicsPipelineDescriptor &, const GraphicsPipelineDescriptor &) = default;
     };
 
     struct ComputePipelineDescriptor final {
         ShaderKey ComputeShader{};
         u32 PushConstantBytes{ 0 };
+
+        friend constexpr bool operator==(const ComputePipelineDescriptor &, const ComputePipelineDescriptor &) = default;
     };
+
+    // Needed for GCC 16.
+    static_assert(ComputePipelineDescriptor{} == ComputePipelineDescriptor{});
+    static_assert(GraphicsPipelineDescriptor{} == GraphicsPipelineDescriptor{});
 
     [[nodiscard]] VE_INLINE constexpr u64 HashDescriptor(const GraphicsPipelineDescriptor &d) noexcept {
         HashBuilder hb;
@@ -161,5 +177,14 @@ export namespace Vulkyrie {
 
         return hb.Value(d.ComputeShader.SourceHash).Value(d.ComputeShader.ShaderStage).Value(d.ComputeShader.ShaderTarget).Value(d.PushConstantBytes).Finish();
     }
+
+    /** @brief Lets an `std::unordered_map` use a pipeline description as its key. */
+    struct PipelineDescriptorHasher final {
+        /** @brief Returns `HashDescriptor(descriptor)`.
+         * @param descriptor The graphics or compute description to hash. */
+        [[nodiscard]] VE_INLINE usize operator()(const auto &descriptor) const noexcept {
+            return HashDescriptor(descriptor);
+        }
+    };
 
 } // namespace Vulkyrie

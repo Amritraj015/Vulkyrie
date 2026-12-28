@@ -33,17 +33,25 @@ export namespace Vulkyrie {
          * shader, or `ShaderLibraryAlreadyLoaded` if the library already holds shaders, which it keeps. */
         [[nodiscard]] StatusCode Load(const std::filesystem::path &directory);
 
-        /** @brief Finds a loaded shader.
-         * @param name The file's name without its extension, then the entry point: `"triangle.vertexMain"`.
+        /** @brief Finds a loaded shader by its name.
+         * @param name The name of the shader to find.
          * @returns The shader, or null if no loaded shader has that name. */
         [[nodiscard]] const ShaderEntry *Find(const std::string &name) const;
+
+        /** @brief Finds a loaded shader by its key.
+         * @param key The key of the shader to find.
+         * @returns The shader, or null if no loaded shader has that key. */
+        [[nodiscard]] const ShaderEntry *Find(const ShaderKey &key) const;
 
     private:
         /** @brief The contents of every loaded file. The blobs point into them. */
         std::vector<std::vector<std::byte>> mFileBytes;
 
-        /** @brief What `Find` searches. */
+        /** @brief Holds `"{shaderFileName}.{entryPointName}"` -> `ShaderEntry`. */
         std::unordered_map<std::string, ShaderEntry> mLibrary;
+
+        /** @brief Holds `ShaderKey` -> `ShaderEntry`. Points into `mLibrary`. */
+        std::unordered_map<ShaderKey, const ShaderEntry *, ShaderKeyHasher> mEntriesByKey;
     };
 
 } // namespace Vulkyrie

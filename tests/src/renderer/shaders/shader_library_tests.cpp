@@ -1,92 +1,22 @@
-#include "vulkyrie_macros.hpp"
-
 #include <catch2/catch_test_macros.hpp>
 
 import std;
+import tests.renderer.shaders.shader_test_support;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.renderer.shaders.shader_library;
 import vulkyrie.rhi.shader_types;
 
 using namespace Vulkyrie;
+using namespace Vulkyrie::RendererTests;
 
 // The blobs point into the library, so a copy would point into the original.
 static_assert(!std::is_copy_constructible_v<ShaderLibrary> && !std::is_copy_assignable_v<ShaderLibrary>);
 
 namespace {
 
-    // The numbers SPIR-V gives the stages (its "execution models").
-    constexpr u32 kVertex = 0;
-    constexpr u32 kFragment = 4;
-    constexpr u32 kCompute = 5;
-
     // An OpenCL stage. Vulkan has no use for it.
     constexpr u32 kKernel = 6;
-
-    struct TestEntryPoint final {
-        u32 Stage;
-        std::string_view Name;
-    };
-
-    /** @brief Returns the bytes of a small valid SPIR-V file. Its entry points all run one empty function.
-     * @param generator A number in the header that tools use to say who wrote the file. Any value is valid. */
-    [[nodiscard]] std::vector<std::byte> compiledShader(std::initializer_list<TestEntryPoint> entryPoints, u32 generator = 0) {
-        // The header, `OpCapability Shader` and `OpMemoryModel Logical GLSL450`.
-        std::vector<u32> words{ 0x07230203, 0x00010600, generator, 5, 0, 0x00020011, 1, 0x0003000E, 0, 1 };
-
-        for (const TestEntryPoint &entryPoint : entryPoints) {
-            // The name, ending in at least one zero byte.
-            std::vector<u32> name(entryPoint.Name.size() / sizeof(u32) + 1);
-            std::memcpy(name.data(), entryPoint.Name.data(), entryPoint.Name.size());
-
-            words.push_back(static_cast<u32>((3 + name.size()) << 16 | 15));
-            words.push_back(entryPoint.Stage);
-            words.push_back(3);
-            words.append_range(name);
-        }
-
-        // `void` is 1, the function's type is 2, the function is 3 and its only block is 4.
-        words.append_range(std::array<u32, 14>{ 0x00020013, 1, 0x00030021, 2, 1, 0x00050036, 1, 3, 0, 2, 0x000200F8, 4, 0x000100FD, 0x00010038 });
-
-        const std::span<const std::byte> bytes = std::as_bytes(std::span{ words });
-
-        return std::vector<std::byte>(bytes.begin(), bytes.end());
-    }
-
-    /** @brief A new, empty directory, deleted with everything in it at the end of the test. */
-    class TemporaryDirectory final {
-    public:
-        TemporaryDirectory() {
-            std::random_device random;
-
-            // `create_directory` returns false for one that exists, such as that of a test in another process.
-            do {
-                mPath = std::filesystem::temp_directory_path() / std::format("vulkyrie-shader-library-tests-{:08x}{:08x}", random(), random());
-            } while (!std::filesystem::create_directory(mPath));
-        }
-
-        VE_DELETE_MOVE_AND_COPY(TemporaryDirectory);
-
-        ~TemporaryDirectory() {
-            std::error_code error;
-            std::filesystem::remove_all(mPath, error);
-        }
-
-        [[nodiscard]] const std::filesystem::path &Path() const {
-            return mPath;
-        }
-
-        void Write(const std::filesystem::path &name, std::span<const std::byte> bytes) const {
-            std::ofstream file(mPath / name, std::ios::binary);
-            file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-            file.close();
-
-            REQUIRE(file.good());
-        }
-
-    private:
-        std::filesystem::path mPath;
-    };
 
     /** @brief Returns whether the entry point's name lies inside the shader's own bytes, which live as long as the library. */
     [[nodiscard]] bool nameIsInBytes(const ShaderBlob &blob) {
@@ -130,7 +60,7 @@ TEST_CASE("ShaderLibrary::Load - finds both entry points of the engine's triangl
 }
 
 TEST_CASE("ShaderLibrary::Load - fills in the blob and the key of every entry point", "[renderer][shaderlibrary]") {
-    const std::vector<std::byte> bytes = compiledShader({ { kVertex, "vertexMain" }, { kFragment, "fragmentMain" }, { kCompute, "cull" } });
+    const std::vector<std::byte> bytes = CompiledShader({ { kVertex, "vertexMain" }, { kFragment, "fragmentMain" }, { kCompute, "cull" } });
 
     const TemporaryDirectory directory;
     directory.Write("mesh.spv", bytes);
@@ -185,7 +115,7 @@ TEST_CASE("ShaderLibrary::Load - recognises every stage", "[renderer][shaderlibr
     const TemporaryDirectory directory;
 
     for (const auto &[number, stage] : kStages) {
-        directory.Write(std::format("stage{}.spv", number), compiledShader({ { number, "main" } }));
+        directory.Write(std::format("stage{}.spv", number), CompiledShader({ { number, "main" } }));
     }
 
     ShaderLibrary library;
@@ -208,7 +138,7 @@ TEST_CASE("ShaderLibrary::Load - keeps every blob valid however many files it lo
     const TemporaryDirectory directory;
 
     for (u32 i = 0; i < kFileCount; ++i) {
-        directory.Write(std::format("shader{}.spv", i), compiledShader({ { kCompute, "main" } }, i));
+        directory.Write(std::format("shader{}.spv", i), CompiledShader({ { kCompute, "main" } }, i));
     }
 
     ShaderLibrary library;
@@ -220,7 +150,7 @@ TEST_CASE("ShaderLibrary::Load - keeps every blob valid however many files it lo
         const ShaderEntry *shader = library.Find(std::format("shader{}.main", i));
         REQUIRE(shader != nullptr);
 
-        CHECK(std::ranges::equal(shader->Blob.Bytes, compiledShader({ { kCompute, "main" } }, i)));
+        CHECK(std::ranges::equal(shader->Blob.Bytes, CompiledShader({ { kCompute, "main" } }, i)));
 
         // Checked before the name is read: anywhere else, it would be memory that the library doesn't keep.
         REQUIRE(nameIsInBytes(shader->Blob));
@@ -229,15 +159,15 @@ TEST_CASE("ShaderLibrary::Load - keeps every blob valid however many files it lo
 }
 
 TEST_CASE("ShaderLibrary::Load - gives a shader a new key only when its contents change", "[renderer][shaderlibrary]") {
-    const std::vector<std::byte> original = compiledShader({ { kCompute, "main" } }, 1);
-    const std::vector<std::byte> edited = compiledShader({ { kCompute, "main" } }, 2);
+    const std::vector<std::byte> original = CompiledShader({ { kCompute, "main" } }, 1);
+    const std::vector<std::byte> edited = CompiledShader({ { kCompute, "main" } }, 2);
 
     CHECK(sourceHashOf(original) == sourceHashOf(original));
     CHECK(sourceHashOf(original) != sourceHashOf(edited));
 }
 
 TEST_CASE("ShaderLibrary::Load - reads only the .spv files directly in the directory", "[renderer][shaderlibrary]") {
-    const std::vector<std::byte> shader = compiledShader({ { kCompute, "main" } });
+    const std::vector<std::byte> shader = CompiledShader({ { kCompute, "main" } });
 
     const TemporaryDirectory directory;
     directory.Write("shader.spv", shader);
@@ -266,7 +196,7 @@ TEST_CASE("ShaderLibrary::Load - accepts an empty directory", "[renderer][shader
 
 TEST_CASE("ShaderLibrary::Load - reports a directory it can't open", "[renderer][shaderlibrary]") {
     const TemporaryDirectory directory;
-    directory.Write("shader.spv", compiledShader({ { kCompute, "main" } }));
+    directory.Write("shader.spv", CompiledShader({ { kCompute, "main" } }));
 
     ShaderLibrary library;
     CHECK(library.Load(directory.Path() / "missing") == StatusCode::FailedToLoadSpirvShaders);
@@ -276,7 +206,7 @@ TEST_CASE("ShaderLibrary::Load - reports a directory it can't open", "[renderer]
 }
 
 TEST_CASE("ShaderLibrary::Load - rejects a file that isn't a valid shader", "[renderer][shaderlibrary]") {
-    const std::vector<std::byte> valid = compiledShader({ { kCompute, "main" } });
+    const std::vector<std::byte> valid = CompiledShader({ { kCompute, "main" } });
     const std::span<const std::byte> bytes{ valid };
 
     std::vector<std::byte> wrongFirstWord = valid;
@@ -316,7 +246,7 @@ TEST_CASE("ShaderLibrary::Load - rejects a file that isn't a valid shader", "[re
 }
 
 TEST_CASE("ShaderLibrary::Load - keeps nothing of a file that isn't a valid shader", "[renderer][shaderlibrary]") {
-    const std::vector<std::byte> valid = compiledShader({ { kCompute, "main" } });
+    const std::vector<std::byte> valid = CompiledShader({ { kCompute, "main" } });
 
     const TemporaryDirectory directory;
     directory.Write("shader.spv", std::span{ valid }.first(20));
@@ -331,8 +261,8 @@ TEST_CASE("ShaderLibrary::Load - keeps nothing of a file that isn't a valid shad
 }
 
 TEST_CASE("ShaderLibrary::Load - refuses a second call and keeps the first shaders", "[renderer][shaderlibrary]") {
-    const std::vector<std::byte> original = compiledShader({ { kCompute, "main" } }, 1);
-    const std::vector<std::byte> edited = compiledShader({ { kCompute, "main" } }, 2);
+    const std::vector<std::byte> original = CompiledShader({ { kCompute, "main" } }, 1);
+    const std::vector<std::byte> edited = CompiledShader({ { kCompute, "main" } }, 2);
 
     const TemporaryDirectory directory;
     directory.Write("shader.spv", original);
@@ -357,7 +287,7 @@ TEST_CASE("ShaderLibrary::Load - refuses a second call and keeps the first shade
 
 TEST_CASE("ShaderLibrary::Load - rejects a stage it doesn't know", "[renderer][shaderlibrary]") {
     const TemporaryDirectory directory;
-    directory.Write("shader.spv", compiledShader({ { kVertex, "vertexMain" }, { kKernel, "kernelMain" } }));
+    directory.Write("shader.spv", CompiledShader({ { kVertex, "vertexMain" }, { kKernel, "kernelMain" } }));
 
     ShaderLibrary library;
     CHECK(library.Load(directory.Path()) == StatusCode::FailedToReflectSpirvShader);
@@ -366,7 +296,7 @@ TEST_CASE("ShaderLibrary::Load - rejects a stage it doesn't know", "[renderer][s
 
 TEST_CASE("ShaderLibrary::Find - returns null for a name that isn't loaded", "[renderer][shaderlibrary]") {
     const TemporaryDirectory directory;
-    directory.Write("shader.spv", compiledShader({ { kVertex, "vertexMain" } }));
+    directory.Write("shader.spv", CompiledShader({ { kVertex, "vertexMain" } }));
 
     ShaderLibrary library;
     CHECK(library.Find("shader.vertexMain") == nullptr);
@@ -387,4 +317,65 @@ TEST_CASE("ShaderLibrary::Find - returns null for a name that isn't loaded", "[r
         CAPTURE(name);
         CHECK(library.Find(name) == nullptr);
     }
+}
+
+TEST_CASE("ShaderLibrary::Find - finds the same shader by key as by name", "[renderer][shaderlibrary]") {
+    const TemporaryDirectory directory;
+    directory.Write("first.spv", CompiledShader({ { kVertex, "vertexMain" }, { kFragment, "fragmentMain" } }, 1));
+    directory.Write("second.spv", CompiledShader({ { kVertex, "vertexMain" } }, 2));
+
+    ShaderLibrary library;
+    REQUIRE(library.Load(directory.Path()) == StatusCode::Successful);
+
+    for (const char *name : { "first.vertexMain", "first.fragmentMain", "second.vertexMain" }) {
+        CAPTURE(name);
+
+        const ShaderEntry *shader = library.Find(name);
+        REQUIRE(shader != nullptr);
+        CHECK(library.Find(shader->Key) == shader);
+    }
+}
+
+TEST_CASE("ShaderLibrary::Find - returns null for a key that isn't loaded", "[renderer][shaderlibrary]") {
+    ShaderLibrary library;
+    CHECK(library.Find(ShaderKey{}) == nullptr);
+
+    LoadTestShaders(library, { { kVertex, "vertexMain" } });
+
+    const ShaderEntry *shader = library.Find("test.vertexMain");
+    REQUIRE(shader != nullptr);
+
+    std::array<ShaderKey, 3> changed{};
+    changed.fill(shader->Key);
+    ++changed[0].SourceHash;
+    changed[1].ShaderStage = ShaderStage::Fragment;
+    changed[2].ShaderTarget = ShaderTarget::Count;
+
+    for (const ShaderKey &key : changed) {
+        CHECK(library.Find(key) == nullptr);
+    }
+
+    CHECK(library.Find(ShaderKey{}) == nullptr);
+}
+
+TEST_CASE("ShaderLibrary::Find - finds a shader that two files hold", "[renderer][shaderlibrary]") {
+    const std::vector<std::byte> shader = CompiledShader({ { kVertex, "vertexMain" } });
+
+    const TemporaryDirectory directory;
+    directory.Write("original.spv", shader);
+    directory.Write("copy.spv", shader);
+
+    ShaderLibrary library;
+    REQUIRE(library.Load(directory.Path()) == StatusCode::Successful);
+
+    const ShaderEntry *original = library.Find("original.vertexMain");
+    const ShaderEntry *copy = library.Find("copy.vertexMain");
+    REQUIRE(original != nullptr);
+    REQUIRE(copy != nullptr);
+
+    // The same contents have the same key, so either file will do.
+    CHECK(original->Key == copy->Key);
+
+    const ShaderEntry *found = library.Find(original->Key);
+    CHECK((found == original || found == copy));
 }

@@ -179,18 +179,26 @@ add_custom_command(
 
 ### 8. Finish the caches
 
+**Status: done**, 2026-12-27.
+
 `ShaderModuleCache`:
-- Add `Get(const ShaderKey &)`. On a miss it creates the module from `ShaderLibrary`.
-- `Insert` takes a `const ShaderBlob &`. Fix `Push` in `Invalidate`.
+- Add `Get(const ShaderKey &)`. On a miss it creates the module from `ShaderLibrary`. Never store a failure.
+- It has no way to add or remove a single module. Only hot reload needs that, so [phase 7, step
+  9](07-assets-and-importer.md#9-shader-hot-reload) adds it.
 
 `PipelineCache`:
 - `Get` resolves shader keys through `ShaderModuleCache`.
-- Store the description beside each pipeline and compare it on a hit. Never store a failed pipeline.
-- `InvalidateShader(key)` rebuilds the pipelines that use it. `mShaderToPipelines` is there for this and is never
-  filled.
-- `PreCompile(span)` builds many at once through `ParallelFor`; `vkCreateGraphicsPipelines` may be called from several
-  threads with one `VkPipelineCache`.
-- In Debug, assert if `Get` misses while a frame is recording. That's a hitch waiting to happen.
+- The description itself is the map's key, so two descriptions with the same hash still get a pipeline each. Never store a
+  failed pipeline.
+- Delete `mShaderToPipelines`, which is never filled. Rebuilding the pipelines of an edited shader is also part of phase 7.
+- `PreCompile(span)` takes a debug name and a description for each pipeline and builds them all at once through
+  `ParallelFor`; `vkCreateGraphicsPipelines` may be called from several threads with one `VkPipelineCache`. Only that call
+  runs in parallel. Finding the modules and storing the pipelines stay on the calling thread, because neither cache takes a
+  lock. One failure doesn't stop the others.
+- `VulkanPipelineBuilder` locks its list of layouts, which those threads share.
+- In Debug, assert if `Get` misses while a frame is recording. That's a hitch waiting to happen, and in Release, where
+  nothing checks, a miss on two threads at once would corrupt the cache. `Render` marks the start and the end of recording
+  with `PipelineCache::SetRecording`.
 
 ### 9. Save the pipeline cache
 
@@ -253,14 +261,15 @@ Then delete the context's own shader modules, pipeline and `createGraphicsPipeli
 
 | File | Covers |
 |---|---|
-| `tests/src/renderer/common/pipeline_cache_tests.cpp` | Hit, miss, forced hash collision, failure retried, shader invalidation rebuilds only its users |
-| `tests/src/renderer/common/shader_module_cache_tests.cpp` | Get, insert, invalidate, deletion goes through the queue |
+| `tests/src/renderer/common/pipeline_cache_tests.cpp` | Hit, miss, two descriptions with the same hash, failure retried, modules passed in the builder's order, `PreCompile` with 1 to 16 workers |
+| `tests/src/renderer/common/shader_module_cache_tests.cpp` | Hit, miss, unknown key, failure retried, deletion goes through the queue |
 | `tests/src/renderer/shaders/shader_library_tests.cpp` | Finds entry points; every stage; missing folder; broken files; key changes with contents; a second `Load` is refused |
 | `tests/src/renderer/math/projection_tests.cpp` | Near is 1, far tends to 0, Y is up, aspect |
+| `tests/src/rhi/pipeline_types_tests.cpp` | Every field of a pipeline description changes its hash and what it equals |
 | `tests/src/rhi/resource_types_tests.cpp` | Bug 15; every field of a description changes its hash |
 | `tests/src/vulkan/pipeline_cache_file_tests.cpp` | Header check: wrong vendor, device, UUID, version, short file |
 | `tests/src/vulkan/buffer_conversion_tests.cpp` | Each buffer usage sets its own Vulkan flag |
-| `tests/src/vulkan/resource_tests.cpp` `[gpu]` | Create and destroy every type; mapped memory works; `GpuVram` returns to zero |
+| `tests/src/vulkan/resource_tests.cpp` `[gpu]` | Create and destroy every type; mapped memory works; `GpuVram` returns to zero; threads that build pipelines at once share a layout |
 | Golden image | `triangle.png` |
 
 ## Done when

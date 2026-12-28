@@ -35,8 +35,11 @@ export namespace Vulkyrie {
             return 0 != SourceHash;
         }
 
-        friend bool operator==(const ShaderKey &, const ShaderKey &) = default;
+        friend constexpr bool operator==(const ShaderKey &, const ShaderKey &) = default;
     };
+
+    // Needed for GCC 16.
+    static_assert(ShaderKey{} == ShaderKey{});
 
     [[nodiscard]] VE_INLINE constexpr u64 HashShaderKey(const ShaderKey &k) noexcept {
         HashBuilder hb;

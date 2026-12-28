@@ -402,6 +402,9 @@ namespace Vulkyrie {
             return std::unexpected(StatusCode::FailedToCreateVulkanPipelineLayoutPushConstantByteLimitExceeded);
         }
 
+        // Held until the new layout is stored, so that two threads never create the same one.
+        const std::lock_guard lock(mLayoutsMutex);
+
         for (const LayoutEntry &entry : mLayouts) {
             if (entry.PushConstantBytes == pushConstantBytes) {
                 return entry.Layout;

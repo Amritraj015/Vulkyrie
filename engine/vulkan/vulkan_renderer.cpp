@@ -10,6 +10,8 @@ import vulkyrie.rhi.backend_concepts;
 import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.common.frame_context;
+import vulkyrie.renderer.common.pipeline_cache;
+import vulkyrie.renderer.common.shader_module_cache;
 import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.renderer.common.transient_registry;
 import vulkyrie.renderer.frame_graph.frame_graph;
@@ -154,6 +156,8 @@ namespace Vulkyrie {
     template class TransientPool<VulkanBackend>;
     template class FrameContext<VulkanBackend>;
     template class Device<VulkanBackend>;
+    template class PipelineCache<VulkanBackend>;
+    template class ShaderModuleCache<VulkanBackend>;
     template class RendererImpl<VulkanBackend>;
 
     Scope<Renderer> CreateVulkanRenderer(const DeviceCreationInfo &info) {

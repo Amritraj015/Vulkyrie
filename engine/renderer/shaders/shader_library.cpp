@@ -103,7 +103,8 @@ namespace Vulkyrie {
                     .Key = ShaderKey{ .SourceHash = hash, .ShaderStage = shaderStage, .ShaderTarget = ShaderTarget::SpirV },
                 };
 
-                mLibrary.emplace(std::format("{}.{}", filename, entryPointName), entry);
+                const auto [it, inserted] = mLibrary.emplace(std::format("{}.{}", filename, entryPointName), entry);
+                mEntriesByKey.emplace(it->second.Key, &it->second);
             }
 
             spvReflectDestroyShaderModule(&module);
@@ -116,6 +117,12 @@ namespace Vulkyrie {
         const auto it = mLibrary.find(name);
 
         return mLibrary.end() == it ? nullptr : &it->second;
+    }
+
+    const ShaderEntry *ShaderLibrary::Find(const ShaderKey &key) const {
+        const auto it = mEntriesByKey.find(key);
+
+        return mEntriesByKey.end() == it ? nullptr : it->second;
     }
 
 } // namespace Vulkyrie

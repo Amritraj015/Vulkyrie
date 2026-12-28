@@ -196,6 +196,23 @@ namespace {
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
 
+    /** @brief Counts the pipeline layouts that are created. */
+    struct LayoutCount final {
+        static inline std::atomic<u32> sCount{ 0 };
+        static inline PFN_vkCreatePipelineLayout sCreatePipelineLayout{ nullptr };
+    };
+
+    /** @brief Takes its time, so that every thread that is going to ask for a layout has asked before the first one exists. */
+    VKAPI_ATTR VkResult VKAPI_CALL slowlyCreatePipelineLayout(VkDevice device,
+                                                              const VkPipelineLayoutCreateInfo *info,
+                                                              const VkAllocationCallbacks *allocator,
+                                                              VkPipelineLayout *layout) {
+        ++LayoutCount::sCount;
+        std::this_thread::sleep_for(std::chrono::milliseconds{ 20 });
+
+        return LayoutCount::sCreatePipelineLayout(device, info, allocator, layout);
+    }
+
     /** @brief What the last call to `recordingCreateSampler` asked the driver for. */
     struct SamplerRequest final {
         static inline VkSamplerCreateInfo sInfo{};
@@ -718,6 +735,53 @@ TEST_CASE("VulkanContext::DestroyPipeline - leaves the layout to the pipelines t
     context.DestroyPipeline(*second);
     context.DestroyPipeline(*other);
     context.DestroyShaderModule(shaderModule);
+}
+
+TEST_CASE("VulkanContext::CreateGraphicsPipeline - threads that build at once share one layout", "[gpu][vulkan][vulkanresources]") {
+    constexpr u32 kThreadCount = 8;
+
+    ResourceTestDevice device;
+    VulkanContext &context = device.Context();
+
+    const std::array<VulkanShaderModule, 2> shaderModules{
+        createShaderModule(context, ShaderStage::Vertex, "vertexMain"),
+        createShaderModule(context, ShaderStage::Fragment, "fragmentMain"),
+    };
+
+    // A size that no other pipeline on this device uses, so that its layout doesn't exist yet.
+    const GraphicsPipelineDescriptor descriptor = graphicsDescriptor(52);
+    std::array<std::expected<VulkanPipeline, StatusCode>, kThreadCount> pipelines{};
+
+    LayoutCount::sCount = 0;
+    LayoutCount::sCreatePipelineLayout = vkCreatePipelineLayout;
+
+    {
+        const FunctionOverride createPipelineLayout(vkCreatePipelineLayout, &slowlyCreatePipelineLayout);
+        std::barrier start{ static_cast<std::ptrdiff_t>(kThreadCount) };
+        std::vector<std::jthread> threads;
+
+        for (auto &pipeline : pipelines) {
+            threads.emplace_back([&] {
+                start.arrive_and_wait();
+                pipeline = context.CreateGraphicsPipeline("TestGraphicsPipeline", descriptor, shaderModules);
+            });
+        }
+    }
+
+    context.DestroyShaderModule(shaderModules[0]);
+    context.DestroyShaderModule(shaderModules[1]);
+
+    CHECK(LayoutCount::sCount == 1);
+
+    for (const auto &pipeline : pipelines) {
+        REQUIRE(pipeline.has_value());
+        CHECK(pipeline->Valid());
+        CHECK((pipeline->LayoutHandle == pipelines[0]->LayoutHandle));
+    }
+
+    for (const auto &pipeline : pipelines) {
+        context.DestroyPipeline(*pipeline);
+    }
 }
 
 TEST_CASE("VulkanContext - a driver failure returns the status code of what couldn't be created", "[gpu][vulkan][vulkanresources]") {

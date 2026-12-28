@@ -75,5 +75,6 @@ export namespace Vulkyrie {
         FailedToLoadSpirvShaders,
         FailedToReflectSpirvShader,
         ShaderLibraryAlreadyLoaded,
+        ShaderNotFound,
     };
 } // namespace Vulkyrie

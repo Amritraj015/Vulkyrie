@@ -228,6 +228,22 @@ export namespace Vulkyrie::RendererTests {
         QueueType mType;
     };
 
+    /** @brief A shader module that `MockContext` created. */
+    struct MockShaderModuleCreation final {
+        u32 Id;
+        std::string Name;
+        ShaderStage Stage;
+    };
+
+    /** @brief A pipeline that `MockContext` created. */
+    struct MockPipelineCreation final {
+        u32 Id;
+        std::string Name;
+
+        /** @brief The ids of the modules it was given, in order. */
+        std::vector<u32> ShaderModules;
+    };
+
     /** @brief Hands out ids rather than real GPU handles, and counts how many of each resource kind it created -
      * that count is what the pool tests assert on to prove reuse actually happened. */
     class MockContext final {
@@ -269,18 +285,32 @@ export namespace Vulkyrie::RendererTests {
             return MockSampler{ .Id = ++mOtherObjectsCreated };
         }
 
-        [[nodiscard]] std::expected<MockShaderModule, StatusCode> CreateShaderModule(std::string_view, const ShaderBlob &) {
-            return MockShaderModule{ .Id = ++mOtherObjectsCreated };
+        [[nodiscard]] std::expected<MockShaderModule, StatusCode> CreateShaderModule(std::string_view name, const ShaderBlob &blob) {
+            if (FailingNames.contains(name)) {
+                return std::unexpected(StatusCode::FailedToCreateVulkanShaderModule);
+            }
+
+            CreatedShaderModules.push_back({ .Id = ++mOtherObjectsCreated, .Name = std::string{ name }, .Stage = blob.Stage });
+
+            return MockShaderModule{ .Id = mOtherObjectsCreated };
         }
 
         [[nodiscard]] std::expected<MockPipeline, StatusCode>
-        CreateGraphicsPipeline(std::string_view, const GraphicsPipelineDescriptor &, std::span<const MockShaderModule>) {
-            return MockPipeline{ .Id = ++mOtherObjectsCreated };
+        CreateGraphicsPipeline(std::string_view name, const GraphicsPipelineDescriptor &, std::span<const MockShaderModule> shaderModules) {
+            if (FailingNames.contains(name)) {
+                return std::unexpected(StatusCode::FailedToCreateVulkanGraphicsPipeline);
+            }
+
+            return createPipeline(name, shaderModules);
         }
 
         [[nodiscard]] std::expected<MockPipeline, StatusCode>
-        CreateComputePipeline(std::string_view, const ComputePipelineDescriptor &, const MockShaderModule &) {
-            return MockPipeline{ .Id = ++mOtherObjectsCreated };
+        CreateComputePipeline(std::string_view name, const ComputePipelineDescriptor &, const MockShaderModule &shaderModule) {
+            if (FailingNames.contains(name)) {
+                return std::unexpected(StatusCode::FailedToCreateVulkanComputePipeline);
+            }
+
+            return createPipeline(name, { &shaderModule, 1 });
         }
 
         void DestroyImage(MockImage image) {
@@ -299,11 +329,13 @@ export namespace Vulkyrie::RendererTests {
             ++OtherObjectsDestroyed;
         }
 
-        void DestroyShaderModule(MockShaderModule) {
+        void DestroyShaderModule(MockShaderModule shaderModule) {
+            DestroyedShaderModules.push_back(shaderModule.Id);
             ++OtherObjectsDestroyed;
         }
 
-        void DestroyPipeline(MockPipeline) {
+        void DestroyPipeline(MockPipeline pipeline) {
+            DestroyedPipelines.push_back(pipeline.Id);
             ++OtherObjectsDestroyed;
         }
 
@@ -392,6 +424,21 @@ export namespace Vulkyrie::RendererTests {
         /** @brief The id of every image destroyed, in order. */
         std::vector<u32> DestroyedImages;
 
+        /** @brief The id of every shader module destroyed, in order. */
+        std::vector<u32> DestroyedShaderModules;
+
+        /** @brief The id of every pipeline destroyed, in order. */
+        std::vector<u32> DestroyedPipelines;
+
+        /** @brief Every shader module created, in order. */
+        std::vector<MockShaderModuleCreation> CreatedShaderModules;
+
+        /** @brief Every pipeline created. In no fixed order if several threads created them. */
+        std::vector<MockPipelineCreation> CreatedPipelines;
+
+        /** @brief Creating a shader module or a pipeline with one of these names fails. */
+        std::set<std::string, std::less<>> FailingNames;
+
         /** @brief How many buffers, samplers, shader modules and pipelines were destroyed. */
         u32 OtherObjectsDestroyed = 0;
 
@@ -443,6 +490,24 @@ export namespace Vulkyrie::RendererTests {
 
         /** @brief How many samplers, shader modules and pipelines were created. */
         u32 mOtherObjectsCreated = 0;
+
+        /** @brief Held while creating a pipeline, because several threads can do that at once. */
+        std::mutex mPipelineMutex;
+
+        /** @brief Creates a pipeline and records it.
+         * @param name Its debug name.
+         * @param shaderModules What it is created from. */
+        [[nodiscard]] MockPipeline createPipeline(std::string_view name, std::span<const MockShaderModule> shaderModules) {
+            const std::lock_guard lock(mPipelineMutex);
+
+            CreatedPipelines.push_back({
+                .Id = ++mOtherObjectsCreated,
+                .Name = std::string{ name },
+                .ShaderModules = shaderModules | std::views::transform(&MockShaderModule::Id) | std::ranges::to<std::vector>(),
+            });
+
+            return MockPipeline{ .Id = mOtherObjectsCreated };
+        }
     };
 
     /** @brief A swapchain with no window. It takes the size it is asked for, unless `MockDisplay::ImposedSize` is set. An empty size is

@@ -109,7 +109,13 @@ namespace Vulkyrie {
             { c.CreateBuffer(name, bd) } -> std::same_as<std::expected<typename B::Buffer, StatusCode>>;
             { c.CreateSampler(name, sd) } -> std::same_as<std::expected<typename B::Sampler, StatusCode>>;
             { c.CreateShaderModule(name, blob) } -> std::same_as<std::expected<typename B::ShaderModule, StatusCode>>;
-            { c.CreateGraphicsPipeline(name, gpd, shaderModules) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
+            {
+                /**
+                 * Takes one module for each shader key that the description fills in, in the order it declares them. Several
+                 * threads may call it at once.
+                 */
+                c.CreateGraphicsPipeline(name, gpd, shaderModules)
+            } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
             { c.CreateComputePipeline(name, cpd, shaderModule) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
 
             { c.DestroyImage(image) } -> std::same_as<void>;

@@ -122,6 +122,14 @@ works.
 - `shader_compiler` wraps Slang's library: source file in, `ShaderBlob` and a list of imported files out.
 - The editor watches `engine/renderer/shaders/`. A change compiles in a `Background` job, then
   `PipelineCache::InvalidateShader` and rebuild, still in a job, then swap at the start of a frame.
+- **`InvalidateShader` takes the old key and the new one.** A `ShaderKey` is a hash of the compiled bytes, so an edited
+  shader has a new key, and rebuilding with the old key would give the old shader.
+- **A rebuilt pipeline stays under the description that passes ask with,** which still holds the first key. Store the
+  shader keys each pipeline was last built with beside it, or the second edit of a shader finds no pipelines to rebuild.
+- If a rebuild fails, keep the old pipeline.
+- `ShaderModuleCache` gets two functions: `Insert` creates a module from a blob that `ShaderLibrary` doesn't have, and
+  `Invalidate` hands a replaced module to the deletion queue.
+- A module only points at its entry point's name. Keep the compiled blob alive for as long as its module.
 - Use the same flags as `cmake/Shaders.cmake`. Keep them in one shared list, or the editor and the game will differ.
 
 ## Common mistakes
@@ -159,6 +167,8 @@ works.
 | `tests/src/asset_import/importer_tests.cpp` | Same input gives the same bytes; skip; each kind of change re-imports; failure keeps the old file |
 | `tests/src/world/render_asset_cache_tests.cpp` | Reload keeps handles; limits per frame; failed assets; no parts before the last material is read; two readers of the log each see every change once |
 | `tests/src/shader_compiler/shader_compiler_tests.cpp` | Compiles; reports errors with the line; lists imports; matches the build's output |
+| `tests/src/renderer/common/pipeline_cache_tests.cpp` | An edited shader rebuilds only the pipelines that use it; a second edit works too; a failed rebuild keeps the old pipeline |
+| `tests/src/renderer/common/shader_module_cache_tests.cpp` | Insert, invalidate; a replaced module goes through the deletion queue |
 | Golden images | `backpack.png`, `damaged_helmet.png` (unlit; phase 9 replaces them) |
 
 Test models are tiny and written by hand, in `tests/src/assets/models/`.

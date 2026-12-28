@@ -163,6 +163,8 @@ export namespace Vulkyrie {
             frame.BeginFrame(mStats.FrameIndex);
 
             mFrameGraph.Compile();
+
+            mDevice.Pipelines().SetRecording(true);
             mFrameGraph.Execute(frame);
 
             // TODO: This is temporary for testing purposes,
@@ -176,6 +178,7 @@ export namespace Vulkyrie {
             }
 
             frame.EndFrame();
+            mDevice.Pipelines().SetRecording(false);
 
             const std::array waits{ image.AcquireWait() };
             const std::array signals{ image.PresentSignal() };

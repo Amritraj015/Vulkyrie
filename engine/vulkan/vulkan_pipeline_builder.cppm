@@ -28,6 +28,8 @@ namespace Vulkyrie {
      * context's descriptor heap rather than through vertex buffers. Viewport, scissor and blend constants are dynamic
      * and must be set on the command buffer.
      *
+     * Several threads may call `Build*` at once, but not while another calls `Destroy`.
+     *
      * Non-copyable, non-movable, and destroyed against the `VulkanContext` it was built from, which must outlive it. */
     class VulkanPipelineBuilder final {
     public:
@@ -94,6 +96,9 @@ namespace Vulkyrie {
 
         /** @brief The list of created pipeline layouts and the push-constant size it was created for. */
         RendererVector<LayoutEntry> mLayouts;
+
+        /** @brief Guards `mLayouts`, because several threads can build pipelines at once. */
+        std::mutex mLayoutsMutex;
 
         /** @brief Returns the layout for a push-constant size, creating and caching it on first use.
          *
