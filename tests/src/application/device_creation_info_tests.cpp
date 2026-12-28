@@ -13,6 +13,7 @@ module vulkyrie.application.application;
 import std;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
+import vulkyrie.platform.platform;
 import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
@@ -26,33 +27,38 @@ namespace {
         };
     }
 
-    /** @brief Sets `VULKYRIE_VALIDATION`, or removes it if given null, and puts it back afterwards. */
-    class ValidationVariable final {
+    /** @brief Sets an environment variable, or removes it if given null, and puts it back afterwards. */
+    class EnvironmentVariable final {
     public:
-        explicit ValidationVariable(const char *value) {
-            if (const char *old = std::getenv(kName); nullptr != old) mOld = old;
+        EnvironmentVariable(const char *name, const char *value)
+            : mName(name) {
+            if (const char *old = std::getenv(mName); nullptr != old) mOld = old;
             set(value);
         }
 
-        VE_DELETE_MOVE_AND_COPY(ValidationVariable);
+        VE_DELETE_MOVE_AND_COPY(EnvironmentVariable);
 
-        ~ValidationVariable() {
+        ~EnvironmentVariable() {
             set(mOld.has_value() ? mOld->c_str() : nullptr);
         }
 
     private:
-        static constexpr const char *kName = "VULKYRIE_VALIDATION";
-
-        static void set(const char *value) {
+        void set(const char *value) const {
 #if defined(_WIN32)
-            _putenv_s(kName, nullptr == value ? "" : value);
+            _putenv_s(mName, nullptr == value ? "" : value);
 #else
-            nullptr == value ? unsetenv(kName) : setenv(kName, value, 1);
+            nullptr == value ? unsetenv(mName) : setenv(mName, value, 1);
 #endif
         }
 
+        const char *mName;
         std::optional<std::string> mOld;
     };
+
+    /** @brief Returns the cache folder that the renderer is told to use. */
+    [[nodiscard]] std::optional<std::filesystem::path> cacheDirectoryFor(const ApplicationSettings &settings) {
+        return MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).DirectorySettings.CacheDirectory;
+    }
 
 } // namespace
 
@@ -96,7 +102,7 @@ TEST_CASE("MakeDeviceCreationInfo - passes the window, application info and vali
 
 TEST_CASE("MakeDeviceCreationInfo - passes the validation switch on", "[application]") {
     const bool enabled = GENERATE(true, false);
-    const ValidationVariable variable(nullptr);
+    const EnvironmentVariable variable("VULKYRIE_VALIDATION", nullptr);
 
     ApplicationSettings settings = MakeSettings();
     settings.GraphicsSettings.ValidationSettings.Enabled = enabled;
@@ -117,7 +123,50 @@ TEST_CASE("MakeDeviceCreationInfo - the environment variable overrides the valid
     settings.GraphicsSettings.ValidationSettings.Enabled = GENERATE(true, false);
 
     const auto [value, expected] = GENERATE(std::pair{ "1", true }, std::pair{ "0", false });
-    const ValidationVariable variable(value);
+    const EnvironmentVariable variable("VULKYRIE_VALIDATION", value);
 
     REQUIRE(MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).ValidationSettings.Enabled == expected);
 }
+
+TEST_CASE("MakeDeviceCreationInfo - keeps the application's own cache folder", "[application]") {
+    ApplicationSettings settings = MakeSettings();
+    settings.DirectorySettings.CacheDirectory = "somewhere/else";
+
+    REQUIRE(cacheDirectoryFor(settings) == std::filesystem::path{ "somewhere/else" });
+}
+
+#if defined(VE_DEBUG)
+
+TEST_CASE("MakeDeviceCreationInfo - a Debug build caches beside the executable, whatever the user's folders are", "[application]") {
+    const EnvironmentVariable cacheHome("XDG_CACHE_HOME", "/user/cache");
+    const EnvironmentVariable home("HOME", "/home/user");
+    const EnvironmentVariable localAppData("LOCALAPPDATA", "C:\\Users\\user\\AppData\\Local");
+
+    REQUIRE(cacheDirectoryFor(MakeSettings()) == Platform::GetExecutableDirectory() / ".cache");
+}
+
+#elif defined(VE_PLATFORM_LINUX)
+
+TEST_CASE("MakeDeviceCreationInfo - a Release build caches in the application's folder in XDG_CACHE_HOME", "[application]") {
+    const EnvironmentVariable cacheHome("XDG_CACHE_HOME", "/user/cache");
+    const EnvironmentVariable home("HOME", "/home/user");
+
+    REQUIRE(cacheDirectoryFor(MakeSettings()) == std::filesystem::path{ "/user/cache/vulkyrie/SettingsTests" });
+}
+
+// The XDG specification: an empty XDG_CACHE_HOME counts as unset, and a relative one must be ignored.
+TEST_CASE("MakeDeviceCreationInfo - a Release build caches in ~/.cache without a usable XDG_CACHE_HOME", "[application]") {
+    const EnvironmentVariable cacheHome("XDG_CACHE_HOME", GENERATE(as<const char *>{}, nullptr, "", "relative/cache"));
+    const EnvironmentVariable home("HOME", "/home/user");
+
+    REQUIRE(cacheDirectoryFor(MakeSettings()) == std::filesystem::path{ "/home/user/.cache/vulkyrie/SettingsTests" });
+}
+
+TEST_CASE("MakeDeviceCreationInfo - a Release build caches beside the executable if the user has no folders", "[application]") {
+    const EnvironmentVariable cacheHome("XDG_CACHE_HOME", nullptr);
+    const EnvironmentVariable home("HOME", GENERATE(as<const char *>{}, nullptr, "", "relative/home"));
+
+    REQUIRE(cacheDirectoryFor(MakeSettings()) == Platform::GetExecutableDirectory() / ".cache");
+}
+
+#endif

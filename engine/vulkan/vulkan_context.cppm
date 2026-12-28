@@ -8,6 +8,10 @@ module;
 export module vulkyrie.vulkan.vulkan_renderer:internal.vulkan_context;
 
 import std;
+import vulkyrie.core.types;
+import vulkyrie.core.status_codes;
+import vulkyrie.core.types.static_string;
+import vulkyrie.core.utilities.hash_builder;
 import vulkyrie.rhi.memory_types;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.pipeline_types;
@@ -16,19 +20,22 @@ import vulkyrie.rhi.rhi_types;
 import vulkyrie.rhi.shader_types;
 import vulkyrie.rhi.device_creation_info;
 import vulkyrie.rhi.captured_image;
+
 import :internal.vulkan_descriptor_heap;
 import :internal.vulkan_host_allocator;
 import :internal.vulkan_types;
-import vulkyrie.core.types;
-import vulkyrie.core.status_codes;
-import vulkyrie.core.types.static_string;
-
 import :internal.vulkan_command_list;
 import :internal.vulkan_pipeline_builder;
 import :internal.vulkan_queue;
 import :internal.vulkan_swapchain;
 
 namespace Vulkyrie {
+
+    /** @brief Checks that a saved pipeline cache was made by this GPU and driver. Only its header is checked, not the data after it.
+     * @param bytes The whole file. May be empty.
+     * @param identity The GPU to compare the header with.
+     * @returns Whether the driver can be given the file. */
+    [[nodiscard]] bool PipelineCacheValid(std::span<const std::byte> bytes, const VulkanDeviceIdentity &identity);
 
     /** @brief The Vulkan instance, the GPU and its queues. Creates and destroys GPU objects, and knows nothing about frames. */
     class VulkanContext final {
@@ -108,7 +115,7 @@ namespace Vulkyrie {
             return mHeap;
         }
 
-        /** @brief Returns the pipeline cache, which is always null so far. */
+        /** @brief Returns the driver's pipeline cache. Null if there's no cache folder or it couldn't be created. */
         [[nodiscard]] VE_INLINE VkPipelineCache PipelineCache() const noexcept {
             return mVkPipelineCache;
         }
@@ -129,26 +136,26 @@ namespace Vulkyrie {
          * @param name The debug name for the image.
          * @param descriptor The image to create. `Layers` must suit `Dimension`, and a cube map's width and height must be equal.
          * @returns The image, which `DestroyImage` must destroy, or the status code of the step that failed. */
-        [[nodiscard]] std::expected<VulkanImage, StatusCode> CreateImage(std::string_view name, const TextureDescriptor &descriptor);
+        [[nodiscard]] Expected<VulkanImage> CreateImage(std::string_view name, const TextureDescriptor &descriptor);
 
         /** @brief Creates a buffer and its memory. `Mapped` is null for `MemoryDomain::DeviceLocal`, and never null for the other domains.
          * @param name The debug name for the buffer.
          * @param descriptor The buffer to create. It needs a size and at least one usage.
          * @returns The buffer, which `DestroyBuffer` must destroy, or `FailedToCreateVulkanBuffer`. */
-        [[nodiscard]] std::expected<VulkanBuffer, StatusCode> CreateBuffer(std::string_view name, const BufferDescriptor &descriptor);
+        [[nodiscard]] Expected<VulkanBuffer> CreateBuffer(std::string_view name, const BufferDescriptor &descriptor);
 
         /** @brief Creates a sampler.
          * @param name The debug name for the sampler.
          * @param descriptor The sampler to create. `MaxAnisotropy` is lowered to what the GPU allows.
          * @returns The sampler, which `DestroySampler` must destroy, or `FailedToCreateVulkanSampler`. */
-        [[nodiscard]] std::expected<VulkanSampler, StatusCode> CreateSampler(std::string_view name, const SamplerDescriptor &descriptor);
+        [[nodiscard]] Expected<VulkanSampler> CreateSampler(std::string_view name, const SamplerDescriptor &descriptor);
 
         /** @brief Creates a shader module.
          * @param name The debug name for the shader module.
          * @param blob The compiled shader. Its entry point name isn't copied, so it must outlive the module.
          * @returns The module, which `DestroyShaderModule` must destroy, `FailedToReadSpirvShader` for a blob without a name or whose size
          * can't be a shader's, or `FailedToCreateVulkanShaderModule`. */
-        [[nodiscard]] std::expected<VulkanShaderModule, StatusCode> CreateShaderModule(std::string_view name, const ShaderBlob &blob);
+        [[nodiscard]] Expected<VulkanShaderModule> CreateShaderModule(std::string_view name, const ShaderBlob &blob);
 
         /** @brief Creates a pipeline that draws.
          * @param name The debug name for the graphics pipeline.
@@ -156,7 +163,7 @@ namespace Vulkyrie {
          * @param shaderModules One module for each shader key that `descriptor` sets, in the order it declares them.
          * @returns The pipeline, which `DestroyPipeline` must destroy, `FailedToCreateVulkanGraphicsPipeline`, or the status code of a layout
          * that couldn't be created. */
-        [[nodiscard]] std::expected<VulkanPipeline, StatusCode>
+        [[nodiscard]] Expected<VulkanPipeline>
         CreateGraphicsPipeline(std::string_view name, const GraphicsPipelineDescriptor &descriptor, const std::span<const VulkanShaderModule> shaderModules);
 
         /** @brief Creates a pipeline that computes.
@@ -165,7 +172,7 @@ namespace Vulkyrie {
          * @param shaderModule The module of its compute shader.
          * @returns The pipeline, which `DestroyPipeline` must destroy, `FailedToCreateVulkanComputePipeline`, or the status code of a layout
          * that couldn't be created. */
-        [[nodiscard]] std::expected<VulkanPipeline, StatusCode>
+        [[nodiscard]] Expected<VulkanPipeline>
         CreateComputePipeline(std::string_view name, const ComputePipelineDescriptor &descriptor, const VulkanShaderModule &shaderModule);
 
         /** @brief Destroys an image, its view and its memory at once, so the GPU must be finished with it.
@@ -237,7 +244,7 @@ namespace Vulkyrie {
          * @param image A BGRA8 image created with `TextureUsage::CopySrc`, in the layout for copying from it.
          * @returns The picture, `FailedToCreateCommandPool`, `FailedToAllocateCommandBuffer`, `FailedToCreateVulkanBuffer`, or
          * `FailedToReadbackVulkanImage` if the image is null or the copy failed. */
-        [[nodiscard]] std::expected<CapturedImage, StatusCode> ReadbackImage(VulkanImage image);
+        [[nodiscard]] Expected<CapturedImage> ReadbackImage(VulkanImage image);
         // -----------------------------------------------------------------------------------------------
 
     private:
@@ -300,8 +307,11 @@ namespace Vulkyrie {
         VulkanShaderModule mFragmentShaderModule{};
         VulkanPipeline mGraphicsPipeline{};
 
-        /** @brief Always null so far. */
+        /** @brief The driver's pipeline cache. Null if there's no cache folder or it couldn't be created. */
         VkPipelineCache mVkPipelineCache{ VK_NULL_HANDLE };
+
+        /** @brief The hash of the file the pipeline cache was loaded from, so that an unchanged cache isn't written again. */
+        HashBuilder::Hash mPipelineCacheHash{ 0 };
 
         /** @brief Whether `Initialize` succeeded. */
         bool mContextCreated{ false };
@@ -333,6 +343,13 @@ namespace Vulkyrie {
 
         /** @brief Creates `mVmaAllocator`. */
         StatusCode initializeVulkanMemoryAllocator();
+
+        /** @brief Creates `mVkPipelineCache` from the file in the cache folder, or empty if that file is missing or was made for another GPU
+         * or driver. Never stops startup. */
+        void createPipelineCache();
+
+        /** @brief Writes `mVkPipelineCache` to the cache folder, if it differs from the file it was loaded from. */
+        void savePipelineCache();
 
         /** @brief Creates the triangle's shaders and pipeline, from a file in the working directory. */
         StatusCode createGraphicsPipeline();

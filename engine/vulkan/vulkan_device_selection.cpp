@@ -17,7 +17,7 @@ namespace Vulkyrie {
 
     namespace {
 
-        DeviceType toDeviceType(VkPhysicalDeviceType deviceType) {
+        [[nodiscard]] VE_INLINE constexpr DeviceType toDeviceType(VkPhysicalDeviceType deviceType) {
             switch (deviceType) {
                 case VK_PHYSICAL_DEVICE_TYPE_OTHER:
                     return DeviceType::Other;
@@ -34,7 +34,7 @@ namespace Vulkyrie {
             }
         }
 
-        VendorID toVendorID(u32 vendorID) {
+        [[nodiscard]] VE_INLINE constexpr VendorID toVendorID(u32 vendorID) noexcept {
             switch (vendorID) {
                 case 0x1002:
                     return VendorID::AMD;
@@ -80,7 +80,7 @@ namespace Vulkyrie {
             }
         }
 
-        bool containsIgnoringCase(std::string_view text, std::string_view part) {
+        [[nodiscard]] VE_INLINE bool containsIgnoringCase(std::string_view text, std::string_view part) {
             const auto toLower = [](char c) { return std::tolower(static_cast<unsigned char>(c)); };
 
             return !std::ranges::search(text, part, {}, toLower, toLower).empty() || part.empty();
@@ -191,11 +191,13 @@ namespace Vulkyrie {
                       static_cast<int>(sizeof(caps.Identity.DeviceName) - 1),
                       baseProperties.deviceName);
 
+        caps.Identity.RawVendorID = baseProperties.vendorID;
         caps.Identity.VendorID = toVendorID(baseProperties.vendorID);
         caps.Identity.DeviceID = baseProperties.deviceID;
         caps.Identity.ApiVersion = baseProperties.apiVersion;
         caps.Identity.DriverVersion = baseProperties.driverVersion;
         caps.Identity.DeviceType = toDeviceType(baseProperties.deviceType);
+        std::ranges::copy(baseProperties.pipelineCacheUUID, caps.Identity.PipelineCacheUUID);
 
         // The instance was created at 1.4, so nothing beyond that is reachable however high the
         // device reports. Every version gate below keys off this, not the raw apiVersion.

@@ -13,6 +13,9 @@ export namespace Vulkyrie {
         /** @brief The window to draw in. Required unless `Headless` is set. */
         Vulkyrie::WindowHandle WindowHandle{};
 
+        /** @brief Application directory settings. */
+        Vulkyrie::DirectorySettings DirectorySettings{};
+
         /** @brief The size to draw at, in pixels. */
         Extent2D FramebufferSize{};
 

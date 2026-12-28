@@ -13,6 +13,7 @@ module vulkyrie.vulkan.vulkan_renderer;
 import std;
 import vulkyrie.core.utilities;
 import vulkyrie.core.version;
+import vulkyrie.core.utilities.uuid;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.rhi.resource_types;
 import vulkyrie.core.types;
@@ -22,6 +23,7 @@ import vulkyrie.memory.memory_tag;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
+import vulkyrie.core.utilities.hash_builder;
 import vulkyrie.rhi.memory_types;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.formats;
@@ -34,6 +36,8 @@ import vulkyrie.rhi.shader_types;
 namespace Vulkyrie {
 
     namespace {
+
+        inline constexpr StaticString PIPELINE_CACHE_FILE_NAME = "pipeline_cache.bin";
 
         RendererVector<const char *> getRequiredInstanceExtensions() {
             u32 requiredExtensionCount = 0;
@@ -198,8 +202,13 @@ namespace Vulkyrie {
         // Device functions are null until a device exists.
         // TODO: Will need to be moved
         if (VK_NULL_HANDLE != mVkDevice) {
+            // Save the pipeline cache, then destroy it.
+            savePipelineCache();
+            vkDestroyPipelineCache(mVkDevice, mVkPipelineCache, mHostAllocator.Callbacks());
+
+            mVkPipelineCache = VK_NULL_HANDLE;
+
             // Destroy pipeline layout.
-            // vkDestroyPipelineLayout(mVkDevice, mVkPipelineLayout, mHostAllocator.Callbacks());
             mPipelineBuilder.Destroy();
 
             // Destroy graphics pipeline.
@@ -267,6 +276,10 @@ namespace Vulkyrie {
         // Try to initialize Vulkan memory allocator.
         VE_RETURN_ON_FAILURE(initializeVulkanMemoryAllocator());
 
+        // Try read or create the pipeline cache if the cache directory is set.
+        // This should not stop startup.
+        createPipelineCache();
+
         // Try to create shader module and the graphics pipeline.
         VE_RETURN_ON_FAILURE(createGraphicsPipeline());
 
@@ -328,7 +341,7 @@ namespace Vulkyrie {
         };
     }
 
-    std::expected<VulkanImage, StatusCode> VulkanContext::CreateImage(std::string_view name, const TextureDescriptor &descriptor) {
+    Expected<VulkanImage> VulkanContext::CreateImage(std::string_view name, const TextureDescriptor &descriptor) {
         VulkanImage image{
             .Format = ToVkFormat(descriptor.Format),
             .Extents = descriptor.Extents,
@@ -385,7 +398,7 @@ namespace Vulkyrie {
         return image;
     }
 
-    std::expected<VulkanBuffer, StatusCode> VulkanContext::CreateBuffer(std::string_view name, const BufferDescriptor &descriptor) {
+    Expected<VulkanBuffer> VulkanContext::CreateBuffer(std::string_view name, const BufferDescriptor &descriptor) {
         VASSERT(descriptor.Size > 0 && descriptor.Usage != BufferUsage::None,
                 "Invalid Vulkan Buffer Creation Size: {} or Usage: {}",
                 descriptor.Size,
@@ -442,7 +455,7 @@ namespace Vulkyrie {
         };
     }
 
-    std::expected<VulkanSampler, StatusCode> VulkanContext::CreateSampler(std::string_view name, const SamplerDescriptor &descriptor) {
+    Expected<VulkanSampler> VulkanContext::CreateSampler(std::string_view name, const SamplerDescriptor &descriptor) {
         VkSamplerCreateInfo samplerCreateInfo{
             .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
             .pNext = VK_NULL_HANDLE,
@@ -473,7 +486,7 @@ namespace Vulkyrie {
         return VulkanSampler{ .SamplerHandle = sampler };
     }
 
-    std::expected<VulkanShaderModule, StatusCode> VulkanContext::CreateShaderModule(std::string_view name, const ShaderBlob &blob) {
+    Expected<VulkanShaderModule> VulkanContext::CreateShaderModule(std::string_view name, const ShaderBlob &blob) {
         // If:
         // - there are no shader bytes OR
         // - the total bytes is not a multiple of 4 OR
@@ -502,9 +515,9 @@ namespace Vulkyrie {
         return VulkanShaderModule{ .ModuleHandle = shaderModule, .EntryPoint = blob.EntryPoint };
     }
 
-    std::expected<VulkanPipeline, StatusCode> VulkanContext::CreateGraphicsPipeline(std::string_view name,
-                                                                                    const GraphicsPipelineDescriptor &descriptor,
-                                                                                    const std::span<const VulkanShaderModule> shaderModules) {
+    Expected<VulkanPipeline> VulkanContext::CreateGraphicsPipeline(std::string_view name,
+                                                                   const GraphicsPipelineDescriptor &descriptor,
+                                                                   const std::span<const VulkanShaderModule> shaderModules) {
         auto expectedGraphicsPipeline = mPipelineBuilder.BuildGraphicsPipeline(descriptor, shaderModules);
 
         if (!expectedGraphicsPipeline.has_value()) {
@@ -516,7 +529,7 @@ namespace Vulkyrie {
         return expectedGraphicsPipeline;
     }
 
-    std::expected<VulkanPipeline, StatusCode>
+    Expected<VulkanPipeline>
     VulkanContext::CreateComputePipeline(std::string_view name, const ComputePipelineDescriptor &descriptor, const VulkanShaderModule &shaderModule) {
         auto expectedComputePipeline = mPipelineBuilder.BuildComputePipeline(descriptor, shaderModule);
 
@@ -604,7 +617,7 @@ namespace Vulkyrie {
         return StatusCode::Successful;
     }
 
-    std::expected<CapturedImage, StatusCode> VulkanContext::ReadbackImage(VulkanImage image) {
+    Expected<CapturedImage> VulkanContext::ReadbackImage(VulkanImage image) {
         if (!image.Valid()) {
             return std::unexpected(StatusCode::FailedToReadbackVulkanImage);
         }
@@ -804,7 +817,7 @@ namespace Vulkyrie {
     }
 
     StatusCode VulkanContext::selectPhysicalDevice() {
-        std::expected<SelectedDevice, StatusCode> selected = SelectPhysicalDevice(mVkInstance, mVkSurface, mDeviceRequirements);
+        Expected<SelectedDevice> selected = SelectPhysicalDevice(mVkInstance, mVkSurface, mDeviceRequirements);
 
         if (!selected.has_value()) {
             return selected.error();
@@ -936,6 +949,97 @@ namespace Vulkyrie {
         VE_VK_RETURN_STATUS_ON_FAILURE(vmaCreateAllocator(&allocatorCreateInfo, &mVmaAllocator), StatusCode::FailedToInitializeVulkanMemoryAllocator);
 
         return StatusCode::Successful;
+    }
+
+    bool PipelineCacheValid(std::span<const std::byte> bytes, const VulkanDeviceIdentity &identity) {
+        if (sizeof(VkPipelineCacheHeaderVersionOne) > bytes.size()) {
+            return false;
+        }
+
+        VkPipelineCacheHeaderVersionOne header{};
+        std::memcpy(&header, bytes.data(), sizeof(VkPipelineCacheHeaderVersionOne));
+
+        return header.headerSize == sizeof(VkPipelineCacheHeaderVersionOne)                             // Make sure the header size is valid
+               && header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE                          // - header version is "ONE"
+               && header.vendorID == identity.RawVendorID                                               // - vendorID is the same as we queried
+               && header.deviceID == identity.DeviceID                                                  // - deviceID is the same as we queried
+               && 0 == std::memcmp(header.pipelineCacheUUID, identity.PipelineCacheUUID, VK_UUID_SIZE); // - cache UUID is the same as we queried
+    }
+
+    void VulkanContext::createPipelineCache() {
+        if (!mDeviceCreationInfo.DirectorySettings.CacheDirectory.has_value()) {
+            return;
+        }
+
+        const std::filesystem::path cacheFile = *mDeviceCreationInfo.DirectorySettings.CacheDirectory / PIPELINE_CACHE_FILE_NAME.Data();
+        const std::vector<std::byte> bytes = ReadBytesFromFile(cacheFile).value_or(std::vector<std::byte>{});
+
+        VkPipelineCacheCreateInfo cacheCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
+            .pNext = VK_NULL_HANDLE,
+            .flags = 0,
+            .initialDataSize = PipelineCacheValid(bytes, mCapabilities.Identity) ? bytes.size() : 0,
+            .pInitialData = bytes.data(),
+        };
+
+        const VkResult result = vkCreatePipelineCache(mVkDevice, &cacheCreateInfo, mHostAllocator.Callbacks(), &mVkPipelineCache);
+
+        if (VK_SUCCESS == result) {
+            mPipelineCacheHash = HashBuilder{}.Bytes(bytes).Finish();
+            return;
+        }
+
+        VWARN("Failed to create Vulkan pipeline cache, Vulkan Result Code: {}", std::to_underlying(result));
+    }
+
+    void VulkanContext::savePipelineCache() {
+        if (VK_NULL_HANDLE == mVkPipelineCache || !mDeviceCreationInfo.DirectorySettings.CacheDirectory.has_value()) {
+            return;
+        }
+
+        usize size = 0;
+
+        if (VK_SUCCESS != vkGetPipelineCacheData(mVkDevice, mVkPipelineCache, &size, nullptr)) {
+            VWARN("Failed to read the Vulkan pipeline cache.");
+            return;
+        }
+
+        std::vector<std::byte> cacheBytes(size);
+
+        if (VK_SUCCESS != vkGetPipelineCacheData(mVkDevice, mVkPipelineCache, &size, cacheBytes.data())) {
+            VWARN("Failed to read the Vulkan pipeline cache.");
+            return;
+        }
+
+        cacheBytes.resize(size);
+
+        if (HashBuilder{}.Bytes(cacheBytes).Finish() == mPipelineCacheHash) {
+            return;
+        }
+
+        const std::filesystem::path &directory = *mDeviceCreationInfo.DirectorySettings.CacheDirectory;
+
+        // Written under its own name and then renamed, so that the cache file is always complete, even if two copies of the app close at once.
+        const std::filesystem::path tempFile = directory / std::format("{}.{}.tmp", PIPELINE_CACHE_FILE_NAME, UUID{}.GetUUID());
+
+        // The overloads that take an error code: this runs in the destructor, where an exception would end the program.
+        std::error_code error{};
+        std::filesystem::create_directories(directory, error);
+
+        std::ofstream file(tempFile, std::ios::binary | std::ios::trunc);
+        file.write(reinterpret_cast<const char *>(cacheBytes.data()), static_cast<std::streamsize>(cacheBytes.size()));
+
+        // The last bytes are only written here, so check for failure afterwards.
+        file.close();
+
+        if (!file.fail()) {
+            std::filesystem::rename(tempFile, directory / PIPELINE_CACHE_FILE_NAME.Data(), error);
+        }
+
+        if (file.fail() || error) {
+            VWARN("Failed to save the Vulkan pipeline cache in {}", directory.string());
+            std::filesystem::remove(tempFile, error);
+        }
     }
 
     StatusCode VulkanContext::createGraphicsPipeline() {

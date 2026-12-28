@@ -202,11 +202,34 @@ add_custom_command(
 
 ### 9. Save the pipeline cache
 
-- At startup, read `pipeline_cache.bin` from the user's cache folder (`XDG_CACHE_HOME`, or `LOCALAPPDATA` on Windows)
-  and pass it to `vkCreatePipelineCache`. `mVkPipelineCache` exists but is never created.
+What is saved is the driver's own cache, `VkPipelineCache`, so this belongs to `VulkanContext`. The engine's
+`PipelineCache<B>` never touches a file.
+
+- At startup, `VulkanContext` reads `pipeline_cache.bin` from the cache folder and passes it to `vkCreatePipelineCache`, before
+  it builds any pipeline. A missing or unusable file, or a failed create, never stops startup.
 - **Before using the file, check its header:** size, version, vendor id, device id and the cache UUID against the
-  current GPU. Any difference, or a file shorter than its header, means starting empty.
-- At shutdown, write `vkGetPipelineCacheData` to a temporary file and rename it. Don't write if nothing changed.
+  current GPU. Any difference, or a file shorter than its header, means starting empty. Compare the vendor's number, not
+  `VendorID`: that enum has one value, `Unknown`, for every vendor the engine has no name for.
+- **The check covers only the header.** The driver is still given a file that is damaged further in, which the Vulkan
+  specification doesn't allow, so a save must never leave a file half-written.
+- At shutdown, write `vkGetPipelineCacheData` to a temporary file and rename it. Don't write if nothing changed: the context
+  keeps a hash of the file it loaded. The temporary file has a random name, because two copies of the app can close at once.
+  A failed save logs a warning and deletes the temporary file.
+- **The cache folder is a setting,** `DirectorySettings::CacheDirectory`. An application may set it. Otherwise
+  `MakeDeviceCreationInfo` chooses:
+
+  | Build | Folder |
+  |---|---|
+  | Debug | `.cache/` beside the executable, so everything an app makes is in one place |
+  | Release, Linux | `vulkyrie/<app name>/` in `XDG_CACHE_HOME`, or in `~/.cache` if that is unset, empty or relative |
+  | Release, Windows | `vulkyrie/<app name>/` in `LOCALAPPDATA` |
+  | Release, if the user has no such folder | `.cache/` beside the executable |
+
+- **A renderer that is given no cache folder saves nothing.** Tests create one directly from a `DeviceCreationInfo`, so they
+  never touch the user's files.
+- `Platform::GetExecutableDirectory()` returns the folder of the running program, wherever it was started from. [Step
+  11](#11-rebuild-the-triangle-through-these-calls) should load the shaders from there too: today they are found only if the app
+  is started from its own folder.
 
 ### 10. Y up and reversed depth
 
@@ -267,7 +290,9 @@ Then delete the context's own shader modules, pipeline and `createGraphicsPipeli
 | `tests/src/renderer/math/projection_tests.cpp` | Near is 1, far tends to 0, Y is up, aspect |
 | `tests/src/rhi/pipeline_types_tests.cpp` | Every field of a pipeline description changes its hash and what it equals |
 | `tests/src/rhi/resource_types_tests.cpp` | Bug 15; every field of a description changes its hash |
-| `tests/src/vulkan/pipeline_cache_file_tests.cpp` | Header check: wrong vendor, device, UUID, version, short file |
+| `tests/src/vulkan/pipeline_cache_file_tests.cpp` | Header check: wrong size, vendor, device, UUID, version, short file. `[gpu]`: the second start loads the first one's pipelines; an unchanged cache isn't written again; an unusable file is replaced; a failed save leaves no file behind |
+| `tests/src/application/device_creation_info_tests.cpp` | Which cache folder is chosen, in Debug and in Release |
+| `tests/src/platform/platform_tests.cpp` | The executable's folder |
 | `tests/src/vulkan/buffer_conversion_tests.cpp` | Each buffer usage sets its own Vulkan flag |
 | `tests/src/vulkan/resource_tests.cpp` `[gpu]` | Create and destroy every type; mapped memory works; `GpuVram` returns to zero; threads that build pipelines at once share a layout |
 | Golden image | `triangle.png` |

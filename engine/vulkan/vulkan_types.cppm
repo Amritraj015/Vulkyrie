@@ -502,9 +502,15 @@ namespace Vulkyrie {
     // Complete normalized capability set
     // -----------------------------------------------------------------------------
 
+    /** @brief Basic details about the Vulkan device. */
+    struct VulkanDeviceIdentity final : DeviceIdentity {
+        u8 PipelineCacheUUID[VK_UUID_SIZE]{};
+        u32 RawVendorID{};
+    };
+
     /** @brief Everything the engine knows about one GPU. */
     struct VulkanDeviceCapabilities final {
-        DeviceIdentity Identity;
+        VulkanDeviceIdentity Identity;
         VulkanDeviceLimits Limits;
         VulkanDeviceMeshShaderCapabilities MeshShaders;
         VulkanDeviceMemoryCapabilities Memory;

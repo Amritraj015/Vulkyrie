@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 import std;
+import tests.core.temporary_directory;
 import tests.renderer.shaders.shader_test_support;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
@@ -9,6 +10,7 @@ import vulkyrie.rhi.shader_types;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::RendererTests;
+using Vulkyrie::Tests::TemporaryDirectory;
 
 // The blobs point into the library, so a copy would point into the original.
 static_assert(!std::is_copy_constructible_v<ShaderLibrary> && !std::is_copy_assignable_v<ShaderLibrary>);

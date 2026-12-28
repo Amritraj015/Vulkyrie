@@ -51,7 +51,7 @@ export namespace Vulkyrie {
      * @returns A static string; never empty. */
     [[nodiscard]] std::string_view VendorName(VendorID vendor);
 
-    struct DeviceIdentity final {
+    struct DeviceIdentity {
         char DeviceName[255] = {};
         char DriverInfo[512] = {};
         Vulkyrie::VendorID VendorID = VendorID::Unknown;

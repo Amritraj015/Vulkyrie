@@ -4,7 +4,10 @@ module;
 
 export module vulkyrie.core.status_codes;
 
+import std;
+
 export namespace Vulkyrie {
+
     /** @brief This `enum` defines status codes to represent various operation results. */
     enum class StatusCode : int32_t {
         Successful = 0,
@@ -77,4 +80,9 @@ export namespace Vulkyrie {
         ShaderLibraryAlreadyLoaded,
         ShaderNotFound,
     };
+
+    /** @brief A value, or the status code that says why there isn't one.
+     * @tparam T The type of the value. */
+    template <typename T> using Expected = std::expected<T, StatusCode>;
+
 } // namespace Vulkyrie

@@ -49,6 +49,11 @@ export namespace Vulkyrie {
         friend constexpr bool operator==(const Extent3D &, const Extent3D &) = default;
     };
 
+    struct DirectorySettings {
+        /** @brief The cache directory for the application. */
+        std::optional<std::filesystem::path> CacheDirectory{ std::nullopt };
+    };
+
     struct WindowProps final {
     public:
         /** @brief The dimensions for the window to be created. */
@@ -87,12 +92,12 @@ export namespace Vulkyrie {
     struct GraphicsSettings {
         Vulkyrie::ValidationSettings ValidationSettings{};
         Extent2D WindowDimensions{ 800, 600 };
-        GraphicsAPI API = GraphicsAPI::Vulkan;
-        bool EnableVSync = false;
+        GraphicsAPI API{ GraphicsAPI::Vulkan };
+        bool EnableVSync{ false };
     };
 
     struct AudioSettings {
-        u8 Volume = 50;
+        u8 Volume{ 50 };
     };
 
     struct KeyboardSettings {};
@@ -105,9 +110,9 @@ export namespace Vulkyrie {
     };
 
     struct Version final {
-        u32 Major = 0;
-        u32 Minor = 0;
-        u32 Patch = 1;
+        u32 Major{ 0 };
+        u32 Minor{ 0 };
+        u32 Patch{ 1 };
 
         constexpr Version() noexcept = default;
 
@@ -133,6 +138,7 @@ export namespace Vulkyrie {
         Vulkyrie::AudioSettings AudioSettings;
         Vulkyrie::KeyboardSettings KeyboardSettings;
         Vulkyrie::MouseSettings MouseSettings;
+        Vulkyrie::DirectorySettings DirectorySettings;
     };
 
 } // namespace Vulkyrie

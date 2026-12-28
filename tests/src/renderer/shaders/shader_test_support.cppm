@@ -7,6 +7,7 @@ module;
 export module tests.renderer.shaders.shader_test_support;
 
 import std;
+import tests.core.temporary_directory;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.renderer.shaders.shader_library;
@@ -53,45 +54,10 @@ export namespace Vulkyrie::RendererTests {
         return std::vector<std::byte>(bytes.begin(), bytes.end());
     }
 
-    /** @brief A new, empty directory, deleted with everything in it at the end of the test. */
-    class TemporaryDirectory final {
-    public:
-        TemporaryDirectory() {
-            std::random_device random;
-
-            // `create_directory` returns false for one that exists, such as that of a test in another process.
-            do {
-                mPath = std::filesystem::temp_directory_path() / std::format("vulkyrie-shader-tests-{:08x}{:08x}", random(), random());
-            } while (!std::filesystem::create_directory(mPath));
-        }
-
-        VE_DELETE_MOVE_AND_COPY(TemporaryDirectory);
-
-        ~TemporaryDirectory() {
-            std::error_code error;
-            std::filesystem::remove_all(mPath, error);
-        }
-
-        [[nodiscard]] const std::filesystem::path &Path() const {
-            return mPath;
-        }
-
-        void Write(const std::filesystem::path &name, std::span<const std::byte> bytes) const {
-            std::ofstream file(mPath / name, std::ios::binary);
-            file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-            file.close();
-
-            REQUIRE(file.good());
-        }
-
-    private:
-        std::filesystem::path mPath;
-    };
-
     /** @brief Loads one shader file, `test.spv`, with these entry points. `Find("test.<name>")` returns each of them.
      * @param library An empty library. */
     void LoadTestShaders(ShaderLibrary &library, std::initializer_list<TestEntryPoint> entryPoints) {
-        const TemporaryDirectory directory;
+        const Tests::TemporaryDirectory directory;
         directory.Write("test.spv", CompiledShader(entryPoints));
 
         REQUIRE(library.Load(directory.Path()) == StatusCode::Successful);

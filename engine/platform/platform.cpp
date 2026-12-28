@@ -4,6 +4,13 @@ module;
 
 #include <GLFW/glfw3.h>
 
+#if defined(VE_PLATFORM_WINDOWS)
+#include <windows.h>
+
+// The header defines this name as a macro, which would rename `Platform::CreateWindow`.
+#undef CreateWindow
+#endif
+
 module vulkyrie.platform.platform;
 
 import std;
@@ -566,6 +573,38 @@ namespace Vulkyrie {
         } else {
             glfwSetInputMode(static_cast<GLFWwindow *>(pWindow), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
         }
+    }
+
+    const std::filesystem::path &Platform::GetExecutableDirectory() {
+        static const std::filesystem::path directory = []() -> std::filesystem::path {
+#if defined(VE_PLATFORM_LINUX)
+            std::error_code error{};
+            const std::filesystem::path executable = std::filesystem::read_symlink("/proc/self/exe", error);
+
+            if (error) {
+                VWARN("Failed to find the executable's directory: {}", error.message());
+            }
+
+            return executable.parent_path();
+#elif defined(VE_PLATFORM_WINDOWS)
+            // The longest path Windows allows, with its terminator.
+            std::wstring buffer(32768, L'\0');
+
+            const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+
+            if (0 == length || length >= buffer.size()) {
+                VWARN("Failed to find the executable's directory: {}", std::system_category().message(static_cast<int>(GetLastError())));
+                return {};
+            }
+
+            buffer.resize(length);
+            return std::filesystem::path(buffer).parent_path();
+#else
+            static_assert(false, "Querying the executable directory on this platform has not been implemented yet.");
+#endif
+        }();
+
+        return directory;
     }
 
 } // namespace Vulkyrie

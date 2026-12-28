@@ -173,9 +173,6 @@ export namespace Vulkyrie {
             mRecording = recording;
         }
 
-        [[nodiscard]] bool LoadFromDisk(const std::filesystem::path path);
-        [[nodiscard]] bool SaveToDisk(const std::filesystem::path path) const;
-
         /** @brief Returns the number of pipelines, graphics and compute together. */
         [[nodiscard]] VE_INLINE usize Size() const noexcept {
             return mGraphicsPipelines.size() + mComputePipelines.size();

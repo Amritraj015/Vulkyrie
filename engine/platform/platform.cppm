@@ -73,6 +73,11 @@ export namespace Vulkyrie {
          */
         void CaptureMouseOnFocus(bool enable);
 
+        /** @brief Gets the folder that holds the running program, wherever it was started from. Asks the OS only once.
+         * @returns The folder, or an empty path if the OS can't say.
+         */
+        [[nodiscard]] static const std::filesystem::path &GetExecutableDirectory();
+
     protected:
         /** Handle for the window. */
         void *pWindow;
