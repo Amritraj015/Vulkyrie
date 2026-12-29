@@ -100,7 +100,9 @@ Phase 1 makes the whole frame's GPU work wait until the window has released its 
 image.
 
 - Submit twice: everything up to lighting without a wait, then the window passes with it. The graph already knows which
-  pass uses the window image first, so `Execute` starts a new list there.
+  pass uses the window image first, so it starts a new [group of
+  passes](03-frame-graph-on-vulkan.md#9-parallel-recording-thats-correct), and with it a new list, there. `FrameContext`
+  then needs one more list per queue than there are workers.
 - The second submit signals the value that the frame slot waits for.
 - **Measure it.** [AMD advises](https://gpuopen.com/learn/rdna-performance-guide/) as few submits as possible, and says
   each has a cost on both sides. If the frame isn't faster in a window with VSync off, take it out again.

@@ -40,8 +40,7 @@ static_assert(HasMemoryRequirements<Buffer, Backend>, "FrameGraphBuffer reports 
 
 TEST_CASE("FrameGraphTexture - Disjoint lifetimes share one pooled image", "[framegraph][transientpool][resources]") {
     // The end-to-end claim: the graph derives lifetimes while compiling, hands them to the resource type at
-    // acquire time, and the pool turns two same-descriptor requests with disjoint intervals into one image. Before
-    // this wiring existed the two halves computed the same answer independently and neither used the other's.
+    // acquire time, and the pool turns two same-descriptor requests with disjoint intervals into one image.
     //
     // Three stages, not two: a stage that reads its predecessor's output keeps that output live through its own
     // pass, so consecutive stages always overlap. Only Stage0 and Stage2 are genuinely disjoint.

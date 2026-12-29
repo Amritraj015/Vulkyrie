@@ -139,7 +139,7 @@ public:
     // Meshes, textures, materials, scenes, viewports: see the sections below.
 
     [[nodiscard]] virtual GraphicsAPI BackendType() const noexcept = 0;
-    [[nodiscard]] virtual const DeviceCapabilities &GetCapabilities() const noexcept = 0;
+    [[nodiscard]] virtual const DeviceCapabilities &QueryCapabilities() const = 0;
     [[nodiscard]] virtual const RendererStatistics &GetStatistics() const noexcept = 0;
 };
 ```
@@ -149,6 +149,43 @@ public:
 **Creating never blocks and never throws.** `Create*` returns a valid handle immediately. The data is copied to the GPU
 in the background, and until then draws use the fallback. If creation fails, the error is logged with the object's name
 and the handle keeps showing the fallback.
+
+### Statistics
+
+`engine/renderer/renderer_statistics.cppm`. [Phase 3](phases/03-frame-graph-on-vulkan.md#10-time-and-label-every-pass)
+adds these. Later phases add memory use and object counts.
+
+```cpp
+struct TimeSummary final { f32 Average = 0.0f; f32 Percentile99 = 0.0f; f32 Worst = 0.0f; };   // milliseconds
+
+/** @brief The last 1,000 times of one thing, in milliseconds. */
+class TimeHistory final {
+public:
+    [[nodiscard]] u32 Count() const noexcept;
+    [[nodiscard]] f32 At(u32 index) const noexcept;    // 0 is the oldest
+    [[nodiscard]] f32 Latest() const noexcept;         // 0 if empty
+    [[nodiscard]] TimeSummary Summarize() const;
+};
+
+struct PassTimes final { StaticString Name; TimeHistory Gpu; TimeHistory Cpu; };
+
+struct RendererStatistics {
+    u64 FrameIndex = 0;                  // how many frames were submitted
+    TimeHistory CpuFrame, GpuFrame;      // each frame as a whole
+    std::span<const PassTimes> Passes;   // in the order they first ran
+
+    // The last frame.
+    u64 TransientBytes = 0;
+    u32 PassesDeclared = 0, PassesCulled = 0, BarrierBatches = 0, DrawCalls = 0, PipelineBinds = 0;
+    f32 GraphCompileMs = 0.0f, CpuRecordMs = 0.0f;
+};
+```
+
+- **Call `Summarize` a few times a second, not every frame.** It goes through all 1,000 values, which is slow in a Debug
+  build.
+- The times of passes, and `GpuFrame`, arrive two frames late, when the GPU has finished. The two times of a pass are
+  from the same frame.
+- `Gpu` and `GpuFrame` stay empty on a GPU that can't write timestamps.
 
 ### `SharedBlob`: handing over data without copying it
 
@@ -621,7 +658,7 @@ public:
 
 class Application {
 public:
-    [[nodiscard]] Renderer &GetRenderer();
+    [[nodiscard]] Renderer &GetRenderer();           // from phase 3
     [[nodiscard]] AssetServer &GetAssets();
     [[nodiscard]] RenderAssetCache &GetRenderAssets();
     [[nodiscard]] UIContext &GetUI();
@@ -661,7 +698,8 @@ as they do now, and a `ParallelFor` inside a background job is background work t
 [portability.md](portability.md) shows how each function maps to Direct3D 12 and Metal.
 
 **Types.** `Context`, `Queue`, `CommandList`, `CommandPool`, `Swapchain`, `DescriptorHeap`, `TimestampPool`, and the
-trivially copyable `Image`, `Buffer`, `Sampler`, `Pipeline`, `ShaderModule`, `SemaphoreSubmit`.
+trivially copyable `Image`, `Buffer`, `Sampler`, `Pipeline`, `ShaderModule`, `SemaphoreSubmit`. An `Image` has
+`Extents`, its size.
 
 **Constants.**
 
@@ -683,11 +721,12 @@ renderer relies on them.
 // Context
 StatusCode Initialize();
 void WaitIdle() const;
-const DeviceCapabilities &GetCapabilities() const;
+const DeviceCapabilities &QueryCapabilities() const;
 bool DeviceLost() const;   void MarkDeviceLost();
 Queue &GraphicsQueue();    Queue &ComputeQueue();   Queue &TransferQueue();   // may use the same GPU queue
 DescriptorHeap &Heap();
 
+// Each Create* returns std::expected<T, StatusCode>. Only T is written here.
 Image        CreateImage(std::string_view name, const TextureDescriptor &);
 Buffer       CreateBuffer(std::string_view name, const BufferDescriptor &);
 Sampler      CreateSampler(std::string_view name, const SamplerDescriptor &);
@@ -718,12 +757,12 @@ static std::expected<Swapchain, StatusCode> Create(Context *, Extent2D, bool vsy
 AcquiredImage Acquire();                            // .Valid(), .Image, .AcquireWait(), .PresentSignal(), .SubOptimal
 bool          Present(const AcquiredImage &);       // false: recreate soon
 StatusCode    Recreate(Extent2D, bool vsync);
-Extent2D Extent() const;   Format ImageFormat() const;
+Extent2D GetExtents() const;   Format ImageFormat() const;
 
 // CommandList
 void Begin();   void End();
-void EmitBarriers(std::span<const ImageBarrier<B>>, std::span<const BufferBarrier<B>>);
-void BeginRendering(const RenderingInfo<B> &);      void EndRendering();
+void EmitBarriers(std::span<const ImageBarrier<Image>>, std::span<const BufferBarrier<Buffer>>);
+void BeginRendering(const RenderingInfo<Image> &);  void EndRendering();
 void SetViewport(const ViewportRect &);             void SetScissor(const ScissorRect &);
 void BindHeap(const DescriptorHeap &);              // once per list
 void BindPipeline(const Pipeline &);
@@ -740,15 +779,22 @@ void ClearBuffer(const Buffer &, u64 offset, u64 size);                         
 void CopyBuffer(const Buffer &from, u64, const Buffer &to, u64, u64 size);
 void CopyBufferToImage(const Buffer &, const Image &, std::span<const BufferImageCopy>);
 void CopyImageToBuffer(const Image &, const Buffer &, const BufferImageCopy &);
-void WriteTimestamp(TimestampPool &, u32 index, TimestampStage);
+void WriteTimestamp(TimestampPool &, u32 index);    // the time when everything before it has finished
 void BeginLabel(StaticString);   void EndLabel();
+CommandCounts Counts() const;                       // draws, pipeline binds and barrier batches since Begin
+
+// TimestampPool: one per frame slot
+static std::expected<TimestampPool, StatusCode> Create(Context *, QueueType, u32 capacity);
+void Reset();                                       // only when the GPU has finished with it
+bool Read(u32 count);                               // never waits. False if there are no times
+f32  Elapsed(u32 from, u32 to) const;               // milliseconds between two times that Read fetched
 ```
 
 `GpuPointer` is an opaque 8-byte value. On Vulkan it's an address; on Direct3D 12 it's a table index and an offset. Only
 the shader's `GpuPtr<T>` and `GpuRWPtr<T>` read it.
 
-The three mock backends in `tests/support/mock_backend.cppm` satisfy the same concept. **Changing the
-concept means changing the mocks in the same commit.**
+The four mock backends in `tests/support/mock_backend.cppm` satisfy the same concept. **Changing the concept means
+changing the mocks in the same commit.**
 
 ## What the GPU sees
 

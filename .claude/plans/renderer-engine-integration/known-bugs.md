@@ -100,8 +100,18 @@ if (!aliasing && !hazard && current == desired) {
 ```
 
 A graph that declares no usages still gets no barriers, because `AccessFlags::None` isn't a write. The existing test
-"Unchanged usage emits no barrier" uses empty usages and stays as it is. **Test:** write → write with the same usage
-gives one barrier; read → read with the same usage gives none.
+"Unchanged usage emits no barrier" uses empty usages and stays as it is. "Read-modify-write never transitions through
+undefined" writes twice in a row, so this fix changes what it expects: two barriers, not one. **Test:** write → write
+with the same usage gives one barrier; read → read with the same usage gives none.
+
+**The same function has two more faults:**
+
+- A pass that reads and writes one resource gets two barriers for it in one batch, and they have no order between them.
+- A read without a usage, after an access with one, gets a barrier to layout `Undefined`, which [Vulkan
+  forbids](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageMemoryBarrier2.html).
+
+**Fix:** one barrier per resource and pass, and none for an access without a usage ([phase 3, step
+3](phases/03-frame-graph-on-vulkan.md#3-barriers-between-writes)). **Test:** one for each.
 
 ### 8. Reused textures don't wait for the previous frame
 
@@ -110,28 +120,32 @@ usage, so it waits for nothing, and both frames can write one image at the same 
 when two transients share an image. **Fix:** the pool remembers how each image was last used and returns it on acquire;
 the graph adds it to the first barrier. A barrier also covers earlier submissions on the same queue, so no semaphore is
 needed. **Test:** two frames using one transient. The second frame's first barrier has the first frame's last stages and
-access in `Before`, layout `Undefined`, and the discard flag.
+access in `Before`, and layout `Undefined`, which drops the old contents.
 
 ### 9. Barriers name a graph id, not a resource
 
 **Where:** `ResourceBarrier::Entry` (`engine/rhi/barrier_types.cppm`). A backend can't get from the id to an image.
-**Fix:** the graph's core keeps planning in ids. `FrameGraph<B>` turns each planned barrier into an `ImageBarrier<B>` or
-`BufferBarrier<B>` that holds the real object, just before emitting. **Test:** the mock command list records the image
-id of every barrier.
+**Fix:** the graph's core keeps planning in ids. `FrameGraph<B>` turns each planned barrier into an `ImageBarrier` or
+`BufferBarrier` that holds the real object, just before emitting. **Test:** the mock command list records the image id
+of every barrier.
 
 ### 10. Parallel recording puts barriers last
 
 **Where:** `FrameGraph::Submit` (`frame_graph.cppm`) emits every pass's barriers into worker 0's list after all bodies
 have recorded, and `Execute` is the only path that interleaves them. **Fix:** split the execution order into consecutive
-groups. Each group records into its own list, each pass's barriers first. Lists are submitted in order. **Test:** with
-the parallel mock, joining the lists in submit order gives the same events as `Execute`.
+groups. Each group records into its own list, each pass's barriers first. Lists are submitted in order. **Test:** with a
+mock backend that records in parallel and keeps its commands, joining the lists in submit order gives the same commands
+as `Execute`.
 
 ### 11. Memory sharing is on but asserts
 
 **Where:** `VulkanBackend::kHasMemoryAliasing = true`, but `FrameGraphTexture::Acquire` asserts if the plan placed the
 texture, because heaps don't exist. **Fix:** set it to `false`. Whole-texture reuse through `TransientPool` works
-without it. Turn it on together with heaps, if `FrameGraphAliasingReport` shows enough to gain. **Test:** a Vulkan graph
-with two disjoint, different-sized transients runs.
+without it. The graph's core must also stop planning who takes over whose memory: it does that for every backend, and a
+reused texture's first barrier would then wait for the wrong user ([phase 3, step
+5](phases/03-frame-graph-on-vulkan.md#5-turn-memory-sharing-off)). Turn it on together with heaps, if
+`FrameGraphAliasingReport` shows enough to gain. **Test:** a Vulkan graph with two disjoint, different-sized transients
+runs. On a backend that can't share memory, no first barrier names another texture's usage.
 
 ### 12. Templates that don't compile once used
 
@@ -146,9 +160,10 @@ A template's member functions compile only when something calls them, which hid 
 **Fix:** correct them, and instantiate every renderer template explicitly for `VulkanBackend` in `vulkan_renderer.cpp`,
 so the next one fails the build. [Phase 1, step
 11](phases/01-foundation-and-frame-loop.md#11-finish-rendererbackend) does that for the templates that compile already,
-and [phase 3, step 1](phases/03-frame-graph-on-vulkan.md#1-make-the-resource-types-compile) for the rest. **Test:** the
-explicit instantiation.
-`tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp` returns to the build in phase 3.
+phase 2 for the two shader caches, and [phase 3, step
+1](phases/03-frame-graph-on-vulkan.md#1-make-the-resource-types-compile) for the frame graph's. **Test:** the explicit
+instantiation. `frame_graph_resource_tests.cpp` and `pooled_transients_benchmarks.cpp` return to their builds in phase
+3.
 
 ### 13. Entities can be destroyed twice
 

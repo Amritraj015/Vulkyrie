@@ -135,7 +135,7 @@ and every template is instantiated explicitly in the backend's `*_renderer.cpp`.
 | 7 | Recreate the swapchain if the window changed | `RendererImpl::Render` | rare |
 | 8 | Wait until the GPU has finished this frame slot | `Queue::WaitValue` | the only place the CPU waits |
 | 9 | Acquire the window image. On failure, return `Skipped` | `Swapchain::Acquire` | |
-| 10 | Free objects this slot's old frame was using | `DeletionQueue::BeginSlot` | O(freed) |
+| 10 | Free objects this slot's old frame was using. Give up the graph's textures that no recent frame used | `DeletionQueue::BeginSlot`, `TransientPool::TrimUnused` | O(freed + textures in the pool) |
 | 11 | Read last results of this slot: pass timings, picks, captures | `GpuProfiler`, readback buffers | never waits |
 | 12 | Copy changed objects into upload memory. Sort the see-through ones | `ParallelFor`, `UploadRing` | O(changed + see-through objects), no allocation |
 | 13 | Declare passes, compile the graph | `FrameGraph::Compile` | O(passes + accesses) |
@@ -253,6 +253,11 @@ The invariants, each of which breaks something if it's violated:
 A frame that returns `Skipped` changes nothing: no frame index, no bucket, no slot value. The next `Render` finds the
 slot's value already reached.
 
+**One kind is different.** If a texture that the frame graph owns can't be created, the window image is already acquired
+and has to be presented. That frame is submitted without its passes, presented and counted like any other, and `Render`
+still returns `Skipped`, because nothing was drawn ([phase 3, step
+8](phases/03-frame-graph-on-vulkan.md#8-the-triangle-as-a-pass)).
+
 ## Threads
 
 | Work | Thread |
@@ -271,7 +276,9 @@ slot's value already reached.
   The order is `Frame`, `Simulation`, `Background`. So a `ParallelFor` in the frame never ends up unpacking a file.
   Anything that can take more than about 0.2 ms and isn't needed this frame must be marked.
 - **Per-worker storage** is indexed by `JobSystem::CurrentWorkerIndex()`: 0 is the main thread, 1 to N the pool. Arrays
-  are sized by `JobSystem::WorkerCount()`.
+  are sized by `JobSystem::WorkerCount()`. Command lists are the exception: passes are recorded in groups, and each
+  group has its own list, whichever thread records it ([phase 3, step
+  9](phases/03-frame-graph-on-vulkan.md#9-parallel-recording-thats-correct)).
 - **A render thread isn't built, but nothing blocks one.** `FramePacket` holds everything about one frame, and `Render`
   is one function. Calls that create, move or remove things would be recorded in a list and handed over with the packet.
   Adding it means keeping two or three packets instead of one, moving steps 7–15 to that thread, and making it the
@@ -283,6 +290,7 @@ slot's value already reached.
 |---|---|---|
 | Startup fails | `StatusCode`, which becomes the exit code of `main`. Append new values; inserting one renumbers the rest | No GPU with the needed features |
 | A frame can't be drawn right now | `FrameResult::Skipped`. Normal, not logged | Window minimised |
+| A texture the frame graph owns can't be created | An error in the log and `FrameResult::Skipped`. The next frame tries again | Out of GPU memory |
 | The GPU is lost, or recording, submitting or waiting fails for any reason | `FrameResult::DeviceLost`. The application saves and stops | Driver reset; a submit that runs out of memory |
 | A resource can't be created | An error in the log with its name, and an invalid handle. Draws use a visible fallback | A corrupt texture |
 | An import fails | The old version stays loaded and the error shows in the editor | A half-saved file |

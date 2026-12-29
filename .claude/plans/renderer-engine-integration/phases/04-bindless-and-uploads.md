@@ -62,6 +62,10 @@ void FreeTexture(u32 index);           // only DeletionQueue calls this
 
 - `CreateImage` with `TextureUsage::Sampled` writes the descriptor and stores its index in `BindlessIndex`. `Storage`
   does the same for the storage array.
+- **A descriptor names a layout, and the image must [be in that
+  one](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDraw.html) when a shader reads it.** Take it from the
+  function that the barriers use ([phase 3, step 2](03-frame-graph-on-vulkan.md#2-barriers-that-name-real-resources)):
+  `ShaderReadOnly` for sampled images, `General` for storage images.
 - `CreateSampler` does the same. Create the fixed set of samplers at startup.
 - **`DestroyImage` frees the slot, and only `DeletionQueue` calls `DestroyImage`.** So a slot is never reused while a
   frame in flight can read it.
@@ -71,7 +75,8 @@ void FreeTexture(u32 index);           // only DeletionQueue calls this
 
 - Every pipeline uses the heap's set and 128 bytes of push constants visible to all stages. `getOrCreateLayout` shrinks
   to one layout, and the pipeline cache's key loses `PushConstantBytes`.
-- `BindHeap` runs once per command list, right after `Begin`. The graph does it, so passes can't forget.
+- `BindHeap` runs once per command list, right after `Begin`. The graph does it for each [group of
+  passes](03-frame-graph-on-vulkan.md#9-parallel-recording-thats-correct), so passes can't forget.
 
 ### 5. Shared shader code
 

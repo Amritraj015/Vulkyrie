@@ -18,7 +18,7 @@ library, not a rewrite.
 | Debug build, validation off | 99 of every 100 frames take 16.7 ms or less (60 FPS), in the same scene |
 | 1440p | Measured and recorded. Missing 300 there doesn't fail a phase |
 
-**An average isn't used anywhere,** because it hides the slow frames you notice. [The frame
+**No target is an average,** because an average hides the slow frames you notice. [The frame
 budget](architecture.md#the-frame-budget) splits the 3.33 ms between the parts of a frame, and [the speed
 checks](testing.md#speed-checks) say what is measured at the end of which phase.
 
@@ -28,7 +28,7 @@ checks](testing.md#speed-checks) say what is measured at the end of which phase.
 |---|---|---|---|
 | 1 | [Clean foundation and frame loop](phases/01-foundation-and-frame-loop.md) | The triangle survives resizing and minimising | Done, 2026-12-25 |
 | 2 | [GPU objects, shaders, pipelines](phases/02-gpu-objects-shaders-pipelines.md) | Same triangle; a shader edit rebuilds | Done, 2026-12-28 |
-| 3 | [Frame graph on Vulkan](phases/03-frame-graph-on-vulkan.md) | Same triangle, no hand-written barriers, GPU timings | Not started |
+| 3 | [Frame graph on Vulkan](phases/03-frame-graph-on-vulkan.md) | Same triangle, no hand-written barriers, GPU timings | In progress: step 1 of 12 done |
 | 4 | [Bindless and uploads](phases/04-bindless-and-uploads.md) | A textured quad | Not started |
 | 5 | [UI layer](phases/05-ui-layer.md) | ImGui on Vulkan, with a timings overlay | Not started |
 | 6 | [Renderer API and meshes](phases/06-renderer-api-and-meshes.md) | 1,000,000 test meshes, chosen and drawn by the GPU | Not started |

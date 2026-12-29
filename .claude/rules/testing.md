@@ -41,7 +41,6 @@ import std;
   `SkipWithoutGpu` (`tests/src/vulkan/gpu_test_support.cppm`) with what starting Vulkan returned.
 - A listener starts the job system for the whole run (`tests/src/jobs/jobs_test_listener.cpp`), so a test can use it
   without starting it.
-- `tests/CMakeLists.txt` leaves `renderer/frame_graph/frame_graph_resource_tests.cpp` out of the build until it is rewritten.
 - A compile error in one test file stops the whole `tests` program from building.
 
 ## Benchmarks

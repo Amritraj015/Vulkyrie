@@ -6,10 +6,6 @@ file(GLOB_RECURSE VULKYRIE_BENCHMARK_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
 )
 
-# Out of the build until FrameGraphTexture and FrameGraphBuffer compile: they call Device<B>::GetRegistry() and
-# GetTransients(), which Device does not have.
-list(REMOVE_ITEM VULKYRIE_BENCHMARK_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/frame_graph/pooled_transients_benchmarks.cpp)
-
 add_executable(benchmarks ${VULKYRIE_BENCHMARK_SOURCES})
 
 # ---------------------------

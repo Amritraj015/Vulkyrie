@@ -46,7 +46,9 @@ are unsaved changes. Panels get it in their constructor. A panel never holds a p
 - The answer arrives two frames later through `TakePickResult`, and `World::ResolvePick` turns the instance into an
   entity. If the object was removed meanwhile, the handle's generation shows it and the answer is "nothing": a slot
   isn't reused while a frame that drew it is still in flight.
-- `kInvalidRendererIndex` means background: clear the selection. Clear the image to that value.
+- `kInvalidRendererIndex` means background: clear the selection. Clear the image to that value. It's a whole number, and
+  `ColorAttachmentOptions::Clear` holds fractions, so add a second clear value of four `u32` for whole-number formats.
+  [Phase 3](03-frame-graph-on-vulkan.md#7-attachments) leaves it out.
 
 ### 4. Outline
 

@@ -24,13 +24,6 @@ namespace Vulkyrie {
 
     static_assert(RendererBackend<VulkanBackend>, "VulkanBackend does not satisfy RendererBackend concept.");
 
-    // No pass creates a texture or buffer through the frame graph yet, so nothing else checks these two types against this backend.
-    // The concept only looks at their function signatures; the bodies compile once a pass uses them.
-    static_assert(FrameGraphResourceType<FrameGraphTexture<VulkanBackend>, VulkanBackend>,
-                  "FrameGraphTexture does not satisfy the frame graph resource concept for VulkanBackend.");
-    static_assert(FrameGraphResourceType<FrameGraphBuffer<VulkanBackend>, VulkanBackend>,
-                  "FrameGraphBuffer does not satisfy the frame graph resource concept for VulkanBackend.");
-
     // TODO: This is temporary and is only used for testing while the rendering is being built.
     void
     RecordTriangle(bool presents, VulkanCommandList &list, const VulkanPipeline &pipeline, const VulkanImage &acquiredImage, const VulkanImage &depthImage) {
@@ -145,6 +138,12 @@ namespace Vulkyrie {
     }
 
     // Compiles every member function of these for Vulkan, so that an error in one that nothing calls yet fails the build.
+    // - Frame graph
+    template class FrameGraph<VulkanBackend>;
+    template class FrameGraphTexture<VulkanBackend>;
+    template class FrameGraphBuffer<VulkanBackend>;
+
+    // - Backend
     template class DeletionQueue<VulkanBackend>;
     template class TransientRegistry<VulkanBackend>;
     template class TransientPool<VulkanBackend>;

@@ -99,6 +99,9 @@ Every `[gpu]` test fails if the validation layer reports anything. The fixture c
 | Synchronisation at submit (`SyncSubmitTime`) | Same | Missing waits between submits and frames, such as [bug 8](known-bugs.md) |
 | GPU-assisted (`GpuAV`) | Once at the end of phases 4, 6, 10 and 13 | Bad indices and pointers in shaders. Slow |
 
+**The first three are on whenever validation is:** they're in the default `ValidationSettings::Features`, so a test only
+sets `DeviceCreationInfo::ValidationSettings.Enabled`. GPU-assisted isn't; add `"gpuav"`.
+
 **Prove each setting works:** one test removes a barrier on purpose and expects a message. Otherwise "no messages" could
 mean the layer isn't loaded.
 

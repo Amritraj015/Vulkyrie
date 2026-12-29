@@ -38,7 +38,11 @@ objects](06-renderer-api-and-meshes.md#9-let-the-gpu-choose-what-to-draw) runs o
 - **Both passes must compute exactly the same position.** Put the transform in one function in `shared/transform.slang`
   and mark the result `precise`. Lighting tests with `GreaterEqual`, not `Equal`, so a difference in the last bit
   doesn't punch holes.
-- Lighting doesn't write depth.
+- Lighting and the debug lines test against depth without writing it. [Phase
+  3](03-frame-graph-on-vulkan.md#7-attachments) leaves that out, so add `bool ReadOnly` to `DepthAttachmentOptions`. It
+  declares a read in layout `DepthStencilReadOnly` instead of a write, and returns the same handle. Such an attachment
+  is always loaded, and Vulkan stores it with `VK_ATTACHMENT_STORE_OP_NONE`: [both other store actions count as a
+  write](https://docs.vulkan.org/refpages/latest/refpages/source/VkAttachmentStoreOp.html).
 
 ### 2. Surface
 

@@ -6,9 +6,11 @@ Every graphics term these documents use, in plain words.
 |---|---|
 | **Acquire** | Ask the window for the next image to draw into. |
 | **Arena** | A block of memory you fill front to back and empty all at once. Allocating is one addition. |
+| **Aspect (of an image)** | Which part of it is meant: colour, depth or stencil. |
 | **Attachment** | A texture being drawn into: colour or depth. |
 | **Backend** | The library that talks to one graphics API. Vulkan is the only one so far. |
 | **Barrier** | An instruction telling the GPU to finish one kind of work, and make its results visible, before starting another. Missing barriers cause flicker that comes and goes. |
+| **Barrier batch** | All the barriers one pass needs, given to the GPU in one call. |
 | **Batch** | Draws merged into one command because they share a mesh and pipeline. |
 | **BC1–BC7** | Texture compression formats that desktop GPUs read directly. BC7 is for colour, BC5 for two-channel data such as normal maps. |
 | **Bindless** | One big table of every texture. Shaders pick an entry by number, so nothing is bound per draw. |
@@ -34,16 +36,20 @@ Every graphics term these documents use, in plain words.
 | **Frames in flight** | Frames submitted but not finished. At most two. |
 | **Generation** | A counter in a handle. It goes up when the slot is reused, so old handles are detected. |
 | **Golden image** | A saved, checked picture that a test compares new output with. |
+| **Group (of passes)** | Passes that follow each other and are recorded into one command list, by one thread. |
 | **Handle** | A small number that refers to an object, checked on use. |
 | **HDR target** | A texture that can hold values brighter than white. Lighting writes to it; tonemapping reads it. |
 | **Hi-Z** | A stack of smaller copies of the depth texture, used to test whether something is hidden. |
 | **Hot reload** | Replacing an asset or shader while the program runs. |
+| **Import** | Giving the frame graph a texture or buffer that it doesn't own, such as the window image, and saying how it was last used and how to leave it. |
 | **Indirect draw** | Draws whose parameters the GPU reads from a buffer, so one command can start thousands. |
 | **Instance** | One object as the renderer knows it: a mesh, a material and a place. |
 | **Kinematic body** | A body moved by code that still pushes others, such as a lift. |
+| **Label (of a pass)** | A name around a pass's commands, which tools such as RenderDoc show. |
 | **Layout (image)** | How the GPU arranges a texture for a use. Barriers change it. |
 | **Level of detail (LOD)** | A simpler version of a mesh, drawn when the object is far away. |
 | **Light grid** | The view cut into boxes. Each box knows which lights reach it, so a pixel only evaluates those. |
+| **Load and store action** | What happens to an attachment when drawing starts (keep, clear, or don't care) and when it ends (keep, or don't care). |
 | **Lux, candela, nits** | Units of light: arriving on a surface, leaving a lamp in one direction, and seen from a surface. |
 | **Mesh shader** | A GPU program that outputs triangles directly from meshlets, without a vertex shader. |
 | **Meshlet** | A cluster of about 64 vertices, small enough to cull on its own. |
@@ -58,8 +64,11 @@ Every graphics term these documents use, in plain words.
 | **Present** | Show a finished image in the window. |
 | **Push constants** | Up to 128 bytes sent directly with a draw. |
 | **Priority (of a job)** | How soon a job is needed: this frame, within a few frames, or eventually. A thread that waits only runs jobs at least as urgent as the one it waits for. |
+| **Query pool** | A fixed number of places where the GPU writes results such as timestamps. |
 | **Queue** | Where work is submitted. Desktop GPUs have separate ones for graphics, compute and copying. |
 | **Readback** | Copying GPU results to the CPU. Takes a frame or two to arrive. |
+| **RenderDoc** | A free tool that records one frame of a program and shows every command, texture and buffer in it. |
+| **Rendering scope** | The commands between the start and the end of drawing into one set of attachments. Copies and barriers aren't allowed in it. |
 | **Resizable BAR** | A BIOS setting that lets the CPU write to all of the GPU's memory directly, instead of 256 MB of it. |
 | **Reverse-Z** | Storing near as 1 and far as 0, which keeps depth accurate at a distance. |
 | **RHI** | Rendering hardware interface: the engine's API-neutral layer (`engine/rhi/`). |
@@ -69,6 +78,7 @@ Every graphics term these documents use, in plain words.
 | **SPIR-V** | The compiled shader format Vulkan reads. |
 | **sRGB** | How colours are stored for screens. Not proportional to light, so it must be converted before lighting maths. |
 | **Staging buffer** | CPU-visible memory that data passes through on its way to the GPU. |
+| **Stencil** | A small whole number per pixel, stored beside depth. The engine doesn't use it yet. |
 | **Streaming** | Loading parts of a world while you move through it. |
 | **Swapchain** | The two or three images a window cycles through. |
 | **Tangent** | The direction along a surface in which its texture runs. Normal maps need it. |
@@ -77,6 +87,7 @@ Every graphics term these documents use, in plain words.
 | **Tonemapping** | Squeezing HDR brightness into what a screen can show. |
 | **Transient** | A texture or buffer needed for part of one frame. Memory is reused. |
 | **UNORM** | Whole numbers read as 0 to 1. |
+| **Usage (of a resource)** | How a pass touches a texture or buffer: in which stages, reading or writing, and in which layout. |
 | **Validation layer** | A Vulkan debugging tool that reports misuse. |
 | **Vertex pulling** | The vertex shader reads vertices from a buffer itself, instead of the GPU feeding them in. |
 | **Viewport** | A rectangle a camera is drawn into: the window, or an editor panel. |

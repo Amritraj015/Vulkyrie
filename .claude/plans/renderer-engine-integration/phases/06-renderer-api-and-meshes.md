@@ -265,6 +265,9 @@ VertexOutput vertexMain(uint vertexIndex : SV_VertexID, InstanceInput input)
 
 - One pass draws everything: opaque, then cut-out, then blended, with a depth buffer and simple shading from the normal.
   Phase 9 replaces it.
+- **`RendererImpl::buildGraph` arrives here:** one function that adds every pass, in order. Until this phase, `Render`
+  adds its few passes itself. Delete the triangle and quad passes, and the
+  `if constexpr (GraphicsAPI::Vulkan == B::kType)` around the triangle.
 - Push constants hold one pointer to a per-view struct in `UploadRing`. Adding a field there never touches the 128-byte
   limit.
 - One `DrawIndexedIndirectCount` per bucket that has records. The CPU records a few dozen calls whatever the scene
@@ -358,6 +361,7 @@ there. They're small, tested, and rarely stepped through.
 | `tests/src/renderer/renderer_resources_tests.cpp` | Create → loading → ready; update keeps the handle; destroy while loading; failed; each fallback |
 | `tests/src/renderer/object_selection_gpu_tests.cpp` `[gpu]` | For 10,000 random objects, 100 random cameras and every pipeline: the GPU draws exactly the objects, at exactly the levels, that the C++ functions choose, apart from those within 0.1% of a limit, where the two may round differently. Commands have no gaps, and their instance ranges don't overlap. No objects; one object; all in one record; every one in its own |
 | `tests/src/renderer/renderer_gpu_tests.cpp` `[gpu]` | Overlapping meshes, a mirrored mesh, two viewports, resizing one, capture; moving 1,000 random objects per frame for 100 frames ends with the same picture as adding them at their last place; growth while drawing; a mesh that becomes ready later |
+| `tests/src/vulkan/frame_graph_tests.cpp` `[gpu]` | Add: a compute pass writes a texture, another blurs it, a third pass draws it, for 10 frames with synchronisation validation |
 | Golden images | `overlapping_cubes.png`, `blended_quads.png`, `missing_mesh.png`, `levels_of_detail.png` (one mesh at 8 distances, each level in its own colour) |
 | `benchmarks/src/renderer/instance_benchmarks.cpp` | Add, move and remove 1,000, 10,000 and 100,000 instances, in a scene of 10,000 and of 1,000,000. The size of the scene must make no difference |
 | `benchmarks/src/renderer/scene_benchmarks.cpp` | The [speed check](../testing.md#speed-checks) |

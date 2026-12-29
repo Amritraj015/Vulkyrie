@@ -431,8 +431,8 @@ stateDiagram-v2
 - In `vulkan_renderer.cpp`, add `template class` lines for `Device`, `FrameContext`, `DeletionQueue`, `TransientPool`
   and `TransientRegistry` with `VulkanBackend`. `RendererImpl<VulkanBackend>` alone compiles only the functions of these
   that something calls, so an error in any other one, such as `TransientPool::Acquire`, stays hidden until its first
-  use. `ShaderModuleCache` and `PipelineCache` don't compile yet; [phase
-  3](03-frame-graph-on-vulkan.md#1-make-the-resource-types-compile) adds their lines, with the frame graph's.
+  use. `ShaderModuleCache` and `PipelineCache` don't compile yet: their lines come with phase 2, and the frame graph's
+  with [phase 3](03-frame-graph-on-vulkan.md#1-make-the-resource-types-compile).
 
 ## Common mistakes
 

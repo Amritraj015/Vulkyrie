@@ -41,7 +41,7 @@ export namespace Vulkyrie {
                 (void)placement;
             }
 
-            const auto acquisition = context.Device.GetTransients().Acquire(descriptor, lifetime);
+            const auto acquisition = context.Device.Transients().Acquire(descriptor, lifetime);
 
             mBuffer = acquisition.Buffer;
             mRequiresDiscard = acquisition.RequiresDiscard;
@@ -64,7 +64,7 @@ export namespace Vulkyrie {
          * @param descriptor The registered descriptor to size.
          * @param device The device holding the registry that has the answer. */
         [[nodiscard]] static ResourceMemoryRequirements GetMemoryRequirements(const Descriptor &descriptor, const Device<B> &device) {
-            return device.GetRegistry().Requirements(descriptor);
+            return device.GetTransientRegistry().Requirements(descriptor);
         }
 
         /** @brief Returns the underlying backend buffer. Empty until the graph acquires it. */

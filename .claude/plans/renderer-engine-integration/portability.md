@@ -62,8 +62,11 @@ matters.
 | `Queue::Submit`, `WaitValue` | Timeline semaphore | `ID3D12Fence`, a `u64` that only goes up | `MTLSharedEvent`, the same |
 | `Swapchain::AcquireWait`, `PresentSignal` | Binary semaphores | Nothing. Returns a null entry, which `Submit` skips | Same |
 | `EmitBarriers` | `vkCmdPipelineBarrier2` | [Enhanced barriers](https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html): sync, access and layout, like ours | Fences, or automatic tracking (`kHasExplicitBarriers = false`) |
-| Discarding a reused texture | Transition from `UNDEFINED` | Barrier from `LAYOUT_UNDEFINED` with the discard flag | Load action `dontCare` |
+| Discarding a reused texture: `Before.Layout` is `Undefined` | Transition from `UNDEFINED` | Barrier from `LAYOUT_UNDEFINED` with the discard flag | Load action `dontCare` |
 | `BeginRendering` | `vkCmdBeginRendering` | `BeginRenderPass`, or `OMSetRenderTargets` | A render command encoder |
+| `BindPipeline`, `SetViewport`, `SetScissor`, `Draw` | The `vkCmd` function of the same name | `SetPipelineState`, `RSSetViewports`, `RSSetScissorRects`, `DrawInstanced` | Functions of the render command encoder |
+| `WriteTimestamp`, `TimestampPool` | `vkCmdWriteTimestamp2` at `ALL_COMMANDS` into a query pool, which the CPU reads and resets | [`EndQuery`, then `ResolveQueryData`](https://learn.microsoft.com/en-us/windows/win32/direct3d12/queries) into memory the CPU reads. Always [the time when all earlier work has finished](https://learn.microsoft.com/en-us/windows/win32/direct3d12/timing). Nothing to reset | A counter sample buffer, only on GPUs that have it |
+| `BeginLabel`, `EndLabel` | `vkCmdBeginDebugUtilsLabelEXT`, `vkCmdEndDebugUtilsLabelEXT` | [`PIXBeginEvent`, `PIXEndEvent`](https://devblogs.microsoft.com/pix/winpixeventruntime/) | `pushDebugGroup`, `popDebugGroup` |
 | `BindHeap` | One descriptor set | `SetDescriptorHeaps`; shaders use [`ResourceDescriptorHeap[]`](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html) | An argument buffer |
 | `PushConstants` | Push constants: [at least 128 bytes on 1.3, 256 on 1.4](https://docs.vulkan.org/spec/latest/chapters/limits.html) | Root constants: [64 DWORDs in total](https://learn.microsoft.com/en-us/windows/win32/direct3d12/root-signature-limits), one per 4 bytes | `setBytes` |
 | `DrawIndexedIndirectCount` | `vkCmdDrawIndexedIndirectCount` | `ExecuteIndirect` | Indirect command buffer |

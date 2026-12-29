@@ -31,7 +31,7 @@ export namespace Vulkyrie {
          *
          * The id is the whole point. Sizing it for the aliasing plan and finding its pool bucket are both array
          * indices, so declaring a transient every frame costs no hashing at all. Resolve it back to the
-         * `TextureDescriptor` through `Device::GetRegistry().Descriptor(id)` when a pass needs the extent. */
+         * `TextureDescriptor` through `Device::GetTransientRegistry().Descriptor(id)` when a pass needs the extent. */
         using Descriptor = TransientTextureID;
 
         FrameGraphTexture() = default;
@@ -53,8 +53,7 @@ export namespace Vulkyrie {
                 (void)placement;
             }
 
-            const auto acquisition = context.Device.GetTransients().Acquire(descriptor, lifetime);
-
+            const auto acquisition = context.Device.Transients().Acquire(descriptor, lifetime);
 
             mImage = acquisition.Image;
             mRequiresDiscard = acquisition.RequiresDiscard;
@@ -82,7 +81,7 @@ export namespace Vulkyrie {
          * @param descriptor The registered descriptor to size.
          * @param device The device holding the registry that has the answer. */
         [[nodiscard]] static ResourceMemoryRequirements GetMemoryRequirements(const Descriptor &descriptor, const Device<B> &device) {
-            return device.GetRegistry().Requirements(descriptor);
+            return device.GetTransientRegistry().Requirements(descriptor);
         }
 
         /** @brief Returns the underlying backend image. Empty until the graph acquires it. */
