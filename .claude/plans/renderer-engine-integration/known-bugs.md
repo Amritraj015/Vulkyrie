@@ -180,10 +180,12 @@ with default samples is 64 bytes in the mock, and the driver's answer isn't 0.
 
 ### 16. The transient registry reserves 17 MB
 
-**Where:** `Device`'s constructor passes `MaxTextures` (262,144) and `MaxBuffers` (65,536) to `TransientRegistry` as the
+**Status: fixed**, 2026-12-28.
+
+**Where:** `Device`'s constructor passed `MaxTextures` (262,144) and `MaxBuffers` (65,536) to `TransientRegistry` as the
 expected number of *transient* descriptions. At 56 and 40 bytes each, that's about 17 MB. **Fix:** pass
-`MaxTransientTextures` and `MaxTransientBuffers` (128 each). **Test:** the registry's reserved capacity equals the
-transient limits.
+`MaxTransientTextures` and `MaxTransientBuffers` (128 each). **Test:** creating a device allocates less than 1 MB, and
+only the transient limits change how much.
 
 ### 17. Semaphores are destroyed while presenting
 

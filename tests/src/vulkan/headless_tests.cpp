@@ -11,6 +11,7 @@ module;
 module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
+import tests.support.golden_image;
 import tests.vulkan.function_override;
 import tests.vulkan.gpu_test_support;
 import vulkyrie.core.status_codes;
@@ -20,11 +21,13 @@ import vulkyrie.memory.memory_tag;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.renderer_impl;
+import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.device_creation_info;
 import vulkyrie.rhi.captured_image;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
+using Vulkyrie::Tests::RequireGoldenImage;
 using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
@@ -61,14 +64,10 @@ namespace {
             info.FramebufferSize = size;
             info.Headless = true;
             info.ValidationSettings.Enabled = true;
+            info.Directories.Shaders = std::filesystem::path{ VULKYRIE_TESTS_DIRECTORY } / "assets" / "shaders";
             mRenderer = CreateVulkanRenderer(info);
 
-            // The renderer looks for the triangle's shaders in the working directory.
-            const std::filesystem::path workingDirectory = std::filesystem::current_path();
-            std::filesystem::current_path(VULKYRIE_TESTS_DIRECTORY);
             const StatusCode status = mRenderer->InitializeContext();
-            std::filesystem::current_path(workingDirectory);
-
             SkipWithoutGpu(status);
             REQUIRE(StatusCode::Successful == status);
 
@@ -210,6 +209,15 @@ TEST_CASE("Headless renderer - draws the triangle, and every pixel can be read b
     REQUIRE_FALSE(renderer.Get().DeviceLost());
 }
 
+TEST_CASE("Headless renderer - the triangle matches its golden image", "[gpu][vulkan][headless]") {
+    HeadlessRenderer renderer(Extent2D{ 256, 192 });
+    REQUIRE(renderer.Get().Render() == FrameResult::Rendered);
+
+    const std::expected<CapturedImage, StatusCode> image = renderer.Capture();
+    REQUIRE(image.has_value());
+    RequireGoldenImage("triangle", *image, renderer.Get().QueryCapabilities().Identity.DeviceType);
+}
+
 TEST_CASE("Headless renderer - reading a frame twice gives the same picture", "[gpu][vulkan][headless]") {
     HeadlessRenderer renderer(Extent2D{ 64, 48 });
     REQUIRE(renderer.Get().Render() == FrameResult::Rendered);
@@ -293,8 +301,9 @@ TEST_CASE("VulkanContext::ReadbackImage - refuses a null image", "[gpu][vulkan][
     info.ValidationSettings.Enabled = true;
 
     VulkanContext context(info);
-    SkipWithoutGpu(context.Initialize());
-    REQUIRE(VK_NULL_HANDLE != context.Device());
+    const StatusCode status = context.Initialize();
+    SkipWithoutGpu(status);
+    REQUIRE(StatusCode::Successful == status);
 
     // What a renderer with a window passes.
     const std::expected<CapturedImage, StatusCode> image = context.ReadbackImage(VulkanImage{});

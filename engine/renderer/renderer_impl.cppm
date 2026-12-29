@@ -11,6 +11,7 @@ import vulkyrie.renderer.renderer;
 import vulkyrie.rhi.backend_concepts;
 import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.frame_graph.frame_graph;
+import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.graphics_api;
@@ -20,9 +21,11 @@ import vulkyrie.memory.allocators.arena_allocator;
 import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.common.frame_context;
 import vulkyrie.renderer.common.transient_pool;
+import vulkyrie.renderer.shaders.shader_library;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.formats;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.pipeline_types;
 import vulkyrie.rhi.device_creation_info;
 import vulkyrie.rhi.captured_image;
 import vulkyrie.renderer.renderer_statistics;
@@ -57,10 +60,19 @@ export namespace Vulkyrie {
             }
         }
 
-        /** @brief Selects a GPU, then creates the swapchain and the images to draw into.
+        /** @brief Selects a GPU, loads the shaders, then creates the swapchain, the images to draw into and the triangle's pipeline.
          * @returns `Successful`, or the status code of the first step that failed. */
         [[nodiscard]] StatusCode InitializeContext() override {
+            // Initialize the renderer device.
             VE_RETURN_ON_FAILURE(mDevice.Context().Initialize());
+
+            // Try to load engine shaders if available.
+            if (const std::filesystem::path &shaders = mDeviceCreationInfo.Directories.Shaders; !shaders.empty()) {
+                if (const StatusCode status = mDevice.GetShaderLibrary().Load(shaders); StatusCode::Successful != status) {
+                    VFATAL("Failed to load the shaders in '{}'. The application cannot start.", shaders.string());
+                    return status;
+                }
+            }
 
             if (mDeviceCreationInfo.Headless) {
                 // In headless mode, use the provided image extents for creating the color and depth images.
@@ -68,6 +80,7 @@ export namespace Vulkyrie {
 
                 VE_RETURN_ON_FAILURE(createDepthImage(extents));
                 VE_RETURN_ON_FAILURE(createColorImage(extents));
+                VE_RETURN_ON_FAILURE(createTrianglePipeline());
             } else {
                 auto swapchain = B::Swapchain::Create(&mDevice.Context(), mDeviceCreationInfo.FramebufferSize, mDeviceCreationInfo.EnableVSync);
 
@@ -85,6 +98,7 @@ export namespace Vulkyrie {
                     mSwapchainDirty = true;
                 } else {
                     VE_RETURN_ON_FAILURE(createDepthImage(extents));
+                    VE_RETURN_ON_FAILURE(createTrianglePipeline());
                 }
             }
 
@@ -172,7 +186,7 @@ export namespace Vulkyrie {
             if constexpr (GraphicsAPI::Vulkan == B::kType) {
                 RecordTriangle(!mDeviceCreationInfo.Headless,
                                frame.AcquireCommandList(0, QueueType::Graphics),
-                               mDevice.Context(),
+                               mTrianglePipeline,
                                mDeviceCreationInfo.Headless ? mColorImage : image.Image,
                                mDepthImage);
             }
@@ -252,8 +266,12 @@ export namespace Vulkyrie {
          * always been reached. */
         std::array<u64, B::kFramesInFlight> mSlotTarget{};
 
-        /** @brief Whether the next frame must recreate the swapchain and the depth image. Stays set until both succeed. */
+        /** @brief Whether the next frame must recreate the swapchain and what depends on it. Stays set until all of that succeeds. */
         bool mSwapchainDirty{ false };
+
+        // TODO: Remove this after testing triangle view.
+        /** @brief Draws the triangle. The pipeline cache owns it. Null while the window has been hidden since startup. */
+        typename B::Pipeline mTrianglePipeline{};
 
         /** @brief Constructs one `FrameContext` per frame in flight, each told which slot it owns.
          *
@@ -315,7 +333,7 @@ export namespace Vulkyrie {
             return StatusCode::Successful;
         }
 
-        /** @brief Recreates the swapchain and the depth image if the swapchain is dirty.
+        /** @brief Recreates the swapchain, the depth image and, for a new format, the triangle's pipeline, if the swapchain is dirty.
          * @returns False if this frame can't be drawn, because the window is hidden or something failed. True otherwise, also if
          * headless. */
         [[nodiscard]] bool updateSwapchain() {
@@ -334,11 +352,54 @@ export namespace Vulkyrie {
                 return false;
             }
 
+            // The new images can have another format, which the pipeline must match.
+            if (StatusCode::Successful != createTrianglePipeline()) {
+                return false;
+            }
+
             // Reset the dirty status of the swapchain.
             mSwapchainDirty = false;
 
             // Indicate swapchain was updated successfully.
             return true;
+        }
+
+        // TODO: Remove this after the triangle test
+        /** @brief Gets the triangle's pipeline for the format being drawn into, building it if it's new. Does nothing unless the backend
+         * is Vulkan.
+         * @returns `Successful`, `ShaderNotFound` if the triangle's shaders aren't loaded, or why the pipeline couldn't be built. */
+        [[nodiscard]] StatusCode createTrianglePipeline() {
+            if constexpr (GraphicsAPI::Vulkan == B::kType) {
+                const ShaderEntry *vertex = mDevice.GetShaderLibrary().Find("triangle.vertexMain");
+                const ShaderEntry *fragment = mDevice.GetShaderLibrary().Find("triangle.fragmentMain");
+
+                if (nullptr == vertex || nullptr == fragment) {
+                    VFATAL("The triangle's shaders are not in '{}'.", mDeviceCreationInfo.Directories.Shaders.string());
+                    return StatusCode::ShaderNotFound;
+                }
+
+                const GraphicsPipelineDescriptor descriptor{
+                    .VertexShader = vertex->Key,
+                    .FragmentShader = fragment->Key,
+                    .DepthStencil = { .DepthTest = true, .DepthWrite = true },
+                    .RenderTargetLayout = {
+                        .ColorFormats = { mSwapchain.has_value() ? mSwapchain->ImageFormat() : Format::BGRA8Unorm },
+                        .ColorCount = 1,
+                        .DepthFormat = Format::D32Float,
+                        .Samples = SampleCount::X1,
+                    },
+                };
+
+                const auto pipeline = mDevice.Pipelines().Get("TrianglePipeline", descriptor);
+
+                if (!pipeline.has_value()) {
+                    return pipeline.error();
+                }
+
+                mTrianglePipeline = *pipeline;
+            }
+
+            return StatusCode::Successful;
         }
     };
 

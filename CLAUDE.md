@@ -46,8 +46,8 @@ build/<preset>/tests/tests "[physics]"       # by tag, or by name: "Test case na
   `/compare-benchmarks` when a change might affect speed.
 - **Warnings fail the build:** `-Wall -Wextra -Wconversion -Wsign-conversion -Wpedantic -Werror`.
 - **Files are globbed.** A new `.cpp` or `.cppm` needs no CMake edit.
-- **Start each app from its own folder** (`build/<preset>/editor`, `build/<preset>/examples/sandbox`), because they load
-  shaders relative to it.
+- **The apps** are `build/<preset>/editor/editor` and `build/<preset>/examples/sandbox/sandbox`. They find their shaders from any
+  working directory.
 - Building needs CMake 4.5, Ninja, and vcpkg with `VCPKG_ROOT` set. `README.md` covers building without presets and
   editor setup.
 

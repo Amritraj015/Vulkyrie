@@ -66,18 +66,18 @@ namespace {
         return { bytes.begin(), bytes.end() };
     }
 
-    /** @brief Starts Vulkan without a window. Skips the test on a machine that can't. */
-    [[nodiscard]] Scope<VulkanContext> start(const std::optional<std::filesystem::path> &cacheDirectory) {
+    /** @brief Starts Vulkan without a window. Skips the test on a machine that can't.
+     * @param cacheDirectory The cache folder. Empty for none. */
+    [[nodiscard]] Scope<VulkanContext> start(const std::filesystem::path &cacheDirectory) {
         DeviceCreationInfo info{};
         info.Headless = true;
         info.ValidationSettings.Enabled = true;
-        info.DirectorySettings.CacheDirectory = cacheDirectory;
+        info.Directories.Cache = cacheDirectory;
 
         Scope<VulkanContext> context = CreateScope<VulkanContext>(info);
-        SkipWithoutGpu(context->Initialize());
-
-        // Without the triangle's shaders in the working directory, Initialize stops after creating the cache.
-        REQUIRE(VK_NULL_HANDLE != context->Device());
+        const StatusCode status = context->Initialize();
+        SkipWithoutGpu(status);
+        REQUIRE(StatusCode::Successful == status);
 
         return context;
     }
@@ -88,7 +88,7 @@ namespace {
         context.reset();
     }
 
-    /** @brief Builds a pipeline that `Initialize` never does, so that the cache holds something only this call could have added. */
+    /** @brief Builds a pipeline, so that the cache holds something to save. */
     void buildPipeline(VulkanContext &context) {
         const std::expected<VulkanShaderModule, StatusCode> shaderModule = context.CreateShaderModule(
             "TestShaderModule", ShaderBlob{ .Bytes = std::as_bytes(std::span{ kShaderCode }), .Stage = ShaderStage::Compute, .EntryPoint = "computeMain" });
@@ -102,6 +102,12 @@ namespace {
         REQUIRE(pipeline.has_value());
 
         context.DestroyPipeline(*pipeline);
+    }
+
+    /** @brief Skips the test on Mesa's software driver, which never saves a pipeline: it only ever returns the file's header. It asks for
+     * the driver's id, not whether the cache grew, so that an engine that builds pipelines without the cache still fails. */
+    void skipIfDriverSavesNoPipelines(const VulkanContext &context) {
+        if (VK_DRIVER_ID_MESA_LLVMPIPE == context.GetVulkanDeviceCapabilities().Identity.DriverID) SKIP("The software driver saves no pipelines.");
     }
 
     /** @brief Returns how many bytes the driver would save now. */
@@ -219,7 +225,7 @@ TEST_CASE("PipelineCacheValid - rejects a file shorter than its header", "[vulka
 // ---------------------------------------------------------------------------------------------------------------------
 
 TEST_CASE("VulkanContext - builds pipelines without a cache if it has no cache folder", "[gpu][vulkan][pipelinecachefile]") {
-    Scope<VulkanContext> context = start(std::nullopt);
+    Scope<VulkanContext> context = start({});
 
     REQUIRE(VK_NULL_HANDLE == context->PipelineCache());
     buildPipeline(*context);
@@ -247,6 +253,7 @@ TEST_CASE("VulkanContext - the second start loads the first one's pipelines", "[
     const TemporaryDirectory directory;
 
     Scope<VulkanContext> first = start(directory.Path());
+    skipIfDriverSavesNoPipelines(*first);
     const usize sizeAtStart = cacheSize(*first);
     buildPipeline(*first);
     stop(first);
@@ -277,6 +284,7 @@ TEST_CASE("VulkanContext - writes the cache file only when the cache has changed
     REQUIRE(std::filesystem::last_write_time(file) == longAgo);
 
     Scope<VulkanContext> changed = start(directory.Path());
+    skipIfDriverSavesNoPipelines(*changed);
     buildPipeline(*changed);
     stop(changed);
     REQUIRE(std::filesystem::last_write_time(file) != longAgo);

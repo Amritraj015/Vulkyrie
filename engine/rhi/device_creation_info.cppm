@@ -1,9 +1,19 @@
 export module vulkyrie.rhi.device_creation_info;
 
+import std;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 
 export namespace Vulkyrie {
+
+    /** @brief The folders a renderer uses. An empty path means that there is none. */
+    struct DeviceDirectories final {
+        /** @brief Where compiled pipelines are saved. If empty, nothing is saved. */
+        std::filesystem::path Cache{};
+
+        /** @brief Where compiled shaders are loaded from. If empty, none are. */
+        std::filesystem::path Shaders{};
+    };
 
     /** @brief Everything a renderer needs to start. Set members by name; the defaults suit a normal application. */
     struct DeviceCreationInfo final {
@@ -13,8 +23,8 @@ export namespace Vulkyrie {
         /** @brief The window to draw in. Required unless `Headless` is set. */
         Vulkyrie::WindowHandle WindowHandle{};
 
-        /** @brief Application directory settings. */
-        Vulkyrie::DirectorySettings DirectorySettings{};
+        /** @brief Where files are loaded from and saved to. */
+        Vulkyrie::DeviceDirectories Directories{};
 
         /** @brief The size to draw at, in pixels. */
         Extent2D FramebufferSize{};

@@ -31,6 +31,10 @@ export namespace Vulkyrie {
         friend constexpr bool operator==(const Extent2D &, const Extent2D &) = default;
     };
 
+    // Uses the defaulted `operator==` here, so the module defines it: GCC 16 crashes when a plain file that imports this
+    // module is the first to compare two of these.
+    static_assert(Extent2D{} == Extent2D{});
+
     struct Extent3D final : Extent2D {
         u32 Depth{ 0 };
 
@@ -52,6 +56,9 @@ export namespace Vulkyrie {
     struct DirectorySettings {
         /** @brief The cache directory for the application. */
         std::optional<std::filesystem::path> CacheDirectory{ std::nullopt };
+
+        /** @brief The shader assets directory for the application. */
+        std::optional<std::filesystem::path> ShaderDirectory{ std::nullopt };
     };
 
     struct WindowProps final {

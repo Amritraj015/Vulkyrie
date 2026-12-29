@@ -84,6 +84,9 @@ TEST_CASE("Renderer - A red quad fills the centre", "[gpu][renderer]") {
   starting Vulkan returned to `SkipWithoutGpu`, from `tests.vulkan.gpu_test_support`: it skips only if the machine is the
   reason, and leaves every other failure to the test.
 - **Run on both** before finishing a phase. A test that passes only on the GPU is often a missing barrier.
+- **The software driver saves no pipelines.** Its [`vkGetPipelineCacheData` returns only the
+  header](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.2/src/gallium/frontends/lavapipe/lvp_pipeline_cache.c#L70), so
+  the two tests that need a saved pipeline skip there.
 
 ## Validation
 
@@ -109,8 +112,14 @@ A golden image is a checked picture in `tests/src/assets/golden/`.
 
 - **Golden images come from the software driver**, so they don't depend on whose GPU made them. On a GPU the tolerance
   is 2% of pixels.
-- `VULKYRIE_UPDATE_GOLDEN=1` rewrites them. **Look at every changed image before committing.** Updating one to make a
-  test pass is the same as deleting an assertion.
+- `VULKYRIE_UPDATE_GOLDEN=1` rewrites them, and fails on a GPU. **Look at every changed image before committing.** Updating one to
+  make a test pass is the same as deleting an assertion.
+
+  ```bash
+  VULKYRIE_DEVICE=llvmpipe VULKYRIE_UPDATE_GOLDEN=1 ./tests "<test name>"
+  ```
+
+- A test compares its picture with `RequireGoldenImage` (`tests/src/support/golden_image.cppm`).
 - Keep them at 256×256 or smaller.
 - **Turn off what depends on the size of the picture:** `MaxLodErrorPixels` and `MinObjectPixels` are 0, except in the
   images that test them.

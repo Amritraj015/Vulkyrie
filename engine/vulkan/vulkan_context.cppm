@@ -126,7 +126,7 @@ namespace Vulkyrie {
             return mHostAllocator;
         }
 
-        /** @brief Creates the instance, the surface unless headless, the device, its queues and the triangle's pipeline. Call it once.
+        /** @brief Creates the instance, the surface unless headless, the device, its queues and the driver's pipeline cache. Call it once.
          * @returns `Successful`, or the status code of the first step that failed. */
         StatusCode Initialize();
 
@@ -234,11 +234,6 @@ namespace Vulkyrie {
 
         // -----------------------------------------------------------------------------------------------
         // TODO: The following methods are temporary, only meant for testing, remove them once done.
-        /** @brief Returns the triangle's pipeline. Only for `RecordTriangle`. */
-        [[nodiscard]] VE_INLINE VkPipeline GetGraphicsPipeline() const noexcept {
-            return mGraphicsPipeline.PipelineHandle;
-        }
-
         /** @brief Copies an image to the CPU, and waits for the graphics queue. Submits, so only call it from the thread that created the
          * queues.
          * @param image A BGRA8 image created with `TextureUsage::CopySrc`, in the layout for copying from it.
@@ -295,17 +290,12 @@ namespace Vulkyrie {
 
         // ------------------------------------
         // TODO: May need to remove these from here.
-        /** @brief Builds the triangle's pipeline. */
+        /** @brief Builds every pipeline, and owns the layouts they share. */
         VulkanPipelineBuilder mPipelineBuilder{ this };
 
         // TODO: Shader modules.
         /** @brief Empty so far. */
         VulkanDescriptorHeap mHeap{};
-
-        /** @brief The triangle's shaders and pipeline. */
-        VulkanShaderModule mVertexShaderModule{};
-        VulkanShaderModule mFragmentShaderModule{};
-        VulkanPipeline mGraphicsPipeline{};
 
         /** @brief The driver's pipeline cache. Null if there's no cache folder or it couldn't be created. */
         VkPipelineCache mVkPipelineCache{ VK_NULL_HANDLE };
@@ -350,9 +340,6 @@ namespace Vulkyrie {
 
         /** @brief Writes `mVkPipelineCache` to the cache folder, if it differs from the file it was loaded from. */
         void savePipelineCache();
-
-        /** @brief Creates the triangle's shaders and pipeline, from a file in the working directory. */
-        StatusCode createGraphicsPipeline();
 
         /** @brief Destroys the surface, if there is one. Its swapchain must be destroyed first. */
         void destroySurface();

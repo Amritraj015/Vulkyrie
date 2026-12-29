@@ -172,8 +172,7 @@ void AddTrianglePass(FrameGraph<B> &graph, FrameGraphHandle<FrameGraphTexture<B>
 - **On resize, old sizes leave unused images in the pool.** Call `TransientPool::TrimUnused(8)` once per frame; nothing
   calls it today.
 - Record with `Execute()`: one thread, barriers in place.
-- Delete `RecordTriangle`, `VulkanContext::GetGraphicsPipeline()`, the depth image in `RendererImpl`, and the last
-  hand-written barrier.
+- Delete `RecordTriangle`, the depth image in `RendererImpl`, and the last hand-written barrier.
 
 ### 9. Parallel recording that's correct
 

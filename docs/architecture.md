@@ -234,7 +234,8 @@ folder, with dots>;`, export nothing else, and add `export import :internal.<…
 **Adding a shader**
 
 1. Create `engine/renderer/shaders/<name>.slang`. No CMake edit: the build compiles it, with all its entry points, to
-   `assets/shaders/<name>.spv` beside each app and the tests (`cmake/Shaders.cmake`).
+   `assets/shaders/<name>.spv` beside each app and the tests (`cmake/Shaders.cmake`). An app loads them from there unless it sets
+   `DirectorySettings::ShaderDirectory`.
 2. Put code that several shaders import in a subfolder. Those files aren't compiled on their own.
 3. To step through a shader, configure with `-DVULKYRIE_UNOPTIMIZED_SHADERS=ON`. Shaders are optimised in Debug too.
 

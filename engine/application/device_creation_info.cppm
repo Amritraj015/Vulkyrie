@@ -20,13 +20,17 @@ namespace Vulkyrie {
      * @param workerCount How many threads may record commands, including the main thread.
      * @returns The creation info, with default resource limits. The `VULKYRIE_VALIDATION` environment variable, if set, decides
      * whether validation is on. If the settings name no cache folder, it is `.cache/` beside the executable in a Debug build, and the
-     * application's own folder in the user's cache folder in a Release build.
+     * application's own folder in the user's cache folder in a Release build. If they name no shader folder, it is `assets/shaders/`
+     * beside the executable.
      */
     [[nodiscard]] DeviceCreationInfo
     MakeDeviceCreationInfo(const ApplicationSettings &settings, WindowHandle window, Extent2D framebufferSize, u32 workerCount) {
-        DirectorySettings directorySettings = settings.DirectorySettings;
+        DeviceDirectories directories{
+            .Cache = settings.DirectorySettings.CacheDirectory.value_or(std::filesystem::path{}),
+            .Shaders = settings.DirectorySettings.ShaderDirectory.value_or(Platform::GetExecutableDirectory() / "assets" / "shaders"),
+        };
 
-        if (!directorySettings.CacheDirectory.has_value()) {
+        if (!settings.DirectorySettings.CacheDirectory.has_value()) {
             // Always empty in a Debug build, which keeps its files beside the executable.
             std::filesystem::path userCacheDirectory{};
 
@@ -43,16 +47,16 @@ namespace Vulkyrie {
 #endif
 
             if (!userCacheDirectory.empty()) {
-                directorySettings.CacheDirectory = userCacheDirectory / "vulkyrie" / settings.GeneralSettings.Name.Data();
+                directories.Cache = userCacheDirectory / "vulkyrie" / settings.GeneralSettings.Name.Data();
             } else if (const std::filesystem::path &executableDirectory = Platform::GetExecutableDirectory(); !executableDirectory.empty()) {
-                directorySettings.CacheDirectory = executableDirectory / ".cache";
+                directories.Cache = executableDirectory / ".cache";
             }
         }
 
         DeviceCreationInfo info{
             .ApplicationInfo = settings.GeneralSettings,
             .WindowHandle = window,
-            .DirectorySettings = directorySettings,
+            .Directories = directories,
             .FramebufferSize = framebufferSize,
             .WorkerCount = workerCount,
             .EnableVSync = settings.GraphicsSettings.EnableVSync,

@@ -32,7 +32,8 @@ namespace Vulkyrie {
                   "FrameGraphBuffer does not satisfy the frame graph resource concept for VulkanBackend.");
 
     // TODO: This is temporary and is only used for testing while the rendering is being built.
-    void RecordTriangle(bool presents, VulkanCommandList &list, const VulkanContext &context, const VulkanImage &acquiredImage, const VulkanImage &depthImage) {
+    void
+    RecordTriangle(bool presents, VulkanCommandList &list, const VulkanPipeline &pipeline, const VulkanImage &acquiredImage, const VulkanImage &depthImage) {
         // transition the color and depth images
         VkImageMemoryBarrier2 barrier1{};
         barrier1.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
@@ -112,7 +113,7 @@ namespace Vulkyrie {
             vkCmdSetScissor(list.Handle(), 0, 1, &scissor);
 
             // draw our triangle
-            vkCmdBindPipeline(list.Handle(), VK_PIPELINE_BIND_POINT_GRAPHICS, context.GetGraphicsPipeline());
+            vkCmdBindPipeline(list.Handle(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.PipelineHandle);
             vkCmdDraw(list.Handle(), 3, 1, 0, 0);
         }
         // end dynamic rendering

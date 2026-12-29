@@ -28,7 +28,7 @@ export namespace Vulkyrie {
             : mShaderLibrary()
             , pContext(CreateScope<typename B::Context>(info))
             , pDeletionQueue(CreateScope<DeletionQueue<B>>(*pContext, info))
-            , pRegistry(CreateScope<TransientRegistry<B>>(*pContext, info.MaxTextures, info.MaxBuffers))
+            , pRegistry(CreateScope<TransientRegistry<B>>(*pContext, info.MaxTransientTextures, info.MaxTransientBuffers))
             , pTransients(CreateScope<TransientPool<B>>(*pContext, *pRegistry, *pDeletionQueue, info.MaxTransientTextures, info.MaxTransientBuffers))
             , pShaders(CreateScope<ShaderModuleCache<B>>(*pContext, mShaderLibrary, *pDeletionQueue))
             , pPipelines(CreateScope<PipelineCache<B>>(*pContext, *pShaders, *pDeletionQueue)) {

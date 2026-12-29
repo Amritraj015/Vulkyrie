@@ -44,6 +44,9 @@ target_sources(tests
         FILES ${VULKYRIE_TEST_MODULES}
 )
 
+# For golden_image.cpp, which reads and writes PNG files.
+target_include_directories(tests SYSTEM PRIVATE ${STB_INCLUDE_DIRS})
+
 # ---------------------------
 # CTest Integration
 # ---------------------------
@@ -69,4 +72,9 @@ vulkyrie_copy_shaders(tests)
 # Lets the tests that need this folder find it, whatever folder they are started from.
 set_source_files_properties(src/platform/platform_tests.cpp src/renderer/shaders/shader_library_tests.cpp src/vulkan/headless_tests.cpp PROPERTIES
     COMPILE_DEFINITIONS "VULKYRIE_TESTS_DIRECTORY=\"$<TARGET_FILE_DIR:tests>\""
+)
+
+# Golden images are read from, and updated in, the source folder.
+set_source_files_properties(src/support/golden_image.cpp PROPERTIES
+    COMPILE_DEFINITIONS "VULKYRIE_GOLDEN_DIRECTORY=\"${CMAKE_CURRENT_SOURCE_DIR}/src/assets/golden\";VULKYRIE_GOLDEN_FAILURES_DIRECTORY=\"$<TARGET_FILE_DIR:tests>/golden_failures\""
 )

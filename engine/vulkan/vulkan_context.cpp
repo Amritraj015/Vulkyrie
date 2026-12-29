@@ -210,13 +210,6 @@ namespace Vulkyrie {
 
             // Destroy pipeline layout.
             mPipelineBuilder.Destroy();
-
-            // Destroy graphics pipeline.
-            DestroyPipeline(mGraphicsPipeline);
-
-            // Destroy shader modules.
-            DestroyShaderModule(mVertexShaderModule);
-            DestroyShaderModule(mFragmentShaderModule);
         }
 
         // Destroy Vulkan memory allocator instance.
@@ -279,9 +272,6 @@ namespace Vulkyrie {
         // Try read or create the pipeline cache if the cache directory is set.
         // This should not stop startup.
         createPipelineCache();
-
-        // Try to create shader module and the graphics pipeline.
-        VE_RETURN_ON_FAILURE(createGraphicsPipeline());
 
         mContextCreated = true;
 
@@ -967,11 +957,11 @@ namespace Vulkyrie {
     }
 
     void VulkanContext::createPipelineCache() {
-        if (!mDeviceCreationInfo.DirectorySettings.CacheDirectory.has_value()) {
+        if (mDeviceCreationInfo.Directories.Cache.empty()) {
             return;
         }
 
-        const std::filesystem::path cacheFile = *mDeviceCreationInfo.DirectorySettings.CacheDirectory / PIPELINE_CACHE_FILE_NAME.Data();
+        const std::filesystem::path cacheFile = mDeviceCreationInfo.Directories.Cache / PIPELINE_CACHE_FILE_NAME.Data();
         const std::vector<std::byte> bytes = ReadBytesFromFile(cacheFile).value_or(std::vector<std::byte>{});
 
         VkPipelineCacheCreateInfo cacheCreateInfo{
@@ -993,7 +983,7 @@ namespace Vulkyrie {
     }
 
     void VulkanContext::savePipelineCache() {
-        if (VK_NULL_HANDLE == mVkPipelineCache || !mDeviceCreationInfo.DirectorySettings.CacheDirectory.has_value()) {
+        if (VK_NULL_HANDLE == mVkPipelineCache || mDeviceCreationInfo.Directories.Cache.empty()) {
             return;
         }
 
@@ -1017,7 +1007,7 @@ namespace Vulkyrie {
             return;
         }
 
-        const std::filesystem::path &directory = *mDeviceCreationInfo.DirectorySettings.CacheDirectory;
+        const std::filesystem::path &directory = mDeviceCreationInfo.Directories.Cache;
 
         // Written under its own name and then renamed, so that the cache file is always complete, even if two copies of the app close at once.
         const std::filesystem::path tempFile = directory / std::format("{}.{}.tmp", PIPELINE_CACHE_FILE_NAME, UUID{}.GetUUID());
@@ -1040,100 +1030,6 @@ namespace Vulkyrie {
             VWARN("Failed to save the Vulkan pipeline cache in {}", directory.string());
             std::filesystem::remove(tempFile, error);
         }
-    }
-
-    StatusCode VulkanContext::createGraphicsPipeline() {
-        // One file with both entry points.
-        const std::optional<std::vector<std::byte>> shaderBytes = ReadBytesFromFile("assets/shaders/triangle.spv");
-
-        if (!shaderBytes.has_value()) {
-            VFATAL("Failed to read critical shader files. The application cannot start.");
-            return StatusCode::FailedToReadSpirvShader;
-        }
-
-        // Try to create the vertex shader module.
-        const ShaderBlob vertexShaderBlob{
-            .Bytes = *shaderBytes,
-            .Stage = ShaderStage::Vertex,
-            .EntryPoint = "vertexMain",
-        };
-
-        const auto expectedVertexShaderModule = CreateShaderModule("TriangleVertexShaderModule", vertexShaderBlob);
-
-        if (!expectedVertexShaderModule.has_value()) {
-            return expectedVertexShaderModule.error();
-        }
-
-        // Try to create fragment shader module.
-        const ShaderBlob fragmentShaderBlob{
-            .Bytes = *shaderBytes,
-            .Stage = ShaderStage::Fragment,
-            .EntryPoint = "fragmentMain",
-        };
-
-        const auto expectedFragmentShaderModule = CreateShaderModule("TriangleFragmentShaderModule", fragmentShaderBlob);
-
-        if (!expectedFragmentShaderModule.has_value()) {
-            // Destroy the vertex shader module if we failed to create the fragment shader module.
-            DestroyShaderModule(*expectedVertexShaderModule);
-
-            return expectedFragmentShaderModule.error();
-        }
-
-        mVertexShaderModule = *expectedVertexShaderModule;
-        mFragmentShaderModule = *expectedFragmentShaderModule;
-
-        const ShaderKey vKey{ .SourceHash = 1, .ShaderStage = ShaderStage::Vertex, .ShaderTarget = ShaderTarget::SpirV };
-        const ShaderKey fKey{ .SourceHash = 1, .ShaderStage = ShaderStage::Fragment, .ShaderTarget = ShaderTarget::SpirV };
-
-        const GraphicsPipelineDescriptor pipelineDescriptor{
-            .TaskShader = {},
-            .MeshShader = {},
-            .VertexShader = vKey,
-            .TessellationControlShader = {},
-            .TessellationEvaluationShader = {},
-            .FragmentShader = fKey,
-            .Topology = PrimitiveTopology::TriangleList,
-            .PatchControlPoints = 0,
-            .Raster = {
-                .DepthBiasConstant = 0.0f,
-                .DepthBiasSlope = 0.0f,
-                .Cull = CullMode::Back,
-                .FrontFace = FrontFace::CounterClockwise,
-                .FillMode = PolygonFillMode::Fill,
-                .DepthClamp = false,
-                .DepthBiasEnabled = false,
-            },
-            .DepthStencil = {
-                .DepthTest = true,
-                .DepthWrite = true,
-                .DepthCompare = CompareOp::GreaterEqual,
-                .StencilTest = false,
-            },
-            .Blends = {},
-            .RenderTargetLayout = {
-                .ColorFormats = { Format::BGRA8Unorm },
-                .ColorCount = 1,
-                .DepthFormat = Format::D32Float,
-                .Samples = SampleCount::X1, 
-            }, 
-            .PushConstantBytes = 0,
-        };
-
-        const std::array<VulkanShaderModule, 2> shaderStages{
-            *expectedVertexShaderModule,
-            *expectedFragmentShaderModule,
-        };
-        const auto expectedPipeline = CreateGraphicsPipeline("TriangleGraphicsPipeline", pipelineDescriptor, shaderStages);
-
-        if (!expectedPipeline.has_value()) {
-            VWARN("Failed to create graphics pipeline.");
-            return expectedPipeline.error();
-        }
-
-        mGraphicsPipeline = *expectedPipeline;
-
-        return StatusCode::Successful;
     }
 
     void VulkanContext::destroySurface() {

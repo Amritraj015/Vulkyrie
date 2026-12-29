@@ -56,8 +56,13 @@ namespace {
     };
 
     /** @brief Returns the cache folder that the renderer is told to use. */
-    [[nodiscard]] std::optional<std::filesystem::path> cacheDirectoryFor(const ApplicationSettings &settings) {
-        return MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).DirectorySettings.CacheDirectory;
+    [[nodiscard]] std::filesystem::path cacheDirectoryFor(const ApplicationSettings &settings) {
+        return MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).Directories.Cache;
+    }
+
+    /** @brief Returns the shader folder that the renderer is told to use. */
+    [[nodiscard]] std::filesystem::path shaderDirectoryFor(const ApplicationSettings &settings) {
+        return MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).Directories.Shaders;
     }
 
 } // namespace
@@ -133,6 +138,26 @@ TEST_CASE("MakeDeviceCreationInfo - keeps the application's own cache folder", "
     settings.DirectorySettings.CacheDirectory = "somewhere/else";
 
     REQUIRE(cacheDirectoryFor(settings) == std::filesystem::path{ "somewhere/else" });
+}
+
+TEST_CASE("MakeDeviceCreationInfo - an application can turn the cache off with an empty folder", "[application]") {
+    ApplicationSettings settings = MakeSettings();
+    settings.DirectorySettings.CacheDirectory = std::filesystem::path{};
+
+    REQUIRE(cacheDirectoryFor(settings).empty());
+}
+
+TEST_CASE("MakeDeviceCreationInfo - looks for shaders beside the executable, whatever the working directory is", "[application]") {
+    REQUIRE(shaderDirectoryFor(MakeSettings()) == Platform::GetExecutableDirectory() / "assets" / "shaders");
+    REQUIRE(shaderDirectoryFor(MakeSettings()).is_absolute());
+}
+
+TEST_CASE("MakeDeviceCreationInfo - keeps the application's own shader folder, and its cache folder doesn't change", "[application]") {
+    ApplicationSettings settings = MakeSettings();
+    settings.DirectorySettings.ShaderDirectory = "my/shaders";
+
+    REQUIRE(shaderDirectoryFor(settings) == std::filesystem::path{ "my/shaders" });
+    REQUIRE(cacheDirectoryFor(settings) == cacheDirectoryFor(MakeSettings()));
 }
 
 #if defined(VE_DEBUG)

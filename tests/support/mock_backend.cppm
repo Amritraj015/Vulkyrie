@@ -162,8 +162,17 @@ export namespace Vulkyrie::RendererTests {
         /** @brief If not empty, the size every swapchain gets, whatever it asks for, as when the window system decides. */
         Extent2D ImposedSize{};
 
+        /** @brief The format every new swapchain gets. */
+        Format SwapchainFormat = Format::BGRA8Unorm;
+
+        /** @brief Makes `MockContext::CreateGraphicsPipeline` fail. */
+        bool FailCreatePipeline = false;
+
         /** @brief What each image from `MockContext::CreateImage` was created with, in order. */
         std::vector<TextureDescriptor> CreatedImages;
+
+        /** @brief What each pipeline from `MockContext::CreateGraphicsPipeline` was created with, in order. Build them on one thread. */
+        std::vector<GraphicsPipelineDescriptor> CreatedPipelines;
 
         /** @brief The VSync setting of the swapchain. */
         bool VSync = false;
@@ -296,9 +305,13 @@ export namespace Vulkyrie::RendererTests {
         }
 
         [[nodiscard]] std::expected<MockPipeline, StatusCode>
-        CreateGraphicsPipeline(std::string_view name, const GraphicsPipelineDescriptor &, std::span<const MockShaderModule> shaderModules) {
-            if (FailingNames.contains(name)) {
+        CreateGraphicsPipeline(std::string_view name, const GraphicsPipelineDescriptor &descriptor, std::span<const MockShaderModule> shaderModules) {
+            if (FailingNames.contains(name) || (nullptr != pDisplay && pDisplay->FailCreatePipeline)) {
                 return std::unexpected(StatusCode::FailedToCreateVulkanGraphicsPipeline);
+            }
+
+            if (nullptr != pDisplay) {
+                pDisplay->CreatedPipelines.push_back(descriptor);
             }
 
             return createPipeline(name, shaderModules);
@@ -573,9 +586,9 @@ export namespace Vulkyrie::RendererTests {
             return mExtents;
         }
 
-        /** @brief Returns the format of the images, which never changes. */
+        /** @brief Returns the format of the images, or `Format::Undefined` before the first size was accepted. */
         [[nodiscard]] Format ImageFormat() const noexcept {
-            return Format::BGRA8Unorm;
+            return mFormat;
         }
 
         /** @brief Returns the number of images, which never changes. */
@@ -634,10 +647,12 @@ export namespace Vulkyrie::RendererTests {
             }
 
             mExtents = extents;
+            mFormat = Format::BGRA8Unorm;
             mVSync = vsync;
 
             if (nullptr != pDisplay) {
                 pDisplay->VSync = vsync;
+                mFormat = pDisplay->SwapchainFormat;
 
                 if (0 != pDisplay->ImposedSize.Width) {
                     mExtents = pDisplay->ImposedSize;
@@ -652,6 +667,9 @@ export namespace Vulkyrie::RendererTests {
 
         /** @brief The size last accepted by `Recreate`. */
         Extent2D mExtents{};
+
+        /** @brief What `ImageFormat` returns. */
+        Format mFormat{ Format::Undefined };
 
         /** @brief Position of the image `Acquire` hands out next. */
         u32 mNextImage = 0;

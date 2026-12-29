@@ -3,6 +3,8 @@
 #include <catch2/generators/catch_generators.hpp>
 
 import std;
+import tests.core.temporary_directory;
+import tests.renderer.shaders.shader_test_support;
 import tests.support.mock_backend;
 import vulkyrie.core.graphics_api;
 import vulkyrie.core.status_codes;
@@ -11,11 +13,13 @@ import vulkyrie.core.types.application_types;
 import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.renderer_impl;
 import vulkyrie.rhi.formats;
+import vulkyrie.rhi.pipeline_types;
 import vulkyrie.rhi.resource_types;
 import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::RendererTests;
+using Vulkyrie::Tests::TemporaryDirectory;
 
 namespace Vulkyrie::RendererTests {
 
@@ -28,15 +32,17 @@ namespace Vulkyrie::RendererTests {
     struct RecordedTriangle final {
         static inline const MockCommandList *sList{ nullptr };
         static inline bool sPresents{ false };
+        static inline u32 sPipeline{ 0 };
         static inline u32 sColorImage{ 0 };
         static inline u32 sDepthImage{ 0 };
         static inline u32 sEndsWhileRecording{ 0 };
     };
 
     /** @brief Stands in for the Vulkan backend's function. The renderer finds it through the types of its arguments. */
-    void RecordTriangle(bool presents, MockCommandList &list, MockContext &, const MockImage &colorImage, const MockImage &depthImage) {
+    void RecordTriangle(bool presents, MockCommandList &list, const MockPipeline &pipeline, const MockImage &colorImage, const MockImage &depthImage) {
         RecordedTriangle::sList = &list;
         RecordedTriangle::sPresents = presents;
+        RecordedTriangle::sPipeline = pipeline.Id;
         RecordedTriangle::sColorImage = colorImage.Id;
         RecordedTriangle::sDepthImage = depthImage.Id;
         RecordedTriangle::sEndsWhileRecording = list.Ends;
@@ -68,6 +74,17 @@ namespace {
         info.WindowHandle = WindowHandle{ nullptr, &display };
         info.FramebufferSize = Extent2D{ 640, 480 };
         info.Headless = true;
+
+        return info;
+    }
+
+    /** @brief Writes shader files with the triangle's names, and tells a renderer to load them.
+     * @param info The renderer's settings.
+     * @param directory Where the files go. The renderer reads them once, in `InitializeContext`.
+     * @returns The settings with the shader folder. */
+    [[nodiscard]] DeviceCreationInfo withTriangleShaders(DeviceCreationInfo info, const TemporaryDirectory &directory) {
+        directory.Write("triangle.spv", CompiledShader({ { kVertex, "vertexMain" }, { kFragment, "fragmentMain" } }));
+        info.Directories.Shaders = directory.Path();
 
         return info;
     }
@@ -114,8 +131,9 @@ TEMPLATE_TEST_CASE("RendererImpl - waits for the slot's last frame, acquires, su
 }
 
 TEST_CASE("RendererImpl - ends the frame's list before submitting it", "[renderer]") {
+    const TemporaryDirectory shaders;
     MockDisplay display;
-    RendererImpl<MockTriangleBackend> renderer{ windowedInfo(display) };
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
     REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
 
     for (u32 frame = 0; frame < 4; ++frame) {
@@ -376,10 +394,11 @@ TEST_CASE("RendererImpl - submits without a window, but acquires and presents no
 }
 
 TEST_CASE("RendererImpl - without a window, draws every frame into its own image", "[renderer]") {
+    const TemporaryDirectory shaders;
     MockDisplay display;
 
     {
-        RendererImpl<MockTriangleBackend> renderer{ headlessInfo(display) };
+        RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(headlessInfo(display), shaders) };
         REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
         REQUIRE(eventsOf(display) == Events{ "CreateImage(1)", "CreateImage(2)" });
 
@@ -485,4 +504,119 @@ TEST_CASE("RendererImpl - without a window, doesn't start if either image can't 
 
         REQUIRE(display.Events == Events{ "DestroyImage(1)" });
     }
+}
+
+TEST_CASE("RendererImpl - builds the triangle's pipeline once, for the images it draws into", "[renderer]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    display.SwapchainFormat = Format::RGBA8Unorm;
+
+    const bool headless = GENERATE(true, false);
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(headless ? headlessInfo(display) : windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    for (u32 width = 100; width < 104; ++width) {
+        renderer.OnFrameBufferResized(Extent2D{ width, 200 });
+        REQUIRE(renderer.Render() == FrameResult::Rendered);
+        REQUIRE(RecordedTriangle::sPipeline != 0);
+    }
+
+    REQUIRE(display.CreatedPipelines.size() == 1);
+
+    const GraphicsPipelineDescriptor &pipeline = display.CreatedPipelines.front();
+    REQUIRE(pipeline.RenderTargetLayout.ColorCount == 1);
+    REQUIRE(pipeline.RenderTargetLayout.ColorFormats[0] == (headless ? Format::BGRA8Unorm : Format::RGBA8Unorm));
+    REQUIRE(pipeline.RenderTargetLayout.DepthFormat == Format::D32Float);
+    REQUIRE(pipeline.DepthStencil.DepthTest);
+    REQUIRE(pipeline.DepthStencil.DepthWrite);
+}
+
+TEST_CASE("RendererImpl - doesn't start without the triangle's shaders", "[renderer]") {
+    const TemporaryDirectory directory;
+    MockDisplay display;
+    DeviceCreationInfo info = GENERATE(true, false) ? headlessInfo(display) : windowedInfo(display);
+
+    SECTION("no shader folder is given") {
+        RendererImpl<MockTriangleBackend> renderer{ info };
+        REQUIRE(renderer.InitializeContext() == StatusCode::ShaderNotFound);
+    }
+
+    SECTION("the folder doesn't exist") {
+        info.Directories.Shaders = directory.Path() / "missing";
+        RendererImpl<MockTriangleBackend> renderer{ info };
+        REQUIRE(renderer.InitializeContext() == StatusCode::FailedToLoadSpirvShaders);
+        REQUIRE(display.Events.empty());
+    }
+
+    SECTION("the folder has only other shaders") {
+        directory.Write("other.spv", CompiledShader({ { kVertex, "vertexMain" }, { kFragment, "fragmentMain" } }));
+        info.Directories.Shaders = directory.Path();
+        RendererImpl<MockTriangleBackend> renderer{ info };
+        REQUIRE(renderer.InitializeContext() == StatusCode::ShaderNotFound);
+    }
+
+    SECTION("one of the two is missing") {
+        directory.Write("triangle.spv", CompiledShader({ { kVertex, "vertexMain" } }));
+        info.Directories.Shaders = directory.Path();
+        RendererImpl<MockTriangleBackend> renderer{ info };
+        REQUIRE(renderer.InitializeContext() == StatusCode::ShaderNotFound);
+    }
+
+    REQUIRE(display.CreatedPipelines.empty());
+}
+
+TEST_CASE("RendererImpl - doesn't start if the triangle's pipeline can't be built", "[renderer]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    display.FailCreatePipeline = true;
+
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(GENERATE(true, false) ? headlessInfo(display) : windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::FailedToCreateVulkanGraphicsPipeline);
+}
+
+TEST_CASE("RendererImpl - never draws with a pipeline for another format, and tries again until it has the right one", "[renderer]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+
+    const u32 firstPipeline = RecordedTriangle::sPipeline;
+    REQUIRE(display.CreatedPipelines.size() == 1);
+
+    // As when the window moves to a display with other formats.
+    display.SwapchainFormat = Format::RGBA8Unorm;
+    display.FailCreatePipeline = true;
+    renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
+
+    for (u32 frame = 0; frame < 3; ++frame) {
+        CAPTURE(frame);
+        REQUIRE(renderer.Render() == FrameResult::Skipped);
+        REQUIRE(display.SubmittedLists.size() == 1);
+    }
+
+    display.FailCreatePipeline = false;
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(display.SubmittedLists.size() == 2);
+    REQUIRE(display.CreatedPipelines.size() == 2);
+    REQUIRE(display.CreatedPipelines.back().RenderTargetLayout.ColorFormats[0] == Format::RGBA8Unorm);
+    REQUIRE(RecordedTriangle::sPipeline != firstPipeline);
+}
+
+TEST_CASE("RendererImpl - a window that starts hidden gets its pipeline when it is shown", "[renderer]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    DeviceCreationInfo info = withTriangleShaders(windowedInfo(display), shaders);
+    info.FramebufferSize = Extent2D{ 0, 0 };
+
+    RendererImpl<MockTriangleBackend> renderer{ info };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+    REQUIRE(renderer.Render() == FrameResult::Skipped);
+    REQUIRE(display.CreatedPipelines.empty());
+
+    renderer.OnFrameBufferResized(Extent2D{ 640, 480 });
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(display.CreatedPipelines.size() == 1);
+    REQUIRE(display.CreatedPipelines.front().RenderTargetLayout.ColorFormats[0] == Format::BGRA8Unorm);
+    REQUIRE(RecordedTriangle::sPipeline != 0);
 }

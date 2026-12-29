@@ -44,10 +44,9 @@ namespace {
             info.ValidationSettings.Enabled = enableValidation;
             mContext.emplace(info);
 
-            SkipWithoutGpu(mContext->Initialize());
-
-            // Without the triangle's shaders in the working directory, Initialize stops at the pipeline. The queues exist by then.
-            REQUIRE(VK_NULL_HANDLE != mContext->Device());
+            const StatusCode status = mContext->Initialize();
+            SkipWithoutGpu(status);
+            REQUIRE(StatusCode::Successful == status);
             REQUIRE(VK_NULL_HANDLE != mContext->GraphicsQueue().Handle());
         }
 

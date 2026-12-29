@@ -67,10 +67,9 @@ namespace {
             info.ValidationSettings.Enabled = true;
             mContext.emplace(info);
 
-            SkipWithoutGpu(mContext->Initialize());
-
-            // Without the triangle's shaders in the working directory, Initialize stops at the pipeline. The device exists by then.
-            REQUIRE(VK_NULL_HANDLE != mContext->Device());
+            const StatusCode status = mContext->Initialize();
+            SkipWithoutGpu(status);
+            REQUIRE(StatusCode::Successful == status);
         }
 
         VE_DELETE_MOVE_AND_COPY(ResourceTestDevice);

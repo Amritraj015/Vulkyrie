@@ -16,9 +16,9 @@ come from a cache that survives restarts.
 
 | Action | Files |
 |---|---|
-| Add | `cmake/Shaders.cmake`, `engine/renderer/shaders/triangle.slang`, `engine/renderer/shaders/shader_library.{cppm,cpp}`, `engine/renderer/math/projection.cppm`, `tests/src/support/golden_image.{cppm,cpp}` ([golden images](../testing.md#golden-images)) |
+| Add | `cmake/Shaders.cmake`, `engine/renderer/shaders/triangle.slang`, `engine/renderer/shaders/shader_library.{cppm,cpp}`, `engine/renderer/math/projection.cppm`, `tests/src/support/{golden_image.{cppm,cpp},stb_image_write.cpp}` ([golden images](../testing.md#golden-images)) |
 | Change | `engine/vulkan/vulkan_{types,context,pipeline_builder}.*`, `engine/rhi/{backend_concepts,resource_types,shader_types,pipeline_types}.cppm`, `engine/renderer/common/{shader_module_cache,pipeline_cache,device}.cppm`, the mocks, `vcpkg.json` |
-| Delete | The checked-in `.spv` files, the shader copy steps at the end of `editor/CMakeLists.txt` and `tests/CMakeLists.txt`, `triangle.slang` in the sandbox, `engine/renderer/shaders/glsl/` (ask Raj first, who keeps old shaders for reference), `shader_compiler.{cppm,cpp}` (its job moves to the `shader_compiler` library in phase 7) |
+| Delete | The checked-in `.spv` files, the shader copy steps at the end of `editor/CMakeLists.txt` and `tests/CMakeLists.txt`, `triangle.slang` in the sandbox, `engine/renderer/shaders/glsl/`, `shader_compiler.{cppm,cpp}` (its job moves to the `shader_compiler` library in phase 7) |
 
 ## Steps
 
@@ -233,9 +233,8 @@ What is saved is the driver's own cache, `VkPipelineCache`, so this belongs to `
 
 - **A renderer that is given no cache folder saves nothing.** Tests create one directly from a `DeviceCreationInfo`, so they
   never touch the user's files.
-- `Platform::GetExecutableDirectory()` returns the folder of the running program, wherever it was started from. [Step
-  11](#11-rebuild-the-triangle-through-these-calls) should load the shaders from there too: today they are found only if the app
-  is started from its own folder.
+- `Platform::GetExecutableDirectory()` returns the folder of the running program, wherever it was started from. The shaders
+  are loaded from there too, from [step 11](#11-rebuild-the-triangle-through-these-calls) on.
 
 ### 10. Y up and reversed depth
 
@@ -268,13 +267,31 @@ The picture on screen must stay exactly the same.
 
 ### 11. Rebuild the triangle through these calls
 
-Take the pipeline's colour format from `mSwapchain->ImageFormat()`. The swapchain may choose `RGBA8Unorm` where the
-window system doesn't offer `BGRA8Unorm`, and [the two must match when
-drawing](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDraw.html).
+**Status: done**, 2026-12-28.
 
-Keep the depth test and depth writes on, with `GreaterEqual`: they are what lets a test notice a wrong clear value.
+`RendererImpl::createTrianglePipeline()` finds `triangle.vertexMain` and `triangle.fragmentMain` in the shader library and gets
+the pipeline from `PipelineCache<B>`. It exists only until the frame graph has real passes, and it does nothing on a backend
+that isn't Vulkan.
 
-Then delete the context's own shader modules, pipeline and `createGraphicsPipeline()`.
+- **The shader folder is a setting,** `DirectorySettings::ShaderDirectory`. If an application doesn't set it,
+  `MakeDeviceCreationInfo` uses `assets/shaders/` beside the executable, so an app can be started from any folder.
+- The renderer gets both folders in `DeviceCreationInfo::Directories`, a `DeviceDirectories`. Its paths aren't optional: the
+  defaults have been filled in by then. **An empty path means "none".** Without a shader folder nothing is loaded, which is
+  what a renderer that draws nothing, such as most tests, needs.
+- `InitializeContext` loads the shaders before anything that needs them. If that fails, or if the triangle isn't in the folder,
+  the renderer doesn't start, and the log names the folder: `main` only returns an exit code.
+- Take the pipeline's colour format from `mSwapchain->ImageFormat()`, or `BGRA8Unorm` if headless. The swapchain may choose
+  `RGBA8Unorm` where the window system doesn't offer `BGRA8Unorm`, and [the two must match when
+  drawing](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDraw.html).
+- **So ask for the pipeline again after every `Recreate`.** The format can change when the window moves to another display. It is
+  also unknown until the first `Recreate` of a window that starts hidden: before that, `ImageFormat()` is `Undefined`. If the
+  format is the same, this is one lookup in the pipeline cache.
+- **In `updateSwapchain`, clear `mSwapchainDirty` only after the pipeline exists.** If it is cleared earlier and the pipeline
+  can't be built, only that frame is skipped. The next one draws with the pipeline for the old format.
+- Keep the depth test and depth writes on, with `GreaterEqual`: they are what lets a test notice a wrong clear value.
+- Then delete the context's own shader modules, pipeline and `createGraphicsPipeline()`.
+- `VulkanContext::Initialize()` now succeeds without any shaders, so the tests that use a context directly check for
+  `Successful`.
 
 ## Common mistakes
 
@@ -299,6 +316,7 @@ Then delete the context's own shader modules, pipeline and `createGraphicsPipeli
 
 | File | Covers |
 |---|---|
+| `tests/src/renderer/common/device_tests.cpp` | Bug 16: which limits decide how much memory a device takes |
 | `tests/src/renderer/common/pipeline_cache_tests.cpp` | Hit, miss, two descriptions with the same hash, failure retried, modules passed in the builder's order, `PreCompile` with 1 to 16 workers |
 | `tests/src/renderer/common/shader_module_cache_tests.cpp` | Hit, miss, unknown key, failure retried, deletion goes through the queue |
 | `tests/src/renderer/shaders/shader_library_tests.cpp` | Finds entry points; every stage; missing folder; broken files; key changes with contents; a second `Load` is refused |
@@ -306,20 +324,23 @@ Then delete the context's own shader modules, pipeline and `createGraphicsPipeli
 | `tests/src/rhi/pipeline_types_tests.cpp` | Every field of a pipeline description changes its hash and what it equals |
 | `tests/src/rhi/resource_types_tests.cpp` | Bug 15; every field of a description changes its hash |
 | `tests/src/vulkan/pipeline_cache_file_tests.cpp` | Header check: wrong size, vendor, device, UUID, version, short file. `[gpu]`: the second start loads the first one's pipelines; an unchanged cache isn't written again; an unusable file is replaced; a failed save leaves no file behind |
-| `tests/src/application/device_creation_info_tests.cpp` | Which cache folder is chosen, in Debug and in Release |
+| `tests/src/application/device_creation_info_tests.cpp` | Which cache folder is chosen, in Debug and in Release; which shader folder is chosen |
+| `tests/src/renderer/renderer_impl_tests.cpp` | The triangle's pipeline is built once, for the format of the images; a failed one is tried again and the old one isn't used; a window that starts hidden; missing shaders |
+| `tests/src/support/golden_image_tests.cpp` | How pictures are compared, the tolerances, and saving and loading a PNG |
 | `tests/src/platform/platform_tests.cpp` | The executable's folder |
 | `tests/src/vulkan/buffer_conversion_tests.cpp` | Each buffer usage sets its own Vulkan flag |
 | `tests/src/vulkan/command_list_tests.cpp` | `SetViewport` flips Y and stays inside the given area |
-| `tests/src/vulkan/headless_tests.cpp` `[gpu]` | Every pixel of the triangle: the same picture before and after step 10 |
+| `tests/src/vulkan/headless_tests.cpp` `[gpu]` | Every pixel of the triangle: the same picture before and after step 10; the golden image |
 | `tests/src/vulkan/resource_tests.cpp` `[gpu]` | Create and destroy every type; mapped memory works; `GpuVram` returns to zero; threads that build pipelines at once share a layout |
-| Golden image | `triangle.png` |
+| Golden image | `triangle.png`, 256×192 |
 
 ## Done when
 
-- [ ] No `vkCreate*` or `vmaCreate*` remains outside `VulkanContext::Create*`, apart from the instance, device,
-      swapchain, command pools and the pipeline builder
-- [ ] No `.spv` file is in git, and editing a shader rebuilds only what uses it
-- [ ] The temporary shader copy steps are gone from `editor/CMakeLists.txt` and `tests/CMakeLists.txt`, and the editor
+- [x] No `vkCreate*` or `vmaCreate*` remains outside `VulkanContext::Create*`, apart from what `VulkanContext::Initialize` sets up
+      once, the queues' timeline semaphores, the swapchain, the command pools and the pipeline builder
+- [x] No `.spv` file is in git, and editing a shader rebuilds only what uses it
+- [x] The temporary shader copy steps are gone from `editor/CMakeLists.txt` and `tests/CMakeLists.txt`, and the editor
   still starts
-- [ ] The second start loads its pipelines from the cache file
-- [ ] With validation on, the log reports no leaked objects at shutdown
+- [x] The second start loads its pipelines from the cache file
+- [x] With validation on, the log reports no leaked objects at shutdown
+- [x] [Bug 16](../known-bugs.md#16-the-transient-registry-reserves-17-mb) is fixed: creating a device takes 25 KB, not 17 MB
