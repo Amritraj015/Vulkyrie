@@ -28,6 +28,94 @@ namespace {
         return std::ranges::find(order, name) != order.end();
     }
 
+    /** @brief A resource that writes down every barrier planned for it. The mock command list prints only layouts or stages. */
+    struct LoggedResource {
+    public:
+        struct Descriptor {
+        public:
+            std::vector<ResourceBarrier> *Log = nullptr;
+        };
+
+        void Acquire(const Descriptor &descriptor, ResourceLifetime, const FrameGraphContext<Backend> &) {
+            mLog = descriptor.Log;
+        }
+
+        void Release(const FrameGraphContext<Backend> &) {
+        }
+
+        void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<Backend> &) const {
+            mLog->push_back(barrier);
+        }
+
+    private:
+        std::vector<ResourceBarrier> *mLog = nullptr;
+    };
+
+    static_assert(HasAppendBarrier<LoggedResource, Backend>, "LoggedResource writes down its barriers.");
+
+    /** @brief How one pass uses the logged resource. Without a value, it doesn't read or write it. */
+    struct PassUsages {
+    public:
+        std::optional<ResourceUsage> Read;
+        std::optional<ResourceUsage> Write;
+    };
+
+    /** @brief One barrier: the usage it comes from and the one it goes to. */
+    using UsageChange = std::pair<ResourceUsage, ResourceUsage>;
+
+    /** @brief Runs a graph with one resource and returns the barriers planned for it, in order.
+     * @param created How the first pass writes the resource it creates.
+     * @param passes How each later pass uses it. */
+    [[nodiscard]] std::vector<UsageChange> PlanBarriers(const ResourceUsage &created, std::span<const PassUsages> passes) {
+        GraphFixture fixture;
+        std::vector<ResourceBarrier> log;
+        FrameGraphHandle<LoggedResource> resource;
+
+        struct PassData {
+        public:
+            FrameGraphHandle<LoggedResource> Resource;
+        };
+
+        fixture.Graph.AddPass<PassData>(
+            "Create",
+            [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Resource = builder.Create<LoggedResource>("Resource", { &log }, created);
+                resource = data.Resource;
+            },
+            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+        for (const PassUsages &pass : passes) {
+            fixture.Graph.AddPass<PassData>(
+                "Use",
+                [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                    if (pass.Read.has_value()) {
+                        resource = builder.Read(resource, *pass.Read);
+                    }
+                    if (pass.Write.has_value()) {
+                        resource = builder.Write(resource, *pass.Write);
+                    }
+
+                    data.Resource = resource;
+                    builder.MarkSideEffect();
+                },
+                [](const PassData &, FrameGraphPassContext<Backend> &) {});
+        }
+
+        fixture.Graph.Compile();
+        fixture.Graph.Execute(fixture.Frame);
+
+        std::vector<UsageChange> changes;
+        for (const ResourceBarrier &barrier : log) {
+            changes.emplace_back(barrier.Before, barrier.After);
+        }
+
+        return changes;
+    }
+
+    constexpr ResourceUsage COMPUTE_WRITE{ .Stages = PipelineStage::ComputeShader, .Access = AccessFlags::ShaderStorageWrite, .Layout = ImageLayout::General };
+    constexpr ResourceUsage COMPUTE_READ{ .Stages = PipelineStage::ComputeShader, .Access = AccessFlags::ShaderStorageRead, .Layout = ImageLayout::General };
+    constexpr ResourceUsage VERTEX_READ{ .Stages = PipelineStage::VertexShader, .Access = AccessFlags::ShaderStorageRead, .Layout = ImageLayout::General };
+
 } // namespace
 
 // ===========================================================================================
@@ -1194,12 +1282,13 @@ TEST_CASE("FrameGraph - Read-modify-write never transitions through undefined", 
     graph.Compile();
     graph.Execute(fixture.Frame);
 
-    // One batch, from the producer. The blend pass needs the resource in the layout it is already in, so it needs
-    // no transition at all. The read that `Write` registers to order the two passes carries an empty usage and
-    // must not surface here: as a transition it reads "move to no layout, then back", which on an explicit API
-    // means transitioning *from* undefined and discarding exactly what the blend was about to modify.
-    REQUIRE(fixture.BarrierBatches().size() == 1);
+    // The blend pass waits for the producer's writes, in the layout the target already has. The read that `Write`
+    // registers to order the two passes carries an empty usage and must not surface here: as a transition it reads
+    // "move to no layout, then back", which on an explicit API means transitioning *from* undefined and discarding
+    // exactly what the blend was about to modify.
+    REQUIRE(fixture.BarrierBatches().size() == 2);
     REQUIRE(fixture.BarrierBatches()[0] == "Batch(1):" + Transition(0, ImageLayout::Undefined, ImageLayout::ColorAttachment));
+    REQUIRE(fixture.BarrierBatches()[1] == "Batch(1):" + Transition(0, ImageLayout::ColorAttachment, ImageLayout::ColorAttachment));
 
     // Nor is it an access the resource type hears about: two writes, and no read anywhere in the graph.
     const MockTexture &texture = graph.GetResource(target);
@@ -1232,8 +1321,8 @@ TEST_CASE("FrameGraph - A real read alongside a write is still reported", "[fram
     graph.AddPass<PassData>(
         "ReadThenWrite",
         [&target](FrameGraph<Backend>::Builder &builder, PassData &data) {
-            (void)builder.Read(target, SAMPLED);
-            data.Target = builder.Write(target, ATTACHMENT);
+            (void)builder.Read(target, COMPUTE_READ);
+            data.Target = builder.Write(target, COMPUTE_WRITE);
             target = data.Target;
             builder.MarkSideEffect();
         },
@@ -1246,6 +1335,91 @@ TEST_CASE("FrameGraph - A real read alongside a write is still reported", "[fram
 
     REQUIRE(texture.PreReadCount == 1);
     REQUIRE(texture.PreWriteCount == 2);
+}
+
+TEST_CASE("FrameGraph - A write waits for an identical write", "[framegraph][barriers]") {
+    const std::array passes{ PassUsages{ .Write = COMPUTE_WRITE }, PassUsages{ .Write = COMPUTE_WRITE } };
+
+    REQUIRE(PlanBarriers(COMPUTE_WRITE, passes) == std::vector<UsageChange>{
+                                                       { ResourceUsage{}, COMPUTE_WRITE },
+                                                       { COMPUTE_WRITE, COMPUTE_WRITE },
+                                                       { COMPUTE_WRITE, COMPUTE_WRITE },
+                                                   });
+}
+
+TEST_CASE("FrameGraph - Repeating a read needs no barrier", "[framegraph][barriers]") {
+    const std::array passes{ PassUsages{ .Read = COMPUTE_READ }, PassUsages{ .Read = COMPUTE_READ }, PassUsages{ .Write = COMPUTE_WRITE } };
+
+    REQUIRE(PlanBarriers(COMPUTE_WRITE, passes) == std::vector<UsageChange>{
+                                                       { ResourceUsage{}, COMPUTE_WRITE },
+                                                       { COMPUTE_WRITE, COMPUTE_READ },
+                                                       { COMPUTE_READ, COMPUTE_WRITE },
+                                                   });
+}
+
+TEST_CASE("FrameGraph - Reads in different stages keep the barrier between them", "[framegraph][barriers]") {
+    const std::array passes{ PassUsages{ .Read = VERTEX_READ }, PassUsages{ .Read = COMPUTE_READ }, PassUsages{ .Write = COMPUTE_WRITE } };
+
+    // The last write waits only for the compute read. The barrier between the two reads is what makes it wait for the vertex read too.
+    REQUIRE(PlanBarriers(COMPUTE_WRITE, passes) == std::vector<UsageChange>{
+                                                       { ResourceUsage{}, COMPUTE_WRITE },
+                                                       { COMPUTE_WRITE, VERTEX_READ },
+                                                       { VERTEX_READ, COMPUTE_READ },
+                                                       { COMPUTE_READ, COMPUTE_WRITE },
+                                                   });
+}
+
+TEST_CASE("FrameGraph - Reading and writing one resource in a pass makes one barrier", "[framegraph][barriers]") {
+    constexpr ResourceUsage BOTH{ .Stages = PipelineStage::VertexShader | PipelineStage::ComputeShader,
+                                  .Access = AccessFlags::ShaderStorageRead | AccessFlags::ShaderStorageWrite,
+                                  .Layout = ImageLayout::General };
+
+    SECTION("The next pass waits for both") {
+        const std::array passes{ PassUsages{ .Read = VERTEX_READ, .Write = COMPUTE_WRITE }, PassUsages{ .Read = COMPUTE_READ } };
+
+        REQUIRE(PlanBarriers(COMPUTE_WRITE, passes) == std::vector<UsageChange>{
+                                                           { ResourceUsage{}, COMPUTE_WRITE },
+                                                           { COMPUTE_WRITE, BOTH },
+                                                           { BOTH, COMPUTE_READ },
+                                                       });
+    }
+
+    SECTION("Also if the read alone would need no barrier") {
+        const std::array passes{ PassUsages{ .Read = VERTEX_READ }, PassUsages{ .Read = VERTEX_READ, .Write = COMPUTE_WRITE } };
+
+        REQUIRE(PlanBarriers(COMPUTE_WRITE, passes) == std::vector<UsageChange>{
+                                                           { ResourceUsage{}, COMPUTE_WRITE },
+                                                           { COMPUTE_WRITE, VERTEX_READ },
+                                                           { VERTEX_READ, BOTH },
+                                                       });
+    }
+}
+
+TEST_CASE("FrameGraph - An access without a usage changes nothing", "[framegraph][barriers]") {
+    SECTION("The next access waits for the last declared one") {
+        const std::array passes{ PassUsages{ .Read = ResourceUsage{} }, PassUsages{ .Write = ResourceUsage{} }, PassUsages{ .Read = COMPUTE_READ } };
+
+        REQUIRE(PlanBarriers(COMPUTE_WRITE, passes) == std::vector<UsageChange>{
+                                                           { ResourceUsage{}, COMPUTE_WRITE },
+                                                           { COMPUTE_WRITE, COMPUTE_READ },
+                                                       });
+    }
+
+    SECTION("The first declared access is the first use") {
+        const std::array passes{ PassUsages{ .Read = COMPUTE_READ } };
+
+        REQUIRE(PlanBarriers(ResourceUsage{}, passes) == std::vector<UsageChange>{ { ResourceUsage{}, COMPUTE_READ } });
+    }
+
+    SECTION("In the same pass as a declared one, only that one counts") {
+        const std::array passes{ PassUsages{ .Read = ResourceUsage{}, .Write = COMPUTE_WRITE }, PassUsages{ .Read = COMPUTE_READ, .Write = ResourceUsage{} } };
+
+        REQUIRE(PlanBarriers(COMPUTE_WRITE, passes) == std::vector<UsageChange>{
+                                                           { ResourceUsage{}, COMPUTE_WRITE },
+                                                           { COMPUTE_WRITE, COMPUTE_WRITE },
+                                                           { COMPUTE_WRITE, COMPUTE_READ },
+                                                       });
+    }
 }
 
 // ===========================================================================================
@@ -1504,6 +1678,61 @@ TEST_CASE("FrameGraph - Taking over aliased storage emits a discard", "[framegra
     REQUIRE(fixture.BarrierBatches()[2] ==
             "Batch(2):" + Transition(1, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
                 Transition(2, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(SAMPLED.Stages));
+}
+
+TEST_CASE("FrameGraph - The first declared use of aliased storage waits for its last owner", "[framegraph][aliasing][barriers]") {
+    AliasingGraphFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
+    MockAliasedTextureHandle first, second;
+
+    struct PassData {
+        MockAliasedTextureHandle Texture;
+    };
+
+    const auto body = [](const PassData &, FrameGraphPassContext<AliasingBackend> &) {};
+
+    graph.AddPass<PassData>(
+        "Draw first",
+        [&first](FrameGraph<AliasingBackend>::Builder &builder, PassData &data) {
+            data.Texture = builder.Create<MockAliasedTexture>("First", MockTextureDescriptor{ 256, 256, "RGBA8" }, ATTACHMENT);
+            first = data.Texture;
+        },
+        body);
+
+    graph.AddPass<PassData>(
+        "Sample first",
+        [&first](FrameGraph<AliasingBackend>::Builder &builder, PassData &data) {
+            data.Texture = builder.Read(first, SAMPLED);
+            builder.MarkSideEffect();
+        },
+        body);
+
+    // Takes over the first texture's memory, but doesn't say how it uses it.
+    graph.AddPass<PassData>(
+        "Create second",
+        [&second](FrameGraph<AliasingBackend>::Builder &builder, PassData &data) {
+            data.Texture = builder.Create<MockAliasedTexture>("Second", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            second = data.Texture;
+        },
+        body);
+
+    graph.AddPass<PassData>(
+        "Draw second",
+        [&second](FrameGraph<AliasingBackend>::Builder &builder, PassData &data) {
+            data.Texture = builder.Write(second, ATTACHMENT);
+            builder.MarkSideEffect();
+        },
+        body);
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(graph.GetAliasingReport().BlockCount == 1);
+
+    REQUIRE(fixture.BarrierBatches().size() == 3);
+    REQUIRE(fixture.BarrierBatches()[0] == "Batch(1):" + Transition(0, ImageLayout::Undefined, ImageLayout::ColorAttachment));
+    REQUIRE(fixture.BarrierBatches()[1] == "Batch(1):" + Transition(0, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly));
+    REQUIRE(fixture.BarrierBatches()[2] == "Batch(1):" + Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(SAMPLED.Stages));
 }
 
 TEST_CASE("FrameGraph - The plan's offsets reach the backend at acquire time", "[framegraph][aliasing]") {

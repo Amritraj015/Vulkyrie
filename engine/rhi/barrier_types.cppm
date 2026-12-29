@@ -109,6 +109,18 @@ export namespace Vulkyrie {
         return 0 != (static_cast<u32>(a) & static_cast<u32>(b));
     }
 
+    /** @brief Every access that writes. A new flag that writes must be added here, or `IsWriteAccess` misses it. */
+    inline constexpr AccessFlags kWriteAccessFlags = AccessFlags::ShaderStorageWrite | AccessFlags::ColorAttachmentWrite |
+                                                     AccessFlags::DepthStencilAttachmentWrite | AccessFlags::TransferWrite | AccessFlags::HostWrite |
+                                                     AccessFlags::AccelerationStructureWrite | AccessFlags::MemoryWrite;
+
+    /** @brief Tells whether any of the accesses writes. The next access must wait for a write, even if it does exactly the same.
+     * @param access The accesses to check.
+     * @returns True if at least one of them writes. */
+    [[nodiscard]] VE_INLINE constexpr bool IsWriteAccess(AccessFlags access) noexcept {
+        return HasFlag(access, kWriteAccessFlags);
+    }
+
     /** @brief The layout an image must be in for an access. Not a flag set - an image is in exactly one layout.
      *
      * `Undefined` doubles as "no layout requirement", which is what a buffer access and an unspecified usage both
@@ -148,6 +160,10 @@ export namespace Vulkyrie {
 
     static_assert(sizeof(ResourceUsage) == 12, "ResourceUsage is expected to pack into 12 bytes.");
     static_assert(std::is_trivially_copyable_v<ResourceUsage>, "ResourceUsage must be trivially copyable.");
+
+    // Uses the defaulted `operator==` here, so the module defines it: GCC 16 crashes when a plain file that imports this
+    // module is the first to need it.
+    static_assert(ResourceUsage{} == ResourceUsage{});
 
     /** @brief A single transition the backend must emit before a pass runs. The frame graph batches these so that
      * execution makes one `EmitBarriers` call per pass rather than one per resource. */

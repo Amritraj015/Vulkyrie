@@ -324,6 +324,9 @@ namespace Vulkyrie {
             /** @brief Barriers: the usage each entry is currently in, indexed by entry. */
             std::vector<ResourceUsage> mCurrentUsages;
 
+            /** @brief Barriers: the entries the current pass uses and everything it does with each, one element per entry. */
+            std::vector<std::pair<u32, ResourceUsage>> mPassUsages;
+
             /** @brief Lifetimes: how many entries die at each execution position, which the release ranges prefix-sum. */
             std::vector<u32> mReleaseCounts;
 

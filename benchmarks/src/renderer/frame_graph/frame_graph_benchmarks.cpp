@@ -145,7 +145,7 @@ namespace {
      * @param graph The graph to populate.
      * @param sink Accumulator the pass bodies write to, keeping their work from being optimized away.
      * @param passCount Producer passes to declare, one output texture each.
-     * @param writeUsage How each pass uses the texture it creates. Without usages, only textures that take over another's memory get a barrier.
+     * @param writeUsage How each pass uses the texture it creates. Without usages, the graph plans no barriers.
      * @param readUsage How each pass uses the textures it reads. */
     void DeclareSyntheticGraph(
         FrameGraph<Backend> &graph, u64 &sink, u32 passCount = PASS_COUNT, const ResourceUsage &writeUsage = {}, const ResourceUsage &readUsage = {}) {

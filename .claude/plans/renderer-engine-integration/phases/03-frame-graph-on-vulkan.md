@@ -152,6 +152,8 @@ the same commit.** Over the phase, the concept gains:
 
 ### 3. Barriers between writes
 
+**Status: done**, 2026-12-29.
+
 Three fixes in `buildBarriers`:
 
 1. **Skip a barrier only if the usage stays the same and doesn't write**
@@ -711,8 +713,8 @@ Everything not listed stays as it is.
 
 - **Before step 2,** add a compile row and an execute row whose resources declare usages, and write down their numbers.
   **Done**, 2026-12-29: the two "with usages" rows, and [the numbers](#numbers-before-step-2). The other rows declare no
-  usages, so the only barriers they plan are for textures that take over another's memory. After step 2 the resource
-  type gets `AppendBarrier`, or the new work isn't measured.
+  usages, so the only barriers they plan are for textures that take over another's memory, and from step 3 on they plan
+  none. After step 2 the resource type gets `AppendBarrier`, or the new work isn't measured.
 - Delete "Record + Submit (serial)", which is `Execute`. Rename "Record + Submit (parallel)" to "RecordParallel".
 - Run the frame graph benchmarks before and after, in Release. `Compile` shouldn't get slower by more than a few
   percent.
@@ -756,6 +758,23 @@ isn't here stayed within 4%, which is less than two runs of the same code differ
 
 `Execute` now turns each planned barrier into one that names a real image, which takes 7 to 8 ns: 37 barriers in the
 first graph, 80 in the second.
+
+#### Numbers after step 3
+
+Step 2 and step 3 run in turn, six times each. The computer was in use, so runs of the same code differ by 5 to 25%,
+and by more in a few rows. A row that isn't here changed by less than that.
+
+| Row | Before | After |
+|---|---|---|
+| Compile 41 passes / 41 resources | 4.87 µs | 4.39 µs |
+| Compile 41 passes / 41 resources, with usages | 4.98 µs | 5.32 µs |
+| Compile only, 60 / 80 / 100 passes | 8.58 / 13.72 / 20.08 µs | 7.59 / 12.35 / 17.88 µs |
+| Execute 41 passes (serial, fused) | 0.89 µs | 0.71 µs |
+| Record + Submit (serial) | 0.91 µs | 0.61 µs |
+| Execute 41 passes, with usages | 1.21 µs | 1.19 µs |
+
+A graph without usages plans no barriers, which is what makes it faster. With usages, `Compile` first joins each pass's
+accesses to one resource. That cost 7% here and 4% in an earlier comparison of three runs each.
 
 ## Done when
 

@@ -80,6 +80,7 @@ namespace Vulkyrie::detail {
         mEdges.reserve(static_cast<size_t>(config.ExpectedPasses) * 4);
         mCullWorklist.reserve(config.ExpectedResources);
         mCurrentUsages.reserve(config.ExpectedResources);
+        mPassUsages.reserve(config.ExpectedResources);
         mReleaseCounts.reserve(config.ExpectedPasses);
         mAliasCandidates.reserve(config.ExpectedResources);
         mAliasPlacements.reserve(config.ExpectedResources);
@@ -110,6 +111,7 @@ namespace Vulkyrie::detail {
         mEdges.clear();
         mCullWorklist.clear();
         mCurrentUsages.clear();
+        mPassUsages.clear();
         mReleaseCounts.clear();
         mAliasCandidates.clear();
         mAliasPlacements.clear();
@@ -705,14 +707,13 @@ namespace Vulkyrie::detail {
     void FrameGraphCore::buildBarriers() {
         mCurrentUsages.assign(mEntryStates.size(), ResourceUsage{});
 
-        const auto transition = [this](FrameGraphResourceID resourceID, const ResourceUsage &desired) {
-            const u32 entryIndex = mResourceNodes[resourceID.Get()].mResourceEntryID.Get();
+        const auto transition = [this](u32 entryIndex, const ResourceUsage &desired) {
             ResourceUsage &current = mCurrentUsages[entryIndex];
 
             ResourceUsage before = current;
             bool aliasing = false;
 
-            // The first access to a transient that inherited another's bytes has to discard them. Only the stage
+            // The first declared use of a transient that inherited another's bytes has to discard them. Only the stage
             // and access masks are carried over - they are what the discard must wait on - while the layout stays
             // zero, because the contents being replaced were never this resource's to transition from.
             if (mAliasPredecessorCount[entryIndex] > 0) {
@@ -730,10 +731,9 @@ namespace Vulkyrie::detail {
                 aliasing = true;
             }
 
-            // Nothing to transition when the resource is already in the required state - which is every access in
-            // a graph that does not specify usages at all, so such a graph pays nothing here. A discard
+            // Repeating a read needs no barrier. Repeating a write does, or the second write can overtake the first. A discard
             // is emitted regardless: "these bytes now hold something else" is not something the backend can derive.
-            if (!aliasing && current == desired) {
+            if (!aliasing && current == desired && !IsWriteAccess(desired.Access)) {
                 return;
             }
 
@@ -742,26 +742,40 @@ namespace Vulkyrie::detail {
             current = desired;
         };
 
+        const auto addUsage = [this](const ResourceAccess &access) {
+            // Nothing declared, so nothing to wait for. This is every access in a graph without usages, and the read that
+            // `Write` registers only for its order. A barrier for one would move the image to `Undefined` and lose its contents.
+            if (ResourceUsage{} == access.Usage) {
+                return;
+            }
+
+            const u32 entryIndex = GetEntryID(access.Resource).Get();
+            const auto existing = std::ranges::find(mPassUsages, entryIndex, &std::pair<u32, ResourceUsage>::first);
+
+            if (existing == mPassUsages.end()) {
+                mPassUsages.emplace_back(entryIndex, access.Usage);
+            } else {
+                MergeUsage(existing->second, access.Usage);
+            }
+        };
+
         for (const u32 passIndex : mExecutionOrder) {
             PassNode &pass = mPassNodes[passIndex];
             pass.mBarrierBegin = static_cast<u32>(mBarriers.size());
 
+            // All of the pass's accesses first, then one barrier per entry: two barriers in one batch have no order between them.
+            mPassUsages.clear();
+
             for (u32 i = 0; i < pass.mReadCount; ++i) {
-                const ResourceAccess &access = mReads[pass.mReadBegin + i];
-
-                // Bookkeeping, not work - see ResourceAccess::OrderingOnly. Transitioning for it would move the
-                // resource to a null state and then back, i.e. transition *from* undefined and discard the very
-                // contents the pass is about to modify.
-                if (access.OrderingOnly) {
-                    continue;
-                }
-
-                transition(access.Resource, access.Usage);
+                addUsage(mReads[pass.mReadBegin + i]);
             }
 
             for (u32 i = 0; i < pass.mWriteCount; ++i) {
-                const ResourceAccess &access = mWrites[pass.mWriteBegin + i];
-                transition(access.Resource, access.Usage);
+                addUsage(mWrites[pass.mWriteBegin + i]);
+            }
+
+            for (const auto &[entryIndex, usage] : mPassUsages) {
+                transition(entryIndex, usage);
             }
 
             pass.mBarrierCount = static_cast<u32>(mBarriers.size()) - pass.mBarrierBegin;

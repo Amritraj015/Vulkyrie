@@ -88,6 +88,8 @@ layers, warnings).
 
 ### 7. No barrier between two identical writes
 
+**Status: fixed**, 2026-12-29.
+
 **Where:** `FrameGraphCore::buildBarriers` (`frame_graph_core.cpp`): `if (!aliasing && current == desired) return;`. Two
 compute passes writing one buffer, or two passes blending into one colour target, have equal usages, so the second can
 overtake the first. **Fix:** skip only when neither access writes.
