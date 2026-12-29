@@ -87,29 +87,45 @@ export namespace Vulkyrie::RendererTests {
     public:
         void Begin() {
             ++Begins;
+
+            Commands.clear();
+            Commands.emplace_back("Begin");
         }
 
         void End() {
             ++Ends;
+
+            Commands.emplace_back("End");
         }
 
         /** @brief Records one entry per call describing the batch it carried, so a test can assert on the exact
-         * sequence of transitions rather than on individual flags. */
-        void EmitBarriers(std::span<const ResourceBarrier> barriers) {
-            std::string line = "Batch(" + std::to_string(barriers.size()) + "):";
+         * sequence of transitions rather than on individual flags. An image prints its layouts, a buffer its stages.
+         * @param images Printed first.
+         * @param buffers Printed after the images. */
+        void EmitBarriers(std::span<const ImageBarrier<MockImage>> images, std::span<const BufferBarrier<MockBuffer>> buffers) {
+            std::string line = "Batch(" + std::to_string(images.size() + buffers.size()) + "):";
 
-            for (const ResourceBarrier &barrier : barriers) {
-                line += " e" + std::to_string(barrier.Entry.Get()) + "[" + std::to_string(std::to_underlying(barrier.Before.Layout)) + "->" +
+            for (const ImageBarrier<MockImage> &barrier : images) {
+                line += " e" + std::to_string(barrier.Image.Id) + "[" + std::to_string(std::to_underlying(barrier.Before.Layout)) + "->" +
                         std::to_string(std::to_underlying(barrier.After.Layout)) + "]";
 
                 // A discard names the stages it waits on rather than a layout it comes from, so print those instead.
-                if (barrier.AliasingTransition) {
+                if (ImageLayout::Undefined == barrier.Before.Layout && PipelineStage::None != barrier.Before.Stages) {
                     line += "{discard,waitStages=" + std::to_string(std::to_underlying(barrier.Before.Stages)) + "}";
                 }
             }
 
+            for (const BufferBarrier<MockBuffer> &barrier : buffers) {
+                line += " b" + std::to_string(barrier.Buffer.Id) + "[" + std::to_string(std::to_underlying(barrier.Before.Stages)) + "->" +
+                        std::to_string(std::to_underlying(barrier.After.Stages)) + "]";
+            }
+
+            Commands.push_back(line);
             BarrierBatches.push_back(std::move(line));
         }
+
+        /** @brief Every call since the last `Begin`, in order, starting with that `Begin`. */
+        std::vector<std::string> Commands;
 
         /** @brief One entry per `EmitBarriers` call, in order. */
         std::vector<std::string> BarrierBatches;
@@ -134,6 +150,9 @@ export namespace Vulkyrie::RendererTests {
 
         /** @brief How many command lists each submit had. */
         std::vector<usize> SubmittedLists;
+
+        /** @brief The `Commands` of every submitted list, in order. Empty for lists that don't record them. */
+        std::vector<std::string> Commands;
 
         /** @brief The device is lost by the first event that starts with this. Empty never loses it. */
         std::string LoseDeviceAt;
@@ -201,7 +220,7 @@ export namespace Vulkyrie::RendererTests {
 
         /** @brief Templated on the list type so one queue serves every mock backend, whichever command list it
          * pairs with.
-         * @param lists Only counted.
+         * @param lists Counted. If they record their `Commands`, the display gets a copy.
          * @returns The submit's value. The first is 1. */
         template <typename TCommandList>
         [[nodiscard]] u64 Submit(std::span<const TCommandList *const> lists, std::span<const MockSemaphoreSubmit>, std::span<const MockSemaphoreSubmit>) {
@@ -210,6 +229,12 @@ export namespace Vulkyrie::RendererTests {
             if (nullptr != pDisplay) {
                 pDisplay->SubmittedLists.push_back(lists.size());
                 pDisplay->Record("Submit", mLastValue);
+
+                if constexpr (requires(const TCommandList &list) { list.Commands; }) {
+                    for (const TCommandList *list : lists) {
+                        pDisplay->Commands.append_range(list->Commands);
+                    }
+                }
             }
 
             return mLastValue;
@@ -792,8 +817,9 @@ export namespace Vulkyrie::RendererTests {
         VE_INLINE void End() {
         }
 
-        VE_INLINE void EmitBarriers(std::span<const ResourceBarrier> barriers) {
-            (void)barriers;
+        VE_INLINE void EmitBarriers(std::span<const ImageBarrier<MockImage>> images, std::span<const BufferBarrier<MockBuffer>> buffers) {
+            (void)images;
+            (void)buffers;
         }
     };
 

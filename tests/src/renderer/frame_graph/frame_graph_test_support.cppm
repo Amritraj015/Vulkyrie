@@ -22,6 +22,38 @@ export namespace Vulkyrie::FrameGraphTests {
         context.Device.Context().Events.push_back(std::move(event));
     }
 
+    // The two usages every barrier test moves a texture between. Kept at namespace scope because a pass's setup
+    // lambda would otherwise have to capture them.
+    inline constexpr ResourceUsage ATTACHMENT{ .Stages = PipelineStage::ColorAttachmentOutput,
+                                               .Access = AccessFlags::ColorAttachmentWrite,
+                                               .Layout = ImageLayout::ColorAttachment };
+    inline constexpr ResourceUsage SAMPLED{ .Stages = PipelineStage::FragmentShader,
+                                            .Access = AccessFlags::ShaderSampledRead,
+                                            .Layout = ImageLayout::ShaderReadOnly };
+
+    /** @brief The number `MockCommandList` prints for a layout. Derived rather than written out, so a barrier
+     * expectation tracks the enum instead of pinning whatever value it happens to have today. */
+    [[nodiscard]] std::string LayoutID(ImageLayout layout) {
+        return std::to_string(std::to_underlying(layout));
+    }
+
+    /** @brief One image's transition, formatted the way `MockCommandList` renders it.
+     * @param image The image's id. `MockTexture` and `MockPlacedTextureFor` use their entry's id in the graph. */
+    [[nodiscard]] std::string Transition(u32 image, ImageLayout before, ImageLayout after) {
+        return " e" + std::to_string(image) + "[" + LayoutID(before) + "->" + LayoutID(after) + "]";
+    }
+
+    /** @brief One buffer's barrier, formatted the way `MockCommandList` renders it.
+     * @param buffer The buffer's id. */
+    [[nodiscard]] std::string BufferTransition(u32 buffer, PipelineStage before, PipelineStage after) {
+        return " b" + std::to_string(buffer) + "[" + std::to_string(std::to_underlying(before)) + "->" + std::to_string(std::to_underlying(after)) + "]";
+    }
+
+    /** @brief The suffix a discard adds, naming the stages it waits on. */
+    [[nodiscard]] std::string Discard(PipelineStage waitStages) {
+        return "{discard,waitStages=" + std::to_string(std::to_underlying(waitStages)) + "}";
+    }
+
     /** @brief Where a test pass body reports what ran.
      *
      * Pass bodies cannot capture, so a test wires one of these up in `setup` - which may capture, because it runs
@@ -123,6 +155,11 @@ export namespace Vulkyrie::FrameGraphTests {
             RecordEvent(context, "PreWrite:layout=" + std::to_string(std::to_underlying(usage.Layout)));
         }
 
+        /** @brief Names the graph's entry instead of a real image, so a test can tell which resource a barrier is for. */
+        void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<Backend> &batch) const {
+            batch.ImageBarriers.push_back({ .Image = { .Id = barrier.Entry.Get() }, .Before = barrier.Before, .After = barrier.After });
+        }
+
         [[nodiscard]] ResourceMemoryRequirements GetMemoryRequirements(const Descriptor &descriptor, const Device<Backend> &device) const {
             (void)device;
 
@@ -196,6 +233,11 @@ export namespace Vulkyrie::FrameGraphTests {
             RecordEvent(context, "Release");
         }
 
+        /** @brief Names the graph's entry instead of a real image, so a test can tell which resource a barrier is for. */
+        void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) const {
+            batch.ImageBarriers.push_back({ .Image = { .Id = barrier.Entry.Get() }, .Before = barrier.Before, .After = barrier.After });
+        }
+
         [[nodiscard]] ResourceMemoryRequirements GetMemoryRequirements(const Descriptor &descriptor, const Device<B> &device) const {
             (void)device;
 
@@ -263,6 +305,9 @@ export namespace Vulkyrie::FrameGraphTests {
     static_assert(!HasPreRead<MockBuffer, Backend> && !HasPreWrite<MockBuffer, Backend>, "MockBuffer opts out of the access hooks.");
     static_assert(HasMemoryRequirements<MockTexture, Backend>, "MockTexture reports memory requirements.");
     static_assert(!HasMemoryRequirements<MockBuffer, Backend>, "MockBuffer does not report memory requirements.");
+    static_assert(HasAppendBarrier<MockTexture, Backend>, "MockTexture adds its barriers to the batch.");
+    static_assert(HasAppendBarrier<MockAliasedTexture, AliasingBackend>, "MockAliasedTexture adds its barriers to the batch.");
+    static_assert(!HasAppendBarrier<MockBuffer, Backend>, "MockBuffer does not add barriers.");
     static_assert(FrameGraphResourceType<MockPlacedTexture, Backend>, "MockPlacedTexture must satisfy the resource concept through the placed Acquire.");
     static_assert(HasPlacedAcquire<MockPlacedTexture, Backend> && !HasPlainAcquire<MockPlacedTexture, Backend>,
                   "MockPlacedTexture takes only the placed Acquire.");

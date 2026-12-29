@@ -593,13 +593,18 @@ export namespace Vulkyrie {
         /** @brief Emits one pass's batched barriers. One call per pass carrying every transition, rather than one
          * call per resource. */
         void emitBarriers(u32 passIndex, const FrameGraphContext<B> &context, u32 workerIndex) {
-            const std::span<const ResourceBarrier> barriers = mCore.GetBarriers(passIndex);
+            mBarrierBatch.ImageBarriers.clear();
+            mBarrierBatch.BufferBarriers.clear();
 
-            if (barriers.empty()) {
+            for (const ResourceBarrier &barrier : mCore.GetBarriers(passIndex)) {
+                mEntries[barrier.Entry.Get()].appendBarrier(barrier, mBarrierBatch);
+            }
+
+            if (mBarrierBatch.ImageBarriers.empty() && mBarrierBatch.BufferBarriers.empty()) {
                 return;
             }
 
-            context.Frame.AcquireCommandList(workerIndex, QueueType::Graphics).EmitBarriers(barriers);
+            context.Frame.AcquireCommandList(workerIndex, QueueType::Graphics).EmitBarriers(mBarrierBatch.ImageBarriers, mBarrierBatch.BufferBarriers);
         }
 
         /** @brief Returns the entry backing a resource version. */
@@ -649,6 +654,9 @@ export namespace Vulkyrie {
 
         /** @brief Per-frame bump allocator backing pass payloads and resource storage. */
         ArenaAllocator mArena;
+
+        /** @brief Scratch: one pass's barriers. `emitBarriers` refills it for every pass, so only one thread may call that. */
+        BarrierBatch<B> mBarrierBatch;
 
         /** @brief Every resource entry declared this frame, at the same indices as the core's entry states. */
         std::vector<ResourceEntry<B>> mEntries;

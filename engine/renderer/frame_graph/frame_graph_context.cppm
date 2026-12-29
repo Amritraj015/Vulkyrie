@@ -1,8 +1,10 @@
 export module vulkyrie.renderer.frame_graph.frame_graph:frame_graph_context;
 
+import std;
 import vulkyrie.rhi.backend_concepts;
 import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.common.frame_context;
+import vulkyrie.rhi.barrier_types;
 import vulkyrie.core.types;
 
 export namespace Vulkyrie {
@@ -50,6 +52,19 @@ export namespace Vulkyrie {
         /** @brief Which worker is recording this pass; always zero outside `RecordParallel`. Anything a pass needs
          * to allocate while recording must be partitioned by this index. */
         u32 WorkerIndex = 0;
+    };
+
+    /** @brief The barriers of one pass, naming real images and buffers. Reused from pass to pass: emptying a list keeps its
+     * memory.
+     * @tparam B The renderer backend trait struct. */
+    template <typename B> struct BarrierBatch final {
+        std::vector<ImageBarrier<typename B::Image>> ImageBarriers{};
+        std::vector<BufferBarrier<typename B::Buffer>> BufferBarriers{};
+
+        BarrierBatch() {
+            ImageBarriers.reserve(32);
+            BufferBarriers.reserve(32);
+        }
     };
 
 } // namespace Vulkyrie

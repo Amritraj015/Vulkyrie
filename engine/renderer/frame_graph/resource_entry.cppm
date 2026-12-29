@@ -55,6 +55,9 @@ export namespace Vulkyrie {
         /** @brief Notifies the resource type of an upcoming access. */
         using AccessFn = void (*)(void *storage, const ResourceUsage &usage, const FrameGraphContext<B> &context);
 
+        /** @brief Adds the resource's image or buffer to a pass's barriers. */
+        using AppendBarrierFn = void (*)(void *storage, const ResourceBarrier &barrier, BarrierBatch<B> &batch);
+
         /** @brief Runs the storage block's destructor; null when it is trivially destructible. */
         using DestructStorageFn = void (*)(void *storage);
 
@@ -123,6 +126,12 @@ export namespace Vulkyrie {
                 };
             }
 
+            if constexpr (HasAppendBarrier<T, B>) {
+                entry.mAppendBarrierFn = [](void *s, const ResourceBarrier &barrier, BarrierBatch<B> &batch) {
+                    static_cast<Storage *>(s)->Resource.AppendBarrier(barrier, batch);
+                };
+            }
+
             if constexpr (HasMemoryRequirements<T, B>) {
                 entry.mMemoryRequirementsFn = [](const void *s, const Device<B> &device) {
                     const auto *typed = static_cast<const Storage *>(s);
@@ -172,6 +181,17 @@ export namespace Vulkyrie {
             }
         }
 
+        /** @brief Adds the resource's image or buffer to a pass's barriers, if the type implements the hook. On a backend with
+         * explicit barriers the type must: without the hook the barrier is lost.
+         * @param barrier The planned barrier.
+         * @param batch Receives the barrier. */
+        VE_INLINE void appendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) {
+            VASSERT_EXPR(nullptr != mAppendBarrierFn || !B::kHasExplicitBarriers, "This resource type has no usable AppendBarrier; its barrier would be lost.");
+            if (nullptr != mAppendBarrierFn) {
+                mAppendBarrierFn(pStorage, barrier, batch);
+            }
+        }
+
         /** @brief Returns the resource's memory requirements, or a zero size when the resource type does not report
          * them - in which case it is excluded from the byte-packing plan. */
         [[nodiscard]] VE_INLINE ResourceMemoryRequirements getMemoryRequirements(const Device<B> &device) const {
@@ -206,6 +226,9 @@ export namespace Vulkyrie {
 
         /** @brief Write hook, or null when the resource type does not implement one. */
         AccessFn mPreWriteFn = nullptr;
+
+        /** @brief Barrier hook, or null when the resource type does not implement one. */
+        AppendBarrierFn mAppendBarrierFn = nullptr;
 
         /** @brief Storage destructor, or null when the storage block is trivially destructible. */
         DestructStorageFn mDestructStorageFn = nullptr;

@@ -20,6 +20,8 @@ namespace Vulkyrie {
 
     namespace {
 
+        inline constexpr usize kMaxBarriersPerCall = 64;
+
         inline constexpr std::array<StaticString, static_cast<usize>(QueueType::Count)> kCommandBufferNames{
 #define X(name) #name "QueueCommandBuffer",
             VE_RENDERER_QUEUE_TYPES(X)
@@ -91,11 +93,73 @@ namespace Vulkyrie {
         vkCmdSetViewport(mVkCommandBufferHandle, firstViewport, viewportCount, &viewport);
     }
 
-    void VulkanCommandList::EmitBarriers(std::span<const ResourceBarrier> barriers) {
-        // TODO: translate to VkImageMemoryBarrier2 / VkBufferMemoryBarrier2 and issue one
-        // vkCmdPipelineBarrier2. A barrier with AliasingTransition set must transition from
-        // VK_IMAGE_LAYOUT_UNDEFINED rather than from Before.Layout.
-        (void)barriers;
+    void VulkanCommandList::EmitBarriers(ImageBarriers imageBarriers, BufferBarriers bufferBarriers) {
+        std::array<VkImageMemoryBarrier2, kMaxBarriersPerCall> images;
+        std::array<VkBufferMemoryBarrier2, kMaxBarriersPerCall> buffers;
+
+        while (!imageBarriers.empty() || !bufferBarriers.empty()) {
+            const usize imageCount = std::min(imageBarriers.size(), kMaxBarriersPerCall);
+            const usize bufferCount = std::min(bufferBarriers.size(), kMaxBarriersPerCall);
+
+            for (usize i = 0; i < imageCount; ++i) {
+                const auto &ib = imageBarriers[i];
+                VASSERT(ImageLayout::Undefined != ib.After.Layout, "An image barrier cannot end in an undefined layout.");
+
+                images[i] = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                              .pNext = VK_NULL_HANDLE,
+                              .srcStageMask = ToVkPipelineStages(ib.Before.Stages),
+                              .srcAccessMask = ToVkAccessFlags(ib.Before.Access),
+                              .dstStageMask = ToVkPipelineStages(ib.After.Stages),
+                              .dstAccessMask = ToVkAccessFlags(ib.After.Access),
+                              .oldLayout = ToVkImageLayout(ib.Before.Layout),
+                              .newLayout = ToVkImageLayout(ib.After.Layout),
+                              .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                              .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                              .image = ib.Image.ImageHandle,
+                              .subresourceRange = {
+                                  .aspectMask = ToVkImageAspect(ib.Image.Format),
+                                  .baseMipLevel = 0,
+                                  .levelCount = VK_REMAINING_MIP_LEVELS,
+                                  .baseArrayLayer = 0,
+                                  .layerCount = VK_REMAINING_ARRAY_LAYERS,
+                              } };
+            }
+
+            for (usize i = 0; i < bufferCount; ++i) {
+                const auto &bb = bufferBarriers[i];
+
+                buffers[i] = {
+                    .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+                    .pNext = VK_NULL_HANDLE,
+                    .srcStageMask = ToVkPipelineStages(bb.Before.Stages),
+                    .srcAccessMask = ToVkAccessFlags(bb.Before.Access),
+                    .dstStageMask = ToVkPipelineStages(bb.After.Stages),
+                    .dstAccessMask = ToVkAccessFlags(bb.After.Access),
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .buffer = bb.Buffer.BufferHandle,
+                    .offset = 0,
+                    .size = VK_WHOLE_SIZE,
+                };
+            }
+
+            const VkDependencyInfo dependencyInfo{
+                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                .pNext = VK_NULL_HANDLE,
+                .dependencyFlags = 0,
+                .memoryBarrierCount = 0,
+                .pMemoryBarriers = VK_NULL_HANDLE,
+                .bufferMemoryBarrierCount = static_cast<u32>(bufferCount),
+                .pBufferMemoryBarriers = buffers.data(),
+                .imageMemoryBarrierCount = static_cast<u32>(imageCount),
+                .pImageMemoryBarriers = images.data(),
+            };
+
+            vkCmdPipelineBarrier2(mVkCommandBufferHandle, &dependencyInfo);
+
+            imageBarriers = imageBarriers.subspan(imageCount);
+            bufferBarriers = bufferBarriers.subspan(bufferCount);
+        }
     }
 
 } // namespace Vulkyrie

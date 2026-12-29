@@ -6,6 +6,7 @@ export module vulkyrie.renderer.frame_graph.resources.frame_graph_texture;
 
 import vulkyrie.core.logger;
 import vulkyrie.renderer.frame_graph.frame_graph;
+import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.formats;
 import vulkyrie.renderer.common.transient_registry;
 import vulkyrie.renderer.common.resource_lifetime;
@@ -70,6 +71,17 @@ export namespace Vulkyrie {
 
             mImage = typename B::Image{};
             mRequiresDiscard = true;
+        }
+
+        /** @brief Adds this texture's barrier to the pass's batch.
+         * @param barrier The planned barrier.
+         * @param batch Receives it, naming the real image. */
+        void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) const {
+            batch.ImageBarriers.push_back({
+                .Image = mImage,
+                .Before = barrier.Before,
+                .After = barrier.After,
+            });
         }
 
         /** @brief Reports the storage this texture needs, as the driver reports it.

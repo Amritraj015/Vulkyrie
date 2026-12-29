@@ -55,8 +55,10 @@ suite once, after step 12.
 
 ### 2. Barriers that name real resources
 
+**Status: done**, 2026-12-29.
+
 The core keeps planning with ids; that's what makes it fast and testable. `FrameGraph<B>` converts on the way out.
-`engine/rhi/rendering_types.cppm`:
+In `engine/rhi/barrier_types.cppm`, beside `ResourceUsage`:
 
 ```cpp
 /** @brief One image going from one use to the next. If `Before.Layout` is `Undefined`, its old contents don't matter. */
@@ -96,7 +98,7 @@ template <typename TBuffer> struct BufferBarrier final {
   such a backend, but it still records the calls, because its tests count them.
 
 **`VulkanCommandList::EmitBarriers(images, buffers)`** fills `VkImageMemoryBarrier2` and `VkBufferMemoryBarrier2` arrays
-on the stack, up to 32 of each per `vkCmdPipelineBarrier2`. More than 32 means a second call, which is fine: after step
+on the stack, up to 64 of each per `vkCmdPipelineBarrier2`. More than 64 means a second call, which is fine: after step
 3 the barriers of one pass are all about different resources.
 
 - Both queue families are `VK_QUEUE_FAMILY_IGNORED`. A barrier covers all mips and layers, or the whole buffer.
@@ -189,7 +191,7 @@ void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) const
         before.Layout = ImageLayout::Undefined;
     }
 
-    batch.Images.push_back({ .Image = mImage, .Before = before, .After = barrier.After });
+    batch.ImageBarriers.push_back({ .Image = mImage, .Before = before, .After = barrier.After });
 }
 ```
 
@@ -282,7 +284,8 @@ data.Color = builder.SetColorAttachment(0, data.Color, { .Load = LoadOp::Clear, 
 data.Depth = builder.SetDepthAttachment(data.Depth, { .Load = LoadOp::Clear, .Store = StoreOp::DontCare, .ClearDepth = 0.0f });
 ```
 
-`rendering_types.cppm` gets the types. Delete the commented-out `LoadOp` and `StoreOp` in `rhi_types.cppm`.
+A new file, `engine/rhi/rendering_types.cppm`, gets the types. Delete the commented-out `LoadOp` and `StoreOp` in
+`rhi_types.cppm`.
 
 ```cpp
 enum class LoadOp : u8 { Load, Clear, DontCare };
@@ -676,7 +679,7 @@ phase](../README.md#how-to-work-through-a-phase).
 | `tests/src/renderer/renderer_statistics_tests.cpp` (new) | Average, 99 of 100 and worst against hand-made lists of 1, 99, 100 and 1,000 times, with one slow frame among them; empty; more than 1,000 |
 | `tests/src/renderer/renderer_impl_tests.cpp` | Add: after a resize, the old depth image is destroyed only after the wait for the slot that last used it ([bug 2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait)); the statistics of step 11; a skipped frame leaves no CPU time; a frame allocates nothing after warm-up, on a test-local backend that draws the triangle into `MockSilentCommandList`, which allocates nothing itself |
 | `tests/src/vulkan/barrier_conversion_tests.cpp` (new) | Every stage, access and layout value, and combinations |
-| `tests/src/vulkan/command_list_tests.cpp` | Add, without a GPU: `EmitBarriers` with 0, 1, 32 and 33 barriers, and its aspects; what `BeginRendering` passes on; `Counts` |
+| `tests/src/vulkan/command_list_tests.cpp` | Add, without a GPU: `EmitBarriers` with 0, 1, 64 and 65 barriers, and its aspects; what `BeginRendering` passes on; `Counts` |
 | `tests/src/vulkan/device_selection_tests.cpp` | Add the `hostQueryReset` row |
 | `tests/src/vulkan/timestamp_pool_tests.cpp` (new) | Valid bits, wrap-around, the period; a queue without timestamps; a count of 0. `[gpu]`: after a few headless frames the triangle's row has a GPU time above 0, with labels on and off |
 | `tests/src/application/device_creation_info_tests.cpp` | Add: `EnableDebugNames` is passed on, is on by default in Debug only, and `VULKYRIE_DEBUG_NAMES` overrides it |
@@ -737,6 +740,22 @@ smaller change needs more runs to be believed.
 
 The graph with usages plans 80 barriers in 41 batches, and the one without plans 37 in 37. The mock command list does
 nothing with them, so the execute rows measure only the graph's own work.
+
+#### Numbers after step 2
+
+Measured the same way, but with the commit before step 2 and step 2 itself run in turn, six times each. Every row that
+isn't here stayed within 4%, which is less than two runs of the same code differ by.
+
+| Row | Before | After |
+|---|---|---|
+| Compile 41 passes / 41 resources | 5.02 µs | 4.95 µs |
+| Compile 41 passes / 41 resources, with usages | 5.12 µs | 5.12 µs |
+| Execute 41 passes (serial, fused) | 0.60 µs | 0.91 µs |
+| Record + Submit (serial) | 0.61 µs | 0.88 µs |
+| Execute 41 passes, with usages | 0.60 µs | 1.19 µs |
+
+`Execute` now turns each planned barrier into one that names a real image, which takes 7 to 8 ns: 37 barriers in the
+first graph, 80 in the second.
 
 ## Done when
 

@@ -129,19 +129,19 @@ export namespace Vulkyrie {
     struct ResourceUsage {
     public:
         /** @brief The stages that touch the resource. */
-        PipelineStage Stages = PipelineStage::None;
+        PipelineStage Stages{ PipelineStage::None };
 
         /** @brief The kinds of access those stages make. */
-        AccessFlags Access = AccessFlags::None;
+        AccessFlags Access{ AccessFlags::None };
 
         /** @brief The layout an image must be in; `Undefined` for buffers and for an unspecified usage. */
-        ImageLayout Layout = ImageLayout::Undefined;
+        ImageLayout Layout{ ImageLayout::Undefined };
 
         /** @brief The queue the access happens on.
          *
          * Really a property of the pass rather than of one access - a pass runs on exactly one queue - which is why
          * two accesses in a pass disagreeing about it is an assertion rather than something to merge. */
-        QueueType Queue = QueueType::Graphics;
+        QueueType Queue{ QueueType::Graphics };
 
         friend constexpr bool operator==(const ResourceUsage &, const ResourceUsage &) = default;
     };
@@ -155,24 +155,28 @@ export namespace Vulkyrie {
     public:
         BarrierResourceID Entry{};
 
-        /** @brief The usage the resource is currently in.
-         *
-         * When `AliasingTransition` is set this instead carries the union of the stage and access masks the
-         * previous occupants of these bytes were left in - the scope the discard has to wait on. `Layout` is left
-         * `Undefined` there, because the contents being transitioned from are not this resource's. */
+        /** @brief The usage the resource is currently in. If it takes over another resource's memory, this is instead
+         * every stage and access of the previous owners' last uses, with the layout `Undefined`. */
         ResourceUsage Before{};
 
         /** @brief The usage the upcoming pass requires. */
         ResourceUsage After{};
+    };
 
-        /** @brief Whether this is the first use of a transient that took over storage already given to a resource
-         * whose lifetime has ended.
-         *
-         * The backend must treat the contents as undefined - a Vulkan backend transitions from
-         * `VK_IMAGE_LAYOUT_UNDEFINED` rather than from `Before.Layout`, which both discards the previous occupant's
-         * data and lets the driver skip decompressing it. Ignoring the flag and transitioning from a layout the
-         * memory was never in is a validation error and, worse, can preserve garbage. */
-        bool AliasingTransition = false;
+    /** @brief One image going from one use to the next. If `Before.Layout` is `Undefined`, its old contents don't matter.
+     * @tparam TImage The backend's image type. */
+    template <typename TImage> struct ImageBarrier final {
+        TImage Image{};
+        ResourceUsage Before{};
+        ResourceUsage After{};
+    };
+
+    /** @brief One buffer going from one use to the next. A buffer has no layout, so both stay `Undefined`.
+     * @tparam TBuffer The backend's buffer type. */
+    template <typename TBuffer> struct BufferBarrier final {
+        TBuffer Buffer{};
+        ResourceUsage Before{};
+        ResourceUsage After{};
     };
 
 } // namespace Vulkyrie

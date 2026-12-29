@@ -49,6 +49,10 @@ namespace {
         void Release(const FrameGraphContext<Backend> &) {
         }
 
+        void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<Backend> &batch) const {
+            batch.ImageBarriers.push_back({ .Image = {}, .Before = barrier.Before, .After = barrier.After });
+        }
+
         [[nodiscard]] ResourceMemoryRequirements GetMemoryRequirements(const Descriptor &descriptor, const Device<Backend> &device) const {
             (void)device;
 
@@ -62,6 +66,8 @@ namespace {
     // of date silently drops the resource from the plan rather than failing to compile. Asserted so a benchmark
     // measuring "compile including the aliasing plan" cannot quietly stop doing so.
     static_assert(HasMemoryRequirements<BenchTexture, Backend>, "BenchTexture must feed the aliasing planner, or the compile benchmarks stop measuring it.");
+
+    static_assert(HasAppendBarrier<BenchTexture, Backend>, "BenchTexture must add its barriers, or the execute benchmarks stop measuring them.");
 
     /** @brief The device and frame a benchmark's graph executes against. Nothing here is measured - the mock
      * backend does no work - but the graph needs a typed context to run at all. */

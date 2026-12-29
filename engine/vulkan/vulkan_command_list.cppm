@@ -13,12 +13,16 @@ import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.rhi_types;
 import vulkyrie.rhi.viewport_types;
+import :internal.vulkan_types;
 
 namespace Vulkyrie {
 
     class VulkanContext;
 
     class VulkanCommandList {
+        using ImageBarriers = std::span<const ImageBarrier<VulkanImage>>;
+        using BufferBarriers = std::span<const BufferBarrier<VulkanBuffer>>;
+
     public:
         VulkanCommandList() = default;
 
@@ -45,10 +49,10 @@ namespace Vulkyrie {
          * @param rect The area to draw in. Its height must be positive. */
         void SetViewport(const ViewportRect &rect);
 
-        /** @brief Emits one pass's batched transitions as `vkCmdPipelineBarrier2`.
-         * @param barriers The batch; a barrier with `AliasingTransition` set must transition from
-         * `VK_IMAGE_LAYOUT_UNDEFINED` rather than from `Before.Layout`. */
-        void EmitBarriers(std::span<const ResourceBarrier> barriers);
+        /** @brief Emits one pass's barriers as `vkCmdPipelineBarrier2`.
+         * @param imageBarriers One per image, for the whole image. If `Before.Layout` is `Undefined`, its old contents are lost.
+         * @param bufferBarriers One per buffer, for the whole buffer. */
+        void EmitBarriers(ImageBarriers imageBarriers, BufferBarriers bufferBarriers);
 
     private:
         explicit VulkanCommandList(VulkanContext *context, VkCommandBuffer commandBuffer, enum QueueType queueType);

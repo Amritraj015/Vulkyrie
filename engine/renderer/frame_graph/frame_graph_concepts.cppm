@@ -90,6 +90,12 @@ export namespace Vulkyrie {
         { a.PreWrite(std::declval<const ResourceUsage &>(), std::declval<const FrameGraphContext<B> &>()) } -> std::same_as<void>;
     };
 
+    /** @brief Whether the type can add its image or buffer to a pass's barriers. A type without it gets no barriers. */
+    template <typename TResource, typename B>
+    concept HasAppendBarrier = requires(const TResource &r, const ResourceBarrier &rb, BarrierBatch<B> &b) {
+        { r.AppendBarrier(rb, b) } -> std::same_as<void>;
+    };
+
     /** @brief Whether the type can report what its resources cost, which is what the byte-packing aliasing plan
      * needs to place two of them in the same storage.
      *

@@ -9,6 +9,7 @@ import vulkyrie.renderer.frame_graph.frame_graph;
 import vulkyrie.renderer.common.transient_registry;
 import vulkyrie.renderer.common.resource_lifetime;
 import vulkyrie.rhi.backend_concepts;
+import vulkyrie.rhi.barrier_types;
 import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.rhi.memory_types;
@@ -54,6 +55,17 @@ export namespace Vulkyrie {
 
             mBuffer = typename B::Buffer{};
             mRequiresDiscard = true;
+        }
+
+        /** @brief Adds this buffer's barrier to the pass's batch.
+         * @param barrier The planned barrier.
+         * @param batch Receives it, naming the real buffer. */
+        void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) const {
+            batch.BufferBarriers.push_back({
+                .Buffer = mBuffer,
+                .Before = barrier.Before,
+                .After = barrier.After,
+            });
         }
 
         /** @brief Reports the storage this buffer needs, as the driver reports it.

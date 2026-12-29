@@ -141,6 +141,9 @@ TEST_CASE("RendererImpl - ends the frame's list before submitting it", "[rendere
         REQUIRE(renderer.Render() == FrameResult::Rendered);
 
         REQUIRE(display.SubmittedLists == std::vector<usize>(frame + 1, 1));
+        REQUIRE(display.Commands == std::vector<std::string>{ "Begin", "End" });
+        display.Commands.clear();
+
         REQUIRE(RecordedTriangle::sList->Ends == RecordedTriangle::sEndsWhileRecording + 1);
         REQUIRE(RecordedTriangle::sList->Begins == RecordedTriangle::sList->Ends);
         REQUIRE(RecordedTriangle::sPresents);

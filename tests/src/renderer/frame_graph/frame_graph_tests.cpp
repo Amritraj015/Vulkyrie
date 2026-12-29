@@ -28,31 +28,6 @@ namespace {
         return std::ranges::find(order, name) != order.end();
     }
 
-    // The two usages every barrier test moves a resource between. Kept at namespace scope because a pass's setup
-    // lambda would otherwise have to capture them.
-    constexpr ResourceUsage ATTACHMENT{ .Stages = PipelineStage::ColorAttachmentOutput,
-                                        .Access = AccessFlags::ColorAttachmentWrite,
-                                        .Layout = ImageLayout::ColorAttachment };
-    constexpr ResourceUsage SAMPLED{ .Stages = PipelineStage::FragmentShader,
-                                     .Access = AccessFlags::ShaderSampledRead,
-                                     .Layout = ImageLayout::ShaderReadOnly };
-
-    /** @brief The number `MockCommandList` prints for a layout. Derived rather than written out, so a barrier
-     * expectation tracks the enum instead of pinning whatever value it happens to have today. */
-    [[nodiscard]] std::string LayoutID(ImageLayout layout) {
-        return std::to_string(std::to_underlying(layout));
-    }
-
-    /** @brief One entry's transition, formatted the way `MockCommandList` renders it. */
-    [[nodiscard]] std::string Transition(u32 entry, ImageLayout before, ImageLayout after) {
-        return " e" + std::to_string(entry) + "[" + LayoutID(before) + "->" + LayoutID(after) + "]";
-    }
-
-    /** @brief The suffix a discard adds, naming the stages it waits on. */
-    [[nodiscard]] std::string Discard(PipelineStage waitStages) {
-        return "{discard,waitStages=" + std::to_string(std::to_underlying(waitStages)) + "}";
-    }
-
 } // namespace
 
 // ===========================================================================================

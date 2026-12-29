@@ -33,6 +33,8 @@ static_assert(FrameGraphResourceType<Buffer, Backend>, "FrameGraphBuffer must sa
 static_assert(HasPlacedAcquire<Texture, Backend>, "FrameGraphTexture takes the placed Acquire so it can honour a plan where one exists.");
 static_assert(HasMemoryRequirements<Texture, Backend>, "FrameGraphTexture reports memory requirements so the aliasing plan can size it.");
 static_assert(HasMemoryRequirements<Buffer, Backend>, "FrameGraphBuffer reports memory requirements so the aliasing plan can size it.");
+static_assert(HasAppendBarrier<Texture, Backend>, "FrameGraphTexture must add its own barriers, or they are lost.");
+static_assert(HasAppendBarrier<Buffer, Backend>, "FrameGraphBuffer must add its own barriers, or they are lost.");
 
 // ===========================================================================================
 // The frame graph and the transient pool are one system
@@ -207,6 +209,98 @@ TEST_CASE("FrameGraphTexture - Release clears the handle so a stale bind is visi
     // The pool reclaims in bulk at frame end, so releasing hands nothing back - but the resource drops its handle,
     // which is what turns a use-after-release into an obvious zero rather than a bind of whatever took the image.
     REQUIRE(graph.GetResource(target).Image().Id == 0);
+}
+
+TEST_CASE("FrameGraphTexture - A barrier names the pooled image", "[framegraph][barriers][resources]") {
+    // Entries count from 0 and pooled images from 1, and the last texture gets the first one's image back. So a
+    // barrier that named its entry would print another number for every one of these.
+    ResourceFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    TargetHandle first, second;
+
+    struct SeedData {
+        TargetHandle Output;
+    };
+
+    struct StageData {
+        TargetHandle Input;
+        TargetHandle Output;
+    };
+
+    graph.AddPass<SeedData>(
+        "Stage0",
+        [&first, &fixture](FrameGraph<Backend>::Builder &builder, SeedData &data) {
+            data.Output = builder.Create<Texture>("Stage0", fixture.Target, ATTACHMENT);
+            first = data.Output;
+        },
+        [](const SeedData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<StageData>(
+        "Stage1",
+        [&first, &second, &fixture](FrameGraph<Backend>::Builder &builder, StageData &data) {
+            data.Input = builder.Read(first, SAMPLED);
+            data.Output = builder.Create<Texture>("Stage1", fixture.Target, ATTACHMENT);
+            second = data.Output;
+        },
+        [](const StageData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<StageData>(
+        "Stage2",
+        [&second, &fixture](FrameGraph<Backend>::Builder &builder, StageData &data) {
+            data.Input = builder.Read(second, SAMPLED);
+            data.Output = builder.Create<Texture>("Stage2", fixture.Target, ATTACHMENT);
+            builder.MarkSideEffect();
+        },
+        [](const StageData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(fixture.BarrierBatches().size() == 3);
+    REQUIRE(fixture.BarrierBatches()[0] == "Batch(1):" + Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment));
+    REQUIRE(fixture.BarrierBatches()[1] == "Batch(2):" + Transition(1, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
+                                               Transition(2, ImageLayout::Undefined, ImageLayout::ColorAttachment));
+
+    // Image 1 again: its old contents go, once Stage1 has finished sampling them.
+    REQUIRE(fixture.BarrierBatches()[2] == "Batch(2):" + Transition(2, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
+                                               Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(SAMPLED.Stages));
+}
+
+TEST_CASE("FrameGraphBuffer - A barrier names the pooled buffer", "[framegraph][barriers][resources]") {
+    ResourceFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    ScratchHandle scratch;
+
+    struct PassData {
+        ScratchHandle Scratch;
+    };
+
+    graph.AddPass<PassData>(
+        "Fill",
+        [&scratch, &fixture](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Scratch = builder.Create<Buffer>(
+                "Scratch", fixture.Scratch, ResourceUsage{ .Stages = PipelineStage::ComputeShader, .Access = AccessFlags::ShaderStorageWrite });
+            scratch = data.Scratch;
+        },
+        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.AddPass<PassData>(
+        "Draw",
+        [&scratch](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data.Scratch = builder.Read(scratch, ResourceUsage{ .Stages = PipelineStage::DrawIndirect, .Access = AccessFlags::IndirectCommandRead });
+            builder.MarkSideEffect();
+        },
+        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    // The graph's only entry is 0, and the first pooled buffer is 1.
+    REQUIRE(fixture.BarrierBatches().size() == 2);
+    REQUIRE(fixture.BarrierBatches()[0] == "Batch(1):" + BufferTransition(1, PipelineStage::None, PipelineStage::ComputeShader));
+    REQUIRE(fixture.BarrierBatches()[1] == "Batch(1):" + BufferTransition(1, PipelineStage::ComputeShader, PipelineStage::DrawIndirect));
 }
 
 TEST_CASE("FrameGraphBuffer - Sizing is exact and reaches the aliasing report", "[framegraph][resources]") {

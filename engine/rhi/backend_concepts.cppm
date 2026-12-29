@@ -171,7 +171,8 @@ namespace Vulkyrie {
 
         /** @brief What a command list must do. Only one thread at a time may record into it. */
         template <typename B>
-        concept RendererBackendCommandOps = requires(typename B::CommandList &cl, std::span<const ResourceBarrier> barriers) {
+        concept RendererBackendCommandOps = requires(
+            typename B::CommandList &cl, std::span<const ImageBarrier<typename B::Image>> ibs, std::span<const BufferBarrier<typename B::Buffer>> bbs) {
             {
                 /** Opens the list for recording. If it was used before, its pool must have been reset since. */
                 cl.Begin()
@@ -184,7 +185,7 @@ namespace Vulkyrie {
 
             {
                 /** Called at most once per pass, with every barrier the pass needs. */
-                cl.EmitBarriers(barriers)
+                cl.EmitBarriers(ibs, bbs)
             } -> std::same_as<void>;
         };
 

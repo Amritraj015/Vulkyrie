@@ -15,6 +15,7 @@ import vulkyrie.core.utilities;
 import vulkyrie.core.version;
 import vulkyrie.core.utilities.uuid;
 import vulkyrie.memory.memory_tracker;
+import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.resource_types;
 import vulkyrie.core.types;
 import vulkyrie.core.logger;
@@ -643,22 +644,16 @@ namespace Vulkyrie {
         region.imageExtent = { .width = width, .height = height, .depth = 1 };
 
         // Lets the CPU see what the copy wrote.
-        VkMemoryBarrier2 toCpu{};
-        toCpu.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-        toCpu.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-        toCpu.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        toCpu.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-        toCpu.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-
-        VkDependencyInfo dependency{};
-        dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-        dependency.memoryBarrierCount = 1;
-        dependency.pMemoryBarriers = &toCpu;
+        const BufferBarrier<VulkanBuffer> toCpu{
+            .Buffer = *expectedBuffer,
+            .Before = { .Stages = PipelineStage::Copy, .Access = AccessFlags::TransferWrite },
+            .After = { .Stages = PipelineStage::Host, .Access = AccessFlags::HostRead },
+        };
 
         list->Begin();
         {
             vkCmdCopyImageToBuffer(list->Handle(), image.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, expectedBuffer->BufferHandle, 1, &region);
-            vkCmdPipelineBarrier2(list->Handle(), &dependency);
+            list->EmitBarriers({}, { &toCpu, 1 });
         }
         list->End();
 

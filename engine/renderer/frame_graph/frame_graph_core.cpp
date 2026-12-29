@@ -391,7 +391,7 @@ namespace Vulkyrie::detail {
                 // Read-after-write: whoever produced this version must run first.
                 addEdge(mResourceNodes[readID.Get()].mProducer, pass.mPassID);
 
-                // Write-after-read: whoever produces the *next* version (writes to this resource) must 
+                // Write-after-read: whoever produces the *next* version (writes to this resource) must
                 // run after this reader, or the reader would observe data that has already been overwritten.
                 const FrameGraphResourceID nextID = mNextVersion[readID.Get()];
 
@@ -737,8 +737,7 @@ namespace Vulkyrie::detail {
                 return;
             }
 
-            mBarriers.push_back(
-                ResourceBarrier{ .Entry = FrameGraphResourceEntryID{ entryIndex }, .Before = before, .After = desired, .AliasingTransition = aliasing });
+            mBarriers.push_back(ResourceBarrier{ .Entry = FrameGraphResourceEntryID{ entryIndex }, .Before = before, .After = desired });
 
             current = desired;
         };
