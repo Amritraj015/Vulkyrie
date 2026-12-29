@@ -19,6 +19,9 @@ namespace {
 
     constexpr BufferDescriptor SCRATCH_DESCRIPTOR{ .Size = 4096, .Usage = BufferUsage::Storage };
 
+    constexpr ResourceUsage FILLED{ .Stages = PipelineStage::ComputeShader, .Access = AccessFlags::ShaderStorageWrite };
+    constexpr ResourceUsage DRAWN_FROM{ .Stages = PipelineStage::DrawIndirect, .Access = AccessFlags::IndirectCommandRead };
+
     /** @brief A graph fixture with the two descriptors these tests use already registered, the way a renderer
      * registers at setup. Everything per-frame then declares by id. */
     struct ResourceFixture final : GraphFixture {
@@ -301,6 +304,134 @@ TEST_CASE("FrameGraphBuffer - A barrier names the pooled buffer", "[framegraph][
     REQUIRE(fixture.BarrierBatches().size() == 2);
     REQUIRE(fixture.BarrierBatches()[0] == "Batch(1):" + BufferTransition(1, PipelineStage::None, PipelineStage::ComputeShader));
     REQUIRE(fixture.BarrierBatches()[1] == "Batch(1):" + BufferTransition(1, PipelineStage::ComputeShader, PipelineStage::DrawIndirect));
+}
+
+TEST_CASE("FrameGraph - A reused texture and buffer wait for the frame before", "[framegraph][barriers][resources]") {
+    ResourceFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    struct PassData {
+        TargetHandle Target;
+        ScratchHandle Scratch;
+    };
+
+    for (u32 frame = 0; frame < 2; ++frame) {
+        TargetHandle target;
+        ScratchHandle scratch;
+
+        fixture.Dev.Transients().ResetFrame();
+
+        graph.AddPass<PassData>(
+            "Write",
+            [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Target = builder.Create<Texture>("Target", fixture.Target, ATTACHMENT);
+                data.Scratch = builder.Create<Buffer>("Scratch", fixture.Scratch, FILLED);
+                target = data.Target;
+                scratch = data.Scratch;
+            },
+            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+        graph.AddPass<PassData>(
+            "Read",
+            [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Target = builder.Read(target, SAMPLED);
+                data.Scratch = builder.Read(scratch, DRAWN_FROM);
+                builder.MarkSideEffect();
+            },
+            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+        graph.Compile();
+        graph.Execute(fixture.Frame);
+        graph.Reset();
+    }
+
+    REQUIRE(fixture.Dev.Context().ImagesCreated() == 1);
+    REQUIRE(fixture.Dev.Context().BuffersCreated() == 1);
+
+    const std::string writeToRead = "Batch(2):" + Transition(1, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
+                                    BufferTransition(1, PipelineStage::ComputeShader, PipelineStage::DrawIndirect);
+
+    REQUIRE(fixture.BarrierBatches().size() == 4);
+
+    // Both are new in the first frame, so there is nothing to wait for.
+    REQUIRE(fixture.BarrierBatches()[0] == "Batch(2):" + Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment) +
+                                               BufferTransition(1, PipelineStage::None, PipelineStage::ComputeShader));
+    REQUIRE(fixture.BarrierBatches()[1] == writeToRead);
+
+    // The second frame gets the same two, and waits for the last pass of the first frame that used them.
+    REQUIRE(fixture.BarrierBatches()[2] == "Batch(2):" + Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(SAMPLED.Stages) +
+                                               BufferTransition(1, PipelineStage::DrawIndirect, PipelineStage::ComputeShader));
+    REQUIRE(fixture.BarrierBatches()[3] == writeToRead);
+}
+
+TEST_CASE("FrameGraphTexture - Only the first barrier waits for the image's last user", "[framegraph][barriers][resources]") {
+    ResourceFixture fixture;
+    BarrierBatch<Backend> batch;
+
+    const ResourceBarrier firstUse{ .Before = {}, .After = ATTACHMENT };
+    const ResourceBarrier laterUse{ .Before = ATTACHMENT, .After = SAMPLED };
+
+    // A new image: nothing to wait for, and a later barrier stays as planned.
+    Texture texture;
+    texture.Acquire(fixture.Target, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 }, .FinalUsage = SAMPLED }, {}, fixture.Context);
+    texture.AppendBarrier(firstUse, batch);
+    texture.AppendBarrier(laterUse, batch);
+
+    // The same image, taken by a second texture later in the frame.
+    Texture reused;
+    reused.Acquire(fixture.Target, TransientRequest{ .Lifetime = { .FirstUse = 2, .LastUse = 3 }, .FinalUsage = SAMPLED }, {}, fixture.Context);
+    reused.AppendBarrier(firstUse, batch);
+    reused.AppendBarrier(laterUse, batch);
+
+    REQUIRE(fixture.Dev.Context().ImagesCreated() == 1);
+    REQUIRE(batch.BufferBarriers.empty());
+    REQUIRE(batch.ImageBarriers.size() == 4);
+
+    REQUIRE(batch.ImageBarriers[0].Before == ResourceUsage{});
+    REQUIRE(batch.ImageBarriers[1].Before == ATTACHMENT);
+
+    // The last user's stages and access, but no layout, which is what drops the old contents.
+    REQUIRE(batch.ImageBarriers[2].Before == ResourceUsage{ .Stages = SAMPLED.Stages, .Access = SAMPLED.Access, .Layout = ImageLayout::Undefined });
+    REQUIRE(batch.ImageBarriers[3].Before == ATTACHMENT);
+
+    for (usize i = 0; i < batch.ImageBarriers.size(); ++i) {
+        REQUIRE(batch.ImageBarriers[i].Image.Id == reused.Image().Id);
+        REQUIRE(batch.ImageBarriers[i].After == (0 == i % 2 ? ATTACHMENT : SAMPLED));
+    }
+}
+
+TEST_CASE("FrameGraphBuffer - Only the first barrier waits for the buffer's last user", "[framegraph][barriers][resources]") {
+    ResourceFixture fixture;
+    BarrierBatch<Backend> batch;
+
+    const ResourceBarrier firstUse{ .Before = {}, .After = FILLED };
+    const ResourceBarrier laterUse{ .Before = FILLED, .After = DRAWN_FROM };
+
+    // A new buffer: nothing to wait for, and a later barrier stays as planned.
+    Buffer buffer;
+    buffer.Acquire(fixture.Scratch, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 }, .FinalUsage = DRAWN_FROM }, {}, fixture.Context);
+    buffer.AppendBarrier(firstUse, batch);
+    buffer.AppendBarrier(laterUse, batch);
+
+    // The same buffer, taken by a second one later in the frame.
+    Buffer reused;
+    reused.Acquire(fixture.Scratch, TransientRequest{ .Lifetime = { .FirstUse = 2, .LastUse = 3 }, .FinalUsage = DRAWN_FROM }, {}, fixture.Context);
+    reused.AppendBarrier(firstUse, batch);
+    reused.AppendBarrier(laterUse, batch);
+
+    REQUIRE(fixture.Dev.Context().BuffersCreated() == 1);
+    REQUIRE(batch.ImageBarriers.empty());
+    REQUIRE(batch.BufferBarriers.size() == 4);
+
+    REQUIRE(batch.BufferBarriers[0].Before == ResourceUsage{});
+    REQUIRE(batch.BufferBarriers[1].Before == FILLED);
+    REQUIRE(batch.BufferBarriers[2].Before == DRAWN_FROM);
+    REQUIRE(batch.BufferBarriers[3].Before == FILLED);
+
+    for (usize i = 0; i < batch.BufferBarriers.size(); ++i) {
+        REQUIRE(batch.BufferBarriers[i].Buffer.Id == reused.Buffer().Id);
+        REQUIRE(batch.BufferBarriers[i].After == (0 == i % 2 ? FILLED : DRAWN_FROM));
+    }
 }
 
 TEST_CASE("FrameGraphBuffer - Sizing is exact and reaches the aliasing report", "[framegraph][resources]") {

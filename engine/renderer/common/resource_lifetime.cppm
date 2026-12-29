@@ -2,6 +2,7 @@ export module vulkyrie.renderer.common.resource_lifetime;
 
 import std;
 import vulkyrie.core.types;
+import vulkyrie.rhi.barrier_types;
 
 export namespace Vulkyrie {
 
@@ -11,8 +12,8 @@ export namespace Vulkyrie {
      * Shared between the frame graph, which derives the interval while compiling, and `TransientPool`, which uses
      * it to decide whether an existing resource can be handed out again within the same frame. */
     struct ResourceLifetime final {
-        u32 FirstUse = 0;
-        u32 LastUse = 0;
+        u32 FirstUse{ 0 };
+        u32 LastUse{ 0 };
 
         [[nodiscard]] constexpr bool Valid() const noexcept {
             return LastUse >= FirstUse;
@@ -27,5 +28,15 @@ export namespace Vulkyrie {
     };
 
     static_assert(std::is_trivially_copyable_v<ResourceLifetime>, "ResourceLifetime must be trivially copyable so it can be passed in registers.");
+
+    /** @brief What the frame graph asks of `TransientPool` when it acquires a resource: when it's used, and how it's left. */
+    struct TransientRequest final {
+        /** @brief When the resource is used, which decides who can share it. */
+        ResourceLifetime Lifetime{};
+
+        /** @brief What its last pass in this frame does with it, which its next user waits for. Empty if no pass declares a
+         * usage. */
+        ResourceUsage FinalUsage{};
+    };
 
 } // namespace Vulkyrie

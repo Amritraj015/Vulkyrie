@@ -117,6 +117,9 @@ with the same usage gives one barrier; read → read with the same usage gives n
 
 ### 8. Reused textures don't wait for the previous frame
 
+**Status: fixed between frames**, 2026-12-29. Within a frame, a texture that shares an image can still wait for the
+wrong user, until [phase 3, step 5](phases/03-frame-graph-on-vulkan.md#5-turn-memory-sharing-off).
+
 **Where:** `TransientPool::acquireFrom` hands frame N the image frame N−1 used. The first barrier starts from an empty
 usage, so it waits for nothing, and both frames can write one image at the same time. The same happens within a frame
 when two transients share an image. **Fix:** the pool remembers how each image was last used and returns it on acquire;

@@ -36,7 +36,7 @@ namespace {
             std::vector<ResourceBarrier> *Log = nullptr;
         };
 
-        void Acquire(const Descriptor &descriptor, ResourceLifetime, const FrameGraphContext<Backend> &) {
+        void Acquire(const Descriptor &descriptor, const TransientRequest &, const FrameGraphContext<Backend> &) {
             mLog = descriptor.Log;
         }
 
@@ -1422,6 +1422,65 @@ TEST_CASE("FrameGraph - An access without a usage changes nothing", "[framegraph
     }
 }
 
+TEST_CASE("FrameGraph - A resource is acquired with the usage its last pass declares", "[framegraph][barriers]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    struct PassData {
+    public:
+        MockTextureHandle Used;
+        MockTextureHandle Unused;
+    };
+
+    // The second frame ends with another usage, so a value left over from the first would show.
+    for (const ResourceUsage &last : { SAMPLED, COMPUTE_READ }) {
+        MockTextureHandle used, unused;
+
+        graph.AddPass<PassData>(
+            "Create",
+            [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Used = builder.Create<MockTexture>("Used", { 64, 64, "RGBA8" }, ATTACHMENT);
+                data.Unused = builder.Create<MockTexture>("Unused", { 32, 32, "RGBA8" });
+                used = data.Used;
+                unused = data.Unused;
+            },
+            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+        graph.AddPass<PassData>(
+            "Read",
+            [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Used = builder.Read(used, last);
+                data.Unused = builder.Read(unused);
+                builder.MarkSideEffect();
+            },
+            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+        // Declares nothing, so it lengthens the lifetime but isn't something to wait for.
+        graph.AddPass<PassData>(
+            "ReadWithoutUsage",
+            [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Used = builder.Read(used);
+                builder.MarkSideEffect();
+            },
+            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+
+        graph.Compile();
+        graph.Execute(fixture.Frame);
+
+        const TransientRequest usedRequest = graph.GetResource(used).Request;
+        REQUIRE(usedRequest.Lifetime.FirstUse == 0);
+        REQUIRE(usedRequest.Lifetime.LastUse == 2);
+        REQUIRE(usedRequest.FinalUsage == last);
+
+        const TransientRequest unusedRequest = graph.GetResource(unused).Request;
+        REQUIRE(unusedRequest.Lifetime.FirstUse == 0);
+        REQUIRE(unusedRequest.Lifetime.LastUse == 1);
+        REQUIRE(unusedRequest.FinalUsage == ResourceUsage{});
+
+        graph.Reset();
+    }
+}
+
 // ===========================================================================================
 // Transient aliasing
 // ===========================================================================================
@@ -1912,7 +1971,7 @@ namespace {
             u32 MemoryTypeBits = std::numeric_limits<u32>::max();
         };
 
-        void Acquire(const Descriptor &, ResourceLifetime, const FrameGraphContext<Backend> &) {
+        void Acquire(const Descriptor &, const TransientRequest &, const FrameGraphContext<Backend> &) {
         }
 
         void Release(const FrameGraphContext<Backend> &) {

@@ -89,7 +89,7 @@ source of truth.
   - [`FrameGraphConfig`](#framegraphconfig)
   - [`FrameGraphContext<B>` and `FrameGraphPassContext<B>`](#framegraphcontextb-and-framegraphpasscontextb)
   - [`ResourceUsage` and `ResourceBarrier`](#resourceusage-and-resourcebarrier)
-  - [`ResourceLifetime`, `ResourceMemoryRequirements` and `ResourcePlacement`](#resourcelifetime-resourcememoryrequirements-and-resourceplacement)
+  - [`TransientRequest`, `ResourceMemoryRequirements` and `ResourcePlacement`](#transientrequest-resourcememoryrequirements-and-resourceplacement)
     - [The two kinds of aliasing](#the-two-kinds-of-aliasing)
   - [`FrameGraphAliasingReport`](#framegraphaliasingreport)
   - [`FrameGraphBlackboard`](#framegraphblackboard)
@@ -978,17 +978,19 @@ struct ResourceBarrier {
 See [the aliasing discard](#the-aliasing-discard) for what `AliasingTransition` obliges the backend
 to do.
 
-### `ResourceLifetime`, `ResourceMemoryRequirements` and `ResourcePlacement`
+### `TransientRequest`, `ResourceMemoryRequirements` and `ResourcePlacement`
 
 ```cpp
-struct ResourceLifetime { u32 FirstUse; u32 LastUse; };                      // graph -> resource type, always
+struct ResourceLifetime { u32 FirstUse; u32 LastUse; };
+struct TransientRequest { ResourceLifetime Lifetime; ResourceUsage FinalUsage; };    // graph -> resource type, always
 struct ResourceMemoryRequirements { u64 Size; u64 Alignment; u32 MemoryTypeBits; };  // backend -> graph
 struct ResourcePlacement { u64 Offset; u32 BlockIndex; bool IsAliased; };    // graph -> resource type
 ```
 
-`Acquire` always receives the `ResourceLifetime` the graph derived. It also receives a
-`ResourcePlacement` if the type takes the placed overload. Which of those actually does anything is
-the subject of the next section.
+`Acquire` always receives the `TransientRequest` the graph derived: when the resource is used, and
+what its last pass in the frame does with it. Pass it on to the pool unchanged, because the resource's
+next user waits for that last use. `Acquire` also receives a `ResourcePlacement` if the type takes the
+placed overload. Which of those actually does anything is the subject of the next section.
 
 `ResourceMemoryRequirements` comes from the **backend**, not from arithmetic over the descriptor:
 `GetMemoryRequirements(descriptor, device)` forwards to
@@ -1021,7 +1023,7 @@ Two independent mechanisms let transients share memory, and they answer differen
 | | Graph byte packing | `TransientPool` reuse |
 | --- | --- | --- |
 | **Unit of sharing** | A byte range inside one shared allocation | A whole `B::Image` / `B::Buffer` |
-| **Reaches the resource type as** | `ResourcePlacement` | `ResourceLifetime` |
+| **Reaches the resource type as** | `ResourcePlacement` | `TransientRequest` |
 | **Can share between different descriptors?** | Yes | No — the pool buckets by descriptor hash |
 | **Works on which backends?** | Only `B::kHasMemoryAliasing` | All of them |
 | **Discard signalled by** | `ResourceBarrier::AliasingTransition` | `ImageAcquisition::RequiresDiscard` |
@@ -1034,7 +1036,7 @@ own storage and the pool does the reuse instead.
 
 `FrameGraphTexture<B>` and `FrameGraphBuffer<B>` branch on it: `if constexpr (B::kHasMemoryAliasing)`
 is where binding at `placement.BlockIndex` / `placement.Offset` goes, and the other arm calls
-`TransientPool<B>::Acquire(descriptor, lifetime)` and lets the pool do whole-resource reuse.
+`TransientPool<B>::Acquire(descriptor, request)` and lets the pool do whole-resource reuse.
 
 That branch currently asserts rather than binds, because heaps do not exist in the RHI yet —
 `HeapDescriptor` in [`rhi/memory_types.cppm`](../../../engine/rhi/memory_types.cppm) is still commented out. So
@@ -1078,7 +1080,7 @@ A resource type is any type satisfying the `FrameGraphResourceType<T, B>` concep
 template <RendererBackend B> struct MyTexture {
     using Descriptor = TextureDescriptor;
 
-    void Acquire(const Descriptor &, ResourceLifetime, const FrameGraphContext<B> &);  // or placed, below
+    void Acquire(const Descriptor &, const TransientRequest &, const FrameGraphContext<B> &);  // or placed, below
     void Release(const FrameGraphContext<B> &);
 };
 ```
@@ -1099,7 +1101,7 @@ Everything beyond the two verbs is opt-in, detected by concept and resolved at c
 
 | Concept | Method to implement | What it buys you |
 | --- | --- | --- |
-| `HasPlacedAcquire` | `Acquire(descriptor, lifetime, ResourcePlacement, context)` | The offset the byte-packing plan assigned. Take this *instead of* the plain `Acquire`. |
+| `HasPlacedAcquire` | `Acquire(descriptor, request, ResourcePlacement, context)` | The offset the byte-packing plan assigned. Take this *instead of* the plain `Acquire`. |
 | `HasPreRead` | `PreRead(usage, context)` | A notification before each declared read. |
 | `HasPreWrite` | `PreWrite(usage, context)` | A notification before each declared write. |
 | `HasMemoryRequirements` | `GetMemoryRequirements(descriptor, device)` | Inclusion in the aliasing plan. Without it, your resource is simply left out of it. Forward to the backend rather than sizing the descriptor yourself. |
@@ -1310,8 +1312,8 @@ capture can inflate behind their back.
 - [`rhi/barrier_types.cppm`](../../../engine/rhi/barrier_types.cppm) — `ResourceUsage` and `ResourceBarrier`, and
   [`rhi/memory_types.cppm`](../../../engine/rhi/memory_types.cppm) — `ResourcePlacement` and
   `ResourceMemoryRequirements`, which the RHI owns rather than the graph.
-- [`renderer/common/resource_lifetime.cppm`](../../../engine/renderer/common/resource_lifetime.cppm) — `ResourceLifetime`,
-  which the graph and `TransientPool` share.
+- [`renderer/common/resource_lifetime.cppm`](../../../engine/renderer/common/resource_lifetime.cppm) — `ResourceLifetime` and
+  `TransientRequest`, which the graph and `TransientPool` share.
 - [`renderer/common/transient_pool.cppm`](../../../engine/renderer/common/transient_pool.cppm) — where transients actually come
   from, and the other half of the aliasing story.
 - [`tests/src/renderer/frame_graph/`](../../../tests/src/renderer/frame_graph/) — correctness

@@ -172,15 +172,20 @@ last usage, and this barrier is what links the earlier read to it.
 
 ### 4. Barriers between frames
 
+**Status: done**, 2026-12-29.
+
 `TransientPool` hands out real images through phase 1's `CreateImage`. What's missing is that it must remember each
 image's last usage ([bug 8](../known-bugs.md#8-reused-textures-dont-wait-for-the-previous-frame)).
 
-1. `ResourceLifetime` gets `ResourceUsage FinalUsage{}`: what the resource's last pass in this frame does with it.
-   `buildBarriers` already ends with this value for every entry; the core returns it from `GetFinalUsage(entryID)`, and
-   `FrameGraph::acquireEntry` fills it in. No `Acquire` changes its signature.
-2. The pool entry already stores the whole `ResourceLifetime`. `acquireFrom` returns the old one's `FinalUsage` as
-   `LastUsage`, in `ImageAcquisition` and `BufferAcquisition`, then stores the new one. A brand-new image has an empty
-   `LastUsage`: there's nothing to wait for. `RequiresDiscard` stays as it is.
+1. `TransientRequest`, a new struct in `resource_lifetime.cppm`, is what the graph asks the pool for. It has two
+   members: `ResourceLifetime Lifetime{}` says when the resource is used, and `ResourceUsage FinalUsage{}` says what
+   its last pass in this frame does with it. Every `Acquire` takes it instead of a `ResourceLifetime`. `buildBarriers`
+   already ends with the final usage of every entry, so the core returns the whole request from
+   `GetTransientRequest(entryID)`, and `FrameGraph::acquireEntry` passes it on.
+2. Each pool entry gets a `ResourceUsage LastUsage{}` beside its interval. `acquireFrom` returns the old value in
+   `ImageAcquisition` and `BufferAcquisition`, then stores the request's `FinalUsage`. It keeps the old value if
+   `FinalUsage` is empty: a user without a usage plans no barrier, so the next one must still wait for the user before
+   it. A brand-new image has an empty `LastUsage`: there's nothing to wait for. `RequiresDiscard` stays as it is.
 3. The texture uses it in its first barrier. `FrameGraphBuffer` does the same, without the line about the layout:
 
 ```cpp
@@ -188,7 +193,7 @@ void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) const
     ResourceUsage before = barrier.Before;
 
     // The first use in this frame: wait for whoever had the image last, and drop its contents.
-    if (before == ResourceUsage{}) {
+    if (ResourceUsage{} == before) {
         before = mLastUsage;
         before.Layout = ImageLayout::Undefined;
     }
@@ -197,15 +202,21 @@ void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) const
 }
 ```
 
+- **`FinalUsage` isn't a member of `ResourceLifetime`.** A lifetime is only positions in the frame, which decide who
+  can share a resource. It isn't a parameter of its own either: a resource type that forgot to pass it on would lose
+  the wait without an error.
 - **Store the usage at acquire, not at release.** The graph acquires everything before any pass runs, so at release it
   would be too late for a second user in the same frame. Acquires happen in first-use order, so the stored value is
-  always the right predecessor's.
+  always the right predecessor's. Nor can a barrier look up what the barrier before it did, because step 9 records
+  several groups of passes at the same time.
 - A barrier covers everything submitted earlier on the same queue, including the previous frame. That's why no semaphore
   is needed.
-- `EntryState` stays at 24 bytes. `ResourceLifetime` grows from 8 to 20, so its `static_assert` can't speak of
-  registers.
-- Add `static_assert(ResourceUsage{} == ResourceUsage{});` to `barrier_types.cppm`, as `Extent2D` has: GCC 16 crashes if
+- `EntryState` stays at 24 bytes, and `ResourceLifetime` at 8. The final usage stays in the core's `mCurrentUsages`,
+  which must therefore keep its values from `Compile` until `Reset`.
+- `barrier_types.cppm` needs `static_assert(ResourceUsage{} == ResourceUsage{});`, as `Extent2D` has: GCC 16 crashes if
   a file outside the module is the first to use a defaulted `==`.
+- **Within a frame, the wait can still be for the wrong resource until step 5.** The core plans a takeover for every
+  backend, so `Before` isn't empty when two resources share an image, and the pool's value isn't used.
 
 ### 5. Turn memory sharing off
 
@@ -214,7 +225,8 @@ Set `VulkanBackend::kHasMemoryAliasing = false`. Whole-image reuse through the p
 **The core must stop planning takeovers as well.** Whatever the backend, it gives a resource that takes over another's
 bytes a first barrier that waits for that other resource. On Vulkan nothing is taken over, and `Before` wouldn't be
 empty, so step 4's wait for the image's real last user would be lost. Pass `B::kHasMemoryAliasing` to
-`FrameGraphCore::Compile`, and skip the search for predecessors if it's false.
+`FrameGraphCore::Compile`, and skip the search for predecessors if it's false. This also fixes the rest of [bug
+8](../known-bugs.md#8-reused-textures-dont-wait-for-the-previous-frame), the wait within a frame.
 
 The plan itself stays: `FrameGraphAliasingReport` says what sharing would save. Correct the two comments that say such a
 backend reports a size of 0, on `Compile` and in `buildAliasingPlan`.
@@ -406,6 +418,10 @@ has to be presented.
    `false`. Don't make the result `[[nodiscard]]`: about 40 tests ignore it.
 3. The renderer submits, presents and counts the frame as usual, and `Render` returns `Skipped`. The next frame tries
    again. What the window shows for that one frame is undefined, usually an older picture.
+4. What was acquired before the failure now has a `LastUsage` that never happened, and the real one is lost. So the
+   `ResetFrame` after a failed frame sets the `LastUsage` of everything taken in that frame to
+   `PipelineStage::AllCommands` with `AccessFlags::MemoryRead | AccessFlags::MemoryWrite`. The next user then waits for
+   all earlier work.
 
 **This is the only skipped frame that changes something.** Say so on `Render` and on `RendererStatistics::FrameIndex`,
 whose comments say the opposite.
@@ -631,7 +647,7 @@ struct GraphicsSettings {
 | "Declaring what a pass touches" and the `Builder` table | `SetColorAttachment`, `SetDepthAttachment`. A second layout for one resource asserts; it doesn't replace the first |
 | Lifetimes step, barriers step, "The aliasing discard", troubleshooting table | No release lists; when a barrier is skipped; one barrier per resource and pass; takeovers only with `kHasMemoryAliasing`; `Undefined` instead of `AliasingTransition` |
 | `FrameGraph<B>` table, contexts, `ResourceBarrier` | `Import` with a state, the return values, `BarrierBatch`, `ImageBarrier`, `BufferBarrier` |
-| Lifetimes, the two kinds of aliasing, the report | `FinalUsage` and `LastUsage`; `GetTransientRegistry()`; `BlockCount` is missing from the report |
+| Lifetimes, the two kinds of aliasing, the report | What `FinalUsage` and `LastUsage` are for; `GetTransientRegistry()`; `BlockCount` is missing from the report |
 | "Adding your own resource type" | `AppendBarrier`, and what happens without it |
 | Known limitations | Only queue scheduling and byte offsets remain |
 
@@ -676,7 +692,7 @@ phase](../README.md#how-to-work-through-a-phase).
 | `tests/src/renderer/frame_graph/frame_graph_tests.cpp` | Add: write → write; read → read in the same and in another stage; reading and writing one resource in one pass; an access without a usage; imported initial and final states, also with every pass culled, and an empty `Final` |
 | `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp` | Back in the build. Add: both types satisfy `HasAppendBarrier`; barriers name the pool's image; reuse across frames and within a frame carries the last usage; a new image waits for nothing; `Wrap`; `TrimUnused`; if a texture can't be created, `Execute` returns false, runs no pass and still records the final barriers. Attachments, which need a type with an `Image()`: they declare their usage and return the new handle, their options reach `BeginRendering`, viewport and scissor cover the image; a compute pass gets no rendering scope |
 | `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp` (new) | With a test-local backend, `MockBackend` that records in parallel: joined lists equal `Execute`'s commands for 1, 2, 7 and 16 workers; fewer passes than workers; one pass; no passes; barriers precede their pass; final barriers come last; recording twice |
-| `tests/src/renderer/common/transient_pool_tests.cpp` | Add: `LastUsage`, `Bytes`, `Failed` and its reset |
+| `tests/src/renderer/common/transient_pool_tests.cpp` | Add: `LastUsage`, `Bytes`, `Failed` and its reset, and that whoever reuses a resource from a failed frame waits for all earlier work |
 | `tests/src/renderer/common/gpu_profiler_tests.cpp` (new) | Rows in first-run order; equal names summed; a missing pass gets 0; a frame without passes; more than 64 passes; no timestamps; the frame's GPU time |
 | `tests/src/renderer/renderer_statistics_tests.cpp` (new) | Average, 99 of 100 and worst against hand-made lists of 1, 99, 100 and 1,000 times, with one slow frame among them; empty; more than 1,000 |
 | `tests/src/renderer/renderer_impl_tests.cpp` | Add: after a resize, the old depth image is destroyed only after the wait for the slot that last used it ([bug 2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait)); the statistics of step 11; a skipped frame leaves no CPU time; a frame allocates nothing after warm-up, on a test-local backend that draws the triangle into `MockSilentCommandList`, which allocates nothing itself |
@@ -775,6 +791,25 @@ and by more in a few rows. A row that isn't here changed by less than that.
 
 A graph without usages plans no barriers, which is what makes it faster. With usages, `Compile` first joins each pass's
 accesses to one resource. That cost 7% here and 4% in an earlier comparison of three runs each.
+
+#### Numbers after step 4
+
+Step 3 and step 4 run in turn, ten times each, half of them with step 4 first. Runs of the same code mostly differ by 5
+to 15%. A row that isn't here changed by less than 3%.
+
+| Row | Before | After |
+|---|---|---|
+| Execute 41 passes (serial, fused) | 0.69 µs | 0.73 µs |
+| Record + Submit (serial) | 0.60 µs | 0.63 µs |
+| Compile 41 passes / 41 resources | 4.46 µs | 4.61 µs |
+| Compile only, 60 / 80 / 100 passes | 7.81 / 12.12 / 17.64 µs | 8.08 / 12.39 / 18.56 µs |
+| Full frame cycle, 60 / 80 / 100 passes | 10.82 / 16.04 / 22.98 µs | 11.06 / 16.75 / 23.77 µs |
+| Full frame, 32 pooled transients | 6.12 µs | 6.18 µs |
+| The same, with usages (not in the repo) | 7.00 µs | 7.19 µs |
+
+`Execute` hands each resource 20 bytes instead of 8, about 1 ns each. Why `Compile` measures slower isn't known: step 4
+doesn't change `frame_graph_core.cpp`. The last two rows ran on `MockParallelBackend`, because the command list of
+`MockBackend` writes text for every barrier.
 
 ## Done when
 

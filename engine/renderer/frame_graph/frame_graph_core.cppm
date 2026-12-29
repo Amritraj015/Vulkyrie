@@ -50,11 +50,6 @@ namespace Vulkyrie {
             /** @brief Whether the aliasing plan placed this resource. */
             bool IsAliased = false;
 
-            /** @brief Returns the interval this resource is live over, for the transient pool. */
-            [[nodiscard]] VE_INLINE ResourceLifetime Lifetime() const noexcept {
-                return ResourceLifetime{ .FirstUse = FirstUse, .LastUse = LastUse };
-            }
-
             /** @brief Returns where the byte-packing plan put this resource, for types taking the placed `Acquire`. */
             [[nodiscard]] VE_INLINE ResourcePlacement Placement() const noexcept {
                 return ResourcePlacement{ .Offset = AliasOffset, .BlockIndex = AliasBlock, .IsAliased = IsAliased };
@@ -227,6 +222,15 @@ namespace Vulkyrie {
                 return mResourceNames[resourceID.Get()];
             }
 
+            /** @brief Returns what to ask the transient pool for on behalf of an entry. Only valid after `Compile`.
+             * @param entryID The entry to look up.
+             * @returns When the entry is in use, and what its last pass does with it. */
+            [[nodiscard]] VE_INLINE TransientRequest GetTransientRequest(FrameGraphResourceEntryID entryID) const {
+                const EntryState &state = mEntryStates[entryID.Get()];
+
+                return TransientRequest{ .Lifetime = { .FirstUse = state.FirstUse, .LastUse = state.LastUse }, .FinalUsage = mCurrentUsages[entryID.Get()] };
+            }
+
             /** @brief Renders the compiled graph as a GraphViz DOT document. */
             [[nodiscard]] std::string ToDot() const;
 
@@ -321,7 +325,8 @@ namespace Vulkyrie {
             /** @brief Culling: resource versions found to have no consumers, whose producers are still to be walked. */
             std::vector<FrameGraphResourceID> mCullWorklist;
 
-            /** @brief Barriers: the usage each entry is currently in, indexed by entry. */
+            /** @brief Barriers: the usage each entry is currently in, indexed by entry. After `Compile` it is the entry's final
+             * usage, which `GetTransientRequest` returns, so it must stay until `Reset`. */
             std::vector<ResourceUsage> mCurrentUsages;
 
             /** @brief Barriers: the entries the current pass uses and everything it does with each, one element per entry. */

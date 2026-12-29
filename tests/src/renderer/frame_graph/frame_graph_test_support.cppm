@@ -124,14 +124,14 @@ export namespace Vulkyrie::FrameGraphTests {
 
         bool Acquired = false;
         bool Released = false;
-        ResourceLifetime Lifetime{};
+        TransientRequest Request{};
         i32 PreReadCount = 0;
         i32 PreWriteCount = 0;
 
-        void Acquire(const Descriptor &descriptor, ResourceLifetime lifetime, const FrameGraphContext<Backend> &context) {
+        void Acquire(const Descriptor &descriptor, const TransientRequest &request, const FrameGraphContext<Backend> &context) {
             Acquired = true;
             Released = false;
-            Lifetime = lifetime;
+            Request = request;
 
             // Remembered rather than re-derived on release, which is the whole reason `Release` needs no
             // descriptor: a resource that has been acquired already knows what it is.
@@ -184,7 +184,7 @@ export namespace Vulkyrie::FrameGraphTests {
         bool Acquired = false;
         bool Released = false;
 
-        void Acquire(const Descriptor &descriptor, ResourceLifetime, const FrameGraphContext<Backend> &context) {
+        void Acquire(const Descriptor &descriptor, const TransientRequest &, const FrameGraphContext<Backend> &context) {
             Acquired = true;
             RecordEvent(context, "AcquireBuffer:" + std::to_string(descriptor));
         }
@@ -205,7 +205,7 @@ export namespace Vulkyrie::FrameGraphTests {
             u32 Height = 0;
         };
 
-        void Acquire(const Descriptor &, ResourceLifetime, const FrameGraphContext<Backend> &) {
+        void Acquire(const Descriptor &, const TransientRequest &, const FrameGraphContext<Backend> &) {
         }
 
         void Release(const FrameGraphContext<Backend> &) {
@@ -219,12 +219,12 @@ export namespace Vulkyrie::FrameGraphTests {
         using Descriptor = MockTextureDescriptor;
 
         ResourcePlacement Placement{};
-        ResourceLifetime Lifetime{};
+        TransientRequest Request{};
         bool Acquired = false;
 
-        void Acquire(const Descriptor &descriptor, ResourceLifetime lifetime, ResourcePlacement placement, const FrameGraphContext<B> &context) {
+        void Acquire(const Descriptor &descriptor, const TransientRequest &request, ResourcePlacement placement, const FrameGraphContext<B> &context) {
             Placement = placement;
-            Lifetime = lifetime;
+            Request = request;
             Acquired = true;
             RecordEvent(context, "Acquire:" + std::to_string(descriptor.Width) + "@" + (placement.IsAliased ? std::to_string(placement.Offset) : "unplaced"));
         }

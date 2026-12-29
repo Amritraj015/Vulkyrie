@@ -524,10 +524,10 @@ export namespace Vulkyrie {
             return mCore.GetEntryState(FrameGraphResourceEntryID{ entryIndex }).IsTransient;
         }
 
-        /** @brief Acquires one resource, handing its type the interval it is live over and - on a backend that can
+        /** @brief Acquires one resource, handing its type the request for the pool and - on a backend that can
          * bind two resources to one allocation - the offset the plan gave it.
          *
-         * The two aliasing systems meet here. `ResourceLifetime` is what `TransientPool` reuses whole resources by,
+         * The two aliasing systems meet here. `TransientRequest` is what `TransientPool` reuses whole resources by,
          * and works on every backend; `ResourcePlacement` is the graph's own byte packing, and is only meaningful
          * where the backend can honour an offset. A backend without memory aliasing is handed an unplaced
          * placement, so a resource type taking the placed `Acquire` falls back to taking its own storage. */
@@ -535,7 +535,7 @@ export namespace Vulkyrie {
             const detail::EntryState &state = mCore.GetEntryState(entryID);
             const ResourcePlacement placement = B::kHasMemoryAliasing ? state.Placement() : ResourcePlacement{};
 
-            mEntries[entryID.Get()].acquireResource(state.IsTransient, state.Lifetime(), placement, context);
+            mEntries[entryID.Get()].acquireResource(state.IsTransient, mCore.GetTransientRequest(entryID), placement, context);
         }
 
         /** @brief Acquires everything one pass creates. */

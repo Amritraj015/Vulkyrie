@@ -47,7 +47,7 @@ export namespace Vulkyrie {
 
     public:
         /** @brief Takes the resource from the transient pool, or binds it to the storage the aliasing plan gave it. */
-        using AcquireFn = void (*)(void *storage, ResourceLifetime lifetime, ResourcePlacement placement, const FrameGraphContext<B> &context);
+        using AcquireFn = void (*)(void *storage, const TransientRequest &request, ResourcePlacement placement, const FrameGraphContext<B> &context);
 
         /** @brief Returns the resource to the pool. */
         using ReleaseFn = void (*)(void *storage, const FrameGraphContext<B> &context);
@@ -99,14 +99,14 @@ export namespace Vulkyrie {
             entry.pStorage = storage;
             entry.mResourceTypeID = FrameGraphTypeID<T>();
 
-            entry.mAcquireFn = [](void *s, ResourceLifetime lifetime, ResourcePlacement placement, const FrameGraphContext<B> &context) {
+            entry.mAcquireFn = [](void *s, const TransientRequest &request, ResourcePlacement placement, const FrameGraphContext<B> &context) {
                 auto *typed = static_cast<Storage *>(s);
 
                 if constexpr (HasPlacedAcquire<T, B>) {
-                    typed->Resource.Acquire(typed->Descriptor, lifetime, placement, context);
+                    typed->Resource.Acquire(typed->Descriptor, request, placement, context);
                 } else {
                     (void)placement;
-                    typed->Resource.Acquire(typed->Descriptor, lifetime, context);
+                    typed->Resource.Acquire(typed->Descriptor, request, context);
                 }
             };
 
@@ -149,11 +149,11 @@ export namespace Vulkyrie {
 
         /** @brief Takes the resource from the pool. Only transients are acquired; imported ones already exist.
          * @param isTransient Whether the graph owns this resource's lifetime, from `detail::EntryState`.
-         * @param lifetime The execution-order interval the resource is live over.
+         * @param request When the resource is used and how it's left, for the pool.
          * @param placement Where the byte-packing plan put it, if anywhere. */
-        VE_INLINE void acquireResource(bool isTransient, ResourceLifetime lifetime, ResourcePlacement placement, const FrameGraphContext<B> &context) {
+        VE_INLINE void acquireResource(bool isTransient, const TransientRequest &request, ResourcePlacement placement, const FrameGraphContext<B> &context) {
             if (!mIsLive && isTransient) {
-                mAcquireFn(pStorage, lifetime, placement, context);
+                mAcquireFn(pStorage, request, placement, context);
                 mIsLive = true;
             }
         }

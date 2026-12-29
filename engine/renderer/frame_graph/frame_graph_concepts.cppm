@@ -37,7 +37,7 @@ export namespace Vulkyrie {
      * byte-offset aliasing plan does not reach it. */
     template <typename T, typename B>
     concept HasPlainAcquire = requires(T a) {
-        { a.Acquire(std::declval<const typename T::Descriptor &>(), ResourceLifetime{}, std::declval<const FrameGraphContext<B> &>()) } -> std::same_as<void>;
+        { a.Acquire(std::declval<const typename T::Descriptor &>(), TransientRequest{}, std::declval<const FrameGraphContext<B> &>()) } -> std::same_as<void>;
     };
 
     /** @brief The placed `Acquire`, which additionally receives the offset the graph's aliasing plan assigned, so
@@ -51,7 +51,7 @@ export namespace Vulkyrie {
     template <typename T, typename B>
     concept HasPlacedAcquire = requires(T a) {
         {
-            a.Acquire(std::declval<const typename T::Descriptor &>(), ResourceLifetime{}, ResourcePlacement{}, std::declval<const FrameGraphContext<B> &>())
+            a.Acquire(std::declval<const typename T::Descriptor &>(), TransientRequest{}, ResourcePlacement{}, std::declval<const FrameGraphContext<B> &>())
         } -> std::same_as<void>;
     };
 

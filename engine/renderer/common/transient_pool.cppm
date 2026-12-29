@@ -16,6 +16,7 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.shader_types;
+import vulkyrie.rhi.barrier_types;
 
 export namespace Vulkyrie {
 
@@ -41,16 +42,21 @@ export namespace Vulkyrie {
          *
          * `RequiresDiscard` is false only for an image the pool created on the spot. Anything reused holds either
          * another resource's pixels from earlier this frame or its own from a previous frame, and a pass that
-         * blends into it rather than fully overwriting it has to know the difference. */
+         * blends into it rather than fully overwriting it has to know the difference.
+         *
+         * `LastUsage` is what the image's previous user did with it, in this frame or an earlier one. The first barrier
+         * must wait for it, because the GPU may still be busy with that user. Empty for a new image. */
         struct ImageAcquisition final {
             typename B::Image Image{};
-            bool RequiresDiscard = true;
+            bool RequiresDiscard{ true };
+            ResourceUsage LastUsage{};
         };
 
         /** @brief The buffer counterpart of `ImageAcquisition`; same contract, same reason. */
         struct BufferAcquisition final {
             typename B::Buffer Buffer{};
-            bool RequiresDiscard = true;
+            bool RequiresDiscard{ true };
+            ResourceUsage LastUsage{};
         };
 
         /** @brief Constructs an empty pool.
@@ -87,27 +93,27 @@ export namespace Vulkyrie {
 
         /** @brief Takes an image for a registered descriptor.
          * @param id The registered descriptor to take an image for.
-         * @param lifetime The execution-order interval the image is needed over. Two requests for the same id with
-         * disjoint intervals are served by one image. */
-        [[nodiscard]] ImageAcquisition Acquire(TransientTextureID id, ResourceLifetime lifetime = {}) {
+         * @param request When the image is needed and how it's left. Two requests for the same id with disjoint
+         * lifetimes are served by one image. */
+        [[nodiscard]] ImageAcquisition Acquire(TransientTextureID id, const TransientRequest &request = {}) {
             const auto acquisition = acquireFrom(
-                mImages, id.Get(), lifetime, [&] { return mContext.CreateImage("TransientImage", mRegistry.Descriptor(id)); }, mStats.ImagesCreatedThisFrame);
+                mImages, id.Get(), request, [&] { return mContext.CreateImage("TransientImage", mRegistry.Descriptor(id)); }, mStats.ImagesCreatedThisFrame);
 
-            return ImageAcquisition{ .Image = acquisition.Resource, .RequiresDiscard = acquisition.RequiresDiscard };
+            return ImageAcquisition{ .Image = acquisition.Resource, .RequiresDiscard = acquisition.RequiresDiscard, .LastUsage = acquisition.LastUsage };
         }
 
         /** @brief Takes a buffer for a registered descriptor.
          * @param id The registered descriptor to take a buffer for.
-         * @param lifetime The execution-order interval the buffer is needed over. */
-        [[nodiscard]] BufferAcquisition Acquire(TransientBufferID id, ResourceLifetime lifetime = {}) {
+         * @param request When the buffer is needed and how it's left. */
+        [[nodiscard]] BufferAcquisition Acquire(TransientBufferID id, const TransientRequest &request = {}) {
             const auto acquisition = acquireFrom(
                 mBuffers,
                 id.Get(),
-                lifetime,
+                request,
                 [&] { return mContext.CreateBuffer("TransientBuffer", mRegistry.Descriptor(id)); },
                 mStats.BuffersCreatedThisFrame);
 
-            return BufferAcquisition{ .Buffer = acquisition.Resource, .RequiresDiscard = acquisition.RequiresDiscard };
+            return BufferAcquisition{ .Buffer = acquisition.Resource, .RequiresDiscard = acquisition.RequiresDiscard, .LastUsage = acquisition.LastUsage };
         }
 
         void ResetFrame() {
@@ -147,6 +153,10 @@ export namespace Vulkyrie {
              * frame's requests could conflict with. */
             ResourceLifetime Interval{};
 
+            /** @brief What the entry's last user does with it, for the next user to wait for. Counts in every later frame,
+             * unlike `Interval`. */
+            ResourceUsage LastUsage{};
+
             /** @brief Which registered descriptor this entry belongs to. Kept so trimming can rebuild the chains. */
             u32 RegistrationIndex = 0;
 
@@ -165,15 +175,17 @@ export namespace Vulkyrie {
             std::vector<u32> BucketHeads;
         };
 
-        /** @brief One resource handed out, and whether whatever it holds belongs to someone else. */
+        /** @brief One resource handed out, whether whatever it holds belongs to someone else, and its last usage. */
         template <typename TResource> struct Acquisition final {
             TResource Resource{};
-            bool RequiresDiscard = true;
+            bool RequiresDiscard{ true };
+            ResourceUsage LastUsage{};
         };
 
         template <typename TResource, typename CreateFn>
-        Acquisition<TResource> acquireFrom(Pool<TResource> &pool, u32 registrationIndex, ResourceLifetime lifetime, CreateFn &&create, u32 &createdCounter) {
-            VASSERT(lifetime.Valid(), "TransientPool::Acquire: lifetime.LastUse must be >= lifetime.FirstUse.");
+        Acquisition<TResource>
+        acquireFrom(Pool<TResource> &pool, u32 registrationIndex, const TransientRequest &request, CreateFn &&create, u32 &createdCounter) {
+            VASSERT(request.Lifetime.Valid(), "TransientPool::Acquire: the lifetime's LastUse must be >= its FirstUse.");
 
             if (pool.BucketHeads.size() <= registrationIndex) {
                 pool.BucketHeads.resize(static_cast<size_t>(registrationIndex) + 1, END_OF_BUCKET);
@@ -183,14 +195,22 @@ export namespace Vulkyrie {
                 Entry<TResource> &e = pool.Entries[index];
 
                 const bool fromEarlierFrame = e.LastUsedFrame != mFrameIndex;
-                const bool disjointThisFrame = lifetime.DisjointFrom(e.Interval);
+                const bool disjointThisFrame = request.Lifetime.DisjointFrom(e.Interval);
 
                 if (fromEarlierFrame || disjointThisFrame) {
                     e.InUse = true;
                     e.LastUsedFrame = mFrameIndex;
-                    e.Interval = lifetime;
 
-                    return Acquisition<TResource>{ .Resource = e.Resource, .RequiresDiscard = true };
+                    const ResourceUsage lastUsage = e.LastUsage;
+
+                    e.Interval = request.Lifetime;
+
+                    // A user that declares no usage plans no barrier, so the next one must still wait for the user before it.
+                    if (ResourceUsage{} != request.FinalUsage) {
+                        e.LastUsage = request.FinalUsage;
+                    }
+
+                    return Acquisition<TResource>{ .Resource = e.Resource, .RequiresDiscard = true, .LastUsage = lastUsage };
                 }
             }
 
@@ -205,7 +225,8 @@ export namespace Vulkyrie {
             e.Resource = *maybeResource;
             e.InUse = true;
             e.LastUsedFrame = mFrameIndex;
-            e.Interval = lifetime;
+            e.Interval = request.Lifetime;
+            e.LastUsage = request.FinalUsage;
             e.RegistrationIndex = registrationIndex;
             e.NextInBucket = pool.BucketHeads[registrationIndex];
 

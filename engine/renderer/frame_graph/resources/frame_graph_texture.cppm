@@ -39,12 +39,12 @@ export namespace Vulkyrie {
 
         /** @brief Takes an image from the frame's transient pool.
          * @param descriptor The registered descriptor; the pool keys its buckets on its id.
-         * @param lifetime The execution-order interval this texture is live over. Two textures with the same
-         * descriptor and disjoint intervals share one image.
+         * @param request When this texture is used and how it's left, passed on to the pool. Two textures with the same
+         * descriptor and disjoint lifetimes share one image.
          * @param placement Where the graph's byte-packing plan put this texture. Only meaningful on a backend that
          * can bind two resources to one allocation; elsewhere the graph hands over an unplaced placement.
          * @param context The frame context, for reaching the pool. */
-        void Acquire(const Descriptor &descriptor, ResourceLifetime lifetime, ResourcePlacement placement, const FrameGraphContext<B> &context) {
+        void Acquire(const Descriptor &descriptor, const TransientRequest &request, ResourcePlacement placement, const FrameGraphContext<B> &context) {
             if constexpr (B::kHasMemoryAliasing) {
                 // TODO: bind into heap `placement.BlockIndex` at `placement.Offset` once the RHI grows heaps
                 // (HeapDescriptor in rhi/memory_types.cppm is still commented out). Until then the pool's
@@ -54,9 +54,10 @@ export namespace Vulkyrie {
                 (void)placement;
             }
 
-            const auto acquisition = context.Device.Transients().Acquire(descriptor, lifetime);
+            const auto acquisition = context.Device.Transients().Acquire(descriptor, request);
 
             mImage = acquisition.Image;
+            mLastUsage = acquisition.LastUsage;
             mRequiresDiscard = acquisition.RequiresDiscard;
         }
 
@@ -70,6 +71,7 @@ export namespace Vulkyrie {
             (void)context;
 
             mImage = typename B::Image{};
+            mLastUsage = ResourceUsage{};
             mRequiresDiscard = true;
         }
 
@@ -77,9 +79,17 @@ export namespace Vulkyrie {
          * @param barrier The planned barrier.
          * @param batch Receives it, naming the real image. */
         void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) const {
+            ResourceUsage before = barrier.Before;
+
+            // The first use in this frame: wait for whoever had the image last, and drop its contents.
+            if (ResourceUsage{} == before) {
+                before = mLastUsage;
+                before.Layout = ImageLayout::Undefined;
+            }
+
             batch.ImageBarriers.push_back({
                 .Image = mImage,
-                .Before = barrier.Before,
+                .Before = before,
                 .After = barrier.After,
             });
         }
@@ -110,8 +120,8 @@ export namespace Vulkyrie {
 
     private:
         typename B::Image mImage{};
-
-        bool mRequiresDiscard = true;
+        ResourceUsage mLastUsage{};
+        bool mRequiresDiscard{ true };
     };
 
 } // namespace Vulkyrie

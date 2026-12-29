@@ -43,7 +43,7 @@ namespace {
             u32 Height = 0;
         };
 
-        void Acquire(const Descriptor &, ResourceLifetime, const FrameGraphContext<Backend> &) {
+        void Acquire(const Descriptor &, const TransientRequest &, const FrameGraphContext<Backend> &) {
         }
 
         void Release(const FrameGraphContext<Backend> &) {

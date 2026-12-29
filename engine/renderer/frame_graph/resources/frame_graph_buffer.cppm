@@ -29,11 +29,11 @@ export namespace Vulkyrie {
 
         /** @brief Takes a buffer from the frame's transient pool.
          * @param descriptor The registered descriptor; the pool keys its buckets on its id.
-         * @param lifetime The execution-order interval this buffer is live over. Two buffers with the same
-         * descriptor and disjoint intervals share one allocation.
+         * @param request When this buffer is used and how it's left, passed on to the pool. Two buffers with the same
+         * descriptor and disjoint lifetimes share one allocation.
          * @param placement Where the graph's byte-packing plan put this buffer; see `FrameGraphTexture::Acquire`.
          * @param context The frame context, for reaching the pool. */
-        void Acquire(const Descriptor &descriptor, ResourceLifetime lifetime, ResourcePlacement placement, const FrameGraphContext<B> &context) {
+        void Acquire(const Descriptor &descriptor, const TransientRequest &request, ResourcePlacement placement, const FrameGraphContext<B> &context) {
             if constexpr (B::kHasMemoryAliasing) {
                 // TODO: see FrameGraphTexture::Acquire - suballocating from a heap needs RHI support that does not
                 // exist yet.
@@ -42,9 +42,10 @@ export namespace Vulkyrie {
                 (void)placement;
             }
 
-            const auto acquisition = context.Device.Transients().Acquire(descriptor, lifetime);
+            const auto acquisition = context.Device.Transients().Acquire(descriptor, request);
 
             mBuffer = acquisition.Buffer;
+            mLastUsage = acquisition.LastUsage;
             mRequiresDiscard = acquisition.RequiresDiscard;
         }
 
@@ -54,6 +55,7 @@ export namespace Vulkyrie {
             (void)context;
 
             mBuffer = typename B::Buffer{};
+            mLastUsage = ResourceUsage{};
             mRequiresDiscard = true;
         }
 
@@ -61,9 +63,16 @@ export namespace Vulkyrie {
          * @param barrier The planned barrier.
          * @param batch Receives it, naming the real buffer. */
         void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) const {
+            ResourceUsage before = barrier.Before;
+
+            // The first use in this frame: wait for whoever had the buffer last.
+            if (ResourceUsage{} == before) {
+                before = mLastUsage;
+            }
+
             batch.BufferBarriers.push_back({
                 .Buffer = mBuffer,
-                .Before = barrier.Before,
+                .Before = before,
                 .After = barrier.After,
             });
         }
@@ -93,8 +102,8 @@ export namespace Vulkyrie {
 
     private:
         typename B::Buffer mBuffer{};
-
-        bool mRequiresDiscard = true;
+        ResourceUsage mLastUsage{};
+        bool mRequiresDiscard{ true };
     };
 
 } // namespace Vulkyrie
