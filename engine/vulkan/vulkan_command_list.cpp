@@ -14,6 +14,7 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.viewport_types;
 
 namespace Vulkyrie {
 
@@ -69,6 +70,25 @@ namespace Vulkyrie {
 
     void VulkanCommandList::End() {
         VE_VK_MARK_DEVICE_LOST_ON_FAILURE(pContext, vkEndCommandBuffer(mVkCommandBufferHandle));
+    }
+
+    void VulkanCommandList::SetViewport(const ViewportRect &rect) {
+        const VkViewport viewport{
+            .x = rect.X,
+            .y = rect.Y + rect.Height,
+            .width = rect.Width,
+            .height = -rect.Height,
+            .minDepth = f32(0.0),
+            .maxDepth = f32(1.0),
+        };
+
+        // firstViewport is the index of the first viewport whose parameters are updated by the command.
+        constexpr u32 firstViewport{ 0 };
+
+        // viewportCount is the number of viewports whose parameters are updated by the command.
+        constexpr u32 viewportCount{ 1 };
+
+        vkCmdSetViewport(mVkCommandBufferHandle, firstViewport, viewportCount, &viewport);
     }
 
     void VulkanCommandList::EmitBarriers(std::span<const ResourceBarrier> barriers) {

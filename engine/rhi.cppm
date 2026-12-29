@@ -15,3 +15,4 @@ export import vulkyrie.rhi.pipeline_types;
 export import vulkyrie.rhi.resource_types;
 export import vulkyrie.rhi.rhi_types;
 export import vulkyrie.rhi.shader_types;
+export import vulkyrie.rhi.viewport_types;

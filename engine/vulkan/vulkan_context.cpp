@@ -1105,9 +1105,9 @@ namespace Vulkyrie {
                 .DepthBiasEnabled = false,
             },
             .DepthStencil = {
-                .DepthTest = false,
-                .DepthWrite = false,
-                .DepthCompare = CompareOp::Less,
+                .DepthTest = true,
+                .DepthWrite = true,
+                .DepthCompare = CompareOp::GreaterEqual,
                 .StencilTest = false,
             },
             .Blends = {},

@@ -12,6 +12,7 @@ import vulkyrie.rhi.barrier_types;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.viewport_types;
 
 namespace Vulkyrie {
 
@@ -39,6 +40,10 @@ namespace Vulkyrie {
         [[nodiscard]] VE_INLINE Vulkyrie::QueueType QueueType() const noexcept {
             return mQueueType;
         }
+
+        /** @brief Sets where the next draws land in the image. Flips Y: it points down in Vulkan, and up in the rest of the engine.
+         * @param rect The area to draw in. Its height must be positive. */
+        void SetViewport(const ViewportRect &rect);
 
         /** @brief Emits one pass's batched transitions as `vkCmdPipelineBarrier2`.
          * @param barriers The batch; a barrier with `AliasingTransition` set must transition from

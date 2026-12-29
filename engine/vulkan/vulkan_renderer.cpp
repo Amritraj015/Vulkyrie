@@ -88,7 +88,7 @@ namespace Vulkyrie {
         depthAttachInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
         depthAttachInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;       // clear the depth data
         depthAttachInfo.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; // don't care after rendering
-        depthAttachInfo.clearValue.depthStencil = { 1.0f, 0 };
+        depthAttachInfo.clearValue.depthStencil = { 0.0f, 0 };
 
         const auto extents = acquiredImage.Extents;
         const u32 swapchainWidth = extents.Width;
@@ -106,14 +106,7 @@ namespace Vulkyrie {
         vkCmdBeginRendering(list.Handle(), &renderingInfo);
         {
             // set the viewport and scissor state
-            VkViewport viewport{};
-            viewport.x = 0;
-            viewport.y = 0;
-            viewport.width = static_cast<f32>(swapchainWidth);
-            viewport.height = static_cast<f32>(swapchainHeight);
-            viewport.minDepth = 0.0f;
-            viewport.maxDepth = 1.0f;
-            vkCmdSetViewport(list.Handle(), 0, 1, &viewport);
+            list.SetViewport({ .X = 0, .Y = 0, .Width = static_cast<f32>(swapchainWidth), .Height = static_cast<f32>(swapchainHeight) });
 
             VkRect2D scissor{ .offset{ .x = 0, .y = 0 }, .extent{ .width = swapchainWidth, .height = swapchainHeight } };
             vkCmdSetScissor(list.Handle(), 0, 1, &scissor);

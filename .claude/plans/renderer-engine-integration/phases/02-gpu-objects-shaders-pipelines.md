@@ -202,6 +202,8 @@ add_custom_command(
 
 ### 9. Save the pipeline cache
 
+**Status: done**, 2026-12-28.
+
 What is saved is the driver's own cache, `VkPipelineCache`, so this belongs to `VulkanContext`. The engine's
 `PipelineCache<B>` never touches a file.
 
@@ -215,6 +217,10 @@ What is saved is the driver's own cache, `VkPipelineCache`, so this belongs to `
 - At shutdown, write `vkGetPipelineCacheData` to a temporary file and rename it. Don't write if nothing changed: the context
   keeps a hash of the file it loaded. The temporary file has a random name, because two copies of the app can close at once.
   A failed save logs a warning and deletes the temporary file.
+- **With AMD's Linux driver in Mesa 26.3.2, the file is often written even though no pipeline was added.** For each shader, the
+  driver [copies a struct with 4 uninitialised bytes](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.2/src/amd/vulkan/radv_pipeline_cache.c#L155)
+  into the data, so the hash differs from run to run. It costs one small write at shutdown. Mesa's `main` branch [saves shaders
+  without that struct](https://gitlab.freedesktop.org/mesa/mesa/-/commit/7fa11e6e1b00) since October 2026.
 - **The cache folder is a setting,** `DirectorySettings::CacheDirectory`. An application may set it. Otherwise
   `MakeDeviceCreationInfo` chooses:
 
@@ -233,12 +239,19 @@ What is saved is the driver's own cache, `VkPipelineCache`, so this belongs to `
 
 ### 10. Y up and reversed depth
 
-Do this together with rebuilding the triangle, so the picture is checked once.
+**Status: done**, 2026-12-28.
 
-- `VulkanCommandList::SetViewport` sets `y = height` and a negative height. This flips Y inside the backend only. Front
-  faces stay counter-clockwise.
+The picture on screen must stay exactly the same.
+
+- `VulkanCommandList::SetViewport` takes a `ViewportRect` (`engine/rhi/viewport_types.cppm`), whose `Y` is the top edge, and
+  gives Vulkan [the bottom edge and a negative
+  height](https://docs.vulkan.org/refpages/latest/refpages/source/VkViewport.html). This flips Y inside the backend only. Front
+  faces stay counter-clockwise. **Without the flip, the triangle disappears:** upside down, its corners run clockwise, and
+  `CullMode::Back` discards it.
 - Flip the triangle's positions: they were written for Y down.
 - Clear depth to 0, not 1. `DepthStencilState` already defaults to `GreaterEqual`.
+- Turn on the triangle's depth test and depth writes. The triangle is at depth 0, so with a wrong clear value it isn't drawn,
+  and the headless test fails.
 - Add `MakePerspective(verticalFov, aspect, nearPlane)`: infinite far plane, 1 at near, 0 at infinity.
 
 ```cpp
@@ -258,6 +271,8 @@ Do this together with rebuilding the triangle, so the picture is checked once.
 Take the pipeline's colour format from `mSwapchain->ImageFormat()`. The swapchain may choose `RGBA8Unorm` where the
 window system doesn't offer `BGRA8Unorm`, and [the two must match when
 drawing](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDraw.html).
+
+Keep the depth test and depth writes on, with `GreaterEqual`: they are what lets a test notice a wrong clear value.
 
 Then delete the context's own shader modules, pipeline and `createGraphicsPipeline()`.
 
@@ -287,13 +302,15 @@ Then delete the context's own shader modules, pipeline and `createGraphicsPipeli
 | `tests/src/renderer/common/pipeline_cache_tests.cpp` | Hit, miss, two descriptions with the same hash, failure retried, modules passed in the builder's order, `PreCompile` with 1 to 16 workers |
 | `tests/src/renderer/common/shader_module_cache_tests.cpp` | Hit, miss, unknown key, failure retried, deletion goes through the queue |
 | `tests/src/renderer/shaders/shader_library_tests.cpp` | Finds entry points; every stage; missing folder; broken files; key changes with contents; a second `Load` is refused |
-| `tests/src/renderer/math/projection_tests.cpp` | Near is 1, far tends to 0, Y is up, aspect |
+| `tests/src/renderer/math/projection_tests.cpp` | Near is 1, far tends to 0, Y is up, field of view, aspect, points too close or behind the camera, precision far away |
 | `tests/src/rhi/pipeline_types_tests.cpp` | Every field of a pipeline description changes its hash and what it equals |
 | `tests/src/rhi/resource_types_tests.cpp` | Bug 15; every field of a description changes its hash |
 | `tests/src/vulkan/pipeline_cache_file_tests.cpp` | Header check: wrong size, vendor, device, UUID, version, short file. `[gpu]`: the second start loads the first one's pipelines; an unchanged cache isn't written again; an unusable file is replaced; a failed save leaves no file behind |
 | `tests/src/application/device_creation_info_tests.cpp` | Which cache folder is chosen, in Debug and in Release |
 | `tests/src/platform/platform_tests.cpp` | The executable's folder |
 | `tests/src/vulkan/buffer_conversion_tests.cpp` | Each buffer usage sets its own Vulkan flag |
+| `tests/src/vulkan/command_list_tests.cpp` | `SetViewport` flips Y and stays inside the given area |
+| `tests/src/vulkan/headless_tests.cpp` `[gpu]` | Every pixel of the triangle: the same picture before and after step 10 |
 | `tests/src/vulkan/resource_tests.cpp` `[gpu]` | Create and destroy every type; mapped memory works; `GpuVram` returns to zero; threads that build pipelines at once share a layout |
 | Golden image | `triangle.png` |
 

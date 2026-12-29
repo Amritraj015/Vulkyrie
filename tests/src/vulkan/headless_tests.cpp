@@ -112,11 +112,12 @@ namespace {
 
     /** @brief Works out what `triangle.slang` draws at one pixel, without the GPU.
      *
-     * In the shader's coordinates, -1 to 1 with y pointing down, the corners are red at (0, -0.5), blue at (-0.5, 0.5) and green at
-     * (0.5, 0.5).
+     * In the shader's coordinates, -1 to 1 with y pointing up, the corners are red at (0, 0.5), blue at (-0.5, -0.5) and green at
+     * (0.5, -0.5).
      * @returns The colour, or nothing if the pixel's centre is on an edge, where a GPU may decide either way. */
     [[nodiscard]] std::optional<Rgba8> expectedPixel(u32 x, u32 y, Extent2D size) {
         const f64 px = (x + 0.5) / size.Width * 2.0 - 1.0;
+        // Rows are counted from the top, so this one points down.
         const f64 py = (y + 0.5) / size.Height * 2.0 - 1.0;
 
         // The share of each corner's colour. They add up to 1, and one is negative outside the triangle.
