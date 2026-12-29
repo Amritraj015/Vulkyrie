@@ -707,11 +707,36 @@ Everything not listed stays as it is.
 ### Benchmarks
 
 - **Before step 2,** add a compile row and an execute row whose resources declare usages, and write down their numbers.
-  Today's graph declares none, so it never plans a barrier, and this phase changes exactly that. After step 2 their
-  resource type gets `AppendBarrier`, or the new work isn't measured.
+  **Done**, 2026-12-29: the two "with usages" rows, and [the numbers](#numbers-before-step-2). The other rows declare no
+  usages, so the only barriers they plan are for textures that take over another's memory. After step 2 the resource
+  type gets `AppendBarrier`, or the new work isn't measured.
 - Delete "Record + Submit (serial)", which is `Execute`. Rename "Record + Submit (parallel)" to "RecordParallel".
 - Run the frame graph benchmarks before and after, in Release. `Compile` shouldn't get slower by more than a few
   percent.
+
+#### Numbers before step 2
+
+`clang-benchmarks-release`, Clang 23.1.8, i9-9900K. Each is the lowest mean of six runs of
+`./benchmarks "[framegraph]" --benchmark-warmup-time 20`, 100 samples each. The six runs differ by up to 11%, so a
+smaller change needs more runs to be believed.
+
+| Row | Time |
+|---|---|
+| Compile 41 passes / 41 resources | 5.10 µs |
+| **Compile 41 passes / 41 resources, with usages** | **5.28 µs** |
+| Execute 41 passes (serial, fused) | 0.61 µs |
+| **Execute 41 passes, with usages** | **0.61 µs** |
+| Declare 41 passes into a warm graph | 2.30 µs |
+| Declare 41 passes into a fresh graph | 3.90 µs |
+| Declare + compile a full frame | 7.17 µs |
+| Compile a graph that is half dead | 5.38 µs |
+| Compile only, 60 / 80 / 100 passes | 9.08 / 14.14 / 21.03 µs |
+| Full frame cycle, 60 / 80 / 100 passes | 12.25 / 18.21 / 26.37 µs |
+| Full frame, 32 pooled transients | 6.13 µs |
+| Record + Submit (parallel) | 19.01 µs |
+
+The graph with usages plans 80 barriers in 41 batches, and the one without plans 37 in 37. The mock command list does
+nothing with them, so the execute rows measure only the graph's own work.
 
 ## Done when
 

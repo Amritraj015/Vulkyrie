@@ -19,6 +19,7 @@ import vulkyrie.renderer.common.pipeline_cache;
 import vulkyrie.renderer.common.shader_module_cache;
 import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
+import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.memory_types;
 import vulkyrie.renderer.common.resource_lifetime;
 import vulkyrie.rhi.device_creation_info;
@@ -117,6 +118,14 @@ namespace {
     /** @brief How many earlier outputs a pass reads, which is what gives the graph its fan-in. */
     constexpr u32 READS_PER_PASS = 2;
 
+    /** @brief How a pass draws into the texture it creates. */
+    constexpr ResourceUsage RENDER_TARGET{ .Stages = PipelineStage::ColorAttachmentOutput,
+                                           .Access = AccessFlags::ColorAttachmentRead | AccessFlags::ColorAttachmentWrite,
+                                           .Layout = ImageLayout::ColorAttachment };
+
+    /** @brief How a pass samples an earlier pass's texture. */
+    constexpr ResourceUsage SAMPLED{ .Stages = PipelineStage::FragmentShader, .Access = AccessFlags::ShaderSampledRead, .Layout = ImageLayout::ShaderReadOnly };
+
     /** @brief Reserve hints scaled to a graph's size, so every benchmark reaches the allocation-free steady state
      * the engine runs in rather than measuring the arena and node arrays growing.
      * @param passCount Passes the graph will hold. */
@@ -129,20 +138,23 @@ namespace {
      * caller can consume it.
      * @param graph The graph to populate.
      * @param sink Accumulator the pass bodies write to, keeping their work from being optimized away.
-     * @param passCount Producer passes to declare, one output texture each. */
-    void DeclareSyntheticGraph(FrameGraph<Backend> &graph, u64 &sink, u32 passCount = PASS_COUNT) {
+     * @param passCount Producer passes to declare, one output texture each.
+     * @param writeUsage How each pass uses the texture it creates. Without usages, only textures that take over another's memory get a barrier.
+     * @param readUsage How each pass uses the textures it reads. */
+    void DeclareSyntheticGraph(
+        FrameGraph<Backend> &graph, u64 &sink, u32 passCount = PASS_COUNT, const ResourceUsage &writeUsage = {}, const ResourceUsage &readUsage = {}) {
         std::vector<BenchTextureHandle> outputs;
         outputs.reserve(passCount);
 
         for (u32 pass = 0; pass < passCount; ++pass) {
             graph.AddPass<WorkPassData>(
                 "Pass",
-                [&outputs, &sink, pass](FrameGraph<Backend>::Builder &builder, WorkPassData &data) {
+                [&outputs, &sink, &writeUsage, &readUsage, pass](FrameGraph<Backend>::Builder &builder, WorkPassData &data) {
                     for (u32 read = 0; read < READS_PER_PASS && read < pass; ++read) {
-                        (void)builder.Read(outputs[pass - read - 1]);
+                        (void)builder.Read(outputs[pass - read - 1], readUsage);
                     }
 
-                    data.Output = builder.Create<BenchTexture>("Target", BenchTexture::Descriptor{ 1920, 1080 });
+                    data.Output = builder.Create<BenchTexture>("Target", BenchTexture::Descriptor{ 1920, 1080 }, writeUsage);
                     data.Sink = &sink;
                     data.Pass = pass;
                     outputs.push_back(data.Output);
@@ -152,8 +164,8 @@ namespace {
 
         graph.AddPass<SinkPassData>(
             "Present",
-            [&outputs, &sink](FrameGraph<Backend>::Builder &builder, SinkPassData &data) {
-                (void)builder.Read(outputs.back());
+            [&outputs, &sink, &readUsage](FrameGraph<Backend>::Builder &builder, SinkPassData &data) {
+                (void)builder.Read(outputs.back(), readUsage);
                 data.Sink = &sink;
                 builder.MarkSideEffect();
             },
@@ -335,6 +347,26 @@ TEST_CASE("Frame graph compilation", "[framegraph]") {
         });
     };
 
+    BENCHMARK_ADVANCED("Compile 41 passes / 41 resources, with usages")(Catch::Benchmark::Chronometer meter) {
+        u64 sink = 0;
+
+        BenchDevice device;
+
+        std::vector<Scope<FrameGraph<Backend>>> pool = DeclaredGraphPool(
+            static_cast<u32>(meter.runs()),
+            PASS_COUNT,
+            [](FrameGraph<Backend> &graph, u64 &s) { DeclareSyntheticGraph(graph, s, PASS_COUNT, RENDER_TARGET, SAMPLED); },
+            sink,
+            device.Dev);
+
+        meter.measure([&pool, &device](int run) {
+            FrameGraph<Backend> &graph = *pool[static_cast<size_t>(run)];
+            graph.Compile();
+
+            return graph.GetExecutionOrder().size();
+        });
+    };
+
     BENCHMARK_ADVANCED("Declare + compile a full frame")(Catch::Benchmark::Chronometer meter) {
         BenchDevice device;
         FrameGraph<Backend> graph{ device.Dev, FrameGraphConfig{ .ExpectedPasses = 64, .ExpectedResources = 128, .InitialArenaBytes = 64 * 1024 } };
@@ -361,6 +393,20 @@ TEST_CASE("Frame graph execution", "[framegraph]") {
         u64 sink = 0;
 
         DeclareSyntheticGraph(graph, sink);
+        graph.Compile();
+
+        meter.measure([&graph, &sink, &device] {
+            graph.Execute(device.Frame);
+            return sink;
+        });
+    };
+
+    BENCHMARK_ADVANCED("Execute 41 passes, with usages")(Catch::Benchmark::Chronometer meter) {
+        BenchDevice device;
+        FrameGraph<Backend> graph{ device.Dev, FrameGraphConfig{ .ExpectedPasses = 64, .ExpectedResources = 128, .InitialArenaBytes = 64 * 1024 } };
+        u64 sink = 0;
+
+        DeclareSyntheticGraph(graph, sink, PASS_COUNT, RENDER_TARGET, SAMPLED);
         graph.Compile();
 
         meter.measure([&graph, &sink, &device] {
