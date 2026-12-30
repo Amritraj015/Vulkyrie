@@ -357,6 +357,33 @@ TEST_CASE("VulkanQueue - a submit carries nothing over from the one before", "[g
     REQUIRE(VK_EVENT_RESET == vkGetEventStatus(device.Context().Device(), firstEvent));
 }
 
+TEST_CASE("VulkanQueue - asks the driver to wait only for values it hasn't seen yet", "[gpu][vulkan][vulkanqueue]") {
+    static std::vector<u64> sWaits;
+    sWaits.clear();
+    QueueTestDevice device;
+    VulkanQueue &queue = device.Context().GraphicsQueue();
+    const u64 first = queue.Submit({}, {}, {});
+    const u64 second = queue.Submit({}, {}, {});
+    const u64 third = queue.Submit({}, {}, {});
+
+    static PFN_vkWaitSemaphores sDriver = nullptr;
+    sDriver = vkWaitSemaphores;
+    const FunctionOverride wait(vkWaitSemaphores, PFN_vkWaitSemaphores{ [](VkDevice handle, const VkSemaphoreWaitInfo *info, u64 timeout) {
+                                    sWaits.push_back(*info->pValues);
+                                    return sDriver(handle, info, timeout);
+                                } });
+
+    // 0 is the value the timeline starts at.
+    queue.WaitValue(0);
+    REQUIRE(sWaits.empty());
+
+    queue.WaitValue(second);
+    queue.WaitValue(second);
+    queue.WaitValue(first);
+    queue.WaitValue(third);
+    REQUIRE(sWaits == std::vector<u64>{ second, third });
+}
+
 TEST_CASE("VulkanQueue - allocates nothing for a submit it reserved space for", "[gpu][vulkan][vulkanqueue]") {
     QueueTestDevice device(false);
     VulkanQueue &queue = device.Context().GraphicsQueue();

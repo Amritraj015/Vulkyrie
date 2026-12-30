@@ -140,7 +140,8 @@ namespace Vulkyrie::detail {
             PassNode{ passID, static_cast<u32>(mCreates.size()), static_cast<u32>(mReads.size()), static_cast<u32>(mWrites.size()) });
     }
 
-    FrameGraphCore::DeclaredResource FrameGraphCore::DeclareResource(bool isTransient, StaticString name, FrameGraphPassID producer) {
+    FrameGraphCore::DeclaredResource
+    FrameGraphCore::DeclareResource(bool isTransient, StaticString name, FrameGraphPassID producer, const ResourceMemoryRequirements &memory) {
         VE_MEMORY_SCOPE(MemoryTag::Rendering);
 
         VASSERT(!mCompiled, "FrameGraph resources cannot be declared after Compile(); call Reset() to start a new frame.");
@@ -148,6 +149,15 @@ namespace Vulkyrie::detail {
         const auto entryID = FrameGraphResourceEntryID{ static_cast<u32>(mEntryStates.size()) };
 
         mEntryStates.push_back(EntryState{ .IsTransient = isTransient });
+
+        if (memory.Size > 0) {
+            mAliasCandidates.push_back(AliasCandidate{
+                .EntryIndex = entryID.Get(),
+                .Size = memory.Size,
+                .Alignment = std::max<u64>(memory.Alignment, 1),
+                .MemoryTypeBits = memory.MemoryTypeBits,
+            });
+        }
 
         return DeclaredResource{ .EntryID = entryID, .ResourceID = createResourceNode(name, entryID, producer) };
     }
@@ -294,7 +304,7 @@ namespace Vulkyrie::detail {
     // Compilation
     // ===========================================================================================
 
-    void FrameGraphCore::Compile(std::span<const ResourceMemoryRequirements> requirements) {
+    void FrameGraphCore::Compile() {
         VE_MEMORY_SCOPE(MemoryTag::Rendering);
 
         computeReferenceCounts();
@@ -304,7 +314,7 @@ namespace Vulkyrie::detail {
 
         // Aliasing before barriers, not after: a transient that inherits another's bytes needs a discard at its
         // first use, and only the plan knows which resources those are.
-        buildAliasingPlan(requirements);
+        buildAliasingPlan();
         buildBarriers();
 
         mCompiled = true;
@@ -516,40 +526,23 @@ namespace Vulkyrie::detail {
         }
     }
 
-    void FrameGraphCore::buildAliasingPlan(std::span<const ResourceMemoryRequirements> requirements) {
-        // Sized up front rather than alongside the predecessor scan below, so `buildBarriers` can index them even
-        // when nothing is eligible for aliasing and this returns early.
-        mAliasPredecessorBegin.assign(mEntryStates.size(), 0);
-        mAliasPredecessorCount.assign(mEntryStates.size(), 0);
-
-        VASSERT(requirements.size() == mEntryStates.size(), "Frame graph memory requirements must carry one entry per resource entry.");
-
-        for (u32 entryIndex = 0; entryIndex < mEntryStates.size(); ++entryIndex) {
-            const EntryState &state = mEntryStates[entryIndex];
-
-            if (!state.IsTransient || state.FirstUse == UNORDERED) {
-                continue;
-            }
-
-            // A resource type that does not report its requirements is handed a zero size and simply stays out of
-            // the plan - as is every resource on a backend that cannot bind two of them to one allocation.
-            const ResourceMemoryRequirements &entryRequirements = requirements[entryIndex];
-
-            if (entryRequirements.Size == 0) {
-                continue;
-            }
-
-            mAliasCandidates.push_back(AliasCandidate{ .EntryIndex = entryIndex,
-                                                       .Size = entryRequirements.Size,
-                                                       .Alignment = std::max<u64>(entryRequirements.Alignment, 1),
-                                                       .FirstUse = state.FirstUse,
-                                                       .LastUse = state.LastUse,
-                                                       .MemoryTypeBits = entryRequirements.MemoryTypeBits });
-        }
-
+    void FrameGraphCore::buildAliasingPlan() {
+        // Empty on a backend that doesn't share memory.
         if (mAliasCandidates.empty()) {
             return;
         }
+
+        // A resource that no surviving pass uses takes no memory.
+        std::erase_if(mAliasCandidates, [this](const AliasCandidate &candidate) { return mEntryStates[candidate.EntryIndex].FirstUse == UNORDERED; });
+
+        for (AliasCandidate &candidate : mAliasCandidates) {
+            const EntryState &state = mEntryStates[candidate.EntryIndex];
+            candidate.FirstUse = state.FirstUse;
+            candidate.LastUse = state.LastUse;
+        }
+
+        mAliasPredecessorBegin.assign(mEntryStates.size(), 0);
+        mAliasPredecessorCount.assign(mEntryStates.size(), 0);
 
         // Grouped by memory-type mask first, then largest-first within a group.
         //
@@ -716,7 +709,7 @@ namespace Vulkyrie::detail {
             // The first declared use of a transient that inherited another's bytes has to discard them. Only the stage
             // and access masks are carried over - they are what the discard must wait on - while the layout stays
             // zero, because the contents being replaced were never this resource's to transition from.
-            if (mAliasPredecessorCount[entryIndex] > 0) {
+            if (!mAliasPredecessors.empty() && mAliasPredecessorCount[entryIndex] > 0) {
                 const u32 begin = mAliasPredecessorBegin[entryIndex];
 
                 for (u32 i = 0; i < mAliasPredecessorCount[entryIndex]; ++i) {

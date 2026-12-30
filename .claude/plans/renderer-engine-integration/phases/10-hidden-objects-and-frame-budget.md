@@ -8,7 +8,8 @@ and a filled-in table of where every part of a millisecond goes.
 **Needs first:** phases 8 and 9.
 
 **This phase has a pass or fail at the end.** Steps 1–4 are needed whatever happens. Steps 5–7 are tried one at a time,
-and each stays only if it makes the measured frame faster.
+and each stays only if it makes the measured frame faster. Step 8 is about memory, not speed. It needs its own plan,
+which also names the files that it changes.
 
 ## Files
 
@@ -101,7 +102,7 @@ image.
 
 - Submit twice: everything up to lighting without a wait, then the window passes with it. The graph already knows which
   pass uses the window image first, so it starts a new [group of
-  passes](03-frame-graph-on-vulkan.md#9-parallel-recording-thats-correct), and with it a new list, there. `FrameContext`
+  passes](03-frame-graph-on-vulkan.md#6-parallel-recording-thats-correct), and with it a new list, there. `FrameContext`
   then needs one more list per queue than there are workers.
 - The second submit signals the value that the frame slot waits for.
 - **Measure it.** [AMD advises](https://gpuopen.com/learn/rdna-performance-guide/) as few submits as possible, and says
@@ -149,6 +150,104 @@ Come back to this document with the numbers before starting either.
 
 **If the CPU is over,** something loops over all objects. Find it; don't move it to more threads.
 
+### 8. Turn memory sharing on
+
+**Why this step is needed:** two textures that are never needed at the same time can use the same bytes of GPU memory.
+The pool can only hand out a whole texture again, and only for the same description. The graph can already plan places
+for textures of any size, but the parts below don't exist, so [phase 3, step
+5](03-frame-graph-on-vulkan.md#5-turn-memory-sharing-off) turned sharing off. This is the first phase with large
+textures whose lifetimes don't overlap.
+
+It saves GPU memory. It doesn't make a frame faster: planning takes about 4 µs of CPU time per frame with 60 passes in
+Release (10.4 instead of 6.3 µs for the whole graph), and the new parts add to that.
+
+**This step needs its own plan before it starts.** The list below is what that plan has to cover, not a finished design,
+and Raj answers the questions at the end of this step first.
+
+**Already there, and staying as it is:** the plan of places (`buildAliasingPlan`), the search for the earlier owners of
+a resource's bytes in the same frame, and the barriers that wait for them. The graph's tests cover all three on
+`MockAliasingBackend`.
+
+**What's missing:**
+
+1. **Blocks of GPU memory.** `Context` needs functions to create and destroy a block, and to create an image or a buffer
+   at an offset in one. On Vulkan these are `vmaAllocateMemory`, `vmaCreateAliasingImage2` and
+   `vmaCreateAliasingBuffer2`. `vmaAllocateMemory` doesn't accept `VMA_MEMORY_USAGE_AUTO`, which `CreateImage` uses, so
+   ask for device-local memory with `preferredFlags`. `DestroyImage` and `DestroyBuffer` free the memory together with
+   the object today. For a placed one they must leave the block alone, which they do if its `ImageAllocation` or
+   `BufferAllocation` is null.
+2. **The size of each block.** The graph packs one block per set of allowed memory types, but only reports the sum of
+   all blocks. It must also hand over each block's size, alignment and memory types.
+3. **A cache of placed images and buffers,** found by description, block and offset, so that nothing is created in a
+   frame that looks like the one before. When a pass is switched on or off, places move and new objects are created. The
+   memory stays, so that costs only the calls that create them. If a block must grow, the old block and everything in it
+   go through the `DeletionQueue`, because the GPU may still use them.
+4. **The wait for the frame before.** The planned barriers only wait for earlier owners in the same frame. The first
+   owner of some bytes in a frame must also wait for whoever used them last in the frame before, and nothing remembers
+   that for a block. `AppendBarrier` in `FrameGraphTexture` and `FrameGraphBuffer` only adds the pool's last user if
+   `Before` is empty. A texture can take over some of its bytes from this frame and the rest from the last one, so for a
+   placed one both waits must be combined.
+   - Vulkan requires a memory dependency between two uses of the same bytes if one of them writes, and an image must
+     then start from the layout `Undefined` ([Memory
+     Aliasing](https://docs.vulkan.org/spec/latest/chapters/resources.html#resources-memory-aliasing)). The planned
+     barriers already start from that layout.
+5. **Room between images and buffers.** A buffer and an image that are neighbors in a block may need to be
+   `bufferImageGranularity` bytes apart. It's 1 on the RX 6900 XT, and 64 on the software driver that the tests can use.
+   The planner doesn't know which resource is a buffer. Round `Size` and `Alignment` up to it in
+   `GetImageMemoryRequirements` and `GetBufferMemoryRequirements`. Those run once per registered description, so this
+   costs nothing per frame.
+6. **Buffers that the CPU reads or writes must stay out of the plan.** The driver is asked about the buffer, and doesn't
+   know its `Domain`, so its allowed memory types don't keep it apart from textures. Two frames can also be in progress
+   at once, and the CPU would overwrite bytes that the GPU still reads.
+7. **`Acquire` in `FrameGraphTexture` and `FrameGraphBuffer`** takes the placed image or buffer instead of asserting.
+8. **No result that nobody reads.** `buildAliasingPlan` also adds up `PeakLiveBytes`, `UnaliasedBytes` and
+   `ResourceCount` in every frame, and only tests read them. Calculate them when somebody asks for the report.
+9. **A frame that runs out of memory.** If a block can't be created, the frame takes the path of [phase 3, step
+   9](03-frame-graph-on-vulkan.md#9-the-triangle-as-a-pass), like a texture that can't be created.
+10. **The statistics.** `RendererStatistics::TransientBytes` must count the blocks too.
+
+Then set `kHasMemoryAliasing` to `true` in `vulkan_backend.cppm`, and in `MockParallelBackend`, so that the graph's
+benchmarks measure the plan again.
+
+**Tests that the plan must contain:**
+
+- The tests in `frame_graph_resource_tests.cpp` that only call `Compile` since phase 3, step 5 also call `Execute`, so
+  real `FrameGraphTexture`s and `FrameGraphBuffer`s are placed.
+- The first owner of some bytes waits for their last owner in the frame before, also if it shares only a part of them.
+- Two frames that look the same create nothing in the second one.
+- A block that grows is freed only after the GPU is finished with it.
+- `[gpu]`: two textures of different sizes in the same bytes give the right picture, with validation on. Leave out one
+  barrier between them on purpose, as [phase 3, step 10](03-frame-graph-on-vulkan.md#10-time-and-label-every-pass) does,
+  to find out whether validation notices a missing wait between two objects in the same bytes. If it doesn't, write
+  that here, because a clean run then says nothing about these barriers.
+
+**Measure it.** Run `scene_benchmarks` at 3840×2160 with sharing off and with sharing on, take the numbers after the
+first 200 frames, and write them here:
+
+| | Sharing off | Sharing on |
+|---|---|---|
+| `TransientBytes` | | |
+| GPU: whole frame, 99 of 100 | | |
+| CPU: `Render`, 99 of 100 | | |
+
+- **Don't use the report's `SavedBytes()`.** It compares with a frame that reuses nothing at all, so it also counts what
+  the pool saves today by handing out whole textures again.
+- **Watch the GPU time.** Large images have memory of their own today, and [a driver can prefer
+  that](https://docs.vulkan.org/refpages/latest/refpages/source/VkMemoryDedicatedRequirements.html), because it may be
+  faster. It never requires it for the kind of image that the engine creates.
+- **Expect little in this phase.** At 4K the light texture takes 66 MB, and the only large texture that's finished
+  before it starts is the depth pyramid, with about 22 MB. The depth texture is still needed while the light is drawn.
+  Measure again whenever a pass adds a large texture, such as shadows, bloom, ambient occlusion or anti-aliasing.
+
+**Questions for Raj, before the plan is written:**
+
+1. **How exact is the wait for the frame before?** Remembering one last use per block is simple and costs almost
+   nothing. But then the first pass of a frame waits for the last pass of the frame before that touched the block, and
+   the GPU can't work on two frames at once. Remembering the last use per range of bytes avoids that, but the graph must
+   compare this frame's places with those of the last frame. Suggestion: per range.
+2. **What happens to the pool?** With sharing on, it would only hand out what the plan leaves out. It can stay for
+   those, or everything can go through blocks. Suggestion: keep it.
+
 ## Common mistakes
 
 | Mistake | Result |
@@ -189,4 +288,5 @@ Run once with GPU-assisted validation.
 - [ ] Debug with validation off meets 16.7 ms in the same scene
 - [ ] No frame of the 3,000 takes more than 6.7 ms
 - [ ] Steps 5 and 6 are each decided by a measurement, written here
+- [ ] Textures share memory: `kHasMemoryAliasing` is `true` on Vulkan, and the numbers of step 8 are written here
 - [ ] Turning `OcclusionCulling` off never changes a picture

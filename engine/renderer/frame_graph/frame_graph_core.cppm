@@ -88,8 +88,11 @@ namespace Vulkyrie {
             /** @brief Creates a resource entry and its first version node.
              * @param isTransient Whether the graph owns the resource's lifetime.
              * @param name A human-readable identifier, stored by pointer.
-             * @param producer The pass producing the resource, or an invalid id when imported. */
-            [[nodiscard]] DeclaredResource DeclareResource(bool isTransient, StaticString name, FrameGraphPassID producer);
+             * @param producer The pass producing the resource, or an invalid id when imported.
+             * @param memory What the resource needs in the memory plan. A `Size` of zero keeps it out of the plan, as for an
+             * import, a type without `GetMemoryRequirements`, and everything on a backend that doesn't share memory. */
+            [[nodiscard]] DeclaredResource
+            DeclareResource(bool isTransient, StaticString name, FrameGraphPassID producer, const ResourceMemoryRequirements &memory);
 
             /** @brief Records that a pass materializes a resource, adding it to the pass's create range. */
             void RegisterCreate(PassNode &passNode, FrameGraphResourceID resourceID);
@@ -105,12 +108,8 @@ namespace Vulkyrie {
 
             // --- Compilation ----------------------------------------------------------------------------------
 
-            /** @brief Culls, orders and analyses the graph.
-             * @param requirements One entry per resource entry, in entry-id order, as reported by the resource
-             * types. A `Size` of zero means the resource stays out of the byte-packing plan - which is what a type
-             * that does not implement `GetMemoryRequirements` reports, and what every resource reports on a backend
-             * that cannot bind two resources to one allocation. */
-            void Compile(std::span<const ResourceMemoryRequirements> requirements);
+            /** @brief Culls, orders and analyses the graph. */
+            void Compile();
 
             /** @brief Returns the graph to empty while keeping every buffer's capacity. */
             void Reset();
@@ -261,7 +260,7 @@ namespace Vulkyrie {
             void cullUnreferencedPasses();
             void buildExecutionOrder();
             void computeResourceLifetimes();
-            void buildAliasingPlan(std::span<const ResourceMemoryRequirements> requirements);
+            void buildAliasingPlan();
             void buildBarriers();
 
             /** @brief One transient resource competing for storage in the aliasing plan, and the offset it was given. */

@@ -62,9 +62,9 @@ namespace Vulkyrie {
         Submit(std::span<const VulkanCommandList *const> lists, std::span<const VulkanSemaphoreSubmit> waits, std::span<const VulkanSemaphoreSubmit> signals);
 
         /** @brief Blocks until the timeline reaches `value`. Returns immediately once the device is lost. Logs a warning every few
-         * seconds while it waits, so a hung GPU shows in the log.
-         * @param value A value returned by `Submit`. */
-        void WaitValue(u64 value) const;
+         * seconds while it waits, so a hung GPU shows in the log. Only call it from the thread that called `Initialize`.
+         * @param value A value returned by `Submit`, or 0, which needs no wait. */
+        void WaitValue(u64 value);
 
         /** @brief Asserts that the calling thread is the one that called `Initialize`. Call it before anything that uses a `VkQueue`:
          * submitting, presenting or waiting for the device to be idle. Every role has the same thread, so checking one is enough. */
@@ -104,6 +104,9 @@ namespace Vulkyrie {
 
         /** @brief The value the next `Submit` signals. */
         u64 mNextValue{ 0 };
+
+        /** @brief The highest value that `WaitValue` has seen the timeline reach. */
+        u64 mReachedValue{ 0 };
 
         u32 mFamilyIndex{ kInvalidQueueFamilyIndex };
 

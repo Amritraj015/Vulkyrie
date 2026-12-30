@@ -84,8 +84,9 @@ export namespace Vulkyrie::FrameGraphTests {
     /** @brief The shared captureless pass body: reports through whatever its probe has wired up.
      *
      * Passed as `&RunProbe<PassData>` - a plain function pointer, which is exactly what the graph requires and what
-     * a capturing lambda could never be. */
-    template <typename TPassData> void RunProbe(const TPassData &data, FrameGraphPassContext<Backend> &) {
+     * a capturing lambda could never be.
+     * @tparam B The backend the graph runs on. */
+    template <typename TPassData, RendererBackend B = Backend> void RunProbe(const TPassData &data, FrameGraphPassContext<B> &) {
         const PassProbe &probe = data.Probe;
 
         if (nullptr != probe.Counter) {
@@ -177,23 +178,28 @@ export namespace Vulkyrie::FrameGraphTests {
 
     /** @brief A minimal resource type: no access hooks, no memory requirements. Exercises the paths where the graph
      * must cope with a type that opts into nothing. */
-    struct MockBuffer {
+    template <RendererBackend B> struct MockBufferFor {
     public:
         using Descriptor = size_t; // Size in bytes.
 
         bool Acquired = false;
         bool Released = false;
 
-        void Acquire(const Descriptor &descriptor, const TransientRequest &, const FrameGraphContext<Backend> &context) {
+        void Acquire(const Descriptor &descriptor, const TransientRequest &, const FrameGraphContext<B> &context) {
             Acquired = true;
             RecordEvent(context, "AcquireBuffer:" + std::to_string(descriptor));
         }
 
-        void Release(const FrameGraphContext<Backend> &context) {
+        void Release(const FrameGraphContext<B> &context) {
             Released = true;
             RecordEvent(context, "ReleaseBuffer");
         }
     };
+
+    using MockBuffer = MockBufferFor<Backend>;
+
+    /** @brief The minimal type on a backend that shares memory. */
+    using MockAliasedBuffer = MockBufferFor<AliasingBackend>;
 
     /** @brief A resource type whose descriptor owns no heap memory, so a test can attribute every byte the graph
      * allocates to the graph itself rather than to the descriptor. */
@@ -305,6 +311,7 @@ export namespace Vulkyrie::FrameGraphTests {
     static_assert(!HasPreRead<MockBuffer, Backend> && !HasPreWrite<MockBuffer, Backend>, "MockBuffer opts out of the access hooks.");
     static_assert(HasMemoryRequirements<MockTexture, Backend>, "MockTexture reports memory requirements.");
     static_assert(!HasMemoryRequirements<MockBuffer, Backend>, "MockBuffer does not report memory requirements.");
+    static_assert(!HasMemoryRequirements<MockAliasedBuffer, AliasingBackend>, "MockAliasedBuffer does not report memory requirements.");
     static_assert(HasAppendBarrier<MockTexture, Backend>, "MockTexture adds its barriers to the batch.");
     static_assert(HasAppendBarrier<MockAliasedTexture, AliasingBackend>, "MockAliasedTexture adds its barriers to the batch.");
     static_assert(!HasAppendBarrier<MockBuffer, Backend>, "MockBuffer does not add barriers.");

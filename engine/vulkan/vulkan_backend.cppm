@@ -32,7 +32,7 @@ namespace Vulkyrie {
         static constexpr GraphicsAPI kType = GraphicsAPI::Vulkan;
         static constexpr u32 kFramesInFlight = 2;
         static constexpr bool kHasExplicitBarriers = true;
-        static constexpr bool kHasMemoryAliasing = true;
+        static constexpr bool kHasMemoryAliasing = false; // TODO: Will need to turn this back on.
         static constexpr bool kRecordsInParallel = true;
     };
 

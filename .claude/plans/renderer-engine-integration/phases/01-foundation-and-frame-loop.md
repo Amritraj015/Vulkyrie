@@ -174,8 +174,8 @@ struct VulkanSemaphoreSubmit final {
 - **`VulkanQueue` can't be moved.** `VulkanQueue::CreateAll` sets up the context's three queues in place, and the
   context hands out references to them.
 - **Only the thread that called `CreateAll` uses the queues.** Vulkan lets only one thread at a time use a GPU queue,
-  and roles can share one. `Submit`, `Present` and `WaitIdle` call `VulkanQueue::AssertThread`, which checks it in
-  Debug.
+  and roles can share one. `Submit`, `WaitValue`, `Present` and `WaitIdle` call `VulkanQueue::AssertThread`, which
+  checks it in Debug.
 - **The start values stay paired.** The semaphore starts at `kFramesInFlight` and the first signal is `kFramesInFlight +
   1`. Change one and you must change the other.
 - **Don't mix `Submit` with `test()` on the graphics queue.** `test()` signals the same timeline from its own counter
@@ -491,5 +491,5 @@ start with `VULKYRIE_DEVICE=llvmpipe`.
 - [x] The triangle is drawn and read back without a window, on both drivers
 - [x] Every bug listed at the top has a test that fails without its fix, with two exceptions. Part of [bug
   2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait)'s test comes with [phase 3, step
-  8](03-frame-graph-on-vulkan.md), and the null check of [bug 4](../known-bugs.md#4-settings-dont-reach-the-renderer)
-  can't be tested
+  9](03-frame-graph-on-vulkan.md#9-the-triangle-as-a-pass), and the null check of [bug
+  4](../known-bugs.md#4-settings-dont-reach-the-renderer) can't be tested

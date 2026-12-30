@@ -743,7 +743,7 @@ MemoryUsage QueryMemoryUsage() const;
 
 // Queue
 u64  Submit(std::span<const CommandList *const>, std::span<const SemaphoreSubmit> waits, std::span<const SemaphoreSubmit> signals);
-void WaitValue(u64) const;
+void WaitValue(u64);
 u64  CompletedValue() const;
 SemaphoreSubmit TimelineWait(u64 value) const;      // lets another queue wait for this one
 
@@ -779,7 +779,7 @@ void ClearBuffer(const Buffer &, u64 offset, u64 size);                         
 void CopyBuffer(const Buffer &from, u64, const Buffer &to, u64, u64 size);
 void CopyBufferToImage(const Buffer &, const Image &, std::span<const BufferImageCopy>);
 void CopyImageToBuffer(const Image &, const Buffer &, const BufferImageCopy &);
-void WriteTimestamp(TimestampPool &, u32 index);    // the time when everything before it has finished
+void WriteTimestamp(const TimestampPool &, u32 index);    // the time when everything before it has finished
 void BeginLabel(StaticString);   void EndLabel();
 CommandCounts Counts() const;                       // draws, pipeline binds and barrier batches since Begin
 

@@ -1,7 +1,7 @@
 # Known bugs
 
-Bugs 1 to 20 were found by reading the code. **None of them has been reproduced by running it;** bug 21 has. Write the
-regression test first and see it fail; if it passes, the entry is wrong and should be removed.
+Bugs 1 to 20 were found by reading the code. **Most of them haven't been reproduced by running it;** bugs 10, 11, 21
+and 22 have. Write the regression test first and see it fail; if it passes, the entry is wrong and should be removed.
 
 "Debug cost" is what the fix adds to a Debug build per frame.
 
@@ -16,7 +16,7 @@ regression test first and see it fail; if it passes, the entry is wrong and shou
 | [7](#7-no-barrier-between-two-identical-writes) | No barrier between two passes that write the same way | 3 | O(1) per access |
 | [8](#8-reused-textures-dont-wait-for-the-previous-frame) | Reused textures don't wait for the previous frame | 3 | O(1) per transient |
 | [9](#9-barriers-name-a-graph-id-not-a-resource) | Barriers carry a graph id, not an image | 3 | One indirect call per barrier |
-| [10](#10-parallel-recording-puts-barriers-last) | Parallel recording puts every barrier after the drawing | 3 | One command list per group of passes |
+| [10](#10-parallel-recording-puts-barriers-last) | Parallel recording puts every barrier after the drawing, and the passes in the wrong order | 3 | One command list per group of passes |
 | [11](#11-memory-sharing-is-on-but-asserts) | Memory sharing is on for Vulkan but asserts when used | 3 | None |
 | [12](#12-templates-that-dont-compile-once-used) | Several templates don't compile once used | 2–4 | None |
 | [13](#13-entities-can-be-destroyed-twice) | An entity can be destroyed twice, giving two objects one id | 8 | O(1) |
@@ -28,6 +28,7 @@ regression test first and see it fail; if it passes, the entry is wrong and shou
 | [19](#19-pipelinecache-trusts-the-hash) | `PipelineCache` trusts the hash and caches failures | 2 | One comparison per lookup, at load time |
 | [20](#20-presenting-on-a-queue-that-might-not-support-it) | Presenting uses the graphics queue even if it can't present | 1 | Startup only |
 | [21](#21-validation-messages-are-never-shown) | Validation messages are never shown after startup | 1 | Startup only |
+| [22](#22-validation-misses-hazards-between-frames) | Validation misses every hazard between two frames | 3 | O(1), one comparison per wait. It saves a driver call |
 
 ---
 
@@ -40,9 +41,9 @@ regression test first and see it fail; if it passes, the entry is wrong and shou
 
 ### 2. Deleted objects are freed before the wait
 
-**Status: fixed**, 2026-12-25. A test covers the order of the wait, the acquire, the submit and the present. The rest of the
-test comes with [phase 3, step 8](phases/03-frame-graph-on-vulkan.md): until then nothing deletes an object through the
-renderer, so a test can't see when one is freed.
+**Status: fixed**, 2026-12-25. A test covers the order of the wait, the acquire, the submit and the present. The rest of
+the test comes with [phase 3, step 9](phases/03-frame-graph-on-vulkan.md#9-the-triangle-as-a-pass): until then nothing
+deletes an object through the renderer, so a test can't see when one is freed.
 
 **Where:** `RendererImpl<B>::Render()` calls `Collect` first; the GPU wait happens later, inside `test()`. **Fix:** wait
 → acquire → free ([phase 1, step 8](phases/01-foundation-and-frame-loop.md)). **Test:** the mock context records events.
@@ -117,8 +118,9 @@ with the same usage gives one barrier; read → read with the same usage gives n
 
 ### 8. Reused textures don't wait for the previous frame
 
-**Status: fixed between frames**, 2026-12-29. Within a frame, a texture that shares an image can still wait for the
-wrong user, until [phase 3, step 5](phases/03-frame-graph-on-vulkan.md#5-turn-memory-sharing-off).
+**Status: fixed**, 2026-12-30, between frames in [phase 3, step
+4](phases/03-frame-graph-on-vulkan.md#4-barriers-between-frames), and within a frame in [step
+5](phases/03-frame-graph-on-vulkan.md#5-turn-memory-sharing-off).
 
 **Where:** `TransientPool::acquireFrom` hands frame N the image frame N−1 used. The first barrier starts from an empty
 usage, so it waits for nothing, and both frames can write one image at the same time. The same happens within a frame
@@ -129,6 +131,8 @@ access in `Before`, and layout `Undefined`, which drops the old contents.
 
 ### 9. Barriers name a graph id, not a resource
 
+**Status: fixed**, 2026-12-29.
+
 **Where:** `ResourceBarrier::Entry` (`engine/rhi/barrier_types.cppm`). A backend can't get from the id to an image.
 **Fix:** the graph's core keeps planning in ids. `FrameGraph<B>` turns each planned barrier into an `ImageBarrier` or
 `BufferBarrier` that holds the real object, just before emitting. **Test:** the mock command list records the image id
@@ -137,19 +141,26 @@ of every barrier.
 ### 10. Parallel recording puts barriers last
 
 **Where:** `FrameGraph::Submit` (`frame_graph.cppm`) emits every pass's barriers into worker 0's list after all bodies
-have recorded, and `Execute` is the only path that interleaves them. **Fix:** split the execution order into consecutive
-groups. Each group records into its own list, each pass's barriers first. Lists are submitted in order. **Test:** with a
-mock backend that records in parallel and keeps its commands, joining the lists in submit order gives the same commands
-as `Execute`.
+have recorded, and `Execute` is the only path that interleaves them. `RecordParallel` also puts the passes in the wrong
+order: each thread records whichever passes the job system gives it into its own list, and the lists are submitted by
+worker number. A pass can therefore run before the one whose result it reads. In a test with 40 passes that each read
+the one before, all 20 recordings were in the wrong order. **Fix:** split the execution order into consecutive groups.
+Each group records into its own list, each pass's barriers first. Lists are submitted in order ([phase 3, step
+6](phases/03-frame-graph-on-vulkan.md#6-parallel-recording-thats-correct)). **Test:** with a mock backend that records
+in parallel and keeps its commands, joining the lists in submit order gives the same commands as `Execute`.
 
 ### 11. Memory sharing is on but asserts
 
+**Status: fixed**, 2026-12-30. The test on a real GPU comes with [phase 3, step
+10](phases/03-frame-graph-on-vulkan.md#10-time-and-label-every-pass).
+
 **Where:** `VulkanBackend::kHasMemoryAliasing = true`, but `FrameGraphTexture::Acquire` asserts if the plan placed the
 texture, because heaps don't exist. **Fix:** set it to `false`. Whole-texture reuse through `TransientPool` works
-without it. The graph's core must also stop planning who takes over whose memory: it does that for every backend, and a
-reused texture's first barrier would then wait for the wrong user ([phase 3, step
-5](phases/03-frame-graph-on-vulkan.md#5-turn-memory-sharing-off)). Turn it on together with heaps, if
-`FrameGraphAliasingReport` shows enough to gain. **Test:** a Vulkan graph with two disjoint, different-sized transients
+without it. The graph must also stop planning who takes over whose memory on such a backend: it plans that for every
+backend, and a reused texture's first barrier then waits for the wrong user ([phase 3, step
+5](phases/03-frame-graph-on-vulkan.md#5-turn-memory-sharing-off)). [Phase 10, step
+8](phases/10-hidden-objects-and-frame-budget.md#8-turn-memory-sharing-on) builds what's missing and turns sharing on.
+**Test:** a Vulkan graph with two disjoint, different-sized transients
 runs. On a backend that can't share memory, no first barrier names another texture's usage.
 
 ### 12. Templates that don't compile once used
@@ -159,7 +170,7 @@ A template's member functions compile only when something calls them, which hid 
 | Where | Problem | Phase |
 |---|---|---|
 | `ShaderModuleCache::Invalidate` | `mDeletionQueue->Push`, but it's a reference. Fixed in phase 2 by deleting it; phase 7 writes a new one | 2 |
-| `FrameGraphTexture`, `FrameGraphBuffer` | Call `GetTransients()` and `GetRegistry()`; `Device` has `Transients()` and `GetTransientRegistry()` | 3 |
+| `FrameGraphTexture`, `FrameGraphBuffer` | Call `GetTransients()` and `GetRegistry()`; `Device` has `Transients()` and `GetTransientRegistry()`. Fixed in phase 3, 2026-12-29 | 3 |
 | `UploadRing` | Initialises a pointer from a reference; its destructor has no body | 4 |
 
 **Fix:** correct them, and instantiate every renderer template explicitly for `VulkanBackend` in `vulkan_renderer.cpp`,
@@ -254,3 +265,22 @@ one is only used](https://docs.vulkan.org/refpages/latest/refpages/source/VkInst
 is being created or destroyed. The layer runs, but every message in between is dropped, so "zero validation messages"
 is always true. **Fix:** also register the callback with `vkCreateDebugUtilsMessengerEXT`. **Test:** make one wrong call
 on purpose and require exactly one error.
+
+### 22. Validation misses hazards between frames
+
+**Status: fixed**, 2026-12-29.
+
+**Where:** `VulkanQueue::WaitValue` calls `vkWaitSemaphores` for any value, also for one it has already waited for, and
+for 0, where every frame slot starts. The [validation
+layer](https://github.com/KhronosGroup/Vulkan-ValidationLayers/blob/vulkan-sdk-1.4.350/layers/sync/sync_validation.cpp#L264)
+looks for the first submit whose value is *at least* the one waited for, and forgets it once it's found. A second wait
+for the same value therefore finds the next submit, which the layer then takes for finished. The second frame waits for
+0, so from then on the layer has always forgotten the frame before, and reports no missing barrier between two frames.
+**So a clean validation run from before this fix proves nothing about barriers between frames.** The committed code was
+run again with the fix, all tests and both apps, and validation reported nothing.
+
+**Fix:** the queue remembers the highest value that it has waited for, and returns at once for anything up to it. That
+value isn't protected against other threads, so only the thread that submits may call `WaitValue`. **Test:** intercept
+`vkWaitSemaphores`. Waiting for 0, for a value twice and for an older one asks the driver only once. The test in [phase
+3](phases/03-frame-graph-on-vulkan.md#tests) that takes out the wait for the frame before shows that validation reports
+it.

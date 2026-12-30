@@ -174,6 +174,7 @@ namespace Vulkyrie {
         mVkQueueHandle = queue;
         mVkTimelineSemaphore = timelineSemaphore;
         mNextValue = kInitialValue + 1;
+        mReachedValue = kInitialValue;
         mFamilyIndex = queueFamilyIndex;
         mSubmitThread = std::this_thread::get_id();
 
@@ -234,7 +235,16 @@ namespace Vulkyrie {
         return value;
     }
 
-    void VulkanQueue::WaitValue(u64 value) const {
+    void VulkanQueue::WaitValue(u64 value) {
+        AssertThread();
+
+        // Synchronization validation takes a wait for a value that
+        // was already reached for a wait for the next submit,
+        // and then misses every hazard with that submit.
+        if (value <= mReachedValue) {
+            return;
+        }
+
         const VkSemaphoreWaitInfo waitInfo{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
             .pNext = nullptr,
@@ -253,6 +263,7 @@ namespace Vulkyrie {
             }
 
             VE_VK_MARK_DEVICE_LOST_ON_FAILURE(pContext, r);
+            mReachedValue = value;
             return;
         }
     }

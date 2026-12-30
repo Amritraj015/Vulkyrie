@@ -65,7 +65,6 @@ export namespace Vulkyrie {
 
             mEntries.reserve(config.ExpectedResources);
             mTypedPasses.reserve(config.ExpectedPasses);
-            mMemoryRequirements.reserve(config.ExpectedResources);
         }
 
         VE_DELETE_MOVE_AND_COPY(FrameGraph);
@@ -242,20 +241,7 @@ export namespace Vulkyrie {
                 return;
             }
 
-            // The plan is computed on every backend, including those that cannot bind two resources to one
-            // allocation: what it publishes in `GetAliasingReport` is what a real packer would save, which is worth
-            // knowing even where the offsets cannot be honoured. Whether they are honoured is decided at acquire
-            // time, not here.
-            //
-            // The requirements come from the backend rather than from the descriptor: a packer fed a CPU-side
-            // guess that reads low places two resources overlapping.
-            mMemoryRequirements.clear();
-
-            for (const ResourceEntry<B> &entry : mEntries) {
-                mMemoryRequirements.push_back(entry.getMemoryRequirements(mDevice));
-            }
-
-            mCore.Compile(mMemoryRequirements);
+            mCore.Compile();
         }
 
         /** @brief Runs the compiled graph on the calling thread, interleaving resource acquisition, barriers, pass
@@ -409,7 +395,8 @@ export namespace Vulkyrie {
             return mCore.GetExecutionOrder();
         }
 
-        /** @brief Returns what the transient aliasing plan achieved, valid after `Compile`. */
+        /** @brief Returns what the transient aliasing plan achieved, valid after `Compile`. All zeros on a backend that
+         * doesn't share memory, because nothing is planned there. */
         [[nodiscard]] VE_INLINE const FrameGraphAliasingReport &GetAliasingReport() const {
             return mCore.GetAliasingReport();
         }
@@ -510,7 +497,16 @@ export namespace Vulkyrie {
 
             auto *storage = mArena.template Emplace<Storage>(descriptor, std::forward<T>(resource));
 
-            const auto declared = mCore.DeclareResource(isTransient, name, producer);
+            ResourceMemoryRequirements memory{};
+
+            // A resource is only planned if the backend shares memory. An import takes no memory from the graph.
+            if constexpr (B::kHasMemoryAliasing && HasMemoryRequirements<T, B>) {
+                if (isTransient) {
+                    memory = storage->Resource.GetMemoryRequirements(storage->Descriptor, mDevice);
+                }
+            }
+
+            const auto declared = mCore.DeclareResource(isTransient, name, producer, memory);
 
             VASSERT(declared.EntryID.Get() == mEntries.size(), "Frame graph entry arrays fell out of step with the core's entry states.");
 
@@ -641,7 +637,6 @@ export namespace Vulkyrie {
             // which is what makes the next frame allocation-free.
             mEntries.clear();
             mTypedPasses.clear();
-            mMemoryRequirements.clear();
 
             mArena.Reset();
         }
@@ -663,10 +658,6 @@ export namespace Vulkyrie {
 
         /** @brief Every pass's data and body, indexed by pass id. */
         std::vector<TypedPass> mTypedPasses;
-
-        /** @brief Scratch: each entry's memory requirements, gathered for `Compile`. Retained across frames so the
-         * gather does not allocate in the steady state. */
-        std::vector<ResourceMemoryRequirements> mMemoryRequirements;
     };
 
 } // namespace Vulkyrie

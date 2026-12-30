@@ -14,7 +14,7 @@
 > **The dependency direction has flipped.** This plan was written with the renderer blocking on the job
 > system. The job system is now done and the renderer is the laggard: parallel command-buffer recording
 > waits on a Vulkan backend to record *into*, not on scheduling infrastructure. See
-> [phase 3 of the renderer plan](renderer-engine-integration/phases/03-frame-graph-on-vulkan.md), step 9.
+> [phase 3 of the renderer plan](renderer-engine-integration/phases/03-frame-graph-on-vulkan.md#6-parallel-recording-thats-correct), step 6.
 
 ---
 

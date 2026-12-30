@@ -34,7 +34,7 @@ namespace {
     using Backend = RendererTests::MockParallelBackend;
 
     /** @brief A resource type with a POD descriptor and no callbacks, so a benchmark measures the graph rather than
-     * the backend. Reports memory requirements so the aliasing planner is exercised too. */
+     * the backend. Reports memory requirements, which the aliasing planner uses on a backend that shares memory. */
     struct BenchTexture {
     public:
         struct Descriptor {
@@ -63,9 +63,9 @@ namespace {
     using BenchTextureHandle = FrameGraphHandle<BenchTexture>;
 
     // The planner is only fed by types that satisfy this, and the concept is opt-in: a signature that drifts out
-    // of date silently drops the resource from the plan rather than failing to compile. Asserted so a benchmark
-    // measuring "compile including the aliasing plan" cannot quietly stop doing so.
-    static_assert(HasMemoryRequirements<BenchTexture, Backend>, "BenchTexture must feed the aliasing planner, or the compile benchmarks stop measuring it.");
+    // of date silently drops the resource from the plan rather than failing to compile. `Backend` doesn't share memory,
+    // so these rows measure no plan. With `kHasMemoryAliasing` set to true they do.
+    static_assert(HasMemoryRequirements<BenchTexture, Backend>, "BenchTexture must be able to feed the aliasing planner.");
 
     static_assert(HasAppendBarrier<BenchTexture, Backend>, "BenchTexture must add its barriers, or the execute benchmarks stop measuring them.");
 

@@ -24,10 +24,21 @@ namespace {
 
     /** @brief A graph fixture with the two descriptors these tests use already registered, the way a renderer
      * registers at setup. Everything per-frame then declares by id. */
-    struct ResourceFixture final : GraphFixture {
-        TransientTextureID Target = Dev.GetTransientRegistry().Register(TARGET_DESCRIPTOR);
-        TransientBufferID Scratch = Dev.GetTransientRegistry().Register(SCRATCH_DESCRIPTOR);
+    template <RendererBackend B> struct ResourceFixtureFor final : GraphFixtureFor<B> {
+        TransientTextureID Target = this->Dev.GetTransientRegistry().Register(TARGET_DESCRIPTOR);
+        TransientBufferID Scratch = this->Dev.GetTransientRegistry().Register(SCRATCH_DESCRIPTOR);
     };
+
+    using ResourceFixture = ResourceFixtureFor<Backend>;
+
+    /** @brief The fixture on a backend that shares memory. Its graphs can only be compiled: `FrameGraphTexture` and
+     * `FrameGraphBuffer` can't be placed in shared memory yet, and assert when they're acquired. */
+    using AliasingResourceFixture = ResourceFixtureFor<AliasingBackend>;
+
+    using AliasedTexture = FrameGraphTexture<AliasingBackend>;
+    using AliasedBuffer = FrameGraphBuffer<AliasingBackend>;
+    using AliasedTargetHandle = FrameGraphHandle<AliasedTexture>;
+    using AliasedScratchHandle = FrameGraphHandle<AliasedBuffer>;
 
 } // namespace
 
@@ -99,11 +110,70 @@ TEST_CASE("FrameGraphTexture - Disjoint lifetimes share one pooled image", "[fra
     // without them every request looks live-forever and each texture gets its own image.
     REQUIRE(fixture.Dev.Transients().GetStats().ImagesCreatedThisFrame == 2);
     REQUIRE(fixture.Dev.Context().ImagesCreated() == 2);
+}
 
-    // And the graph's own byte-packing plan agrees on which pair can share, even though this backend cannot bind
-    // two resources to one allocation and so never honours the offsets.
+TEST_CASE("FrameGraphTexture - Disjoint lifetimes share bytes in the memory plan", "[framegraph][aliasing][resources]") {
+    // The same three stages on a backend that shares memory. Its byte-packing plan agrees with the pool on which pair can share.
+    AliasingResourceFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
+
+    AliasedTargetHandle previous;
+
+    struct PassData {
+        AliasedTargetHandle Output;
+    };
+
+    for (const StaticString name : { StaticString{ "Stage0" }, StaticString{ "Stage1" }, StaticString{ "Stage2" } }) {
+        graph.AddPass<PassData>(
+            name,
+            [&](FrameGraph<AliasingBackend>::Builder &builder, PassData &data) {
+                if (previous.IsValid()) {
+                    (void)builder.Read(previous);
+                }
+
+                data.Output = builder.Create<AliasedTexture>(name, fixture.Target);
+                previous = data.Output;
+                builder.MarkSideEffect();
+            },
+            [](const PassData &, FrameGraphPassContext<AliasingBackend> &) {});
+    }
+
+    graph.Compile();
+
+    const u64 textureBytes = fixture.Dev.GetTransientRegistry().Requirements(fixture.Target).Size;
+
+    REQUIRE(textureBytes > 0);
     REQUIRE(graph.GetAliasingReport().ResourceCount == 3);
-    REQUIRE(graph.GetAliasingReport().SavedBytes() > 0);
+    REQUIRE(graph.GetAliasingReport().SavedBytes() == textureBytes);
+}
+
+TEST_CASE("FrameGraphTexture - An import needs no registered descriptor and stays out of the memory plan", "[framegraph][aliasing][resources]") {
+    AliasingResourceFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
+
+    struct PassData {
+        AliasedTargetHandle Imported;
+        AliasedTargetHandle Created;
+    };
+
+    const AliasedTargetHandle imported = graph.Import<AliasedTexture>("Imported", TransientTextureID{}, AliasedTexture{});
+
+    graph.AddPass<PassData>(
+        "Draw",
+        [&fixture, imported](FrameGraph<AliasingBackend>::Builder &builder, PassData &data) {
+            data.Imported = builder.Write(imported);
+            data.Created = builder.Create<AliasedTexture>("Created", fixture.Target);
+        },
+        [](const PassData &, FrameGraphPassContext<AliasingBackend> &) {});
+
+    graph.Compile();
+
+    const u64 createdBytes = fixture.Dev.GetTransientRegistry().Requirements(fixture.Target).Size;
+
+    REQUIRE(createdBytes > 0);
+    REQUIRE(graph.GetExecutionOrder().size() == 1);
+    REQUIRE(graph.GetAliasingReport().ResourceCount == 1);
+    REQUIRE(graph.GetAliasingReport().UnaliasedBytes == createdBytes);
 }
 
 TEST_CASE("FrameGraphTexture - Overlapping lifetimes get separate pooled images", "[framegraph][transientpool][resources]") {
@@ -364,6 +434,71 @@ TEST_CASE("FrameGraph - A reused texture and buffer wait for the frame before", 
     REQUIRE(fixture.BarrierBatches()[3] == writeToRead);
 }
 
+TEST_CASE("FrameGraphTexture - A reused image waits for its real last user, not for a texture that died earlier in the frame",
+          "[framegraph][barriers][resources]") {
+    // The second texture starts after the first one's last use, so the two could share bytes. Without memory sharing they
+    // don't: the second one gets the image it had in the frame before, which a compute pass sampled last.
+    constexpr ResourceUsage SAMPLED_BY_COMPUTE{ .Stages = PipelineStage::ComputeShader,
+                                                .Access = AccessFlags::ShaderSampledRead,
+                                                .Layout = ImageLayout::ShaderReadOnly };
+
+    ResourceFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    const TransientTextureID smaller =
+        fixture.Dev.GetTransientRegistry().Register(TextureDescriptor{ .Extents = Extent3D{ 960, 540, 1 }, .Format = Format::RGBA8Unorm });
+
+    struct PassData {
+        TargetHandle Texture;
+    };
+
+    const auto body = [](const PassData &, FrameGraphPassContext<Backend> &) {};
+
+    for (u32 frame = 0; frame < 2; ++frame) {
+        TargetHandle first, second;
+
+        fixture.Dev.Transients().ResetFrame();
+
+        const auto addWrite = [&](StaticString name, TransientTextureID descriptor, TargetHandle &handle) {
+            graph.AddPass<PassData>(
+                name,
+                [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                    data.Texture = builder.Create<Texture>(name, descriptor, ATTACHMENT);
+                    handle = data.Texture;
+                },
+                body);
+        };
+
+        const auto addRead = [&](StaticString name, const TargetHandle &handle, const ResourceUsage &usage) {
+            graph.AddPass<PassData>(
+                name,
+                [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                    data.Texture = builder.Read(handle, usage);
+                    builder.MarkSideEffect();
+                },
+                body);
+        };
+
+        addWrite("Draw first", fixture.Target, first);
+        addRead("Sample first", first, SAMPLED);
+        addWrite("Draw second", smaller, second);
+        addRead("Sample second", second, SAMPLED_BY_COMPUTE);
+
+        graph.Compile();
+        graph.Execute(fixture.Frame);
+        graph.Reset();
+    }
+
+    REQUIRE(fixture.Dev.Context().ImagesCreated() == 2);
+    REQUIRE(fixture.BarrierBatches().size() == 8);
+
+    // New in the first frame, so there is nothing to wait for.
+    REQUIRE(fixture.BarrierBatches()[2] == "Batch(1):" + Transition(2, ImageLayout::Undefined, ImageLayout::ColorAttachment));
+
+    REQUIRE(fixture.BarrierBatches()[6] ==
+            "Batch(1):" + Transition(2, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(SAMPLED_BY_COMPUTE.Stages));
+}
+
 TEST_CASE("FrameGraphTexture - Only the first barrier waits for the image's last user", "[framegraph][barriers][resources]") {
     ResourceFixture fixture;
     BarrierBatch<Backend> batch;
@@ -435,21 +570,21 @@ TEST_CASE("FrameGraphBuffer - Only the first barrier waits for the buffer's last
 }
 
 TEST_CASE("FrameGraphBuffer - Sizing is exact and reaches the aliasing report", "[framegraph][resources]") {
-    ResourceFixture fixture;
-    FrameGraph<Backend> &graph = fixture.Graph;
+    AliasingResourceFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
 
     struct PassData {
-        ScratchHandle Scratch;
+        AliasedScratchHandle Scratch;
         PassProbe Probe;
     };
 
     graph.AddPass<PassData>(
         "Compute",
-        [&fixture](FrameGraph<Backend>::Builder &builder, PassData &data) {
-            data.Scratch = builder.Create<Buffer>("Scratch", fixture.Scratch);
+        [&fixture](FrameGraph<AliasingBackend>::Builder &builder, PassData &data) {
+            data.Scratch = builder.Create<AliasedBuffer>("Scratch", fixture.Scratch);
             builder.MarkSideEffect();
         },
-        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+        [](const PassData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.Compile();
 

@@ -48,7 +48,7 @@ are unsaved changes. Panels get it in their constructor. A panel never holds a p
   isn't reused while a frame that drew it is still in flight.
 - `kInvalidRendererIndex` means background: clear the selection. Clear the image to that value. It's a whole number, and
   `ColorAttachmentOptions::Clear` holds fractions, so add a second clear value of four `u32` for whole-number formats.
-  [Phase 3](03-frame-graph-on-vulkan.md#7-attachments) leaves it out.
+  [Phase 3](03-frame-graph-on-vulkan.md#8-attachments) leaves it out.
 
 ### 4. Outline
 

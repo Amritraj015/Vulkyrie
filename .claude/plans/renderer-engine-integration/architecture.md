@@ -256,7 +256,8 @@ slot's value already reached.
 **One kind is different.** If a texture that the frame graph owns can't be created, the window image is already acquired
 and has to be presented. That frame is submitted without its passes, presented and counted like any other, and `Render`
 still returns `Skipped`, because nothing was drawn ([phase 3, step
-8](phases/03-frame-graph-on-vulkan.md#8-the-triangle-as-a-pass)).
+9](phases/03-frame-graph-on-vulkan.md#9-the-triangle-as-a-pass)). **Whatever a pass of that frame would have copied to
+the GPU isn't there.** Keep it on its list until `FrameGraph::Execute` has returned `true`.
 
 ## Threads
 
@@ -278,7 +279,7 @@ still returns `Skipped`, because nothing was drawn ([phase 3, step
 - **Per-worker storage** is indexed by `JobSystem::CurrentWorkerIndex()`: 0 is the main thread, 1 to N the pool. Arrays
   are sized by `JobSystem::WorkerCount()`. Command lists are the exception: passes are recorded in groups, and each
   group has its own list, whichever thread records it ([phase 3, step
-  9](phases/03-frame-graph-on-vulkan.md#9-parallel-recording-thats-correct)).
+  6](phases/03-frame-graph-on-vulkan.md#6-parallel-recording-thats-correct)).
 - **A render thread isn't built, but nothing blocks one.** `FramePacket` holds everything about one frame, and `Render`
   is one function. Calls that create, move or remove things would be recorded in a list and handed over with the packet.
   Adding it means keeping two or three packets instead of one, moving steps 7–15 to that thread, and making it the
@@ -379,7 +380,6 @@ None of these are in this plan. Each has a place that doesn't require a redesign
 | Render thread | `FramePacket` queue between steps 6 and 7 |
 | Async compute | `ResourceUsage::Queue` already exists; the graph needs to schedule passes onto queues and signal between them |
 | Ray tracing | Acceleration structures built from `GeometryPool` buffers; `VulkanDeviceCapabilities` already records support |
-| Memory sharing by byte offset | `FrameGraph` already plans it. `Context` needs a heap object ([phase 3, step 5](phases/03-frame-graph-on-vulkan.md)) |
 | Smoother edges (anti-aliasing), bloom, ambient occlusion | Passes between lighting and tonemap, or after it. The budget keeps time free for anti-aliasing. Methods that blend frames over time also need last frame's matrices; the pass that updates moved objects is where to save them |
 | Drawing at a lower resolution and scaling up | Every pass up to tonemap already uses its viewport's size, not the window's |
 | Game UI toolkit | Produces `UIDrawData`, like ImGui does |

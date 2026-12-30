@@ -17,6 +17,7 @@ namespace {
     using MockPodHandle = FrameGraphHandle<MockPodTexture>;
     using MockPlacedTextureHandle = FrameGraphHandle<MockPlacedTexture>;
     using MockAliasedTextureHandle = FrameGraphHandle<MockAliasedTexture>;
+    using MockAliasedBufferHandle = FrameGraphHandle<MockAliasedBuffer>;
 
     /** @brief Returns whether `first` appears before `second` in the recorded execution order. */
     [[nodiscard]] bool RunsBefore(const std::vector<std::string> &order, const std::string &first, const std::string &second) {
@@ -1486,18 +1487,18 @@ TEST_CASE("FrameGraph - A resource is acquired with the usage its last pass decl
 // ===========================================================================================
 
 TEST_CASE("FrameGraph - Disjoint transient lifetimes share storage", "[framegraph][aliasing]") {
-    GraphFixture fixture;
-    FrameGraph<Backend> &graph = fixture.Graph;
-    MockTextureHandle first, second;
+    AliasingGraphFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
+    MockAliasedTextureHandle first, second;
 
     struct StageData {
-        MockTextureHandle Input;
-        MockTextureHandle Output;
+        MockAliasedTextureHandle Input;
+        MockAliasedTextureHandle Output;
         PassProbe Probe;
     };
 
     struct SeedData {
-        MockTextureHandle Output;
+        MockAliasedTextureHandle Output;
         PassProbe Probe;
     };
 
@@ -1505,29 +1506,29 @@ TEST_CASE("FrameGraph - Disjoint transient lifetimes share storage", "[framegrap
     // the same storage.
     graph.AddPass<SeedData>(
         "Stage0",
-        [&first](FrameGraph<Backend>::Builder &builder, SeedData &data) {
-            data.Output = builder.Create<MockTexture>("Stage0", MockTextureDescriptor{ 256, 256, "RGBA8" });
+        [&first](FrameGraph<AliasingBackend>::Builder &builder, SeedData &data) {
+            data.Output = builder.Create<MockAliasedTexture>("Stage0", MockTextureDescriptor{ 256, 256, "RGBA8" });
             first = data.Output;
         },
-        [](const SeedData &, FrameGraphPassContext<Backend> &) {});
+        [](const SeedData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.AddPass<StageData>(
         "Stage1",
-        [&first, &second](FrameGraph<Backend>::Builder &builder, StageData &data) {
+        [&first, &second](FrameGraph<AliasingBackend>::Builder &builder, StageData &data) {
             data.Input = builder.Read(first);
-            data.Output = builder.Create<MockTexture>("Stage1", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            data.Output = builder.Create<MockAliasedTexture>("Stage1", MockTextureDescriptor{ 256, 256, "RGBA8" });
             second = data.Output;
         },
-        [](const StageData &, FrameGraphPassContext<Backend> &) {});
+        [](const StageData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.AddPass<StageData>(
         "Stage2",
-        [&second](FrameGraph<Backend>::Builder &builder, StageData &data) {
+        [&second](FrameGraph<AliasingBackend>::Builder &builder, StageData &data) {
             data.Input = builder.Read(second);
-            data.Output = builder.Create<MockTexture>("Stage2", MockTextureDescriptor{ 256, 256, "RGBA8" });
+            data.Output = builder.Create<MockAliasedTexture>("Stage2", MockTextureDescriptor{ 256, 256, "RGBA8" });
             builder.MarkSideEffect();
         },
-        [](const StageData &, FrameGraphPassContext<Backend> &) {});
+        [](const StageData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.Compile();
 
@@ -1545,119 +1546,120 @@ TEST_CASE("FrameGraph - Disjoint transient lifetimes share storage", "[framegrap
 }
 
 TEST_CASE("FrameGraph - Overlapping transients get separate storage", "[framegraph][aliasing]") {
-    GraphFixture fixture;
-    FrameGraph<Backend> &graph = fixture.Graph;
-    MockTextureHandle left, right;
+    AliasingGraphFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
+    MockAliasedTextureHandle left, right;
 
     struct ProduceData {
-        MockTextureHandle Output;
+        MockAliasedTextureHandle Output;
         PassProbe Probe;
     };
 
     struct MergeData {
-        MockTextureHandle Left;
-        MockTextureHandle Right;
+        MockAliasedTextureHandle Left;
+        MockAliasedTextureHandle Right;
         PassProbe Probe;
     };
 
     graph.AddPass<ProduceData>(
         "Left",
-        [&left](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
-            data.Output = builder.Create<MockTexture>("Left", MockTextureDescriptor{ 128, 128, "RGBA8" });
+        [&left](FrameGraph<AliasingBackend>::Builder &builder, ProduceData &data) {
+            data.Output = builder.Create<MockAliasedTexture>("Left", MockTextureDescriptor{ 128, 128, "RGBA8" });
             left = data.Output;
         },
-        [](const ProduceData &, FrameGraphPassContext<Backend> &) {});
+        [](const ProduceData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.AddPass<ProduceData>(
         "Right",
-        [&right](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
-            data.Output = builder.Create<MockTexture>("Right", MockTextureDescriptor{ 128, 128, "RGBA8" });
+        [&right](FrameGraph<AliasingBackend>::Builder &builder, ProduceData &data) {
+            data.Output = builder.Create<MockAliasedTexture>("Right", MockTextureDescriptor{ 128, 128, "RGBA8" });
             right = data.Output;
         },
-        [](const ProduceData &, FrameGraphPassContext<Backend> &) {});
+        [](const ProduceData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.AddPass<MergeData>(
         "Merge",
-        [&left, &right](FrameGraph<Backend>::Builder &builder, MergeData &data) {
+        [&left, &right](FrameGraph<AliasingBackend>::Builder &builder, MergeData &data) {
             data.Left = builder.Read(left);
             data.Right = builder.Read(right);
             builder.MarkSideEffect();
         },
-        [](const MergeData &, FrameGraphPassContext<Backend> &) {});
+        [](const MergeData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.Compile();
 
     // Both live simultaneously at the merge, so nothing can be shared.
+    REQUIRE(graph.GetAliasingReport().ResourceCount == 2);
     REQUIRE(graph.GetAliasingReport().PeakLiveBytes == graph.GetAliasingReport().UnaliasedBytes);
     REQUIRE(graph.GetAliasingReport().SavedBytes() == 0);
 }
 
 TEST_CASE("FrameGraph - Small transients pack into the space a dead large one leaves", "[framegraph][aliasing]") {
-    GraphFixture fixture;
-    FrameGraph<Backend> &graph = fixture.Graph;
-    MockTextureHandle big, drained, left, right;
+    AliasingGraphFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
+    MockAliasedTextureHandle big, drained, left, right;
 
     struct BigData {
-        MockTextureHandle Output;
+        MockAliasedTextureHandle Output;
         PassProbe Probe;
     };
 
     struct DrainData {
-        MockTextureHandle Input;
-        MockTextureHandle Output;
+        MockAliasedTextureHandle Input;
+        MockAliasedTextureHandle Output;
         PassProbe Probe;
     };
 
     struct FanData {
-        MockTextureHandle Input;
-        MockTextureHandle Left;
-        MockTextureHandle Right;
+        MockAliasedTextureHandle Input;
+        MockAliasedTextureHandle Left;
+        MockAliasedTextureHandle Right;
         PassProbe Probe;
     };
 
     struct SinkData {
-        MockTextureHandle Left;
-        MockTextureHandle Right;
+        MockAliasedTextureHandle Left;
+        MockAliasedTextureHandle Right;
         PassProbe Probe;
     };
 
     graph.AddPass<BigData>(
         "Big",
-        [&big](FrameGraph<Backend>::Builder &builder, BigData &data) {
-            data.Output = builder.Create<MockTexture>("Big", MockTextureDescriptor{ 1024, 1024, "RGBA8" });
+        [&big](FrameGraph<AliasingBackend>::Builder &builder, BigData &data) {
+            data.Output = builder.Create<MockAliasedTexture>("Big", MockTextureDescriptor{ 1024, 1024, "RGBA8" });
             big = data.Output;
         },
-        [](const BigData &, FrameGraphPassContext<Backend> &) {});
+        [](const BigData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.AddPass<DrainData>(
         "Drain",
-        [&big, &drained](FrameGraph<Backend>::Builder &builder, DrainData &data) {
+        [&big, &drained](FrameGraph<AliasingBackend>::Builder &builder, DrainData &data) {
             data.Input = builder.Read(big);
-            data.Output = builder.Create<MockTexture>("Drained", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            data.Output = builder.Create<MockAliasedTexture>("Drained", MockTextureDescriptor{ 128, 128, "RGBA8" });
             drained = data.Output;
         },
-        [](const DrainData &, FrameGraphPassContext<Backend> &) {});
+        [](const DrainData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     // Both of these outlive the large texture, so they belong in the bytes it has vacated rather than beside them.
     graph.AddPass<FanData>(
         "Fan",
-        [&drained, &left, &right](FrameGraph<Backend>::Builder &builder, FanData &data) {
+        [&drained, &left, &right](FrameGraph<AliasingBackend>::Builder &builder, FanData &data) {
             data.Input = builder.Read(drained);
-            data.Left = builder.Create<MockTexture>("Left", MockTextureDescriptor{ 128, 128, "RGBA8" });
-            data.Right = builder.Create<MockTexture>("Right", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            data.Left = builder.Create<MockAliasedTexture>("Left", MockTextureDescriptor{ 128, 128, "RGBA8" });
+            data.Right = builder.Create<MockAliasedTexture>("Right", MockTextureDescriptor{ 128, 128, "RGBA8" });
             left = data.Left;
             right = data.Right;
         },
-        [](const FanData &, FrameGraphPassContext<Backend> &) {});
+        [](const FanData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.AddPass<SinkData>(
         "Sink",
-        [&left, &right](FrameGraph<Backend>::Builder &builder, SinkData &data) {
+        [&left, &right](FrameGraph<AliasingBackend>::Builder &builder, SinkData &data) {
             data.Left = builder.Read(left);
             data.Right = builder.Read(right);
             builder.MarkSideEffect();
         },
-        [](const SinkData &, FrameGraphPassContext<Backend> &) {});
+        [](const SinkData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.Compile();
 
@@ -1679,47 +1681,47 @@ TEST_CASE("FrameGraph - Small transients pack into the space a dead large one le
 }
 
 TEST_CASE("FrameGraph - Taking over aliased storage emits a discard", "[framegraph][aliasing][barriers]") {
-    GraphFixture fixture;
-    FrameGraph<Backend> &graph = fixture.Graph;
-    MockTextureHandle first, second;
+    AliasingGraphFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
+    MockAliasedTextureHandle first, second;
 
     struct SeedData {
-        MockTextureHandle Output;
+        MockAliasedTextureHandle Output;
         PassProbe Probe;
     };
 
     struct StageData {
-        MockTextureHandle Input;
-        MockTextureHandle Output;
+        MockAliasedTextureHandle Input;
+        MockAliasedTextureHandle Output;
         PassProbe Probe;
     };
 
     graph.AddPass<SeedData>(
         "Stage0",
-        [&first](FrameGraph<Backend>::Builder &builder, SeedData &data) {
-            data.Output = builder.Create<MockTexture>("Stage0", MockTextureDescriptor{ 256, 256, "RGBA8" }, ATTACHMENT);
+        [&first](FrameGraph<AliasingBackend>::Builder &builder, SeedData &data) {
+            data.Output = builder.Create<MockAliasedTexture>("Stage0", MockTextureDescriptor{ 256, 256, "RGBA8" }, ATTACHMENT);
             first = data.Output;
         },
-        [](const SeedData &, FrameGraphPassContext<Backend> &) {});
+        [](const SeedData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.AddPass<StageData>(
         "Stage1",
-        [&first, &second](FrameGraph<Backend>::Builder &builder, StageData &data) {
+        [&first, &second](FrameGraph<AliasingBackend>::Builder &builder, StageData &data) {
             data.Input = builder.Read(first, SAMPLED);
-            data.Output = builder.Create<MockTexture>("Stage1", MockTextureDescriptor{ 256, 256, "RGBA8" }, ATTACHMENT);
+            data.Output = builder.Create<MockAliasedTexture>("Stage1", MockTextureDescriptor{ 256, 256, "RGBA8" }, ATTACHMENT);
             second = data.Output;
         },
-        [](const StageData &, FrameGraphPassContext<Backend> &) {});
+        [](const StageData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     // Stage0's texture is dead by here, so Stage2's output inherits its bytes.
     graph.AddPass<StageData>(
         "Stage2",
-        [&second](FrameGraph<Backend>::Builder &builder, StageData &data) {
+        [&second](FrameGraph<AliasingBackend>::Builder &builder, StageData &data) {
             data.Input = builder.Read(second, SAMPLED);
-            data.Output = builder.Create<MockTexture>("Stage2", MockTextureDescriptor{ 256, 256, "RGBA8" }, ATTACHMENT);
+            data.Output = builder.Create<MockAliasedTexture>("Stage2", MockTextureDescriptor{ 256, 256, "RGBA8" }, ATTACHMENT);
             builder.MarkSideEffect();
         },
-        [](const StageData &, FrameGraphPassContext<Backend> &) {});
+        [](const StageData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.Compile();
     graph.Execute(fixture.Frame);
@@ -1795,9 +1797,8 @@ TEST_CASE("FrameGraph - The first declared use of aliased storage waits for its 
 }
 
 TEST_CASE("FrameGraph - The plan's offsets reach the backend at acquire time", "[framegraph][aliasing]") {
-    // On a backend that can bind two resources to one allocation. That is the gate: the plan is computed
-    // everywhere, but only a backend with kHasMemoryAliasing is handed the offsets, because nothing else can
-    // honour them.
+    // On a backend that can bind two resources to one allocation. That is the gate: only a backend with
+    // kHasMemoryAliasing has a plan, because nothing else can honour the offsets.
     AliasingGraphFixture fixture;
     FrameGraph<AliasingBackend> &graph = fixture.Graph;
     MockAliasedTextureHandle first, second, third;
@@ -1858,9 +1859,9 @@ TEST_CASE("FrameGraph - The plan's offsets reach the backend at acquire time", "
 }
 
 TEST_CASE("FrameGraph - A backend without memory aliasing is never handed a placement", "[framegraph][aliasing]") {
-    // The same graph on a backend that cannot bind two resources to one allocation. The plan still runs - the
-    // report is what says how much a real packer would save - but no resource type is told to honour an offset it
-    // has no way to bind to. Whole-resource reuse through TransientPool is the aliasing that happens here instead.
+    // The same graph on a backend that cannot bind two resources to one allocation. Nothing is planned, and no
+    // resource type is told to honour an offset it has no way to bind to. Whole-resource reuse through TransientPool
+    // is the aliasing that happens here instead.
     GraphFixture fixture;
     FrameGraph<Backend> &graph = fixture.Graph;
     MockPlacedTextureHandle first, second;
@@ -1897,14 +1898,12 @@ TEST_CASE("FrameGraph - A backend without memory aliasing is never handed a plac
     graph.Compile();
     graph.Execute(fixture.Frame);
 
-    constexpr u64 TEXTURE_BYTES = 256ULL * 256ULL * 4ULL;
-
     REQUIRE_FALSE(graph.GetResource(first).Placement.IsAliased);
     REQUIRE_FALSE(graph.GetResource(second).Placement.IsAliased);
 
-    // The plan itself is unaffected: both textures are live at once here, so it reports the full two-texture cost.
-    REQUIRE(graph.GetAliasingReport().ResourceCount == 2);
-    REQUIRE(graph.GetAliasingReport().UnaliasedBytes == 2 * TEXTURE_BYTES);
+    // Both textures report their size, but nobody would use a plan, so there is none.
+    REQUIRE(graph.GetAliasingReport().ResourceCount == 0);
+    REQUIRE(graph.GetAliasingReport().UnaliasedBytes == 0);
 }
 
 TEST_CASE("FrameGraph - Imported resources are handed an unplaced placement", "[framegraph][aliasing]") {
@@ -1933,21 +1932,21 @@ TEST_CASE("FrameGraph - Imported resources are handed an unplaced placement", "[
 }
 
 TEST_CASE("FrameGraph - Backends without memory requirements stay out of the plan", "[framegraph][aliasing]") {
-    GraphFixture fixture;
-    FrameGraph<Backend> &graph = fixture.Graph;
+    AliasingGraphFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
 
     struct PassData {
-        MockBufferHandle Buffer;
+        MockAliasedBufferHandle Buffer;
         PassProbe Probe;
     };
 
     graph.AddPass<PassData>(
         "BufferPass",
-        [](FrameGraph<Backend>::Builder &builder, PassData &data) {
-            data.Buffer = builder.Create<MockBuffer>("Buffer", size_t{ 4096 });
+        [](FrameGraph<AliasingBackend>::Builder &builder, PassData &data) {
+            data.Buffer = builder.Create<MockAliasedBuffer>("Buffer", size_t{ 4096 });
             builder.MarkSideEffect();
         },
-        [](const PassData &, FrameGraphPassContext<Backend> &) {});
+        [](const PassData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.Compile();
 
@@ -1971,13 +1970,13 @@ namespace {
             u32 MemoryTypeBits = std::numeric_limits<u32>::max();
         };
 
-        void Acquire(const Descriptor &, const TransientRequest &, const FrameGraphContext<Backend> &) {
+        void Acquire(const Descriptor &, const TransientRequest &, const FrameGraphContext<AliasingBackend> &) {
         }
 
-        void Release(const FrameGraphContext<Backend> &) {
+        void Release(const FrameGraphContext<AliasingBackend> &) {
         }
 
-        [[nodiscard]] ResourceMemoryRequirements GetMemoryRequirements(const Descriptor &descriptor, const Device<Backend> &device) const {
+        [[nodiscard]] ResourceMemoryRequirements GetMemoryRequirements(const Descriptor &descriptor, const Device<AliasingBackend> &device) const {
             (void)device;
 
             return ResourceMemoryRequirements{ .Size = descriptor.Size, .Alignment = 256, .MemoryTypeBits = descriptor.MemoryTypeBits };
@@ -1992,10 +1991,9 @@ namespace {
      * compiled order is declaration order and the two lifetimes are single, adjacent, non-overlapping points.
      * @param first The earlier resource's descriptor.
      * @param second The later resource's descriptor. */
-    [[nodiscard]] FrameGraphAliasingReport PlanTwoDisjoint(GraphFixture &fixture,
-                                                           const TypedResource::Descriptor &first,
-                                                           const TypedResource::Descriptor &second) {
-        FrameGraph<Backend> &graph = fixture.Graph;
+    [[nodiscard]] FrameGraphAliasingReport
+    PlanTwoDisjoint(AliasingGraphFixture &fixture, const TypedResource::Descriptor &first, const TypedResource::Descriptor &second) {
+        FrameGraph<AliasingBackend> &graph = fixture.Graph;
 
         struct PassData {
         public:
@@ -2004,19 +2002,19 @@ namespace {
 
         graph.AddPass<PassData>(
             "First",
-            [&first](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            [&first](FrameGraph<AliasingBackend>::Builder &builder, PassData &data) {
                 data.Resource = builder.Create<TypedResource>("First", first);
                 builder.MarkSideEffect();
             },
-            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+            [](const PassData &, FrameGraphPassContext<AliasingBackend> &) {});
 
         graph.AddPass<PassData>(
             "Second",
-            [&second](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            [&second](FrameGraph<AliasingBackend>::Builder &builder, PassData &data) {
                 data.Resource = builder.Create<TypedResource>("Second", second);
                 builder.MarkSideEffect();
             },
-            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+            [](const PassData &, FrameGraphPassContext<AliasingBackend> &) {});
 
         graph.Compile();
 
@@ -2026,7 +2024,7 @@ namespace {
 } // namespace
 
 TEST_CASE("FrameGraph - Disjoint transients sharing a memory type share bytes", "[framegraph][aliasing]") {
-    GraphFixture fixture;
+    AliasingGraphFixture fixture;
 
     constexpr u32 DEVICE_LOCAL = 0b0001;
 
@@ -2041,7 +2039,7 @@ TEST_CASE("FrameGraph - Disjoint transients sharing a memory type share bytes", 
 }
 
 TEST_CASE("FrameGraph - Transients needing different memory types never share bytes", "[framegraph][aliasing]") {
-    GraphFixture fixture;
+    AliasingGraphFixture fixture;
 
     constexpr u32 DEVICE_LOCAL = 0b0001;
     constexpr u32 HOST_VISIBLE = 0b0010;
@@ -2061,43 +2059,43 @@ TEST_CASE("FrameGraph - Transients needing different memory types never share by
 }
 
 TEST_CASE("FrameGraph - Reset carries no derived state into the next frame", "[framegraph]") {
-    GraphFixture fixture;
-    FrameGraph<Backend> &graph = fixture.Graph;
+    AliasingGraphFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
     i32 executed = 0;
 
     struct ProduceData {
-        MockTextureHandle Output;
+        MockAliasedTextureHandle Output;
         PassProbe Probe;
     };
 
     struct ConsumeData {
-        MockTextureHandle Input;
+        MockAliasedTextureHandle Input;
         PassProbe Probe;
     };
 
     // Compile derives reference counts, an execution order and an aliasing plan, and writes some of it back onto
     // the nodes. Reset is the only thing that clears it, so a field it forgets would make frame two differ from
     // frame one - which is what this compares.
-    const auto buildFrame = [&executed, &fixture](FrameGraph<Backend> &g) {
-        MockTextureHandle texture;
+    const auto buildFrame = [&executed, &fixture](FrameGraph<AliasingBackend> &g) {
+        MockAliasedTextureHandle texture;
 
         g.AddPass<ProduceData>(
             "Produce",
-            [&](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
-                data.Output = builder.Create<MockTexture>("Resource", MockTextureDescriptor{ 64, 64, "RGBA8" });
+            [&](FrameGraph<AliasingBackend>::Builder &builder, ProduceData &data) {
+                data.Output = builder.Create<MockAliasedTexture>("Resource", MockTextureDescriptor{ 64, 64, "RGBA8" });
                 texture = data.Output;
                 data.Probe.Counter = &executed;
             },
-            &RunProbe<ProduceData>);
+            &RunProbe<ProduceData, AliasingBackend>);
 
         g.AddPass<ConsumeData>(
             "Consume",
-            [&](FrameGraph<Backend>::Builder &builder, ConsumeData &data) {
+            [&](FrameGraph<AliasingBackend>::Builder &builder, ConsumeData &data) {
                 data.Input = builder.Read(texture);
                 builder.MarkSideEffect();
                 data.Probe.Counter = &executed;
             },
-            &RunProbe<ConsumeData>);
+            &RunProbe<ConsumeData, AliasingBackend>);
 
         g.Compile();
     };
@@ -2105,6 +2103,8 @@ TEST_CASE("FrameGraph - Reset carries no derived state into the next frame", "[f
     buildFrame(graph);
     const std::vector<u32> firstOrder(graph.GetExecutionOrder().begin(), graph.GetExecutionOrder().end());
     const FrameGraphAliasingReport firstReport = graph.GetAliasingReport();
+
+    REQUIRE(firstReport.ResourceCount == 1);
 
     graph.Execute(fixture.Frame);
     REQUIRE(executed == 2);
@@ -2510,76 +2510,76 @@ TEST_CASE("FrameGraphBlackboard - Entries survive growth past the initial arena"
 // ===========================================================================================
 
 TEST_CASE("FrameGraph - Complex deferred rendering pipeline", "[framegraph]") {
-    GraphFixture fixture;
-    FrameGraph<Backend> &graph = fixture.Graph;
+    AliasingGraphFixture fixture;
+    FrameGraph<AliasingBackend> &graph = fixture.Graph;
     std::vector<std::string> executionOrder;
 
     constexpr bool ENABLE_SSAO = true;
     constexpr bool ENABLE_BLOOM = true;
 
-    MockTextureHandle dirShadowMap, spot1ShadowMap;
-    MockTextureHandle gbufferAlbedo, gbufferNormal, gbufferDepth, gbufferMaterial;
-    MockTextureHandle ssaoTexture, ssaoBlurred;
-    MockTextureHandle sceneColor, sceneDepth;
-    MockTextureHandle bloomDown1, bloomDown2, bloomDown3, bloomUp1, bloomUp2;
-    MockTextureHandle toneMappedColor, gradedColor, finalColor;
+    MockAliasedTextureHandle dirShadowMap, spot1ShadowMap;
+    MockAliasedTextureHandle gbufferAlbedo, gbufferNormal, gbufferDepth, gbufferMaterial;
+    MockAliasedTextureHandle ssaoTexture, ssaoBlurred;
+    MockAliasedTextureHandle sceneColor, sceneDepth;
+    MockAliasedTextureHandle bloomDown1, bloomDown2, bloomDown3, bloomUp1, bloomUp2;
+    MockAliasedTextureHandle toneMappedColor, gradedColor, finalColor;
 
     struct ShadowMapData {
-        MockTextureHandle ShadowMap;
+        MockAliasedTextureHandle ShadowMap;
         PassProbe Probe;
     };
 
     graph.AddPass<ShadowMapData>(
         "DirectionalShadowMap",
-        [&](FrameGraph<Backend>::Builder &builder, ShadowMapData &data) {
-            data.ShadowMap = builder.Create<MockTexture>("DirShadowMap", MockTextureDescriptor{ 2048, 2048, "D32" });
+        [&](FrameGraph<AliasingBackend>::Builder &builder, ShadowMapData &data) {
+            data.ShadowMap = builder.Create<MockAliasedTexture>("DirShadowMap", MockTextureDescriptor{ 2048, 2048, "D32" });
             dirShadowMap = data.ShadowMap;
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "DirectionalShadowMap";
         },
-        &RunProbe<ShadowMapData>);
+        &RunProbe<ShadowMapData, AliasingBackend>);
 
     graph.AddPass<ShadowMapData>(
         "SpotLight1ShadowMap",
-        [&](FrameGraph<Backend>::Builder &builder, ShadowMapData &data) {
-            data.ShadowMap = builder.Create<MockTexture>("Spot1ShadowMap", MockTextureDescriptor{ 1024, 1024, "D32" });
+        [&](FrameGraph<AliasingBackend>::Builder &builder, ShadowMapData &data) {
+            data.ShadowMap = builder.Create<MockAliasedTexture>("Spot1ShadowMap", MockTextureDescriptor{ 1024, 1024, "D32" });
             spot1ShadowMap = data.ShadowMap;
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "SpotLight1ShadowMap";
         },
-        &RunProbe<ShadowMapData>);
+        &RunProbe<ShadowMapData, AliasingBackend>);
 
     // Nothing reads these, so they must be culled.
     graph.AddPass<ShadowMapData>(
         "SpotLight2ShadowMap",
-        [&](FrameGraph<Backend>::Builder &builder, ShadowMapData &data) {
-            data.ShadowMap = builder.Create<MockTexture>("Spot2ShadowMap", MockTextureDescriptor{ 1024, 1024, "D32" });
+        [&](FrameGraph<AliasingBackend>::Builder &builder, ShadowMapData &data) {
+            data.ShadowMap = builder.Create<MockAliasedTexture>("Spot2ShadowMap", MockTextureDescriptor{ 1024, 1024, "D32" });
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "SpotLight2ShadowMap";
         },
-        &RunProbe<ShadowMapData>);
+        &RunProbe<ShadowMapData, AliasingBackend>);
 
     graph.AddPass<ShadowMapData>(
         "PointLightShadowMap",
-        [&](FrameGraph<Backend>::Builder &builder, ShadowMapData &data) {
-            data.ShadowMap = builder.Create<MockTexture>("PointShadowMap", MockTextureDescriptor{ 512, 512, "D32" });
+        [&](FrameGraph<AliasingBackend>::Builder &builder, ShadowMapData &data) {
+            data.ShadowMap = builder.Create<MockAliasedTexture>("PointShadowMap", MockTextureDescriptor{ 512, 512, "D32" });
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "PointLightShadowMap";
         },
-        &RunProbe<ShadowMapData>);
+        &RunProbe<ShadowMapData, AliasingBackend>);
 
     struct GBufferData {
-        MockTextureHandle Albedo, Normal, Depth, Material;
+        MockAliasedTextureHandle Albedo, Normal, Depth, Material;
         PassProbe Probe;
     };
 
     graph.AddPass<GBufferData>(
         "GBufferPass",
-        [&](FrameGraph<Backend>::Builder &builder, GBufferData &data) {
-            data.Albedo = builder.Create<MockTexture>("GBufferAlbedo", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
-            data.Normal = builder.Create<MockTexture>("GBufferNormal", MockTextureDescriptor{ 1920, 1080, "RGBA16F" });
-            data.Depth = builder.Create<MockTexture>("GBufferDepth", MockTextureDescriptor{ 1920, 1080, "D32" });
-            data.Material = builder.Create<MockTexture>("GBufferMaterial", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+        [&](FrameGraph<AliasingBackend>::Builder &builder, GBufferData &data) {
+            data.Albedo = builder.Create<MockAliasedTexture>("GBufferAlbedo", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            data.Normal = builder.Create<MockAliasedTexture>("GBufferNormal", MockTextureDescriptor{ 1920, 1080, "RGBA16F" });
+            data.Depth = builder.Create<MockAliasedTexture>("GBufferDepth", MockTextureDescriptor{ 1920, 1080, "D32" });
+            data.Material = builder.Create<MockAliasedTexture>("GBufferMaterial", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
 
             gbufferAlbedo = data.Albedo;
             gbufferNormal = data.Normal;
@@ -2588,48 +2588,48 @@ TEST_CASE("FrameGraph - Complex deferred rendering pipeline", "[framegraph]") {
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "GBufferPass";
         },
-        &RunProbe<GBufferData>);
+        &RunProbe<GBufferData, AliasingBackend>);
 
     struct SSAOData {
-        MockTextureHandle DepthIn, NormalIn, Output;
+        MockAliasedTextureHandle DepthIn, NormalIn, Output;
         PassProbe Probe;
     };
 
     if constexpr (ENABLE_SSAO) {
         graph.AddPass<SSAOData>(
             "SSAOPass",
-            [&](FrameGraph<Backend>::Builder &builder, SSAOData &data) {
+            [&](FrameGraph<AliasingBackend>::Builder &builder, SSAOData &data) {
                 data.DepthIn = builder.Read(gbufferDepth);
                 data.NormalIn = builder.Read(gbufferNormal);
-                data.Output = builder.Create<MockTexture>("SSAO", MockTextureDescriptor{ 1920, 1080, "R8" });
+                data.Output = builder.Create<MockAliasedTexture>("SSAO", MockTextureDescriptor{ 1920, 1080, "R8" });
                 ssaoTexture = data.Output;
-            data.Probe.Order = &executionOrder;
-            data.Probe.Label = "SSAOPass";
-        },
-            &RunProbe<SSAOData>);
+                data.Probe.Order = &executionOrder;
+                data.Probe.Label = "SSAOPass";
+            },
+            &RunProbe<SSAOData, AliasingBackend>);
 
         graph.AddPass<SSAOData>(
             "SSAOBlurPass",
-            [&](FrameGraph<Backend>::Builder &builder, SSAOData &data) {
+            [&](FrameGraph<AliasingBackend>::Builder &builder, SSAOData &data) {
                 data.DepthIn = builder.Read(ssaoTexture);
-                data.Output = builder.Create<MockTexture>("SSAOBlurred", MockTextureDescriptor{ 1920, 1080, "R8" });
+                data.Output = builder.Create<MockAliasedTexture>("SSAOBlurred", MockTextureDescriptor{ 1920, 1080, "R8" });
                 ssaoBlurred = data.Output;
-            data.Probe.Order = &executionOrder;
-            data.Probe.Label = "SSAOBlurPass";
-        },
-            &RunProbe<SSAOData>);
+                data.Probe.Order = &executionOrder;
+                data.Probe.Label = "SSAOBlurPass";
+            },
+            &RunProbe<SSAOData, AliasingBackend>);
     }
 
     struct LightingData {
-        MockTextureHandle AlbedoIn, NormalIn, DepthIn, MaterialIn;
-        MockTextureHandle DirShadowIn, Spot1ShadowIn, SsaoIn;
-        MockTextureHandle ColorOut, DepthOut;
+        MockAliasedTextureHandle AlbedoIn, NormalIn, DepthIn, MaterialIn;
+        MockAliasedTextureHandle DirShadowIn, Spot1ShadowIn, SsaoIn;
+        MockAliasedTextureHandle ColorOut, DepthOut;
         PassProbe Probe;
     };
 
     graph.AddPass<LightingData>(
         "LightingPass",
-        [&](FrameGraph<Backend>::Builder &builder, LightingData &data) {
+        [&](FrameGraph<AliasingBackend>::Builder &builder, LightingData &data) {
             data.AlbedoIn = builder.Read(gbufferAlbedo);
             data.NormalIn = builder.Read(gbufferNormal);
             data.DepthIn = builder.Read(gbufferDepth);
@@ -2641,219 +2641,219 @@ TEST_CASE("FrameGraph - Complex deferred rendering pipeline", "[framegraph]") {
                 data.SsaoIn = builder.Read(ssaoBlurred);
             }
 
-            data.ColorOut = builder.Create<MockTexture>("SceneColor", MockTextureDescriptor{ 1920, 1080, "RGBA16F" });
-            data.DepthOut = builder.Create<MockTexture>("SceneDepth", MockTextureDescriptor{ 1920, 1080, "D32" });
+            data.ColorOut = builder.Create<MockAliasedTexture>("SceneColor", MockTextureDescriptor{ 1920, 1080, "RGBA16F" });
+            data.DepthOut = builder.Create<MockAliasedTexture>("SceneDepth", MockTextureDescriptor{ 1920, 1080, "D32" });
 
             sceneColor = data.ColorOut;
             sceneDepth = data.DepthOut;
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "LightingPass";
         },
-        &RunProbe<LightingData>);
+        &RunProbe<LightingData, AliasingBackend>);
 
     struct SkyData {
-        MockTextureHandle DepthIn, ColorInOut;
+        MockAliasedTextureHandle DepthIn, ColorInOut;
         PassProbe Probe;
     };
 
     graph.AddPass<SkyData>(
         "SkyPass",
-        [&](FrameGraph<Backend>::Builder &builder, SkyData &data) {
+        [&](FrameGraph<AliasingBackend>::Builder &builder, SkyData &data) {
             data.DepthIn = builder.Read(sceneDepth);
             data.ColorInOut = builder.Write(sceneColor);
             sceneColor = data.ColorInOut;
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "SkyPass";
         },
-        &RunProbe<SkyData>);
+        &RunProbe<SkyData, AliasingBackend>);
 
     graph.AddPass<SkyData>(
         "TransparentPass",
-        [&](FrameGraph<Backend>::Builder &builder, SkyData &data) {
+        [&](FrameGraph<AliasingBackend>::Builder &builder, SkyData &data) {
             data.DepthIn = builder.Read(sceneDepth);
             data.ColorInOut = builder.Write(sceneColor);
             sceneColor = data.ColorInOut;
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "TransparentPass";
         },
-        &RunProbe<SkyData>);
+        &RunProbe<SkyData, AliasingBackend>);
 
     struct BloomData {
-        MockTextureHandle Input, Output;
+        MockAliasedTextureHandle Input, Output;
         PassProbe Probe;
     };
 
     if constexpr (ENABLE_BLOOM) {
         graph.AddPass<BloomData>(
             "BloomDownsample1",
-            [&](FrameGraph<Backend>::Builder &builder, BloomData &data) {
+            [&](FrameGraph<AliasingBackend>::Builder &builder, BloomData &data) {
                 data.Input = builder.Read(sceneColor);
-                data.Output = builder.Create<MockTexture>("BloomDown1", MockTextureDescriptor{ 960, 540, "RGBA16F" });
+                data.Output = builder.Create<MockAliasedTexture>("BloomDown1", MockTextureDescriptor{ 960, 540, "RGBA16F" });
                 bloomDown1 = data.Output;
-            data.Probe.Order = &executionOrder;
-            data.Probe.Label = "BloomDownsample1";
-        },
-            &RunProbe<BloomData>);
+                data.Probe.Order = &executionOrder;
+                data.Probe.Label = "BloomDownsample1";
+            },
+            &RunProbe<BloomData, AliasingBackend>);
 
         graph.AddPass<BloomData>(
             "BloomDownsample2",
-            [&](FrameGraph<Backend>::Builder &builder, BloomData &data) {
+            [&](FrameGraph<AliasingBackend>::Builder &builder, BloomData &data) {
                 data.Input = builder.Read(bloomDown1);
-                data.Output = builder.Create<MockTexture>("BloomDown2", MockTextureDescriptor{ 480, 270, "RGBA16F" });
+                data.Output = builder.Create<MockAliasedTexture>("BloomDown2", MockTextureDescriptor{ 480, 270, "RGBA16F" });
                 bloomDown2 = data.Output;
-            data.Probe.Order = &executionOrder;
-            data.Probe.Label = "BloomDownsample2";
-        },
-            &RunProbe<BloomData>);
+                data.Probe.Order = &executionOrder;
+                data.Probe.Label = "BloomDownsample2";
+            },
+            &RunProbe<BloomData, AliasingBackend>);
 
         graph.AddPass<BloomData>(
             "BloomDownsample3",
-            [&](FrameGraph<Backend>::Builder &builder, BloomData &data) {
+            [&](FrameGraph<AliasingBackend>::Builder &builder, BloomData &data) {
                 data.Input = builder.Read(bloomDown2);
-                data.Output = builder.Create<MockTexture>("BloomDown3", MockTextureDescriptor{ 240, 135, "RGBA16F" });
+                data.Output = builder.Create<MockAliasedTexture>("BloomDown3", MockTextureDescriptor{ 240, 135, "RGBA16F" });
                 bloomDown3 = data.Output;
-            data.Probe.Order = &executionOrder;
-            data.Probe.Label = "BloomDownsample3";
-        },
-            &RunProbe<BloomData>);
+                data.Probe.Order = &executionOrder;
+                data.Probe.Label = "BloomDownsample3";
+            },
+            &RunProbe<BloomData, AliasingBackend>);
 
         graph.AddPass<BloomData>(
             "BloomUpsample1",
-            [&](FrameGraph<Backend>::Builder &builder, BloomData &data) {
+            [&](FrameGraph<AliasingBackend>::Builder &builder, BloomData &data) {
                 data.Input = builder.Read(bloomDown3);
-                data.Output = builder.Create<MockTexture>("BloomUp1", MockTextureDescriptor{ 480, 270, "RGBA16F" });
+                data.Output = builder.Create<MockAliasedTexture>("BloomUp1", MockTextureDescriptor{ 480, 270, "RGBA16F" });
                 bloomUp1 = data.Output;
-            data.Probe.Order = &executionOrder;
-            data.Probe.Label = "BloomUpsample1";
-        },
-            &RunProbe<BloomData>);
+                data.Probe.Order = &executionOrder;
+                data.Probe.Label = "BloomUpsample1";
+            },
+            &RunProbe<BloomData, AliasingBackend>);
 
         graph.AddPass<BloomData>(
             "BloomUpsample2",
-            [&](FrameGraph<Backend>::Builder &builder, BloomData &data) {
+            [&](FrameGraph<AliasingBackend>::Builder &builder, BloomData &data) {
                 data.Input = builder.Read(bloomUp1);
-                data.Output = builder.Create<MockTexture>("BloomUp2", MockTextureDescriptor{ 960, 540, "RGBA16F" });
+                data.Output = builder.Create<MockAliasedTexture>("BloomUp2", MockTextureDescriptor{ 960, 540, "RGBA16F" });
                 bloomUp2 = data.Output;
-            data.Probe.Order = &executionOrder;
-            data.Probe.Label = "BloomUpsample2";
-        },
-            &RunProbe<BloomData>);
+                data.Probe.Order = &executionOrder;
+                data.Probe.Label = "BloomUpsample2";
+            },
+            &RunProbe<BloomData, AliasingBackend>);
 
         struct BloomCombineData {
-            MockTextureHandle Scene, Bloom, Output;
+            MockAliasedTextureHandle Scene, Bloom, Output;
             PassProbe Probe;
         };
 
         graph.AddPass<BloomCombineData>(
             "BloomCombine",
-            [&](FrameGraph<Backend>::Builder &builder, BloomCombineData &data) {
+            [&](FrameGraph<AliasingBackend>::Builder &builder, BloomCombineData &data) {
                 data.Bloom = builder.Read(bloomUp2);
                 data.Output = builder.Write(sceneColor);
                 sceneColor = data.Output;
-            data.Probe.Order = &executionOrder;
-            data.Probe.Label = "BloomCombine";
-        },
-            &RunProbe<BloomCombineData>);
+                data.Probe.Order = &executionOrder;
+                data.Probe.Label = "BloomCombine";
+            },
+            &RunProbe<BloomCombineData, AliasingBackend>);
     }
 
     struct PostData {
-        MockTextureHandle Input, Output;
+        MockAliasedTextureHandle Input, Output;
         PassProbe Probe;
     };
 
     graph.AddPass<PostData>(
         "ToneMappingPass",
-        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+        [&](FrameGraph<AliasingBackend>::Builder &builder, PostData &data) {
             data.Input = builder.Read(sceneColor);
-            data.Output = builder.Create<MockTexture>("ToneMapped", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            data.Output = builder.Create<MockAliasedTexture>("ToneMapped", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
             toneMappedColor = data.Output;
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "ToneMappingPass";
         },
-        &RunProbe<PostData>);
+        &RunProbe<PostData, AliasingBackend>);
 
     graph.AddPass<PostData>(
         "ColorGradingPass",
-        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+        [&](FrameGraph<AliasingBackend>::Builder &builder, PostData &data) {
             data.Input = builder.Read(toneMappedColor);
-            data.Output = builder.Create<MockTexture>("ColorGraded", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            data.Output = builder.Create<MockAliasedTexture>("ColorGraded", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
             gradedColor = data.Output;
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "ColorGradingPass";
         },
-        &RunProbe<PostData>);
+        &RunProbe<PostData, AliasingBackend>);
 
     graph.AddPass<PostData>(
         "FXAAPass",
-        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+        [&](FrameGraph<AliasingBackend>::Builder &builder, PostData &data) {
             data.Input = builder.Read(gradedColor);
-            data.Output = builder.Create<MockTexture>("FinalColor", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            data.Output = builder.Create<MockAliasedTexture>("FinalColor", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
             finalColor = data.Output;
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "FXAAPass";
         },
-        &RunProbe<PostData>);
+        &RunProbe<PostData, AliasingBackend>);
 
     // Debug passes: outputs unused and no side effects, so all three must be culled.
     graph.AddPass<PostData>(
         "DebugWireframePass",
-        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+        [&](FrameGraph<AliasingBackend>::Builder &builder, PostData &data) {
             data.Input = builder.Read(gbufferDepth);
-            data.Output = builder.Create<MockTexture>("DebugWireframe", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            data.Output = builder.Create<MockAliasedTexture>("DebugWireframe", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "DebugWireframePass";
         },
-        &RunProbe<PostData>);
+        &RunProbe<PostData, AliasingBackend>);
 
     graph.AddPass<PostData>(
         "DebugNormalsPass",
-        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+        [&](FrameGraph<AliasingBackend>::Builder &builder, PostData &data) {
             data.Input = builder.Read(gbufferNormal);
-            data.Output = builder.Create<MockTexture>("DebugNormals", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            data.Output = builder.Create<MockAliasedTexture>("DebugNormals", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "DebugNormalsPass";
         },
-        &RunProbe<PostData>);
+        &RunProbe<PostData, AliasingBackend>);
 
     graph.AddPass<PostData>(
         "DebugLightHeatmapPass",
-        [&](FrameGraph<Backend>::Builder &builder, PostData &data) {
+        [&](FrameGraph<AliasingBackend>::Builder &builder, PostData &data) {
             data.Input = builder.Read(gbufferAlbedo);
-            data.Output = builder.Create<MockTexture>("DebugHeatmap", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
+            data.Output = builder.Create<MockAliasedTexture>("DebugHeatmap", MockTextureDescriptor{ 1920, 1080, "RGBA8" });
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "DebugLightHeatmapPass";
         },
-        &RunProbe<PostData>);
+        &RunProbe<PostData, AliasingBackend>);
 
     struct UIData {
-        MockTextureHandle ColorInOut;
+        MockAliasedTextureHandle ColorInOut;
         PassProbe Probe;
     };
 
     graph.AddPass<UIData>(
         "UIPass",
-        [&](FrameGraph<Backend>::Builder &builder, UIData &data) {
+        [&](FrameGraph<AliasingBackend>::Builder &builder, UIData &data) {
             data.ColorInOut = builder.Write(finalColor);
             finalColor = data.ColorInOut;
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "UIPass";
         },
-        &RunProbe<UIData>);
+        &RunProbe<UIData, AliasingBackend>);
 
     struct PresentData {
-        MockTextureHandle FinalImage;
+        MockAliasedTextureHandle FinalImage;
         PassProbe Probe;
     };
 
     graph.AddPass<PresentData>(
         "PresentPass",
-        [&](FrameGraph<Backend>::Builder &builder, PresentData &data) {
+        [&](FrameGraph<AliasingBackend>::Builder &builder, PresentData &data) {
             data.FinalImage = builder.Read(finalColor);
             builder.MarkSideEffect();
             data.Probe.Order = &executionOrder;
             data.Probe.Label = "PresentPass";
         },
-        &RunProbe<PresentData>);
+        &RunProbe<PresentData, AliasingBackend>);
 
     graph.Compile();
     graph.Execute(fixture.Frame);

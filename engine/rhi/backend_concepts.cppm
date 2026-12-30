@@ -209,7 +209,7 @@ namespace Vulkyrie {
 
             {
                 /** Blocks until the submit that returned `v` has finished. Must also return once the device is lost: a failed submit never finishes. */
-                cb.WaitValue(v)
+                b.WaitValue(v)
             } -> std::same_as<void>;
         };
 

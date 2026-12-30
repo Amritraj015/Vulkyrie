@@ -11,10 +11,12 @@ Put every extra build in a scratch folder outside the repo, called `$SCRATCH` be
 Run the builds one after another: each one already uses every core.
 
 1. **Clang debug.** `cmake --preset clang-all-debug && cmake --build --preset clang-all-debug`, then run the tests in four
-   parallel parts from `build/clang-all-debug/tests`:
+   parallel parts from `build/clang-all-debug/tests`. All four need the same seed: each part shuffles the tests before it
+   takes its share, so with different seeds the parts overlap and some tests never run.
 
    ```bash
-   for i in 0 1 2 3; do ./tests --shard-count 4 --shard-index $i > "$SCRATCH/tests-$i.log" 2>&1 & done; wait
+   seed=$RANDOM
+   for i in 0 1 2 3; do ./tests --rng-seed $seed --shard-count 4 --shard-index $i > "$SCRATCH/tests-$i.log" 2>&1 & done; wait
    tail -qn2 "$SCRATCH"/tests-[0-3].log
    ```
 

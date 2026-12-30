@@ -28,7 +28,7 @@ checks](testing.md#speed-checks) say what is measured at the end of which phase.
 |---|---|---|---|
 | 1 | [Clean foundation and frame loop](phases/01-foundation-and-frame-loop.md) | The triangle survives resizing and minimising | Done, 2026-12-25 |
 | 2 | [GPU objects, shaders, pipelines](phases/02-gpu-objects-shaders-pipelines.md) | Same triangle; a shader edit rebuilds | Done, 2026-12-28 |
-| 3 | [Frame graph on Vulkan](phases/03-frame-graph-on-vulkan.md) | Same triangle, no hand-written barriers, GPU timings | In progress: step 4 of 12 done |
+| 3 | [Frame graph on Vulkan](phases/03-frame-graph-on-vulkan.md) | Same triangle, no hand-written barriers, GPU timings | In progress: step 5 of 12 done |
 | 4 | [Bindless and uploads](phases/04-bindless-and-uploads.md) | A textured quad | Not started |
 | 5 | [UI layer](phases/05-ui-layer.md) | ImGui on Vulkan, with a timings overlay | Not started |
 | 6 | [Renderer API and meshes](phases/06-renderer-api-and-meshes.md) | 1,000,000 test meshes, chosen and drawn by the GPU | Not started |
@@ -51,7 +51,7 @@ Do them in order. Phase 13 can be left out: nothing depends on it.
 | [asset-pipeline.md](asset-pipeline.md) | File formats, ids, importing, hot reload |
 | [scene-and-physics.md](scene-and-physics.md) | Components, transforms, how physics stays in step |
 | [portability.md](portability.md) | What other graphics APIs need, and how to add one |
-| [known-bugs.md](known-bugs.md) | 21 bugs in today's code, each with a fix and a test |
+| [known-bugs.md](known-bugs.md) | 22 bugs in today's code, each with a fix and a test |
 | [testing.md](testing.md) | What to test at each level, rendering without a window, and the speed checks |
 | [glossary.md](glossary.md) | Graphics terms in plain words |
 
@@ -157,11 +157,11 @@ This plan replaces `docs/renderer/next_steps.md`. Item 3.2 is the second checkbo
 | 4.2 | `TransientPool` with real images | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 4 |
 | 4.3 | Name mismatches | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 1 |
 | 4.4 | Explicit instantiation | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 1 |
-| 4.5 | Wrap and import the window image | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 6 |
-| 4.6 | Register the depth descriptor once | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 8 |
-| 4.7 | The triangle pass | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 8 |
-| 4.8 | Use `Execute()` for now | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 8 |
-| 4.9 | Delete `RecordTriangle` and the depth image | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 8 |
+| 4.5 | Wrap and import the window image | `Wrap` and `Import` in [Phase 3](phases/03-frame-graph-on-vulkan.md), step 7; the window image in step 9 |
+| 4.6 | Register the depth descriptor once | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 9 |
+| 4.7 | The triangle pass | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 9 |
+| 4.8 | Use `Execute()` for now | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 9 |
+| 4.9 | Delete `RecordTriangle` and the depth image | [Phase 3](phases/03-frame-graph-on-vulkan.md), step 9 |
 | 5.1 | `ShaderModuleCache` | [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 8 |
 | 5.2 | Real shader keys | [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 7 |
 | 5.3 | Compile shaders in the build | [Phase 2](phases/02-gpu-objects-shaders-pipelines.md), step 6 |

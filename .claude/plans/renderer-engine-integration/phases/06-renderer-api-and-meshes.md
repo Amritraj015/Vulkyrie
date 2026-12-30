@@ -139,9 +139,12 @@ void updateInstances(uint3 id : SV_DispatchThreadID)
 
 - **One copy is enough,** although two frames are in flight. The GPU runs this pass after the previous frame's drawing,
   and the barrier between them is the frame graph's, because the buffer is imported ([phase 3, step
-  6](03-frame-graph-on-vulkan.md#6-import-with-a-known-state)).
+  7](03-frame-graph-on-vulkan.md#7-import-with-a-known-state)).
 - **Growing:** create a buffer twice the size, let the GPU copy the old one in the same pass, and send the old one to
   the deletion queue. The CPU sends nothing again.
+- **A frame can lose this pass.** If GPU memory runs out, `FrameGraph::Execute` runs no pass and returns `false` ([phase
+  3, step 9](03-frame-graph-on-vulkan.md#9-the-triangle-as-a-pass)). So take the slots off the list, and replace the old
+  buffer by the larger one, only after it has returned `true`. Otherwise those changes, or every object, are lost.
 - **A removed slot is reused only after every frame in flight has finished.** Drawing doesn't need that, but a pick that
   arrives two frames late does: it could name the slot's new owner.
 - `GpuRWPtr<T>`, with `Store` and an atomic add, goes into `gpu_ptr.slang` beside `GpuPtr<T>`.
@@ -325,6 +328,7 @@ the same every time. `scene_benchmarks.cpp` flies the camera along a fixed path 
 | Any loop over all instances on the CPU, "just to count them" | 2.5 ms per 100,000 in Release, 13.7 ms in Debug |
 | Using a level's error without the object's scale | Large copies of a small mesh look blocky |
 | Reusing an instance slot at once | A late pick selects the wrong object |
+| Taking changed slots off their list before `Execute` has returned `true` | Objects stay where they were after GPU memory ran out once |
 | Forgetting the barrier between the three dispatches | Objects flicker, on some GPUs only |
 | Reading the GPU's counts in the same frame | The CPU waits for the GPU |
 
@@ -351,7 +355,7 @@ there. They're small, tested, and rarely stepped through.
 | `tests/src/renderer/common/range_allocator_tests.cpp` | Full, exact fit, merging, random test |
 | `tests/src/renderer/common/geometry_pool_tests.cpp` | New block, oversized mesh, free waits for the GPU |
 | `tests/src/renderer/common/mirrored_buffer_tests.cpp` | Each slot sees each change exactly once; growth |
-| `tests/src/renderer/common/instance_table_tests.cpp` | Add, move, remove; many moves send once; more changes than one frame allows arrive over several frames, all of them; a skipped frame loses nothing; stale handles are ignored; a slot isn't reused while a frame is in flight; mirrored and see-through flags; growth; random test against a simple `std::map` version |
+| `tests/src/renderer/common/instance_table_tests.cpp` | Add, move, remove; many moves send once; more changes than one frame allows arrive over several frames, all of them; a skipped frame loses nothing, and neither does one whose graph ran no pass; stale handles are ignored; a slot isn't reused while a frame is in flight; mirrored and see-through flags; growth; random test against a simple `std::map` version |
 | `tests/src/renderer/common/draw_groups_tests.cpp` | Same mesh and pipeline share a group; the last instance frees it; records follow a mesh that becomes ready, is replaced or fails; a new geometry block changes only that mesh's bucket; bucket ranges never overlap |
 | `tests/src/renderer/object_selection_tests.cpp` | Inside, outside, touching, behind; scaled; camera inside the sphere; exactly at the size limit; each level's limit, with and without scale; one level |
 | `tests/src/renderer/draw_list_tests.cpp` | Back to front, equal depths keep their order, merging neighbours, empty, one instance |

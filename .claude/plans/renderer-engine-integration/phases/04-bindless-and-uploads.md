@@ -76,7 +76,7 @@ void FreeTexture(u32 index);           // only DeletionQueue calls this
 - Every pipeline uses the heap's set and 128 bytes of push constants visible to all stages. `getOrCreateLayout` shrinks
   to one layout, and the pipeline cache's key loses `PushConstantBytes`.
 - `BindHeap` runs once per command list, right after `Begin`. The graph does it for each [group of
-  passes](03-frame-graph-on-vulkan.md#9-parallel-recording-thats-correct), so passes can't forget.
+  passes](03-frame-graph-on-vulkan.md#6-parallel-recording-thats-correct), so passes can't forget.
 
 ### 5. Shared shader code
 

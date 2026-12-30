@@ -61,9 +61,6 @@ export namespace Vulkyrie {
         /** @brief Runs the storage block's destructor; null when it is trivially destructible. */
         using DestructStorageFn = void (*)(void *storage);
 
-        /** @brief Reports the memory the resource needs, for the byte-packing aliasing plan. */
-        using MemoryRequirementsFn = ResourceMemoryRequirements (*)(const void *storage, const Device<B> &device);
-
         ResourceEntry() = default;
 
         /** @brief Returns the stored resource object.
@@ -132,14 +129,6 @@ export namespace Vulkyrie {
                 };
             }
 
-            if constexpr (HasMemoryRequirements<T, B>) {
-                entry.mMemoryRequirementsFn = [](const void *s, const Device<B> &device) {
-                    const auto *typed = static_cast<const Storage *>(s);
-
-                    return typed->Resource.GetMemoryRequirements(typed->Descriptor, device);
-                };
-            }
-
             if constexpr (!std::is_trivially_destructible_v<Storage>) {
                 entry.mDestructStorageFn = [](void *s) { std::destroy_at(static_cast<Storage *>(s)); };
             }
@@ -192,16 +181,6 @@ export namespace Vulkyrie {
             }
         }
 
-        /** @brief Returns the resource's memory requirements, or a zero size when the resource type does not report
-         * them - in which case it is excluded from the byte-packing plan. */
-        [[nodiscard]] VE_INLINE ResourceMemoryRequirements getMemoryRequirements(const Device<B> &device) const {
-            if (nullptr == mMemoryRequirementsFn) {
-                return ResourceMemoryRequirements{};
-            }
-
-            return mMemoryRequirementsFn(pStorage, device);
-        }
-
         /** @brief Runs the storage block's destructor if it has one. The arena releases the storage itself. */
         VE_INLINE void destructStorage() {
             if (nullptr != mDestructStorageFn) {
@@ -232,9 +211,6 @@ export namespace Vulkyrie {
 
         /** @brief Storage destructor, or null when the storage block is trivially destructible. */
         DestructStorageFn mDestructStorageFn = nullptr;
-
-        /** @brief Memory-requirements query, or null when the resource type does not report them. */
-        MemoryRequirementsFn mMemoryRequirementsFn = nullptr;
 
         /** @brief Resource type id, used to validate `GetResource<T>()` in Debug builds. */
         u16 mResourceTypeID = 0;
