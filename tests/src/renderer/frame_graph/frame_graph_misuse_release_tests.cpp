@@ -1,0 +1,489 @@
+// What a Release build does with a wrong frame graph: it logs the first mistake, records nothing for that frame and goes on.
+// A Debug build stops at the mistake instead, so these tests exist only in Release.
+#if !defined(VE_DEBUG)
+
+#include "vulkyrie_macros.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+import std;
+import vulkyrie;
+import tests.renderer.frame_graph.frame_graph_test_support;
+import tests.support.mock_backend;
+
+using namespace Vulkyrie;
+using namespace Vulkyrie::FrameGraphTests;
+
+namespace {
+
+    using Texture = MockPlacedTextureFor<RecordingBackend>;
+    using Handle = FrameGraphHandle<Texture>;
+    using Graph = FrameGraph<RecordingBackend>;
+    using Builder = Graph::Builder;
+    using PassContext = FrameGraphPassContext<RecordingBackend>;
+
+    constexpr ResourceUsage GENERAL{ .Stages = PipelineStage::ComputeShader, .Access = AccessFlags::ShaderStorageRead, .Layout = ImageLayout::General };
+    constexpr ResourceUsage SAMPLED_ON_COMPUTE_QUEUE{
+        .Stages = PipelineStage::ComputeShader, .Access = AccessFlags::ShaderSampledRead, .Layout = ImageLayout::ShaderReadOnly, .Queue = QueueType::Compute
+    };
+
+    const MockTextureDescriptor SIZE{ 64, 64, "RGBA8" };
+
+    /** @brief Sends the log to a file while it exists, and reads the lines about invalid graphs back. */
+    class LogCapture final {
+    public:
+        LogCapture()
+            : mOldSize(std::filesystem::exists(PATH) ? std::filesystem::file_size(PATH) : 0) {
+            REQUIRE(StatusCode::Successful == Logger::InitializeLogger(LoggerType::File));
+        }
+
+        VE_DELETE_MOVE_AND_COPY(LogCapture);
+
+        ~LogCapture() {
+            (void)Logger::InitializeLogger(LoggerType::Console);
+
+            if (0 == mOldSize) {
+                std::filesystem::remove(PATH);
+            } else {
+                std::filesystem::resize_file(PATH, mOldSize);
+            }
+        }
+
+        /** @brief Returns every line about an invalid graph since the capture began. */
+        [[nodiscard]] std::vector<std::string> Lines() const {
+            // Replacing the logger closes the file, which writes out what is still buffered.
+            REQUIRE(StatusCode::Successful == Logger::InitializeLogger(LoggerType::File));
+
+            std::ifstream file{ PATH };
+            file.seekg(static_cast<std::streamoff>(mOldSize));
+
+            std::vector<std::string> lines;
+            for (std::string line; std::getline(file, line);) {
+                if (line.contains("Invalid frame graph")) {
+                    lines.push_back(line);
+                }
+            }
+
+            return lines;
+        }
+
+    private:
+        static constexpr const char *PATH = "vulkyrie_log.txt";
+
+        std::uintmax_t mOldSize = 0;
+    };
+
+    /** @brief What a pass body looks up, and what it got. */
+    struct Lookup {
+        Handle Texture;
+        void (*Run)(const Lookup &, PassContext &) = nullptr;
+        std::atomic<u32> *Runs = nullptr;
+    };
+
+    void RunLookup(const Lookup &data, PassContext &context) {
+        ++*data.Runs;
+        context.Commands.Commands.push_back("Pass");
+
+        if (nullptr != data.Run) {
+            data.Run(data, context);
+        }
+    }
+
+    void GetTexture(const Lookup &data, PassContext &context) {
+        // An empty or old handle must not reach memory that isn't a texture.
+        const bool acquired = context.Resources.Get(data.Texture).Acquired;
+        context.Commands.Commands.push_back(acquired ? "Got a texture" : "Got nothing");
+    }
+
+    struct Fixture;
+
+    /** @brief One way to use the graph wrongly. */
+    struct Mistake {
+        std::string_view Name;
+
+        /** @brief What the log has to say. */
+        std::string_view Message;
+
+        /** @brief Whether the mistake only shows once the passes run. */
+        bool IsInPassBody = false;
+
+        /** @brief Declares and compiles a graph with the mistake. The graph already has a pass that created `Fixture::Color`. */
+        void (*Declare)(Fixture &) = nullptr;
+    };
+
+    /** @brief A graph, a frame with four groups, and the handles that the mistakes need. */
+    struct Fixture final {
+        Fixture() {
+            REQUIRE(StatusCode::Successful == Frame.Initialize());
+        }
+
+        VE_DELETE_MOVE_AND_COPY(Fixture);
+
+        /** @brief Adds a pass that is always kept.
+         * @param name Its name.
+         * @param setup Declares its accesses and may choose what its body looks up. */
+        template <typename TSetup> const Lookup &AddPass(StaticString name, TSetup &&setup) {
+            return Graph.AddPass<Lookup>(
+                name,
+                [&](Builder &builder, Lookup &data) {
+                    data.Runs = &Runs;
+                    builder.MarkSideEffect();
+                    setup(builder, data);
+                },
+                &RunLookup);
+        }
+
+        /** @brief Opens a frame whose first pass creates `Color`. */
+        void Begin() {
+            Runs = 0;
+            Graph.Reset();
+            Dev.Transients().ResetFrame();
+            Frame.BeginFrame(Frame.GetFrameIndex() + 1);
+
+            AddPass("Source", [&](Builder &builder, Lookup &) { Color = builder.Create<Texture>("Color", SIZE, ATTACHMENT); });
+        }
+
+        /** @brief Records the frame and ends it.
+         * @returns What the graph returned, and every command that would reach the GPU. */
+        [[nodiscard]] std::pair<bool, std::vector<std::string>> Finish() {
+            const bool recorded = InParallel ? Graph.RecordParallel(Frame) : Graph.Execute(Frame);
+            Frame.EndFrame();
+
+            std::vector<std::string> commands;
+            for (const QueueType queue : { QueueType::Graphics, QueueType::Compute, QueueType::Transfer }) {
+                for (const auto *list : Frame.Lists(queue)) {
+                    commands.append_range(list->Commands);
+                }
+            }
+
+            return { recorded, commands };
+        }
+
+        /** @brief Runs a frame without a mistake, and keeps its handle for the next one. */
+        void RunValidFrame() {
+            Begin();
+            AddPass("User", [&](Builder &builder, Lookup &data) {
+                data.Texture = builder.Read(Color, SAMPLED);
+                data.Run = &GetTexture;
+            });
+            Graph.Compile();
+            OldColor = Color;
+
+            const auto [recorded, commands] = Finish();
+            REQUIRE(recorded);
+            REQUIRE(2 == Runs);
+            REQUIRE(std::ranges::contains(commands, "Got a texture"));
+        }
+
+        /** @brief Runs a frame with a mistake, and checks that nothing of it is left. */
+        void RunWrongFrame(const Mistake &mistake) {
+            Begin();
+
+            // Work that the caller recorded before the graph must not reach the GPU on its own either.
+            Frame.AcquireCommandList(3, QueueType::Compute).Commands.push_back("Upload");
+
+            mistake.Declare(*this);
+
+            const auto [recorded, commands] = Finish();
+            REQUIRE_FALSE(recorded);
+            REQUIRE(commands.empty());
+            REQUIRE(mistake.IsInPassBody == (0 != Runs));
+        }
+
+        bool InParallel = false;
+        Device<RecordingBackend> Dev{ DeviceCreationInfo{} };
+        FrameContext<RecordingBackend> Frame{ Dev.Context(), 0, 4, 0 };
+        ::Graph Graph{ Dev };
+
+        /** @brief The first version of the resource that this frame's first pass creates. */
+        Handle Color;
+
+        /** @brief `Color` of the last valid frame. */
+        Handle OldColor;
+
+        std::atomic<u32> Runs = 0;
+    };
+
+    /** @brief Adds one pass and compiles. */
+    template <typename TSetup> void CompileWith(Fixture &fixture, TSetup &&setup) {
+        fixture.AddPass("Wrong", setup);
+        fixture.Graph.Compile();
+    }
+
+    constexpr std::string_view NOT_ITS_OWN = "The pass \"Wrong\" uses the resource \"Color\" through a handle that isn't its own.";
+    constexpr std::string_view UNUSABLE_IN_BODY = "The pass \"Wrong\" uses a handle that is empty or from an earlier frame.";
+    constexpr std::string_view UNUSABLE_IN_SETUP = "The pass \"Wrong\" reads or writes a resource through a handle that is empty or from an earlier frame.";
+    constexpr std::string_view OUTDATED = "The pass \"Wrong\" reads or writes an old version of the resource \"Color\".";
+    constexpr std::string_view TWO_LAYOUTS = "The pass \"Wrong\" uses the resource \"Color\" in two image layouts";
+    constexpr std::string_view TWO_QUEUES = "The pass \"Wrong\" uses the resource \"Color\" on two queues";
+
+    const std::array MISTAKES{
+        Mistake{ "a pass gets a resource it didn't declare",
+                 NOT_ITS_OWN,
+                 true,
+                 [](Fixture &fixture) { CompileWith(fixture, [&](Builder &, Lookup &data) { data = { fixture.Color, &GetTexture, data.Runs }; }); } },
+        Mistake{ "a pass drops the handle that Read returned",
+                 NOT_ITS_OWN,
+                 true,
+                 [](Fixture &fixture) {
+                     CompileWith(fixture, [&](Builder &builder, Lookup &data) {
+                         (void)builder.Read(fixture.Color, SAMPLED);
+                         data = { fixture.Color, &GetTexture, data.Runs };
+                     });
+                 } },
+        Mistake{ "a pass gets an import it didn't declare",
+                 "The pass \"Wrong\" uses the resource \"Imported\" through a handle that isn't its own.",
+                 true,
+                 [](Fixture &fixture) {
+                     const Handle imported = fixture.Graph.Import<Texture>("Imported", SIZE, {});
+                     CompileWith(fixture, [&](Builder &, Lookup &data) { data = { imported, &GetTexture, data.Runs }; });
+                 } },
+        Mistake{ "a pass gets an empty handle",
+                 UNUSABLE_IN_BODY,
+                 true,
+                 [](Fixture &fixture) { CompileWith(fixture, [&](Builder &, Lookup &data) { data = { {}, &GetTexture, data.Runs }; }); } },
+        Mistake{ "a pass gets a handle from an earlier frame",
+                 UNUSABLE_IN_BODY,
+                 true,
+                 [](Fixture &fixture) { CompileWith(fixture, [&](Builder &, Lookup &data) { data = { fixture.OldColor, &GetTexture, data.Runs }; }); } },
+        Mistake{ "a pass gets the descriptor of an empty handle",
+                 UNUSABLE_IN_BODY,
+                 true,
+                 [](Fixture &fixture) {
+                     CompileWith(fixture, [&](Builder &, Lookup &data) {
+                         data.Run = [](const Lookup &, PassContext &context) {
+                             context.Commands.Commands.push_back(std::to_string(context.Resources.GetDescriptor(Handle{}).Width));
+                         };
+                     });
+                 } },
+        Mistake{ "a pass gets the name of a handle from an earlier frame",
+                 UNUSABLE_IN_BODY,
+                 true,
+                 [](Fixture &fixture) {
+                     CompileWith(fixture, [&](Builder &, Lookup &data) {
+                         data = { fixture.OldColor,
+                                  [](const Lookup &lookup, PassContext &context) {
+                                      context.Commands.Commands.emplace_back(context.Resources.GetName(lookup.Texture).View());
+                                  },
+                                  data.Runs };
+                     });
+                 } },
+        Mistake{ "a pass reads an empty handle",
+                 UNUSABLE_IN_SETUP,
+                 false,
+                 [](Fixture &fixture) { CompileWith(fixture, [](Builder &builder, Lookup &) { REQUIRE_FALSE(builder.Read(Handle{}, SAMPLED).IsValid()); }); } },
+        Mistake{ "a pass reads a handle from an earlier frame",
+                 UNUSABLE_IN_SETUP,
+                 false,
+                 [](Fixture &fixture) {
+                     CompileWith(fixture, [&](Builder &builder, Lookup &) { REQUIRE_FALSE(builder.Read(fixture.OldColor, SAMPLED).IsValid()); });
+                 } },
+        Mistake{
+            "a pass writes an empty handle",
+            UNUSABLE_IN_SETUP,
+            false,
+            [](Fixture &fixture) { CompileWith(fixture, [](Builder &builder, Lookup &) { REQUIRE_FALSE(builder.Write(Handle{}, ATTACHMENT).IsValid()); }); } },
+        Mistake{ "a pass writes a handle from an earlier frame",
+                 UNUSABLE_IN_SETUP,
+                 false,
+                 [](Fixture &fixture) {
+                     CompileWith(fixture, [&](Builder &builder, Lookup &) { REQUIRE_FALSE(builder.Write(fixture.OldColor, ATTACHMENT).IsValid()); });
+                 } },
+        Mistake{ "a pass reads an outdated version",
+                 OUTDATED,
+                 false,
+                 [](Fixture &fixture) {
+                     fixture.AddPass("Writer", [&](Builder &builder, Lookup &) { REQUIRE(builder.Write(fixture.Color, ATTACHMENT).IsValid()); });
+                     CompileWith(fixture, [&](Builder &builder, Lookup &) { REQUIRE_FALSE(builder.Read(fixture.Color, SAMPLED).IsValid()); });
+                 } },
+        Mistake{ "a pass writes an outdated version",
+                 OUTDATED,
+                 false,
+                 [](Fixture &fixture) {
+                     fixture.AddPass("Writer", [&](Builder &builder, Lookup &) { REQUIRE(builder.Write(fixture.Color, ATTACHMENT).IsValid()); });
+                     CompileWith(fixture, [&](Builder &builder, Lookup &) { REQUIRE_FALSE(builder.Write(fixture.Color, ATTACHMENT).IsValid()); });
+                 } },
+        Mistake{ "a pass reads what it creates",
+                 "The pass \"Wrong\" reads the resource \"Own\", which it creates itself",
+                 false,
+                 [](Fixture &fixture) {
+                     CompileWith(fixture, [](Builder &builder, Lookup &) {
+                         const Handle own = builder.Create<Texture>("Own", SIZE, ATTACHMENT);
+                         REQUIRE_FALSE(builder.Read(own, SAMPLED).IsValid());
+                     });
+                 } },
+        Mistake{ "a pass reads a resource in two layouts",
+                 TWO_LAYOUTS,
+                 false,
+                 [](Fixture &fixture) {
+                     CompileWith(fixture, [&](Builder &builder, Lookup &) {
+                         (void)builder.Read(fixture.Color, SAMPLED);
+                         (void)builder.Read(fixture.Color, GENERAL);
+                     });
+                 } },
+        Mistake{ "a pass reads and writes a resource in two layouts",
+                 TWO_LAYOUTS,
+                 false,
+                 [](Fixture &fixture) {
+                     CompileWith(fixture, [&](Builder &builder, Lookup &) { (void)builder.Write(builder.Read(fixture.Color, SAMPLED), ATTACHMENT); });
+                 } },
+        Mistake{ "a pass reads a resource on two queues",
+                 TWO_QUEUES,
+                 false,
+                 [](Fixture &fixture) {
+                     CompileWith(fixture, [&](Builder &builder, Lookup &) {
+                         (void)builder.Read(fixture.Color, SAMPLED);
+                         (void)builder.Read(fixture.Color, SAMPLED_ON_COMPUTE_QUEUE);
+                     });
+                 } },
+        Mistake{ "a pass is added in another pass's setup",
+                 "The pass \"Nested\" was added in the setup function of another pass.",
+                 false,
+                 [](Fixture &fixture) {
+                     CompileWith(fixture, [&](Builder &builder, Lookup &) {
+                         const Lookup &nested = fixture.AddPass("Nested", [](Builder &, Lookup &) { FAIL("The nested pass must not be set up."); });
+                         REQUIRE(nullptr == nested.Runs);
+
+                         // The outer pass's builder still works.
+                         REQUIRE(builder.Read(fixture.Color, SAMPLED).IsValid());
+                     });
+                     REQUIRE(2 == fixture.Graph.GetPassCount());
+                 } },
+        Mistake{ "a pass is added after Compile",
+                 "The pass \"Late\" was added after `Compile`.",
+                 false,
+                 [](Fixture &fixture) {
+                     fixture.Graph.Compile();
+                     const Lookup &late = fixture.AddPass("Late", [](Builder &, Lookup &) { FAIL("The late pass must not be set up."); });
+                     REQUIRE(nullptr == late.Runs);
+                     REQUIRE(1 == fixture.Graph.GetPassCount());
+                 } },
+        Mistake{ "a resource is imported after Compile",
+                 "The resource \"Late\" was imported after `Compile`.",
+                 false,
+                 [](Fixture &fixture) {
+                     fixture.Graph.Compile();
+                     const Handle late = fixture.Graph.Import<Texture>("Late", SIZE, {});
+                     REQUIRE_FALSE(late.IsValid());
+
+                     // What a caller would do next with the empty handle.
+                     REQUIRE_FALSE(fixture.Graph.GetResource(late).Acquired);
+                     REQUIRE(0 == fixture.Graph.GetDescriptor(late).Width);
+                 } },
+        Mistake{ "the graph's GetResource gets a handle from an earlier frame",
+                 "`GetResource` got a handle that is empty or from an earlier frame.",
+                 false,
+                 [](Fixture &fixture) {
+                     fixture.Graph.Compile();
+                     REQUIRE_FALSE(fixture.Graph.GetResource(fixture.OldColor).Acquired);
+                 } },
+        Mistake{ "the graph's GetDescriptor gets an empty handle",
+                 "`GetDescriptor` got a handle that is empty or from an earlier frame.",
+                 false,
+                 [](Fixture &fixture) {
+                     fixture.Graph.Compile();
+                     REQUIRE(0 == fixture.Graph.GetDescriptor(Handle{}).Width);
+                 } },
+        Mistake{ "the graph is recorded before Compile", "It was recorded before compiling.", false, [](Fixture &) {} },
+    };
+
+} // namespace
+
+TEST_CASE("Release: a frame graph with a mistake records nothing, and says why once", "[framegraph][invalid]") {
+    for (const Mistake &mistake : MISTAKES) {
+        DYNAMIC_SECTION(mistake.Name) {
+            Fixture fixture;
+            fixture.InParallel = GENERATE(false, true);
+            CAPTURE(fixture.InParallel);
+
+            const LogCapture log;
+
+            fixture.RunValidFrame();
+            REQUIRE(log.Lines().empty());
+
+            // The same mistake every frame is logged once.
+            for (u32 frame = 0; frame < 3; ++frame) {
+                fixture.RunWrongFrame(mistake);
+            }
+
+            std::vector<std::string> lines = log.Lines();
+            CAPTURE(lines);
+            REQUIRE(1 == lines.size());
+            REQUIRE(lines.front().contains(mistake.Message));
+
+            // A correct frame isn't affected by the wrong ones before it.
+            fixture.RunValidFrame();
+            REQUIRE(1 == log.Lines().size());
+
+            // After a correct frame, the mistake is news again.
+            fixture.RunWrongFrame(mistake);
+            lines = log.Lines();
+            REQUIRE(2 == lines.size());
+            REQUIRE(lines.back().contains(mistake.Message));
+        }
+    }
+}
+
+TEST_CASE("Release: many passes can make a mistake at the same time", "[framegraph][invalid]") {
+    Fixture fixture;
+    fixture.InParallel = true;
+    const LogCapture log;
+
+    for (u32 repeat = 0; repeat < 50; ++repeat) {
+        fixture.RunValidFrame();
+        fixture.Begin();
+
+        for (u32 pass = 0; pass < 40; ++pass) {
+            fixture.AddPass("Wrong", [&](Builder &, Lookup &data) { data = { fixture.Color, &GetTexture, data.Runs }; });
+        }
+
+        fixture.Graph.Compile();
+
+        const auto [recorded, commands] = fixture.Finish();
+        REQUIRE_FALSE(recorded);
+        REQUIRE(commands.empty());
+        REQUIRE(41 == fixture.Runs);
+        REQUIRE(repeat + 1 == log.Lines().size());
+    }
+}
+
+TEST_CASE("Release: a barrier that a resource type can't emit makes the graph invalid", "[framegraph][invalid]") {
+    AliasingGraphFixture fixture;
+    const LogCapture log;
+
+    struct PassData {
+        FrameGraphHandle<MockAliasedBuffer> Buffer;
+    };
+
+    const auto addPass = [&](const ResourceUsage &usage) {
+        fixture.Graph.AddPass<PassData>(
+            "Wrong",
+            [&](FrameGraph<AliasingBackend>::Builder &builder, PassData &data) {
+                data.Buffer = builder.Create<MockAliasedBuffer>("Buffer", 256, usage);
+                builder.MarkSideEffect();
+            },
+            [](const PassData &, FrameGraphPassContext<AliasingBackend> &) {});
+    };
+
+    addPass(GENERAL);
+    fixture.Graph.Compile();
+    REQUIRE_FALSE(fixture.Graph.Execute(fixture.Frame));
+
+    const std::vector<std::string> lines = log.Lines();
+    REQUIRE(1 == lines.size());
+    REQUIRE(lines.front().contains("The resource \"Buffer\" needs a barrier, but its type has no `AppendBarrier`."));
+
+    fixture.Frame.EndFrame();
+    REQUIRE(fixture.Frame.Lists(QueueType::Graphics).empty());
+
+    // Without a usage there is no barrier to lose.
+    fixture.Graph.Reset();
+    fixture.Dev.Transients().ResetFrame();
+    fixture.Frame.BeginFrame(1);
+    addPass({});
+    fixture.Graph.Compile();
+    REQUIRE(fixture.Graph.Execute(fixture.Frame));
+}
+
+#endif // !defined(VE_DEBUG)

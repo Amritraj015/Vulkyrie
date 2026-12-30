@@ -17,6 +17,11 @@ export namespace Vulkyrie::FrameGraphTests {
     using AliasingBackend = RendererTests::MockAliasingBackend;
     using MockContext = RendererTests::MockContext;
 
+    /** @brief `MockBackend`, but recording in parallel. Its lists still write down their commands. */
+    struct RecordingBackend final : RendererTests::MockBackend {
+        static constexpr bool kRecordsInParallel = true;
+    };
+
     /** @brief Appends an event to the device's log. */
     template <RendererBackend B> void RecordEvent(const FrameGraphContext<B> &context, std::string event) {
         context.Device.Context().Events.push_back(std::move(event));
@@ -117,43 +122,19 @@ export namespace Vulkyrie::FrameGraphTests {
         std::string Format;
     };
 
-    /** @brief A texture that records every callback and reports memory requirements, so it exercises the lifecycle
-     * hooks, the access hooks and the aliasing planner at once. */
+    /** @brief A texture that records when it's acquired and with what request, and reports memory requirements. */
     struct MockTexture {
     public:
         using Descriptor = MockTextureDescriptor;
 
         bool Acquired = false;
-        bool Released = false;
         TransientRequest Request{};
-        i32 PreReadCount = 0;
-        i32 PreWriteCount = 0;
 
         void Acquire(const Descriptor &descriptor, const TransientRequest &request, const FrameGraphContext<Backend> &context) {
             Acquired = true;
-            Released = false;
             Request = request;
 
-            // Remembered rather than re-derived on release, which is the whole reason `Release` needs no
-            // descriptor: a resource that has been acquired already knows what it is.
-            mExtent = extent(descriptor);
-
-            RecordEvent(context, "Acquire:" + mExtent);
-        }
-
-        void Release(const FrameGraphContext<Backend> &context) {
-            Released = true;
-            RecordEvent(context, "Release:" + mExtent);
-        }
-
-        void PreRead(const ResourceUsage &usage, const FrameGraphContext<Backend> &context) {
-            ++PreReadCount;
-            RecordEvent(context, "PreRead:layout=" + std::to_string(std::to_underlying(usage.Layout)));
-        }
-
-        void PreWrite(const ResourceUsage &usage, const FrameGraphContext<Backend> &context) {
-            ++PreWriteCount;
-            RecordEvent(context, "PreWrite:layout=" + std::to_string(std::to_underlying(usage.Layout)));
+            RecordEvent(context, "Acquire:" + std::to_string(descriptor.Width) + "x" + std::to_string(descriptor.Height));
         }
 
         /** @brief Names the graph's entry instead of a real image, so a test can tell which resource a barrier is for. */
@@ -166,33 +147,19 @@ export namespace Vulkyrie::FrameGraphTests {
 
             return ResourceMemoryRequirements{ .Size = static_cast<u64>(descriptor.Width) * descriptor.Height * 4, .Alignment = 256 };
         }
-
-    private:
-        [[nodiscard]] static std::string extent(const Descriptor &descriptor) {
-            return std::to_string(descriptor.Width) + "x" + std::to_string(descriptor.Height);
-        }
-
-        /** @brief What this texture was last acquired as, so release can name itself. */
-        std::string mExtent;
     };
 
-    /** @brief A minimal resource type: no access hooks, no memory requirements. Exercises the paths where the graph
+    /** @brief A minimal resource type: no barriers, no memory requirements. Exercises the paths where the graph
      * must cope with a type that opts into nothing. */
     template <RendererBackend B> struct MockBufferFor {
     public:
         using Descriptor = size_t; // Size in bytes.
 
         bool Acquired = false;
-        bool Released = false;
 
         void Acquire(const Descriptor &descriptor, const TransientRequest &, const FrameGraphContext<B> &context) {
             Acquired = true;
             RecordEvent(context, "AcquireBuffer:" + std::to_string(descriptor));
-        }
-
-        void Release(const FrameGraphContext<B> &context) {
-            Released = true;
-            RecordEvent(context, "ReleaseBuffer");
         }
     };
 
@@ -203,7 +170,7 @@ export namespace Vulkyrie::FrameGraphTests {
 
     /** @brief A resource type whose descriptor owns no heap memory, so a test can attribute every byte the graph
      * allocates to the graph itself rather than to the descriptor. */
-    struct MockPodTexture {
+    template <RendererBackend B> struct MockPodTextureFor {
     public:
         struct Descriptor {
         public:
@@ -211,12 +178,15 @@ export namespace Vulkyrie::FrameGraphTests {
             u32 Height = 0;
         };
 
-        void Acquire(const Descriptor &, const TransientRequest &, const FrameGraphContext<Backend> &) {
+        void Acquire(const Descriptor &, const TransientRequest &, const FrameGraphContext<B> &) {
         }
 
-        void Release(const FrameGraphContext<Backend> &) {
+        void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) const {
+            batch.ImageBarriers.push_back({ .Image = {}, .Before = barrier.Before, .After = barrier.After });
         }
     };
+
+    using MockPodTexture = MockPodTextureFor<Backend>;
 
     /** @brief A texture that takes the placed `Acquire`, so a test can assert on the offsets the aliasing plan
      * hands the resource type rather than only on the totals the report publishes. */
@@ -233,10 +203,6 @@ export namespace Vulkyrie::FrameGraphTests {
             Request = request;
             Acquired = true;
             RecordEvent(context, "Acquire:" + std::to_string(descriptor.Width) + "@" + (placement.IsAliased ? std::to_string(placement.Offset) : "unplaced"));
-        }
-
-        void Release(const FrameGraphContext<B> &context) {
-            RecordEvent(context, "Release");
         }
 
         /** @brief Names the graph's entry instead of a real image, so a test can tell which resource a barrier is for. */
@@ -289,9 +255,9 @@ export namespace Vulkyrie::FrameGraphTests {
             return Dev.Context().Events;
         }
 
-        /** @brief Only the acquire/release events. */
-        [[nodiscard]] std::vector<std::string> Lifecycle() const {
-            return Dev.Context().Lifecycle();
+        /** @brief Only the acquire events. */
+        [[nodiscard]] std::vector<std::string> Acquisitions() const {
+            return Dev.Context().Acquisitions();
         }
 
         /** @brief One entry per `EmitBarriers` call the graph made, describing the batch it carried. */
@@ -307,8 +273,6 @@ export namespace Vulkyrie::FrameGraphTests {
     static_assert(FrameGraphResourceType<MockTexture, Backend>, "MockTexture must satisfy the resource concept.");
     static_assert(FrameGraphResourceType<MockBuffer, Backend>, "MockBuffer must satisfy the resource concept.");
     static_assert(FrameGraphResourceType<MockPodTexture, Backend>, "MockPodTexture must satisfy the resource concept.");
-    static_assert(HasPreRead<MockTexture, Backend> && HasPreWrite<MockTexture, Backend>, "MockTexture implements both access hooks.");
-    static_assert(!HasPreRead<MockBuffer, Backend> && !HasPreWrite<MockBuffer, Backend>, "MockBuffer opts out of the access hooks.");
     static_assert(HasMemoryRequirements<MockTexture, Backend>, "MockTexture reports memory requirements.");
     static_assert(!HasMemoryRequirements<MockBuffer, Backend>, "MockBuffer does not report memory requirements.");
     static_assert(!HasMemoryRequirements<MockAliasedBuffer, AliasingBackend>, "MockAliasedBuffer does not report memory requirements.");
@@ -321,14 +285,17 @@ export namespace Vulkyrie::FrameGraphTests {
     static_assert(FrameGraphResourceType<MockAliasedTexture, AliasingBackend>, "MockAliasedTexture must satisfy the resource concept.");
     static_assert(HasPlainAcquire<MockTexture, Backend> && !HasPlacedAcquire<MockTexture, Backend>, "MockTexture takes only the plain Acquire.");
 
-    /** @brief Whether a resource type's lifetime hooks are reachable through a const reference - which is all a
-     * pass body ever gets. Named rather than written inline so the check is a concept substitution rather than a
-     * hard error. */
-    template <typename T, typename B>
-    concept LifetimeReachableThroughConst = requires(const T &resource, const FrameGraphContext<B> &context) { resource.Release(context); };
+    /** @brief Whether `Acquire` can be called on a resource of this type. A pass body only gets a const one.
+     * @tparam TResource The resource type, const or not.
+     * @tparam B The backend. */
+    template <typename TResource, typename B>
+    concept Acquirable = requires(TResource &resource, const std::remove_const_t<TResource>::Descriptor &descriptor, const FrameGraphContext<B> &context) {
+        resource.Acquire(descriptor, TransientRequest{}, context);
+    } || requires(TResource &resource, const std::remove_const_t<TResource>::Descriptor &descriptor, const FrameGraphContext<B> &context) {
+        resource.Acquire(descriptor, TransientRequest{}, ResourcePlacement{}, context);
+    };
 
-    // The whole point of handing pass bodies a const view: a resource type's Acquire and Release are non-const, so
-    // a pass cannot reach them and cannot take part in a lifetime the graph just finished planning.
-    static_assert(!LifetimeReachableThroughConst<MockTexture, Backend>, "A pass must not be able to release a resource through the const view it is given.");
+    static_assert(Acquirable<MockTexture, Backend> && !Acquirable<const MockTexture, Backend>,
+                  "Only the graph may acquire a resource, not a pass through the const view it is given.");
 
 } // namespace Vulkyrie::FrameGraphTests

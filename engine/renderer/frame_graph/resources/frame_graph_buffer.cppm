@@ -17,7 +17,7 @@ import vulkyrie.rhi.memory_types;
 export namespace Vulkyrie {
 
     /** @brief A buffer the frame graph owns for the duration of a frame, backed by `TransientPool`. The buffer
-     * counterpart of `FrameGraphTexture`; see it for why the verbs are acquire and release.
+     * counterpart of `FrameGraphTexture`.
      *
      * @tparam B The renderer backend the buffer is acquired from. */
     template <RendererBackend B> class FrameGraphBuffer final {
@@ -47,16 +47,6 @@ export namespace Vulkyrie {
             mBuffer = acquisition.Buffer;
             mLastUsage = acquisition.LastUsage;
             mRequiresDiscard = acquisition.RequiresDiscard;
-        }
-
-        /** @brief Returns the buffer to the pool, clearing the handle so a use-after-release is caught.
-         * @param context The frame context, unused. */
-        void Release(const FrameGraphContext<B> &context) {
-            (void)context;
-
-            mBuffer = typename B::Buffer{};
-            mLastUsage = ResourceUsage{};
-            mRequiresDiscard = true;
         }
 
         /** @brief Adds this buffer's barrier to the pass's batch.
@@ -93,9 +83,8 @@ export namespace Vulkyrie {
             return mBuffer;
         }
 
-        /** @brief Whether the contents must be treated as undefined - the buffer is either brand new or was last
-         * used by something else. A pass that fully overwrites it can ignore this; one that accumulates into it
-         * must not. */
+        /** @brief Whether the buffer holds old data: another buffer's, or its own from an earlier frame. False only if the pool
+         * just created it. A pass that fully overwrites it can ignore this; one that accumulates into it must not. */
         [[nodiscard]] VE_INLINE bool RequiresDiscard() const noexcept {
             return mRequiresDiscard;
         }

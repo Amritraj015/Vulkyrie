@@ -142,9 +142,10 @@ void updateInstances(uint3 id : SV_DispatchThreadID)
   7](03-frame-graph-on-vulkan.md#7-import-with-a-known-state)).
 - **Growing:** create a buffer twice the size, let the GPU copy the old one in the same pass, and send the old one to
   the deletion queue. The CPU sends nothing again.
-- **A frame can lose this pass.** If GPU memory runs out, `FrameGraph::Execute` runs no pass and returns `false` ([phase
-  3, step 9](03-frame-graph-on-vulkan.md#9-the-triangle-as-a-pass)). So take the slots off the list, and replace the old
-  buffer by the larger one, only after it has returned `true`. Otherwise those changes, or every object, are lost.
+- **A frame can lose this pass.** If GPU memory runs out, or the graph has a mistake, `FrameGraph::Execute` drops every
+  pass and returns `false` ([phase 3, step 9](03-frame-graph-on-vulkan.md#9-the-triangle-as-a-pass)). So take the slots
+  off the list, and replace the old buffer by the larger one, only after it has returned `true`. Otherwise those
+  changes, or every object, are lost.
 - **A removed slot is reused only after every frame in flight has finished.** Drawing doesn't need that, but a pick that
   arrives two frames late does: it could name the slot's new owner.
 - `GpuRWPtr<T>`, with `Store` and an atomic add, goes into `gpu_ptr.slang` beside `GpuPtr<T>`.

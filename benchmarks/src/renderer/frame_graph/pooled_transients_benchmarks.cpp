@@ -30,7 +30,8 @@ using namespace Vulkyrie;
 
 namespace {
 
-    using Backend = RendererTests::MockBackend;
+    // Not MockBackend: its command list writes every command down as text, which would hide what the graph costs.
+    using Backend = RendererTests::MockParallelBackend;
     using Texture = FrameGraphTexture<Backend>;
     using TextureHandle = FrameGraphHandle<Texture>;
 

@@ -34,11 +34,10 @@ export namespace Vulkyrie {
 
     /** @brief The backing store for one resource: the type-erased resource object and the trampolines that reach
      * it. Several `ResourceNode` versions can point at a single entry, and the entry's compile-time state -
-     * lifetime, alias placement, version - lives beside it in `detail::EntryState`, which `Compile` owns.
+     * lifetime, alias placement, whether it's imported - lives beside it in `detail::EntryState`.
      *
      * Type erasure is by function pointer rather than by virtual dispatch: the storage lives in the frame arena and
-     * the entry holds trampolines for it. Optional hooks are null when the resource type does not implement them,
-     * so a type without `PreRead` costs an inspected pointer rather than an indirect call into an empty body.
+     * the entry holds trampolines for it. Optional hooks are null when the resource type does not implement them.
      *
      * @tparam B The renderer backend resources are acquired against. */
     template <RendererBackend B> class ResourceEntry final {
@@ -48,12 +47,6 @@ export namespace Vulkyrie {
     public:
         /** @brief Takes the resource from the transient pool, or binds it to the storage the aliasing plan gave it. */
         using AcquireFn = void (*)(void *storage, const TransientRequest &request, ResourcePlacement placement, const FrameGraphContext<B> &context);
-
-        /** @brief Returns the resource to the pool. */
-        using ReleaseFn = void (*)(void *storage, const FrameGraphContext<B> &context);
-
-        /** @brief Notifies the resource type of an upcoming access. */
-        using AccessFn = void (*)(void *storage, const ResourceUsage &usage, const FrameGraphContext<B> &context);
 
         /** @brief Adds the resource's image or buffer to a pass's barriers. */
         using AppendBarrierFn = void (*)(void *storage, const ResourceBarrier &barrier, BarrierBatch<B> &batch);
@@ -65,9 +58,9 @@ export namespace Vulkyrie {
 
         /** @brief Returns the stored resource object.
          *
-         * Const only, and deliberately so. `Acquire` and `Release` are non-const members of the resource type, so a
-         * pass body holding one of these can neither materialize nor release a resource behind the graph's back -
-         * the lifetime is the graph's to manage, and the compiler enforces that rather than a comment asking nicely.
+         * Const only, and deliberately so. `Acquire` is a non-const member of the resource type, so a pass body holding
+         * one of these cannot acquire a resource behind the graph's back - the lifetime is the graph's to manage, and
+         * the compiler enforces that rather than a comment asking nicely.
          *
          * @tparam T The type the resource was created with. Naming a different type is a programming error; it is
          * caught by an assertion in Debug and is undefined behavior in Release, which is why callers should come
@@ -107,22 +100,7 @@ export namespace Vulkyrie {
                 }
             };
 
-            entry.mReleaseFn = [](void *s, const FrameGraphContext<B> &context) { static_cast<Storage *>(s)->Resource.Release(context); };
-
-            // Null rather than an empty body: the execute loop skips the call entirely instead of paying an
-            // indirect jump into a function that does nothing.
-            if constexpr (HasPreRead<T, B>) {
-                entry.mPreReadFn = [](void *s, const ResourceUsage &usage, const FrameGraphContext<B> &context) {
-                    static_cast<Storage *>(s)->Resource.PreRead(usage, context);
-                };
-            }
-
-            if constexpr (HasPreWrite<T, B>) {
-                entry.mPreWriteFn = [](void *s, const ResourceUsage &usage, const FrameGraphContext<B> &context) {
-                    static_cast<Storage *>(s)->Resource.PreWrite(usage, context);
-                };
-            }
-
+            // Null rather than an empty body, so a type without the hook costs no indirect call.
             if constexpr (HasAppendBarrier<T, B>) {
                 entry.mAppendBarrierFn = [](void *s, const ResourceBarrier &barrier, BarrierBatch<B> &batch) {
                     static_cast<Storage *>(s)->Resource.AppendBarrier(barrier, batch);
@@ -136,49 +114,27 @@ export namespace Vulkyrie {
             return entry;
         }
 
-        /** @brief Takes the resource from the pool. Only transients are acquired; imported ones already exist.
-         * @param isTransient Whether the graph owns this resource's lifetime, from `detail::EntryState`.
+        /** @brief Takes the resource from the pool.
          * @param request When the resource is used and how it's left, for the pool.
-         * @param placement Where the byte-packing plan put it, if anywhere. */
-        VE_INLINE void acquireResource(bool isTransient, const TransientRequest &request, ResourcePlacement placement, const FrameGraphContext<B> &context) {
-            if (!mIsLive && isTransient) {
-                mAcquireFn(pStorage, request, placement, context);
-                mIsLive = true;
-            }
-        }
-
-        /** @brief Returns the resource to the pool. Only transients are released; imported ones are managed
-         * externally. */
-        VE_INLINE void releaseResource(bool isTransient, const FrameGraphContext<B> &context) {
-            if (mIsLive && isTransient) {
-                mReleaseFn(pStorage, context);
-                mIsLive = false;
-            }
-        }
-
-        /** @brief Notifies the resource type of an upcoming read, if it implements the hook. */
-        VE_INLINE void preRead(const ResourceUsage &usage, const FrameGraphContext<B> &context) {
-            if (nullptr != mPreReadFn) {
-                mPreReadFn(pStorage, usage, context);
-            }
-        }
-
-        /** @brief Notifies the resource type of an upcoming write, if it implements the hook. */
-        VE_INLINE void preWrite(const ResourceUsage &usage, const FrameGraphContext<B> &context) {
-            if (nullptr != mPreWriteFn) {
-                mPreWriteFn(pStorage, usage, context);
-            }
+         * @param placement Where the byte-packing plan put it, if anywhere.
+         * @param context The device and the frame. */
+        VE_INLINE void acquireResource(const TransientRequest &request, ResourcePlacement placement, const FrameGraphContext<B> &context) {
+            mAcquireFn(pStorage, request, placement, context);
         }
 
         /** @brief Adds the resource's image or buffer to a pass's barriers, if the type implements the hook. On a backend with
          * explicit barriers the type must: without the hook the barrier is lost.
          * @param barrier The planned barrier.
-         * @param batch Receives the barrier. */
-        VE_INLINE void appendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) {
-            VASSERT_EXPR(nullptr != mAppendBarrierFn || !B::kHasExplicitBarriers, "This resource type has no usable AppendBarrier; its barrier would be lost.");
-            if (nullptr != mAppendBarrierFn) {
-                mAppendBarrierFn(pStorage, barrier, batch);
+         * @param batch Receives the barrier.
+         * @returns False if the barrier was needed and is lost. */
+        [[nodiscard]] VE_INLINE bool appendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) {
+            if (nullptr == mAppendBarrierFn) {
+                return !B::kHasExplicitBarriers;
             }
+
+            mAppendBarrierFn(pStorage, barrier, batch);
+
+            return true;
         }
 
         /** @brief Runs the storage block's destructor if it has one. The arena releases the storage itself. */
@@ -188,23 +144,10 @@ export namespace Vulkyrie {
             }
         }
 
-        /** @brief Whether the resource is currently materialized. */
-        [[nodiscard]] VE_INLINE bool isLive() const noexcept {
-            return mIsLive;
-        }
-
         /** @brief Arena block holding `{ Descriptor, T }`. Not owned - the arena owns it. */
         void *pStorage = nullptr;
 
         AcquireFn mAcquireFn = nullptr;
-
-        ReleaseFn mReleaseFn = nullptr;
-
-        /** @brief Read hook, or null when the resource type does not implement one. */
-        AccessFn mPreReadFn = nullptr;
-
-        /** @brief Write hook, or null when the resource type does not implement one. */
-        AccessFn mPreWriteFn = nullptr;
 
         /** @brief Barrier hook, or null when the resource type does not implement one. */
         AppendBarrierFn mAppendBarrierFn = nullptr;
@@ -214,10 +157,6 @@ export namespace Vulkyrie {
 
         /** @brief Resource type id, used to validate `GetResource<T>()` in Debug builds. */
         u16 mResourceTypeID = 0;
-
-        /** @brief Guards against a double acquire or a double release when a resource's last user appears more
-         * than once. */
-        bool mIsLive = false;
     };
 
 } // namespace Vulkyrie

@@ -47,7 +47,7 @@ export namespace Vulkyrie {
      *
      * A type that takes the placement must honour it. The graph guarantees only that two resources given
      * overlapping byte ranges have disjoint lifetimes - it does not guarantee they are never simultaneously
-     * materialized, which is why `Record` may acquire every resource before any pass runs. */
+     * materialized: every resource is acquired before the first pass runs. */
     template <typename T, typename B>
     concept HasPlacedAcquire = requires(T a) {
         {
@@ -55,16 +55,12 @@ export namespace Vulkyrie {
         } -> std::same_as<void>;
     };
 
-    /** @brief A type the graph can manage: a descriptor, acquisition in either the plain or the placed form, and
-     * release. Everything beyond this is opt-in - see `HasPreRead`, `HasPreWrite` and `HasMemoryRequirements`.
+    /** @brief A type the graph can manage: a descriptor, and acquisition in either the plain or the placed form. Everything
+     * beyond this is opt-in - see `HasAppendBarrier` and `HasMemoryRequirements`.
      *
-     * The verbs are `Acquire`/`Release` rather than create/destroy because that is what actually happens: these
-     * resources come from `TransientPool`, which hands out existing `B::Image`/`B::Buffer` objects and reclaims
-     * them in bulk at frame end. Nothing is built or torn down per frame.
-     *
-     * `Release` takes no descriptor. A resource knows its own handle, and the pool needs nothing to take one back;
-     * the hook exists so a pool-backed type can clear its handle, which turns a use-after-release into a Debug
-     * assertion rather than a stale bind.
+     * The verb is `Acquire` rather than create because that is what actually happens: these resources come from
+     * `TransientPool`, which hands out existing `B::Image`/`B::Buffer` objects and takes them all back at once in
+     * `ResetFrame`. Nothing is built or torn down per frame, and there is nothing to release.
      *
      * The two `Acquire` forms are a compile-time choice resolved once per resource type when its entry is wired up,
      * so a type that takes no interest in placement generates exactly the code it would without placement existing.
@@ -73,22 +69,7 @@ export namespace Vulkyrie {
      * @tparam B The renderer backend the resource is acquired against. */
     template <typename T, typename B>
     concept FrameGraphResourceType = std::is_default_constructible_v<T> && std::is_move_constructible_v<T> && requires { typename T::Descriptor; } &&
-                                     (HasPlainAcquire<T, B> || HasPlacedAcquire<T, B>) && requires(T a) {
-                                         { a.Release(std::declval<const FrameGraphContext<B> &>()) } -> std::same_as<void>;
-                                     };
-
-    /** @brief Whether the type wants to be notified before a pass reads the resource. Types that do not implement
-     * it pay nothing: the graph stores a null hook rather than dispatching into an empty body. */
-    template <typename T, typename B>
-    concept HasPreRead = requires(T a) {
-        { a.PreRead(std::declval<const ResourceUsage &>(), std::declval<const FrameGraphContext<B> &>()) } -> std::same_as<void>;
-    };
-
-    /** @brief Whether the type wants to be notified before a pass writes the resource. */
-    template <typename T, typename B>
-    concept HasPreWrite = requires(T a) {
-        { a.PreWrite(std::declval<const ResourceUsage &>(), std::declval<const FrameGraphContext<B> &>()) } -> std::same_as<void>;
-    };
+                                     (HasPlainAcquire<T, B> || HasPlacedAcquire<T, B>);
 
     /** @brief Whether the type can add its image or buffer to a pass's barriers. A type without it gets no barriers. */
     template <typename TResource, typename B>

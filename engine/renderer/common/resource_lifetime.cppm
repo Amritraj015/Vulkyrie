@@ -29,6 +29,8 @@ export namespace Vulkyrie {
 
     static_assert(std::is_trivially_copyable_v<ResourceLifetime>, "ResourceLifetime must be trivially copyable so it can be passed in registers.");
 
+    static_assert(ResourceLifetime{} == ResourceLifetime{}); // Needed because GCC 16 crashes without it.
+
     /** @brief What the frame graph asks of `TransientPool` when it acquires a resource: when it's used, and how it's left. */
     struct TransientRequest final {
         /** @brief When the resource is used, which decides who can share it. */

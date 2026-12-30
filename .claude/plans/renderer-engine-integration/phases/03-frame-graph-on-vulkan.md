@@ -163,8 +163,9 @@ Three fixes in `buildBarriers`:
    ([bug 7](../known-bugs.md#7-no-barrier-between-two-identical-writes)). `IsWriteAccess` goes in `barrier_types.cppm`,
    as one mask of all writing flags.
 2. **One barrier per resource and pass.** A pass that reads and writes one resource has two accesses, and the write
-   names a newer version, so match them by entry. Join them with `MergeUsage`, which asserts if they name different
-   layouts: an image has one layout during a pass. Two barriers for one image in one batch have no order between them.
+   names a newer version, so match them by entry. Join them with `mergeUsage`, which reports a mistake if they name
+   different layouts: an image has one layout during a pass. Two barriers for one image in one batch have no order
+   between them.
 3. **Skip an access without a usage, and leave the current usage as it is.** Today such a read, after an access with a
    usage, plans a barrier to layout `Undefined`, which Vulkan forbids. The builder's comment already promises no
    barrier. After this, an empty `Before` always means "first use", which step 4 needs. Check this before looking at
@@ -368,6 +369,8 @@ and turns sharing on.
 
 ### 6. Parallel recording that's correct
 
+**Status: done**, 2026-12-30.
+
 **Why this step is needed:** `RecordParallel` gives each thread a command list of its own, and each thread records
 whichever passes the job system gives it. That goes wrong in two ways ([bug
 10](../known-bugs.md#10-parallel-recording-puts-barriers-last)):
@@ -387,80 +390,362 @@ Only `Execute` puts each pass's barriers right before it, and it uses one thread
 - **It's done now, although the renderer keeps using `Execute`** until phase 10 measures whether parallel is faster.
   Every later pass is written against these two functions, so changing them later would mean changing all of those.
 - **It comes before steps 7 to 10 because they build on it.** The final barriers (step 7), the drawing around a body
-  (step 8), the frame that runs out of memory (step 9) and the timing of passes (step 10) all go into the function that
-  records a group. Step 9 also makes both functions return `bool`, and step 10 gives them the profiler.
-- **Nothing has to be released between passes.** The pool decides who can reuse an image by the lifetimes that it gets
-  when the image is acquired, so a release in between changes nothing. Everything is released after the last pass, so
-  nothing is ever left for `Reset(frame)` to release.
+  (step 8), the frame without passes (step 9) and the timing of passes (step 10) all go into the functions that this
+  step writes.
 
-**What to do:** replace `Execute`, `Record`, `RecordParallel` and `Submit` with these two. Both must work more than once
-on one compiled graph, because the benchmarks record the same graph again and again:
+**The step also deletes work that every frame pays for and nobody uses:**
 
-```cpp
-void Execute(FrameContext<B> &frame);          // one thread, one list
-void RecordParallel(FrameContext<B> &frame);   // a list per group of passes
-```
+- **The access hooks.** Before each pass, the graph tells every resource type what the pass reads and writes (`PreRead`
+  and `PreWrite`). Only a test type listens. What other frame graphs do in such hooks is done elsewhere here: the graph
+  plans the barriers itself, step 8 begins the drawing into attachments, and from phase 4 on a texture gets its number
+  for shaders when it's created. A pass that has to do something before it reads does it in its body.
+- **Releasing.** After its last pass, each texture forgets its image. The pool ignores that: it decides who can reuse an
+  image by the lifetimes that it gets when the image is acquired, and takes everything back in `ResetFrame`.
+- **`FrameGraphPassContext::WorkerIndex`.** No pass reads it. A pass that needs the number of its thread calls
+  `JobSystem::CurrentWorkerIndex()`.
 
-1. In `frame_graph.cppm`, write a private `record(frame, groupCount)` that both call. `Execute` passes 1.
-   `RecordParallel` passes the number of passes, but at least 1 and at most `frame.GetWorkerCount()`. That count is
-   already 1 on a backend with `kRecordsInParallel = false`, so no check for it is needed. `record` does this:
-   1. Acquire every transient, in first-use order. Step 4's `LastUsage` depends on that order.
-   2. Run the access hooks, on the calling thread. Otherwise every resource type would have to be safe to call from
-      several threads.
-   3. Call `recordGroup` for each group: directly if there's one, through `ParallelFor` if there are more. With one
-      group, `RecordParallel` therefore does exactly what `Execute` does.
-   4. Release every transient.
-2. Write `recordGroup(group, groupCount, ...)`:
-   - It records the passes from `count * group / groupCount` up to `count * (group + 1) / groupCount`, each one's
-     barriers right before its body. If it has nothing to record, it takes no command list.
-   - It records into `frame.AcquireCommandList(group, QueueType::Graphics)`. One thread records a group from start to
-     end, and it doesn't matter which one. Every index has its own command pool, and a pool is reset once per frame, so
-     two groups never touch the same one. `FrameContext::Lists` returns the lists in the order of the index, which is
-     the order of the passes.
-   - `FrameGraphPassContext::WorkerIndex` is the thread's number from the job system, not the group's, because
-     per-worker storage is indexed by it. `Execute` passes 0.
-3. Replace `mBarrierBatch` with a vector that has one `BarrierBatch` per group, because groups fill theirs at the same
-   time. Let it grow to the most groups ever used, so that it stops allocating after the first frames. In
-   `frame_graph_context.cppm`, align `BarrierBatch` to `VE_CACHE_LINE_SIZE`, because threads fill neighbors at the same
-   time. That needs `import vulkyrie.jobs.job;`.
-4. Delete what's left over:
-   - `Record`, `Submit`, `releaseAfter` and `Reset(FrameContext<B> &)`. `Reset()` stays, and asserts that nothing is
-     still acquired. It's then the only caller of `resetInternal`, so move those lines into it.
-   - The release lists in `frame_graph_core.{cppm,cpp}`: `GetReleases`, `mReleases` and `mReleaseCounts`. Only
-     `releaseAfter` uses them.
-   - `mReleaseBegin` and `mReleaseCount` in `PassNode`. Lower its size check from 56 to 48 bytes, and correct the
-     comment above it: 48 bytes are eleven `u32`s and a flag. It says fourteen today, and there are thirteen.
-   - The assert that compares the frame's worker count with the job system's. A list belongs to a group and not to a
-     thread, so a frame may have fewer lists than there are threads.
-5. Correct the comments that name `Record`, `Submit`, `Reset(context)`, the release ranges or one list per worker:
-   - in `frame_graph.cppm`: on `AddPass`, `Compile`, `anyResourceLive`, and `Reset` with its assert;
-   - in the other graph files: `HasPlacedAcquire` (`frame_graph_concepts.cppm`), `FrameGraphPassContext` and its
-     `WorkerIndex` (`frame_graph_context.cppm`), and `EntryState::LastUse` (`frame_graph_core.cppm`);
-   - in `frame_context.cppm`: say "group" where it says "worker";
-   - in `mock_backend.cppm`: on `MockParallelBackend`;
-   - in `frame_graph_tests.cpp`: the heading "Compile / Record / Submit", and the comment in the first test below;
-   - in `frame_graph_benchmarks.cpp`: on `Backend`, and the one about a command list per worker.
-6. In `frame_graph_benchmarks.cpp`, delete "Record + Submit (serial)", and rename "Record + Submit (parallel)" to
-   "RecordParallel 41 passes", without its call to `Submit`.
-7. In `pooled_transients_benchmarks.cpp`, use `MockParallelBackend`. `MockBackend`'s list writes every command down as
-   text. After step 11 that text makes the row look 11% slower, although the graph itself is 36% faster.
+**One check goes away with releasing, so a better one replaces it.** Today a pass that uses a texture after the last
+pass that declared it gets an empty image, which is easy to notice. Without releasing, it would get an image that
+another texture may already be using, and would silently read or overwrite that one's contents. So `ctx.Resources.Get`
+checks that the running pass declared the resource.
 
-**Change these tests** in `tests/src/renderer/frame_graph/frame_graph_tests.cpp`. The assertions stay:
+**All checks of the graph then also work in Release.** Today they are asserts, which a Release build leaves out. There a
+wrong graph gives a wrong picture, or reads memory that isn't a resource, and nothing says why. After this step, a
+mistake does this:
 
-- "Record and Submit split runs every pass": call `Execute`, and rename it to "Execute runs every pass between acquiring
-  and releasing".
-- "Parallel recording runs every pass exactly once": remove the call to `Submit`. It still calls `RecordParallel`.
+| Build | What happens |
+|---|---|
+| Debug | The program logs the mistake and stops at it, as with every assert. The call stack shows the pass |
+| Release | The mistake is logged once, not every frame. Nothing of that frame's graph is recorded, `Execute` returns `false`, and the program goes on. The next correct frame is drawn as always |
 
-**Write these tests** in the new file `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp`, with a backend
-of its own: `MockBackend` that records in parallel. Every list has its own `Begin` and `End`, so leave those two out
-before joining the lists, or they never equal the one list of `Execute`.
+This costs less than 1 µs per frame with 100 passes ([measured](#numbers-of-step-6s-checks)), because no check searches
+anything. **Every pass has a number, and each handle carries the number of the pass that declared it.** `Get` compares
+the two. Numbers aren't repeated from frame to frame, so the same comparison finds a handle that was kept from an
+earlier frame.
+
+**What a pass has to do for that:** keep the handle that its own `Read` or `Write` returns, and use that one in its
+body. `(void)builder.Read(shadow); data.Shadow = shadow;` is reported, because `shadow` belongs to the pass that created
+it.
+
+**What these checks don't find:**
+
+- A pass that declares a read but writes. The graph doesn't see what a body does with a resource. Synchronization
+  validation can find it, in Debug.
+- A handle of another `FrameGraph`, if this graph has a pass with the same number and a resource with the same id. The
+  engine has only one graph. An id that's too high is reported.
+- The asserts of `FrameGraphBlackboard` (setting a type twice, or getting one that isn't there) stay asserts.
+- **In Release, a body that uses a wrong handle still runs to its end.** It gets an empty resource if the handle is
+  empty or old, and a driver may crash on an empty image or buffer. Nothing can stop a body halfway without exceptions.
+
+**What to do:** replace `Execute`, `Record`, `RecordParallel` and `Submit` with two functions. Both must work more than
+once on one compiled graph, because the benchmarks record the same graph again and again.
+
+1. In `frame_graph.cppm`, write the two public functions:
+
+   ```cpp
+   bool Execute(FrameContext<B> &frame) {
+       return record(frame, 1);
+   }
+
+   bool RecordParallel(FrameContext<B> &frame) {
+       return record(frame, std::clamp(static_cast<u32>(mCore.GetExecutionOrder().size()), 1U, frame.GetWorkerCount()));
+   }
+   ```
+
+   - `GetWorkerCount()` is already 1 on a backend with `kRecordsInParallel = false`, so no check for it is needed.
+   - They return `false` if the graph is invalid. They aren't `[[nodiscard]]`, because about 60 tests ignore the result.
+     Ignoring it is safe: the frame's command lists are empty then.
+2. Write the private function that both call. It replaces `acquireCreates` and `prepareResources`:
+
+   ```cpp
+   bool record(FrameContext<B> &frame, u32 groupCount) {
+       VE_MEMORY_SCOPE(MemoryTag::Rendering);
+
+       if (!mCore.IsCompiled()) [[unlikely]] {
+           mCore.ReportInvalid("It was recorded before compiling.");
+       }
+
+       // A pass may hold an empty handle, so none of them may run.
+       if (mCore.IsInvalid()) [[unlikely]] {
+           frame.BeginFrame(frame.GetFrameIndex());
+           return false;
+       }
+
+       const FrameGraphContext<B> context{ mDevice, frame };
+
+       // In first-use order: the pool tells each resource who used its image last, and that may be an earlier pass.
+       for (const u32 passIndex : mCore.GetExecutionOrder()) {
+           for (const FrameGraphResourceID resourceID : mCore.GetCreates(passIndex)) {
+               acquireEntry(mCore.GetEntryID(resourceID), context);
+           }
+       }
+
+       if (mBarrierBatches.size() < groupCount) {
+           mBarrierBatches.resize(groupCount);
+       }
+
+       ParallelFor(groupCount, 1, [this, &frame, groupCount](u32 group) { recordGroup(frame, group, groupCount); });
+
+       // A pass used a resource that it didn't declare, so the barriers don't fit what was recorded.
+       if (mCore.IsInvalid()) [[unlikely]] {
+           frame.BeginFrame(frame.GetFrameIndex());
+           return false;
+       }
+
+       return true;
+   }
+   ```
+
+   - `BeginFrame` marks all of the frame's lists as unused, so none of them is submitted. That includes what the caller
+     recorded before the graph: it may be in the same list, and can't be taken out alone.
+   - Everything is acquired before the first pass is recorded, on the calling thread. The pool has no lock, so only one
+     thread may call it.
+   - With one group, `ParallelFor` calls the function directly on the calling thread, without creating a job. So
+     `Execute` needs no path of its own.
+3. Write `recordGroup`, which replaces `invokePassBody`:
+
+   ```cpp
+   void recordGroup(FrameContext<B> &frame, u32 group, u32 groupCount) {
+       VE_MEMORY_SCOPE(MemoryTag::Rendering);
+
+       const std::span<const u32> order = mCore.GetExecutionOrder();
+       const usize begin = order.size() * group / groupCount;
+       const usize end = order.size() * (group + 1) / groupCount;
+
+       if (begin == end) {
+           return;
+       }
+
+       typename B::CommandList &commands = frame.AcquireCommandList(group, QueueType::Graphics);
+       FrameGraphResources<B> resources{ mCore, mEntries };
+       FrameGraphPassContext<B> passContext{ .Device = mDevice, .Resources = resources, .Commands = commands };
+
+       for (const u32 passIndex : order.subspan(begin, end - begin)) {
+           emitBarriers(mCore.GetBarriers(passIndex), mBarrierBatches[group], commands);
+
+           resources.mPassNumber = mCore.GetPassNumber(passIndex);
+
+           const TypedPass &pass = mTypedPasses[passIndex];
+           pass.Invoke(pass.Payload, passContext);
+       }
+   }
+   ```
+
+   - One thread records a group from start to end, and it doesn't matter which one. Every index has its own command
+     pool, and a pool is reset once per frame, so two groups never touch the same one. `FrameContext::Lists` returns the
+     lists in the order of the index, which is the order of the passes.
+   - A group without passes takes no command list, so nothing empty is submitted.
+   - `VE_MEMORY_SCOPE` is needed here as well as in `record`, because each thread has a tag of its own. Without it,
+     memory that a pass allocates on another thread is counted as untagged.
+4. Change `emitBarriers` so that it gets the barriers, the batch and the command list. Step 7's final barriers are its
+   second caller:
+
+   ```cpp
+   void emitBarriers(std::span<const ResourceBarrier> barriers, BarrierBatch<B> &batch, typename B::CommandList &commands) {
+       batch.ImageBarriers.clear();
+       batch.BufferBarriers.clear();
+
+       for (const ResourceBarrier &barrier : barriers) {
+           if (!mEntries[barrier.Entry.Get()].appendBarrier(barrier, batch)) [[unlikely]] {
+               mCore.ReportInvalid(
+                   std::format("The resource \"{}\" needs a barrier, but its type has no `AppendBarrier`.", mCore.GetEntryName(barrier.Entry)));
+           }
+       }
+
+       if (!batch.ImageBarriers.empty() || !batch.BufferBarriers.empty()) {
+           commands.EmitBarriers(batch.ImageBarriers, batch.BufferBarriers);
+       }
+   }
+   ```
+
+5. Replace `mBarrierBatch` with `std::vector<BarrierBatch<B>> mBarrierBatches`, one per group, because groups fill
+   theirs at the same time. It grows to the most groups ever used, so it stops allocating after the first frames. In
+   `frame_graph_context.cppm`, declare `struct alignas(VE_CACHE_LINE_SIZE) BarrierBatch`, because threads fill neighbors
+   at the same time. That needs `import vulkyrie.jobs.job;`.
+6. Delete what the new functions leave over:
+   - In `frame_graph.cppm`: `Record`, `Submit`, `releaseAfter`, `Reset(FrameContext<B> &)`, and the imports of
+     `vulkyrie.jobs.job` and `vulkyrie.jobs.job_system`. `Reset()` is then the only caller of `resetInternal`, so move
+     those lines into it. The assert that compares the frame's worker count with the job system's goes too: a list
+     belongs to a group and not to a thread, so a frame may have fewer lists than there are threads.
+   - In `frame_graph_core.{cppm,cpp}`: `GetReleases`, `mReleases`, `mReleaseCounts`, and the second half of
+     `computeResourceLifetimes`, which fills them.
+   - In `pass_node.cppm`: `mReleaseBegin` and `mReleaseCount`. Lower the size check from 56 to 48 bytes, and correct the
+     comment above it: 48 bytes are eleven `u32`s and a flag.
+7. Delete the access hooks:
+   - `HasPreRead` and `HasPreWrite` in `frame_graph_concepts.cppm`.
+   - `AccessFn`, `mPreReadFn`, `mPreWriteFn`, `preRead` and `preWrite` in `resource_entry.cppm`, and the two blocks in
+     `create` that fill them.
+   - `runAccessHooks` in `frame_graph.cppm`.
+   - `ResourceAccess::OrderingOnly` in `frame_graph_types.cppm`, and the `orderingOnly` parameter of `registerRead` in
+     `frame_graph_core.{cppm,cpp}`. Only the hooks read the flag. The read that a write adds for its order has an empty
+     usage, and `buildBarriers` already skips those. Say on `ResourceAccess::Usage` that an empty one plans no barrier
+     but still counts for culling and lifetimes.
+8. Delete releasing:
+   - The requirement for `Release` in `FrameGraphResourceType` (`frame_graph_concepts.cppm`).
+   - `Release` in `FrameGraphTexture` and `FrameGraphBuffer`.
+   - `ReleaseFn`, `mReleaseFn`, `releaseResource`, `mIsLive` and `isLive` in `resource_entry.cppm`. `acquireResource`
+     then only calls `mAcquireFn`, without its `isTransient` parameter: `GetCreates` never returns an import. An entry
+     shrinks from 64 to 40 bytes.
+   - `anyResourceLive`, `isTransient` and the assert in `Reset` in `frame_graph.cppm`. Keep `EntryState::IsTransient`,
+     which `WriteImpl` and `ToDot` read.
+9. Delete `FrameGraphPassContext::WorkerIndex` in `frame_graph_context.cppm`.
+10. Give every handle the number of its pass. In `frame_graph_types.cppm`:
+
+    ```cpp
+    struct FrameGraphUntypedHandle {
+        FrameGraphResourceID ID{};
+        u32 DeclaredBy = 0;   // the number of the pass whose Builder returned it, or the number that the frame's imports share
+        [[nodiscard]] constexpr bool IsValid() const noexcept { return ID.IsValid(); }
+    };
+
+    template <typename TResource> struct FrameGraphHandle final : FrameGraphUntypedHandle {
+        friend constexpr bool operator==(FrameGraphHandle lhs, FrameGraphHandle rhs) noexcept { return lhs.ID == rhs.ID; }
+    };
+    ```
+
+    - A handle grows from 4 to 8 bytes. Change the `static_assert` on its size.
+    - Two handles are equal if they name the same version, whichever pass declared them.
+    - The core takes and returns the untyped handle, in `ReadImpl`, `WriteImpl` and `DeclaredResource`.
+11. In `frame_graph_core.{cppm,cpp}`, count the passes:
+    - `mImportNumber` starts at 1. The frame's imports carry it, and pass `i` has the number `mImportNumber + 1 + i`,
+      which `GetPassNumber(i)` returns.
+    - `Reset` adds the number of passes plus 1. Above half of what a `u32` holds, it starts at 1 again. So 0 always
+      means an empty handle, and only a handle that is two billion passes old could match again.
+    - `IsFromThisFrame(handle)` is one subtraction and two comparisons. The second one looks at the id, for a handle
+      that comes from another graph:
+
+      ```cpp
+      return handle.DeclaredBy - mImportNumber <= mPassNodes.size() && handle.ID.Get() < mResourceNodes.size();
+      ```
+12. Add the function that every check calls:
+
+    ```cpp
+    void FrameGraphCore::ReportInvalid(std::string_view message) const {
+        VASSERT(false, "Invalid frame graph: {}", message);
+
+        // The next frame usually repeats the mistake, and one mistake often causes others.
+        if (!mIsInvalid.exchange(true, std::memory_order_relaxed) && !mWasInvalid) {
+            VERROR("Invalid frame graph: {} No pass is recorded until this is fixed.", message);
+        }
+    }
+    ```
+
+    - `mIsInvalid` is a `mutable std::atomic<bool>`, because passes that are recorded at the same time report through a
+      const graph. `Reset` moves it to `mWasInvalid` and clears it.
+    - Every message names the pass and the resource. The callers build it with `std::format`, which allocates, but only
+      once there is a mistake.
+13. Report these mistakes, and delete the asserts that some of them have today:
+
+    | Where | Mistake | What the caller gets |
+    |---|---|---|
+    | `FrameGraphResources::Get` | The handle's number isn't the running pass's | The resource. An empty one if the handle is empty or from an earlier frame |
+    | `GetDescriptor` and `GetName` in `FrameGraphResources`, `GetResource` and `GetDescriptor` in `FrameGraph` | The handle is empty or from an earlier frame. A pass may look up what another pass declared, because neither changes | An empty one |
+    | `Read`, `Write` | The handle is empty, from an earlier frame, or names a version that another pass has written since | An empty handle |
+    | `Read` | The pass creates the resource itself | An empty handle |
+    | `mergeUsage` | A pass uses one resource in two layouts, or on two queues | The handle |
+    | `AddPass` | Called in the setup of another pass, or after `Compile` | Empty pass data. The setup doesn't run |
+    | `Import` | Called after `Compile` | An empty handle |
+    | `record` | The graph isn't compiled | `false` |
+    | `emitBarriers` | A resource needs a barrier, but its type has no `AppendBarrier` and the backend has explicit barriers | `false`, from `Execute` |
+    | `buildExecutionOrder` | Passes depend on each other in a cycle. No graph can have one today | `false`, from `Execute` |
+
+    - `appendBarrier` in `resource_entry.cppm` returns whether the barrier was added or isn't needed.
+    - `passCreatesResource` first compares the resource's producer with the pass. Usually they differ, and then it
+      searches nothing.
+    - `mergeUsage` becomes a private member, so that it can report. **It must ignore an empty usage.** The read that
+      `Write` adds for its order has one, and it says `Graphics` for the queue only because that is the default. Without
+      this, a pass on the compute queue that reads a resource and then writes it would be reported for using two queues.
+14. In `resource_lifetime.cppm`, add `static_assert(ResourceLifetime{} == ResourceLifetime{});` after the type. The
+    tests below compare two lifetimes, and without this line GCC 16 crashes on `frame_graph_tests.cpp`.
+15. Correct the comments that describe what's gone:
+    - in `frame_graph.cppm`: on the class, `AddPass`, `Import`, `Compile`, `Reset` and `GetResource`;
+    - in `frame_graph_concepts.cppm`: on `HasPlacedAcquire` and `FrameGraphResourceType`;
+    - in `frame_graph_context.cppm`: on both contexts;
+    - in `frame_graph_core.cppm`: on `EntryState`, which says "six trampoline pointers", and on `EntryState::LastUse`;
+    - in `frame_graph_resources.cppm` and `resource_entry.cppm`: on the class and on `GetResource`;
+    - in `frame_graph_texture.cppm` and `frame_graph_buffer.cppm`: on the class;
+    - in `frame_context.cppm`: say "group" where it says "worker", also in the parameter of `AcquireCommandList`;
+    - in `mock_backend.cppm`: on `MockParallelBackend`;
+    - in `.claude/rules/renderer.md`: graph-owned resources are acquired from `TransientPool<B>`, not released to it.
+16. In `frame_graph_benchmarks.cpp`, delete `BenchTexture::Release` and "Record + Submit (serial)". Rename "Record +
+    Submit (parallel)" to "RecordParallel 41 passes", without its call to `Submit`. Correct the comments on `Backend`
+    and on the command list per worker. Add "Execute 40 passes that look up 3 resources each", which measures `Get`.
+17. In `pooled_transients_benchmarks.cpp`, use `MockParallelBackend`. The list of `MockBackend` writes every command
+    down as text, and the row would measure that too.
+
+**Change the mocks:**
+
+- In `tests/support/mock_backend.cppm`, rename `MockContext::Lifecycle` to `Acquisitions`. It returns only the events
+  that start with `Acquire`.
+- In `frame_graph_test_support.cppm`, delete `Release` from every mock type, and `Released`, `PreRead`, `PreWrite`,
+  their counters and `mExtent` from `MockTexture`. Delete the two `static_assert`s about the hooks.
+  `frame_graph_tests.cpp` has two more types with a `Release`.
+- Turn `MockPodTexture` into the template `MockPodTextureFor<B>` with an `AppendBarrier`, and keep `MockPodTexture` as
+  its name for `Backend`. A new test below and step 10 need it on `MockParallelBackend`.
+- Replace `LifetimeReachableThroughConst` with a concept that asks for `Acquire`: a pass gets a `const` resource and
+  must not be able to acquire it. Check in the same place that the graph can.
+
+**Change these tests** in `tests/src/renderer/frame_graph/`:
+
+| Test | Change | Why |
+|---|---|---|
+| "Read and Write operations", "Multi-version resource has a single lifetime", "Diamond resource lifetimes" | Instead of the `Release` events, compare `Request.Lifetime` of each texture with its first and last pass | The lifetime is what the pool goes by. It names the pass, which an event didn't |
+| "Record and Submit split runs every pass" | Call `Execute`. Rename it to "Execute acquires everything and runs every pass" | The split is gone |
+| "Parallel recording runs every pass exactly once" | Remove the call to `Submit` | `RecordParallel` does everything |
+| "Read-modify-write never transitions through undefined" | Remove the two checks of the hooks' counters. The checks of the barriers stay | The hooks are gone |
+| "A pass cannot drive a resource's lifetime" | Use the new concept, for a `const` texture and for one that isn't | A pass can't acquire |
+
+In `frame_graph_tests.cpp`, also correct the headings "Access hooks and barriers" and "Compile / Record / Submit".
+
+**Delete these tests,** because what they check is gone:
+
+- "Access hooks fire for every declared access".
+- "A real read alongside a write is still reported". "Reading and writing one resource in a pass makes one barrier"
+  checks the same for barriers.
+- "Release clears the handle so a stale bind is visible" in `frame_graph_resource_tests.cpp`. The new check in `Get`
+  replaces it.
+
+"Handles and ids are zero-cost strong types" expects a handle of 8 bytes instead of 4.
+
+**Write these tests** in the new file `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp`, with the new
+`RecordingBackend` from `frame_graph_test_support.cppm`: `MockBackend` that records in parallel. Every list has its own
+`Begin` and `End`, so leave those two out before joining the lists, or they never equal the one list of `Execute`.
 
 - The joined lists equal what `Execute` records, for 1, 2, 7 and 16 groups, also with one pass and with fewer passes
   than groups.
 - Each pass comes right after its barriers.
 - A graph without passes records nothing.
 - A compiled graph can be recorded twice. The benchmarks do that.
-- A pass gets the number of the thread that records it.
+- A single group is recorded on the calling thread, both when the frame allows only one and when there's only one pass.
+- On `MockParallelBackend`, `RecordParallel` with 32 passes in 8 groups allocates nothing after two frames.
+- A pass gets every resource that it created, read or wrote, and `Execute` and `RecordParallel` return `true`. It can
+  look up the descriptor and the name of a resource that it didn't declare. The handle of a read equals the one it was
+  given.
+
+**Write this test** in `frame_graph_tests.cpp`: a pass on the compute queue reads a resource and then writes it. That
+plans one barrier, and isn't a mistake.
+
+**Write these tests** in the new file `tests/src/renderer/frame_graph/frame_graph_core_tests.cpp`. It has to join the
+module `vulkyrie.renderer.frame_graph.frame_graph`, because the core is private:
+
+- A handle carries the number of the pass that declared it, and an import's belongs to no pass.
+- A handle is only from the frame that declared it, also when every frame declares the same graph.
+- A handle from a larger graph, whose id is too high for this one, isn't from this frame.
+
+**Write these tests** in the new file `tests/src/renderer/frame_graph/frame_graph_misuse_release_tests.cpp`. All of it
+is inside `#if !defined(VE_DEBUG)`, like `tests/src/jobs/job_misuse_release_tests.cpp`, because a Debug build stops at
+the first mistake:
+
+- Every mistake in the table of item 13, except the cycle and the missing `AppendBarrier`, with `Execute` and with
+  `RecordParallel`. The frame records nothing, also not what the caller recorded before the graph. No pass runs if the
+  mistake was made while declaring. The log names the mistake once for three wrong frames in a row, and again after a
+  correct frame in between. The correct frame is recorded as always. To read the log, switch the logger to its file and
+  back.
+- The missing `AppendBarrier` needs `MockAliasingBackend`, which has explicit barriers, and only `Execute`.
+- 40 passes make a mistake at the same time in `RecordParallel`: one line in the log.
+
+**Check by hand in Debug,** because no test can: that each of these mistakes stops the program with the right message.
+Run each in a process of its own.
 
 ### 7. Import with a known state
 
@@ -496,6 +781,7 @@ template <FrameGraphResourceType<B> T>
    to `FrameGraphBuffer`. They make a resource from an image or a buffer that something else owns. `RequiresDiscard()`
    is always true for a wrapped one, even if it holds something to keep, because only its `ImportState` says what it
    holds. Say that in its comment.
+   `Import` still reports a call after `Compile` and returns an empty handle, as since step 6.
 4. In `frame_graph_core.{cppm,cpp}`, keep a list of the imports with their states. In `buildBarriers`, start each from
    `Initial`. After the last pass, plan the barriers to every `Final` that isn't empty, by step 3's rules, and return
    them from `GetFinalBarriers()`.
@@ -612,12 +898,16 @@ data.Depth = builder.SetDepthAttachment(data.Depth, { .Load = LoadOp::Clear, .St
 8. In `recordGroup`, if a pass has attachments: after its barriers, call `BeginRendering`, set the viewport and the
    scissor to the whole image, run the body, and call `EndRendering`. A body may set a smaller scissor, as phase 5's UI
    pass does. Compute and copy passes have no attachments, so nothing is called for them.
-9. Assert on these mistakes:
-   - A slot number that's too high, a gap between the slots, or a slot that's set twice.
-   - Attachments of different sizes in one pass. Check it while recording, when the images are known.
+9. Report these mistakes with `ReportInvalid`, like [step 6](#6-parallel-recording-thats-correct), so that a Release
+   build finds them too:
+   - A slot number that's too high, or a slot that's set twice. Return an empty handle, and don't write into the slot.
+   - A gap between the slots. Check it in `AddPass`, after the setup, and only for a pass with attachments. A pass may
+     set its slots in any order, so it can't be checked earlier.
    - `LoadOp::Load` on an image that holds nothing: one that the same pass created, or an import whose `Initial` layout
-     is `Undefined` and that no pass has written.
-   - Use `VASSERT`, not `VASSERT_EXPR`, for the gap: its condition contains braces ([why](#common-mistakes)).
+     is `Undefined` and that no pass has written. Look at the image only if `IsFromThisFrame` accepts the handle.
+     `Write` reports the other handles.
+   - Attachments of different sizes in one pass. Check it in `recordGroup`, when the images are known. Record the pass
+     anyway: nothing of the frame is submitted.
 
 **Change the mocks** in `tests/support/mock_backend.cppm`:
 
@@ -631,6 +921,8 @@ data.Depth = builder.SetDepthAttachment(data.Depth, { .Load = LoadOp::Clear, .St
   and returns the new handle; the options reach `BeginRendering`; the viewport and the scissor cover the image; drawing
   starts after the barriers and ends before the next pass; slots can be set in any order; a pass can draw only depth; an
   import can keep its contents; a pass without attachments gets no `BeginRendering`.
+- `tests/src/renderer/frame_graph/frame_graph_misuse_release_tests.cpp`: each mistake in item 9, and `LoadOp::Load` with
+  an empty handle.
 - `tests/src/vulkan/command_list_tests.cpp`, without a GPU: `SetScissor`; what `BeginRendering` passes on, without
   color, without depth, and with every slot in use.
 
@@ -650,7 +942,9 @@ Three problems appear as soon as the graph owns textures, and this step solves t
   fine for one depth image, but not for a graph with many small ones: a GPU may allow as few as 4,096.
 - **A texture can fail to be created in the middle of a frame.** The depth image is created at startup and after a
   resize, before the window's image is acquired, so today the renderer can simply skip the frame. The graph creates its
-  textures later, when the window's image is already acquired and must be presented.
+  textures later, when the window's image is already acquired and must be presented. The same is true for a frame whose
+  graph has a mistake: since step 6 a Release build records nothing for it, but the window's image must still reach the
+  layout `Present`.
 
 **What to do, for the pass:**
 
@@ -757,24 +1051,70 @@ Three problems appear as soon as the graph owns textures, and this step solves t
     smaller image that gets memory of its own, and the RX 6900 XT's driver doesn't ask for that at any size. This asks
     the driver for the size once per created image, so never in a steady frame.
 
-**For a frame that runs out of GPU memory:**
+**For a frame that runs out of GPU memory or has a mistake in its graph:**
 
-11. In `TransientPool`, remember that a create failed, and return it from `Failed()` until the next `ResetFrame`.
+11. In `TransientPool`, remember that a create failed, and return it from `Failed()` until the next `ResetFrame`. Add
+    `DropFrame()`, which sets the same flag.
 12. Add `FrameGraphCore::DropPasses()`. It empties the execution order and plans the barriers again, so only the final
     barriers are left. They take each import straight from `Initial` to `Final`, so that the window's image can be
     presented.
-13. In `record`, after acquiring everything, call `DropPasses()` if something failed. The rest of `record` then runs as
-    always, with one group and no passes. Don't write a second path for this case: it would run so rarely that a mistake
-    in it could go unseen.
-14. Make `Execute` and `RecordParallel` return `bool`: `false` if the passes were dropped. Don't make it
-    `[[nodiscard]]`, because about 60 tests ignore it.
+13. Change `record` so that both kinds of frame end in the same few lines. Move the loop that acquires everything into
+    `acquireTransients(frame)`, which returns `!mDevice.Transients().Failed()`:
+
+    ```cpp
+    // A pass of an invalid graph may hold an empty handle, so none of them may run.
+    if (!mCore.IsInvalid() && acquireTransients(frame)) [[likely]] {
+        ParallelFor(groupCount, 1, [this, &frame, groupCount](u32 group) { recordGroup(frame, group, groupCount); });
+
+        // A pass may have used a resource that it didn't declare. The barriers then don't fit what was recorded.
+        if (!mCore.IsInvalid()) [[likely]] {
+            return true;
+        }
+
+        mDevice.Transients().DropFrame();
+    }
+
+    // Only the final barriers are left to record, into a list without any commands from an invalid graph.
+    if (mCore.IsInvalid()) {
+        frame.BeginFrame(frame.GetFrameIndex());
+    }
+
+    mCore.DropPasses();
+    recordGroup(frame, 0, 1);
+
+    return false;
+    ```
+
+    - `recordGroup` is the function that every frame uses, now with one group and no passes. Don't write a second one
+      for this case: it would run so rarely that a mistake in it could go unseen.
+    - A frame that ran out of memory keeps what the caller recorded before the graph. An invalid one can't
+      ([step 6](#6-parallel-recording-thats-correct), item 2).
+    - An import that was refused because it came after `Compile` isn't in the graph, so nothing can bring it to its
+      `Final` state. If that's the window's image, that frame is presented in the wrong layout.
+14. Correct the comments on `Execute` and `RecordParallel`: `false` also means that a transient couldn't be created, and
+    the frame must be submitted anyway, because of the final barriers.
 15. In `Render`, submit, present and count such a frame as usual, because its slot and the window's image are in use
     until it's submitted. But return `Skipped`, because nothing was drawn. The next frame tries again. What the window
     shows for that one frame is undefined, usually an older picture.
 16. In `ResetFrame`, after a failed frame, set the `LastUsage` of everything that was taken in it to
     `PipelineStage::AllCommands` with `AccessFlags::MemoryRead | AccessFlags::MemoryWrite`. The stored usage names work
-    that never ran, and the real one is lost, so the next user must wait for all earlier work.
-17. Correct the comments on `Render` and `RendererStatistics::FrameIndex`. They say that a skipped frame changes nothing
+    that never ran, and the real one is lost, so the next user must wait for all earlier work. That's why `record` calls
+    `DropFrame` when it throws away passes that were already recorded: they had taken their images.
+17. In `TransientPool`, delete `InUse` and `resetPool`. Every frame, `resetPool` goes through everything in the pool
+    only to clear that flag, and only `trimPool` reads it. `LastUsedFrame` already says the same: whatever this frame
+    took has the age 0, which is never above the threshold. `ResetFrame` then goes through the pool only after a
+    failed frame, for item 16:
+
+    ```cpp
+    if (mFailed) {
+        waitForEverything(mImages);
+        waitForEverything(mBuffers);
+    }
+    ```
+
+    In `trimPool`, the condition becomes `mFrameIndex - e.LastUsedFrame > threshold`. The frame number only grows, so
+    the check that it isn't smaller than `LastUsedFrame` isn't needed either.
+18. Correct the comments on `Render` and `RendererStatistics::FrameIndex`. They say that a skipped frame changes nothing
     and isn't counted. This is the only skipped frame that changes something: it's submitted, presented and counted.
 
 **A pass that copies changes to the GPU doesn't run in such a frame.** Keep the changes until `Execute` has returned
@@ -806,9 +1146,13 @@ the depth texture use `MockTriangleBackend`, because `MockBackend` has no triang
 **Write these tests:**
 
 - `tests/src/renderer/common/transient_pool_tests.cpp`: `Failed` lasts until the next `ResetFrame`; whoever reuses a
-  resource from a failed frame waits for all earlier work.
+  resource from a failed frame waits for all earlier work; `TrimUnused(0)` keeps what the current frame took, new or
+  reused, and frees it in the next frame if nobody takes it again.
 - `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp`: if a texture can't be created, `Execute` returns
   `false`, runs no pass and still records the final barriers.
+- `tests/src/renderer/frame_graph/frame_graph_misuse_release_tests.cpp`: with a mistake in a setup, in a body, and
+  without `Compile`, the only command left is the window's final barrier. The frame after the mistake in the body waits
+  for all earlier work before it reuses an image, and the one after that waits for the image's last use again.
 - `tests/src/renderer/renderer_impl_tests.cpp`: after a resize, the old depth image is destroyed only after the wait for
   the last frame that used it. That's the last test of [bug
   2](../known-bugs.md#2-deleted-objects-are-freed-before-the-wait).
@@ -854,9 +1198,9 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
    `VulkanBackend`:
    - `Create` resets the new pool, because reading a time that was never reset is invalid. If the pool can't be created,
      it returns the new status code `FailedToCreateTimestampPool`, and the renderer doesn't start.
-   - **A queue can have 0 valid bits, which means no timestamps.** Two of the RX 6900 XT's five queue families do, though
-     not the one that draws. `Create` then succeeds without a query pool, `WriteTimestamp` does nothing, and `Read`
-     returns `false`.
+   - **A queue can have 0 valid bits, which means no timestamps.** Two of the RX 6900 XT's five queue families do,
+     though not the one that draws. `Create` then succeeds without a query pool, `WriteTimestamp` does nothing, and
+     `Read` returns `false`.
    - `Reset` calls `vkResetQueryPool`, so the CPU does it, and no command list has to.
    - `Read` doesn't pass `VK_QUERY_RESULT_WAIT_BIT`. It returns `false` for `VK_NOT_READY`, for every error, and for a
      count of 0, which Vulkan forbids. Missing times aren't worth stopping for, and if the GPU is lost, the next submit
@@ -897,10 +1241,10 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
    std::span<const PassTimes> Passes;    // in the order they first ran
    ```
 
-   - **Don't smooth the times.** At 300 FPS, a frame of 10 ms every half second adds only about 0.04 ms to the average, so
-     nobody would see it there. The target forbids it, because no frame may take more than 6.7 ms. That's why there are
-     three numbers over the last 1,000 frames: the average, the time that 99 of 100 frames stay under (`Percentile99`),
-     and the worst.
+   - **Don't smooth the times.** At 300 FPS, a frame of 10 ms every half second adds only about 0.04 ms to the average,
+     so nobody would see it there. The target forbids it, because no frame may take more than 6.7 ms. That's why there
+     are three numbers over the last 1,000 frames: the average, the time that 99 of 100 frames stay under
+     (`Percentile99`), and the worst.
    - `Summarize` copies the times to the stack and takes number `(99 * count + 99) / 100` from the smallest, with
      `std::ranges::nth_element`. It allocates nothing, but it's slow in a Debug build, so call it only when somebody
      looks.
@@ -936,7 +1280,8 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
    - `BeginSlot` stores a frame's GPU and CPU times together, so they line up. Without timestamps, it stores only the
      CPU times. The frame's GPU time goes from the start of the first pass to the end of the last.
    - **`BeginSlot` sets the slot's number of passes back to 0.** Otherwise a frame that runs no pass, as in step 9,
-     would report the passes of an older one.
+     would report the passes of an older one. `record` also calls `SetPassCount(0)` before it records only the final
+     barriers, because the timestamps of passes that it threw away are never written.
    - Passes with the same name in one frame share a row, summed. A known pass that didn't run gets 0. To find a row,
      start after the last one found: passes usually run in the same order, so that's one comparison each. Names are
      compared by their text: compare one with the other's `View()`, because `==` between two `StaticString`s is
@@ -972,10 +1317,11 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
     Vulkan reads a name until it finds one, and `StaticString` doesn't promise one today: an array without it compiles,
     and the driver would read past its end. Correct the comment on `Data()`, which says that there may be none.
 15. Add one switch for labels and object names to `GraphicsSettings`. Labels need it because they run in every frame: on
-    the RX 6900 XT, [Mesa's driver](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.2/src/vulkan/runtime/vk_debug_utils.c)
-    allocates a copy of the text at each begin, 9 bytes for "Triangle", and frees it at the matching end. Object names
-    are cheap, one such copy when the object is created. But only tools and validation messages show them, so a Release
-    build doesn't need them either.
+    the RX 6900 XT, [Mesa's
+    driver](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.2/src/vulkan/runtime/vk_debug_utils.c) allocates a
+    copy of the text at each begin, 9 bytes for "Triangle", and frees it at the matching end. Object names are cheap,
+    one such copy when the object is created. But only tools and validation messages show them, so a Release build
+    doesn't need them either.
 
     ```cpp
     /** @brief Whether tools such as RenderDoc show GPU objects and passes by name: on in Debug builds, off in Release.
@@ -1019,7 +1365,7 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
   the triangle.
 - "Steady state is allocation-free" in `tests/src/renderer/frame_graph/frame_graph_tests.cpp`: use
   `MockParallelBackend`, because `MockBackend`'s list writes every label down as text, which allocates. The assertions
-  stay. `MockPodTexture`'s `Acquire` and `Release` must become templates on the backend for that.
+  stay. Its resource type then has to be step 6's `MockPodTextureFor<MockParallelBackend>`.
 - `tests/src/vulkan/device_selection_tests.cpp`: add the `hostQueryReset` row, and set `HostQueryReset` in
   `SuitableDevice()`.
 - `tests/src/vulkan/queue_tests.cpp`: "names objects whether or not validation is on" needs `EnableDebugNames` on where
@@ -1140,18 +1486,19 @@ bugs whose state this phase changes.
    |---|---|
    | "The vocabulary", `ResourceUsage` | Both say that the graph never interprets a usage. Say that it checks two things: whether the access writes, because then it can't skip the barrier, and whether an import's `Initial` layout is `Undefined`, because `LoadOp::Load` then has nothing to keep |
    | "Quick start" | Use a registered description and attachments, instead of a filled-in `TextureDescriptor` and `BindRenderTarget`. Take the size from `Image().Extents` |
-   | Setup and execute, "Why pass bodies cannot capture", "Running the compiled frame" | Describe `Execute`, `RecordParallel`, groups, and what happens if a texture can't be created. Say that every pass gets a label with its name, and when labels are on. Remove `Record` and `Submit` |
-   | "Declaring what a pass touches" and the `Builder` table | Add `SetColorAttachment` and `SetDepthAttachment`. A second layout for one resource asserts; it doesn't replace the first |
-   | Lifetimes step, barriers step, "The aliasing discard", troubleshooting table | Remove the release lists. Say when a barrier is skipped, that each resource gets one barrier per pass, and that takeovers need `kHasMemoryAliasing`. Write `Undefined` instead of `AliasingTransition` |
-   | `FrameGraph<B>` table, contexts, `ResourceBarrier` | Give `Import` its state, and `Execute` and `RecordParallel` their return values and the profiler. Add `BarrierBatch`, `ImageBarrier` and `BufferBarrier`. Say that each group of passes has its own command list, not each worker, and that `WorkerIndex` is the number of the thread, not of the list. Correct the third rule for `RecordParallel` in the same way. Remove `Reset(frame)` from the table and the text below it |
+   | Setup and execute, "Why pass bodies cannot capture", "Running the compiled frame" | Describe `Execute`, `RecordParallel`, groups, and what happens if a texture can't be created. A pass may only get resources that it declared, through the handle that its own `Create`, `Read` or `Write` returned. Say what a mistake does in Debug and in Release, and what the checks don't find: step 6 has both lists. Say that every pass gets a label with its name, and when labels are on. Remove `Record` and `Submit` |
+   | "Declaring what a pass touches" and the `Builder` table | Add `SetColorAttachment` and `SetDepthAttachment`. A second layout for one resource is a mistake; it doesn't replace the first. `Read` returns the pass's own handle and not the same one, and the examples must keep it |
+   | Lifetimes step, barriers step, "The aliasing discard", troubleshooting table | Remove the release lists and `ResourceAccess::OrderingOnly`: the read that a write adds has an empty usage, and that is why it plans no barrier. Say when a barrier is skipped, that each resource gets one barrier per pass, and that takeovers need `kHasMemoryAliasing`. Write `Undefined` instead of `AliasingTransition` |
+   | "Handles", troubleshooting table | A handle is two `u32`s, not one: the version, and the number of the pass that declared it. A stale handle is reported in Release too. Add the messages that the log can show |
+   | `FrameGraph<B>` table, contexts, `ResourceBarrier` | Give `Import` its state, and `Execute` and `RecordParallel` their return values and the profiler. Add `BarrierBatch`, `ImageBarrier` and `BufferBarrier`. Say that each group of passes has its own command list, not each worker. Remove `WorkerIndex`: a pass that needs memory per thread calls `JobSystem::CurrentWorkerIndex()`. Correct the third rule for `RecordParallel` in the same way, and remove the second, about access hooks. Below the table, `Acquire` is the only function that no pass can reach. Remove `Reset(frame)` from the table and the text below it |
    | Lifetimes, the two kinds of aliasing, the report | Explain `FinalUsage` and `LastUsage`. Write `GetTransientRegistry()`, not `GetRegistry()`. Add `BlockCount` to the report. The pool's buckets go by registered id, not by the descriptor's hash. Say that only a backend with `kHasMemoryAliasing` has a plan, and that the report is all zeros on the others. "Plan the shared memory" and "The two kinds of aliasing" say that every backend computes it |
-   | "Adding your own resource type" | Add `AppendBarrier`, and what happens without it. `Execute` and `RecordParallel` acquire everything up front, not `Record`. There is one backend with `template class` lines, not two with a `static_assert` |
-   | "Under the hood" | Update the diagram's "Execute / Record / Submit loops". Remove the release ranges from `Compile`, and the release lists from the memory table. Call the three arrays `mCreates`, `mReads` and `mWrites`. The core gets each resource's size when it's declared, not a list of all sizes before `Compile` |
+   | "Adding your own resource type" | Remove `Release`, `HasPreRead` and `HasPreWrite`, with the text about them. Add `AppendBarrier`, and what happens without it. `Execute` and `RecordParallel` acquire everything up front, not `Record`. There is one backend with `template class` lines, not two with a `static_assert` |
+   | "Under the hood" | Update the diagram's "Execute / Record / Submit loops". Remove the release ranges from `Compile`, the release lists from the memory table, and "whether it is currently live" from `ResourceEntry`. Call the three arrays `mCreates`, `mReads` and `mWrites`. The core gets each resource's size when it's declared, not a list of all sizes before `Compile` |
    | "Rules of thumb" | Write `Undefined` instead of `AliasingTransition`. Remove `Reset(frame)` from both lists, and the release ranges from the last point |
    | "Known limitations" | Leave queue scheduling and byte offsets. Shorten the point about pass bodies: they can bind and draw, but the command list has no copies until phase 4 and starts no compute work until phase 6 |
 
-2. Search it for `Record`, `Submit`, `Reset(`, `release`, `AliasingTransition`, `worker` and `interprets`. Nothing may
-   describe what's gone.
+2. Search it for `Record`, `Submit`, `Reset(`, `release`, `hook`, `WorkerIndex`, `OrderingOnly`, `AliasingTransition`,
+   `worker` and `interprets`. Nothing may describe what's gone.
 3. In `docs/architecture.md`, add the new modules, `passes/` and the partitions.
 4. In `.claude/rules/renderer.md`, correct "What works today". It says that the graph has no passes, and names
    `RecordTriangle`.
@@ -1169,7 +1516,9 @@ bugs whose state this phase changes.
 | An empty `Final` for something that lives across frames | The next frame's `Initial` is wrong whenever another pass runs last, or none does |
 | Declaring a blended target with `Write` and only the write flag, instead of `SetColorAttachment` | Works on some GPUs, wrong on others |
 | `StoreOp::DontCare` on something a later pass reads | Works on some GPUs, garbage on others |
-| An `AppendBarrier` whose signature is slightly off | The type gets no barriers. Debug builds assert |
+| An `AppendBarrier` whose signature is slightly off | The type gets no barriers, which makes the graph invalid as soon as it needs one |
+| Using a texture in a pass body that the pass didn't declare | Another texture may already be using its image, so the graph is invalid |
+| `(void)builder.Read(handle)`, then using `handle` in the body | The graph is invalid: that handle belongs to another pass. Keep the one that `Read` returns |
 | Reading timestamps before the slot's wait | The times are missing if the GPU isn't finished. The reset after it then hits timestamps that the GPU still writes, which is invalid |
 | Checking the memory plan in a test on `MockBackend` | It has no plan, so the test compares 0 with 0 and always passes |
 | Reading `PassesCulled` after `Execute` | A frame that ran out of memory reports every pass as culled |
@@ -1188,8 +1537,9 @@ bugs whose state this phase changes.
 | Extra write barriers | O(accesses) | No | None |
 | Joining a pass's read and write of one resource | O(reads × writes) within the pass | No | Small |
 | Last usage in the pool | O(1) per transient | No | None |
+| Checking the graph for mistakes | One comparison for each `Get`, about three for each `Read` and `Write`: less than 1 µs with 100 passes | Only to report a mistake | Small |
 | Memory of its own only for large attachments | None. One driver query when an image is created | No | None |
-| Dropping the passes of a frame without memory | One check. O(resources) in such a frame | No | None |
+| Dropping the passes of a frame without memory, or with a mistake | Two checks. O(resources) in such a frame | No | None |
 | Timestamps | 2 per pass, one read and one reset per frame | No | None |
 | Pass and frame times | 2 clock reads per pass, O(passes) to store; O(1,000) per summary, only while somebody looks | 500 KB at startup | A summary is slow; it only runs when asked for |
 | Counting | One addition per command, one sum per list | No | None |
@@ -1303,30 +1653,53 @@ to 15%. A row that isn't here changed by less than 3%.
 doesn't change `frame_graph_core.cpp`. The last two rows ran on `MockParallelBackend`, because the command list of
 `MockBackend` writes text for every barrier.
 
+#### Numbers of step 6's checks
+
+Step 6 with an assert that searched the pass's accesses, which Release leaves out, against step 6 with the checks that
+Release keeps. Run in turn in `clang-all-release` on one core, and "RecordParallel" on all cores. Each number is the
+lowest mean of 60 samples from five runs.
+
+| Row | Without the checks | With them |
+|---|---|---|
+| Declare 41 passes into a warm graph | 2.26 µs | 2.42 µs |
+| Compile only, 60 / 80 / 100 passes | 2.64 / 3.66 / 4.62 µs | 2.55 / 3.58 / 4.42 µs |
+| Execute 41 passes (serial, fused) | 0.39 µs | 0.44 µs |
+| Execute 41 passes, with usages | 0.85 µs | 0.89 µs |
+| Execute 40 passes that look up 3 resources each | 0.79 µs | 0.93 µs |
+| RecordParallel 41 passes | 7.51 µs | 7.53 µs |
+| Full frame cycle, 60 / 80 / 100 passes | 5.81 / 8.12 / 10.24 µs | 6.19 / 8.44 / 10.58 µs |
+
+"Full frame cycle" doesn't record, so add the difference of the `Execute` rows. With 100 passes that look up 3 resources
+each, the checks take about 0.7 µs, which is 0.02% of a frame at 300 FPS. `Compile` doesn't do less than before; that
+difference is noise.
+
 #### Numbers to expect after steps 5 and 11
 
-A trial of steps 5 to 11 and the commit of step 4, run in turn six times each, in `clang-all-release`, on one core. Each
-number is the lowest mean of 40 samples. The last two rows ran eight times with 60 samples, and "in parallel" ran on all
-cores. A row that isn't here changed by less than 5%.
+A trial of steps 5 to 11, step 5 and step 4, run in turn in `clang-all-release` on one core, and "in parallel" on all
+cores. Each number is the lowest mean of 40 samples, from two runs of step 4 and six of each of the others. A row that
+isn't here changed by less than 7%. The trial didn't have [step 6's checks](#numbers-of-step-6s-checks) yet, so expect
+up to 0.7 µs more for a whole frame.
 
 | Row | Step 4 | Step 5 | Step 11 |
 |---|---|---|---|
-| Compile 41 passes / 41 resources | 4.53 µs | 1.92 µs | 1.82 µs |
-| Compile 41 passes / 41 resources, with usages | 5.22 µs | 2.48 µs | 2.28 µs |
-| Compile only, 60 passes | 7.96 µs | 2.87 µs | 2.75 µs |
-| Compile only, 80 passes | 12.06 µs | 3.93 µs | 3.78 µs |
-| Compile only, 100 passes | 17.56 µs | 4.97 µs | 4.65 µs |
-| Compile a graph that is half dead | 4.71 µs | 1.70 µs | 1.52 µs |
-| Full frame cycle, 60 passes | 10.68 µs | 6.20 µs | 6.11 µs |
-| Full frame cycle, 80 passes | 15.98 µs | 8.39 µs | 8.20 µs |
-| Full frame cycle, 100 passes | 22.46 µs | 10.46 µs | 10.33 µs |
-| Declare + compile a full frame | 6.50 µs | 4.22 µs | 3.99 µs |
-| Execute 41 passes (serial, fused) | 0.72 µs | 0.70 µs | 0.66 µs |
-| Record + Submit (parallel), then RecordParallel 41 passes | 16.31 µs | 16.30 µs | 6.90 µs |
-| Full frame, 32 pooled transients, all on `MockParallelBackend` | 6.09 µs | 4.11 µs | 3.92 µs |
+| Compile 41 passes / 41 resources | 4.70 µs | 2.01 µs | 1.75 µs |
+| Compile 41 passes / 41 resources, with usages | 5.32 µs | 2.49 µs | 2.28 µs |
+| Compile only, 60 passes | 8.38 µs | 2.91 µs | 2.63 µs |
+| Compile only, 80 passes | 12.58 µs | 4.06 µs | 3.56 µs |
+| Compile only, 100 passes | 18.73 µs | 5.04 µs | 4.55 µs |
+| Compile a graph that is half dead | 4.92 µs | 1.72 µs | 1.48 µs |
+| Full frame cycle, 60 passes | 11.04 µs | 6.27 µs | 5.87 µs |
+| Full frame cycle, 80 passes | 16.63 µs | 8.60 µs | 8.10 µs |
+| Full frame cycle, 100 passes | 23.35 µs | 10.66 µs | 10.12 µs |
+| Declare + compile a full frame | 7.17 µs | 4.24 µs | 4.03 µs |
+| Execute 41 passes (serial, fused) | 0.74 µs | 0.72 µs | 0.47 µs |
+| Execute 41 passes, with usages | 1.24 µs | 1.20 µs | 0.91 µs |
+| Record + Submit (parallel), then RecordParallel 41 passes | 19.00 µs | 18.17 µs | 8.61 µs |
+| Full frame, 32 pooled transients, all on `MockParallelBackend` | 6.24 µs | 4.08 µs | 3.65 µs |
 
-`Compile` has less to do: step 5 makes no memory plan, and step 6 removes the release lists.
-The benchmarks don't use a profiler, so the cost of timing passes isn't in these numbers.
+`Compile` has less to do: step 5 makes no memory plan, and step 6 removes the release lists. `Execute` is faster
+because step 6 removes the access hooks and releasing. The benchmarks don't use a profiler, so the cost of timing
+passes isn't in these numbers.
 
 ## Done when
 
@@ -1341,16 +1714,18 @@ The benchmarks don't use a profiler, so the cost of timing passes isn't in these
       it. A Release build can't show the second part, because its presets compile warnings out
 - [ ] With `EnableDebugNames` and validation off, the engine allocates nothing in a frame after warm-up. Only the driver
       may, inside `vkQueueSubmit2`
-- [ ] A frame without memory for its textures is still presented, and the next one is drawn
+- [ ] A frame without memory for its textures is still presented, and the next one is drawn. So is a frame whose graph
+  has a mistake, in a Release build
 - [ ] [`known-bugs.md`](../known-bugs.md) says "fixed" for every bug listed at the top, except the last part of bug 12,
       which is phase 4's
 - [ ] The benchmark numbers of the last step are in this document, and no row is slower without a reason
 
 **What the trial of steps 5 to 11 didn't check,** so check it here: a RenderDoc capture, any GPU other than the RX 6900
-XT, Windows with MSVC or MinGW, clang-tidy, and step 12. F3 was sent from code, not pressed on a keyboard. Step 5 on
-its own, and steps 5 to 11 together, passed all tests with Clang and GCC in Debug, and with Clang in Release. Steps 6 to
-10 weren't tested on their own on top of this step 5, only on top of an earlier version of it: steps 6 to 8 with Clang
-in Debug, and steps 9 and 10 with Clang and GCC in Debug. So check steps 6 to 8 with GCC too.
+XT, Windows with MSVC or MinGW, clang-tidy on the files of steps 7 to 11, and step 12. F3 was sent from code, not
+pressed on a keyboard. Step 5 on its own, step 6 on top of it, and steps 5 to 11 together passed all tests with Clang
+and GCC in Debug, and with Clang in Release. Steps 7 to 10 weren't tested on their own on top of these steps 5 and 6,
+only on top of earlier versions of them: steps 7 and 8 with Clang in Debug, and steps 9 and 10 with Clang and GCC in
+Debug. So check steps 7 and 8 with GCC too.
 
 **Suggestion for the end of this phase:** set up automated builds. The repo has no `.github/workflows`, and from here on
 the `[gpu]` tests can run on the software driver, on any machine.

@@ -41,9 +41,6 @@ namespace {
             mLog = descriptor.Log;
         }
 
-        void Release(const FrameGraphContext<Backend> &) {
-        }
-
         void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<Backend> &) const {
             mLog->push_back(barrier);
         }
@@ -124,7 +121,7 @@ namespace {
 // ===========================================================================================
 
 TEST_CASE("FrameGraph - Handles and ids are zero-cost strong types", "[framegraph][typing]") {
-    STATIC_REQUIRE(sizeof(MockTextureHandle) == sizeof(u32));
+    STATIC_REQUIRE(sizeof(MockTextureHandle) == 2 * sizeof(u32));
     STATIC_REQUIRE(sizeof(FrameGraphResourceID) == sizeof(u32));
     STATIC_REQUIRE(std::is_trivially_copyable_v<MockTextureHandle>);
 
@@ -197,7 +194,7 @@ TEST_CASE("FrameGraph - Resource creation and access", "[framegraph]") {
     graph.Execute(fixture.Frame);
 
     REQUIRE(passExecuted);
-    REQUIRE(fixture.Lifecycle().front() == "Acquire:1920x1080");
+    REQUIRE(fixture.Acquisitions().front() == "Acquire:1920x1080");
 }
 
 TEST_CASE("FrameGraph - Execute functor can reach the resource it declared", "[framegraph]") {
@@ -228,7 +225,7 @@ TEST_CASE("FrameGraph - Execute functor can reach the resource it declared", "[f
     graph.Execute(fixture.Frame);
 
     REQUIRE(observed != nullptr);
-    REQUIRE(observed->Acquired); // The graph must have materialised the resource before the pass ran.
+    REQUIRE(observed->Acquired); // The graph must have acquired the resource before the pass ran.
 }
 
 TEST_CASE("FrameGraph - Names cost no arena bytes", "[framegraph]") {
@@ -344,7 +341,8 @@ TEST_CASE("FrameGraph - Read and Write operations", "[framegraph]") {
     graph.Compile();
     graph.Execute(fixture.Frame);
 
-    REQUIRE(fixture.Lifecycle() == std::vector<std::string>{ "Acquire:512x512", "Release:512x512" });
+    REQUIRE(fixture.Acquisitions() == std::vector<std::string>{ "Acquire:512x512" });
+    REQUIRE(graph.GetResource(sharedTexture).Request.Lifetime == ResourceLifetime{ .FirstUse = 0, .LastUse = 1 });
 }
 
 TEST_CASE("FrameGraph - Multiple resource types", "[framegraph]") {
@@ -373,7 +371,7 @@ TEST_CASE("FrameGraph - Multiple resource types", "[framegraph]") {
 
     REQUIRE(executionCount == 1);
 
-    // A backend that opts out of the access hooks still gets its lifecycle callbacks.
+    // A type that only has `Acquire` is still acquired.
     REQUIRE(std::ranges::find(fixture.Events(), std::string_view{ "AcquireBuffer:1024" }) != fixture.Events().end());
 }
 
@@ -442,7 +440,7 @@ TEST_CASE("FrameGraph - Producer that writes what it creates is culled", "[frame
 
     // `Write(Create(...))` is the canonical spelling for "this pass produces this resource". Creating already
     // registers the write, so the pass has exactly one output and stays cullable; counting creates and writes
-    // separately used to seed the refcount with 2 and make every pass using this idiom permanently live.
+    // separately would seed the refcount with 2, and no pass using this idiom could ever be culled.
     graph.AddPass<ProducerData>(
         "WriteCreateProducer",
         [&](FrameGraph<Backend>::Builder &builder, ProducerData &data) {
@@ -755,8 +753,8 @@ TEST_CASE("FrameGraph - Write-after-read orders a reader before the next writer"
 
     REQUIRE(executionOrder == std::vector<std::string>{ "Present", "RenderToBackbuffer" });
 
-    // Imported resources stay under external management - the graph neither creates nor destroys them.
-    REQUIRE(fixture.Lifecycle().empty());
+    // Imported resources stay under external management - the graph doesn't acquire them.
+    REQUIRE(fixture.Acquisitions().empty());
 }
 
 TEST_CASE("FrameGraph - Compiled order satisfies every derived dependency", "[framegraph][order]") {
@@ -980,9 +978,9 @@ TEST_CASE("FrameGraph - Multi-version resource has a single lifetime", "[framegr
 
     REQUIRE(executionOrder == std::vector<std::string>{ "Create", "Modify1", "Modify2", "Read" });
 
-    // One backing resource across three versions: created once by the producer, destroyed once after the last
-    // version is consumed.
-    REQUIRE(fixture.Lifecycle() == std::vector<std::string>{ "Acquire:128x128", "Release:128x128" });
+    // One backing resource across three versions: acquired once, from its producer to the pass that reads the last version.
+    REQUIRE(fixture.Acquisitions() == std::vector<std::string>{ "Acquire:128x128" });
+    REQUIRE(graph.GetResource(resource).Request.Lifetime == ResourceLifetime{ .FirstUse = 0, .LastUse = 3 });
 }
 
 TEST_CASE("FrameGraph - Diamond resource lifetimes", "[framegraph][lifetime]") {
@@ -1007,7 +1005,7 @@ TEST_CASE("FrameGraph - Diamond resource lifetimes", "[framegraph][lifetime]") {
         PassProbe Probe;
     };
 
-    // Distinct extents so each Create/Destroy record identifies its resource.
+    // Distinct extents so each acquire record identifies its resource.
     graph.AddPass<SourceData>(
         "Source",
         [&source](FrameGraph<Backend>::Builder &builder, SourceData &data) {
@@ -1046,10 +1044,11 @@ TEST_CASE("FrameGraph - Diamond resource lifetimes", "[framegraph][lifetime]") {
     graph.Compile();
     graph.Execute(fixture.Frame);
 
-    // The source is read by both branches, so it survives until the later of them; both intermediates die at the
-    // merge, released in registry order.
-    const std::vector<std::string> expected{ "Acquire:100x100", "Acquire:200x200", "Acquire:300x300", "Release:100x100", "Release:200x200", "Release:300x300" };
-    REQUIRE(fixture.Lifecycle() == expected);
+    // The source is read by both branches, so it lives until the later of them. Both intermediates live until the merge.
+    REQUIRE(fixture.Acquisitions() == std::vector<std::string>{ "Acquire:100x100", "Acquire:200x200", "Acquire:300x300" });
+    REQUIRE(graph.GetResource(source).Request.Lifetime == ResourceLifetime{ .FirstUse = 0, .LastUse = 2 });
+    REQUIRE(graph.GetResource(intermediate1).Request.Lifetime == ResourceLifetime{ .FirstUse = 1, .LastUse = 3 });
+    REQUIRE(graph.GetResource(intermediate2).Request.Lifetime == ResourceLifetime{ .FirstUse = 2, .LastUse = 3 });
 }
 
 TEST_CASE("FrameGraph - Complex chain with multiple reads and writes", "[framegraph][lifetime]") {
@@ -1120,48 +1119,8 @@ TEST_CASE("FrameGraph - Complex chain with multiple reads and writes", "[framegr
 }
 
 // ===========================================================================================
-// Access hooks and barriers
+// Barriers
 // ===========================================================================================
-
-TEST_CASE("FrameGraph - Access hooks fire for every declared access", "[framegraph][barriers]") {
-    GraphFixture fixture;
-    FrameGraph<Backend> &graph = fixture.Graph;
-    MockTextureHandle created;
-
-    struct PassData {
-        MockTextureHandle Resource;
-        PassProbe Probe;
-    };
-
-    graph.AddPass<PassData>(
-        "CreatePass",
-        [&created](FrameGraph<Backend>::Builder &builder, PassData &data) {
-            data.Resource = builder.Create<MockTexture>("TextureWithUsage", MockTextureDescriptor{ 128, 128, "RGBA8" }, ATTACHMENT);
-            created = data.Resource;
-        },
-        [](const PassData &, FrameGraphPassContext<Backend> &) {});
-
-    graph.AddPass<PassData>(
-        "ReadPass",
-        [&created](FrameGraph<Backend>::Builder &builder, PassData &data) {
-            data.Resource = builder.Read(created, SAMPLED);
-            builder.MarkSideEffect();
-        },
-        [](const PassData &, FrameGraphPassContext<Backend> &) {});
-
-    graph.Compile();
-    graph.Execute(fixture.Frame);
-
-    // Both hooks run: a write hook for the producer's implied write, a read hook for the consumer. The old
-    // implementation skipped them whenever the usage equalled a sentinel that was also the default argument,
-    // which meant every call site.
-    REQUIRE(std::ranges::find(fixture.Events(), "PreWrite:layout=" + LayoutID(ImageLayout::ColorAttachment)) != fixture.Events().end());
-    REQUIRE(std::ranges::find(fixture.Events(), "PreRead:layout=" + LayoutID(ImageLayout::ShaderReadOnly)) != fixture.Events().end());
-
-    const MockTexture &texture = graph.GetResource(created);
-    REQUIRE(texture.PreWriteCount == 1);
-    REQUIRE(texture.PreReadCount == 1);
-}
 
 TEST_CASE("FrameGraph - Barriers are batched once per pass", "[framegraph][barriers]") {
     GraphFixture fixture;
@@ -1290,52 +1249,6 @@ TEST_CASE("FrameGraph - Read-modify-write never transitions through undefined", 
     REQUIRE(fixture.BarrierBatches().size() == 2);
     REQUIRE(fixture.BarrierBatches()[0] == "Batch(1):" + Transition(0, ImageLayout::Undefined, ImageLayout::ColorAttachment));
     REQUIRE(fixture.BarrierBatches()[1] == "Batch(1):" + Transition(0, ImageLayout::ColorAttachment, ImageLayout::ColorAttachment));
-
-    // Nor is it an access the resource type hears about: two writes, and no read anywhere in the graph.
-    const MockTexture &texture = graph.GetResource(target);
-
-    REQUIRE(texture.PreWriteCount == 2);
-    REQUIRE(texture.PreReadCount == 0);
-}
-
-TEST_CASE("FrameGraph - A real read alongside a write is still reported", "[framegraph][barriers]") {
-    GraphFixture fixture;
-    FrameGraph<Backend> &graph = fixture.Graph;
-    MockTextureHandle target;
-
-    struct PassData {
-    public:
-        MockTextureHandle Target;
-        PassProbe Probe;
-    };
-
-    graph.AddPass<PassData>(
-        "Produce",
-        [&target](FrameGraph<Backend>::Builder &builder, PassData &data) {
-            data.Target = builder.Create<MockTexture>("Target", MockTextureDescriptor{ 64, 64, "RGBA8" }, ATTACHMENT);
-            target = data.Target;
-        },
-        [](const PassData &, FrameGraphPassContext<Backend> &) {});
-
-    // Declares the read explicitly and then writes. The ordering-only read folds into the declared one, and the
-    // result must stay a real access rather than inheriting the synthetic read's silence.
-    graph.AddPass<PassData>(
-        "ReadThenWrite",
-        [&target](FrameGraph<Backend>::Builder &builder, PassData &data) {
-            (void)builder.Read(target, COMPUTE_READ);
-            data.Target = builder.Write(target, COMPUTE_WRITE);
-            target = data.Target;
-            builder.MarkSideEffect();
-        },
-        [](const PassData &, FrameGraphPassContext<Backend> &) {});
-
-    graph.Compile();
-    graph.Execute(fixture.Frame);
-
-    const MockTexture &texture = graph.GetResource(target);
-
-    REQUIRE(texture.PreReadCount == 1);
-    REQUIRE(texture.PreWriteCount == 2);
 }
 
 TEST_CASE("FrameGraph - A write waits for an identical write", "[framegraph][barriers]") {
@@ -1394,6 +1307,24 @@ TEST_CASE("FrameGraph - Reading and writing one resource in a pass makes one bar
                                                            { VERTEX_READ, BOTH },
                                                        });
     }
+}
+
+TEST_CASE("FrameGraph - A pass on the compute queue can read a resource and then write it", "[framegraph][barriers]") {
+    constexpr ResourceUsage ASYNC_READ{
+        .Stages = PipelineStage::ComputeShader, .Access = AccessFlags::ShaderStorageRead, .Layout = ImageLayout::General, .Queue = QueueType::Compute
+    };
+    constexpr ResourceUsage ASYNC_WRITE{
+        .Stages = PipelineStage::ComputeShader, .Access = AccessFlags::ShaderStorageWrite, .Layout = ImageLayout::General, .Queue = QueueType::Compute
+    };
+    constexpr ResourceUsage ASYNC_BOTH{ .Stages = PipelineStage::ComputeShader,
+                                        .Access = AccessFlags::ShaderStorageRead | AccessFlags::ShaderStorageWrite,
+                                        .Layout = ImageLayout::General,
+                                        .Queue = QueueType::Compute };
+
+    // `Write` also registers a read without a usage, for the order. That one names no queue, so it must not contradict the first read.
+    const std::array passes{ PassUsages{ .Read = ASYNC_READ, .Write = ASYNC_WRITE } };
+
+    REQUIRE(PlanBarriers(ASYNC_WRITE, passes) == std::vector<UsageChange>{ { ResourceUsage{}, ASYNC_WRITE }, { ASYNC_WRITE, ASYNC_BOTH } });
 }
 
 TEST_CASE("FrameGraph - An access without a usage changes nothing", "[framegraph][barriers]") {
@@ -1672,7 +1603,7 @@ TEST_CASE("FrameGraph - Small transients pack into the space a dead large one le
     REQUIRE(report.UnaliasedBytes == BIG_BYTES + 3 * SMALL_BYTES);
 
     // The peak is the large texture alongside the first small one; the two later smalls fit in the bytes the large
-    // texture has released, so they add nothing. Packing per-resource by offset reaches that bound exactly.
+    // texture leaves behind, so they add nothing. Packing per-resource by offset reaches that bound exactly.
     // Handing each concurrently-live resource a region of its own cannot: the later smalls would land in a region
     // already sized to the large texture, and one of them would still need a region of its own on top.
     REQUIRE(report.PeakLiveBytes == BIG_BYTES + SMALL_BYTES);
@@ -1847,7 +1778,7 @@ TEST_CASE("FrameGraph - The plan's offsets reach the backend at acquire time", "
 
     constexpr u64 TEXTURE_BYTES = 256ULL * 256ULL * 4ULL;
 
-    // Stage0's texture is dead by the time Stage2's is acquired, so the two share bytes while Stage1's, which is
+    // Stage0's texture is dead by the time Stage2 runs, so the two share bytes while Stage1's, which is
     // live alongside both, sits above them. Asserting the offsets rather than the totals is what proves the plan
     // reaches the resource type at all.
     REQUIRE(graph.GetResource(first).Placement.IsAliased);
@@ -1955,7 +1886,7 @@ TEST_CASE("FrameGraph - Backends without memory requirements stay out of the pla
 }
 
 // ===========================================================================================
-// Compile / Record / Submit
+// Compile / Execute / RecordParallel
 // ===========================================================================================
 
 namespace {
@@ -1971,9 +1902,6 @@ namespace {
         };
 
         void Acquire(const Descriptor &, const TransientRequest &, const FrameGraphContext<AliasingBackend> &) {
-        }
-
-        void Release(const FrameGraphContext<AliasingBackend> &) {
         }
 
         [[nodiscard]] ResourceMemoryRequirements GetMemoryRequirements(const Descriptor &descriptor, const Device<AliasingBackend> &device) const {
@@ -2122,7 +2050,7 @@ TEST_CASE("FrameGraph - Reset carries no derived state into the next frame", "[f
     REQUIRE(executed == 4);
 }
 
-TEST_CASE("FrameGraph - Record and Submit split runs every pass", "[framegraph][record]") {
+TEST_CASE("FrameGraph - Execute acquires everything and runs every pass", "[framegraph][record]") {
     GraphFixture fixture;
     FrameGraph<Backend> &graph = fixture.Graph;
     std::vector<std::string> executionOrder;
@@ -2160,14 +2088,11 @@ TEST_CASE("FrameGraph - Record and Submit split runs every pass", "[framegraph][
 
     graph.Compile();
 
-    graph.Record(fixture.Frame);
-    graph.Submit(fixture.Frame);
+    graph.Execute(fixture.Frame);
 
     REQUIRE(executionOrder == std::vector<std::string>{ "Produce", "Consume" });
 
-    // In the split form every resource is materialized before recording begins and released by Submit, because
-    // the GPU timeline rather than the record timeline governs when storage can be reused.
-    REQUIRE(fixture.Lifecycle() == std::vector<std::string>{ "Acquire:64x64", "Release:64x64" });
+    REQUIRE(fixture.Acquisitions() == std::vector<std::string>{ "Acquire:64x64" });
 }
 
 TEST_CASE("FrameGraph - Parallel recording runs every pass exactly once", "[framegraph][record]") {
@@ -2214,7 +2139,6 @@ TEST_CASE("FrameGraph - Parallel recording runs every pass exactly once", "[fram
     graph.Compile();
 
     graph.RecordParallel(fixture.Frame);
-    graph.Submit(fixture.Frame);
 
     REQUIRE(executed.load() == PASS_COUNT + 1);
 }

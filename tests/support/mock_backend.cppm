@@ -481,7 +481,7 @@ export namespace Vulkyrie::RendererTests {
         u32 OtherObjectsDestroyed = 0;
 
         /** @brief How many times each command pool was reset, in creation order. One entry per pool rather than one total,
-         * because workers reset their own pools at the same time. */
+         * because threads reset pools at the same time. */
         std::vector<u32> PoolResets;
 
         /** @brief Makes `CreateImage` and `CreateBuffer` fail. */
@@ -496,13 +496,12 @@ export namespace Vulkyrie::RendererTests {
         /** @brief Makes `MockCommandPool::ResetAll` fail. */
         bool FailPoolResets = false;
 
-        /** @brief Returns only the acquire/release events, for lifetime assertions that should not be disturbed by
-         * the access hooks. */
-        [[nodiscard]] std::vector<std::string> Lifecycle() const {
+        /** @brief Returns only the events of resources being acquired. */
+        [[nodiscard]] std::vector<std::string> Acquisitions() const {
             std::vector<std::string> filtered;
 
             for (const std::string &event : Events) {
-                if (event.starts_with("Acquire") || event.starts_with("Release")) {
+                if (event.starts_with("Acquire")) {
                     filtered.push_back(event);
                 }
             }
@@ -825,7 +824,7 @@ export namespace Vulkyrie::RendererTests {
 
     /** @brief A backend that records in parallel and whose command list does nothing.
      *
-     * For benchmarks: `MockBackend` cannot record in parallel, so `RecordParallel` against it degrades to `Record`
+     * For benchmarks: `MockBackend` cannot record in parallel, so `RecordParallel` against it is `Execute`
      * and measures the wrong path entirely; and its command list allocates a string per barrier batch, which buries
      * whatever the graph costs. This one models a backend where the backend's own work is free, so what is left in
      * the measurement is the graph. */

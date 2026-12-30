@@ -24,27 +24,6 @@ namespace Vulkyrie::detail {
         /** @brief Sentinel for "this pass/resource has no position in the execution order". */
         constexpr u32 UNORDERED = std::numeric_limits<u32>::max();
 
-        /** @brief Folds a second access to the same resource within one pass into the first.
-         *
-         * Stage and access masks union. A layout does not: an image is in exactly one layout for the duration of a
-         * pass, so a second access either agrees, names no layout at all, or is a declaration error. Silently
-         * keeping the last one hands the backend a layout that half the pass is not expecting. */
-        void MergeUsage(ResourceUsage &target, const ResourceUsage &addition) {
-            target.Stages |= addition.Stages;
-            target.Access |= addition.Access;
-
-            VASSERT(addition.Queue == target.Queue, "A pass declared two accesses to one resource on different queues; a pass runs on exactly one queue.");
-
-            if (addition.Layout == ImageLayout::Undefined) {
-                return;
-            }
-
-            VASSERT(target.Layout == ImageLayout::Undefined || target.Layout == addition.Layout,
-                    "A pass declared two accesses to one resource in different image layouts; a resource is in one layout per pass.");
-
-            target.Layout = addition.Layout;
-        }
-
         /** @brief Rounds an offset up to the next multiple of a power-of-two alignment. */
         [[nodiscard]] u64 AlignUp(u64 value, u64 alignment) {
             return (value + alignment - 1) & ~(alignment - 1);
@@ -72,7 +51,6 @@ namespace Vulkyrie::detail {
         mCreates.reserve(config.ExpectedResources);
         mReads.reserve(static_cast<size_t>(config.ExpectedResources) * 2);
         mWrites.reserve(config.ExpectedResources);
-        mReleases.reserve(config.ExpectedResources);
         mBarriers.reserve(static_cast<size_t>(config.ExpectedResources) * 2);
         mExecutionOrder.reserve(config.ExpectedPasses);
         mInDegrees.reserve(config.ExpectedPasses);
@@ -81,7 +59,6 @@ namespace Vulkyrie::detail {
         mCullWorklist.reserve(config.ExpectedResources);
         mCurrentUsages.reserve(config.ExpectedResources);
         mPassUsages.reserve(config.ExpectedResources);
-        mReleaseCounts.reserve(config.ExpectedPasses);
         mAliasCandidates.reserve(config.ExpectedResources);
         mAliasPlacements.reserve(config.ExpectedResources);
         mAliasLiveDelta.reserve(config.ExpectedPasses + 1);
@@ -91,6 +68,14 @@ namespace Vulkyrie::detail {
     }
 
     void FrameGraphCore::Reset() {
+        // Past every number of this frame, so that no handle stays valid. Starting over long before the numbers run out keeps 0
+        // unused, and only a handle that is two billion passes old could match again.
+        mImportNumber += static_cast<u32>(mPassNodes.size()) + 1;
+
+        if (mImportNumber > std::numeric_limits<u32>::max() / 2) {
+            mImportNumber = 1;
+        }
+
         // clear() rather than shrinking: every buffer keeps its capacity, which is what makes the next frame
         // allocation-free.
         mPassNodes.clear();
@@ -103,7 +88,6 @@ namespace Vulkyrie::detail {
         mCreates.clear();
         mReads.clear();
         mWrites.clear();
-        mReleases.clear();
         mBarriers.clear();
         mExecutionOrder.clear();
         mInDegrees.clear();
@@ -112,13 +96,15 @@ namespace Vulkyrie::detail {
         mCullWorklist.clear();
         mCurrentUsages.clear();
         mPassUsages.clear();
-        mReleaseCounts.clear();
         mAliasCandidates.clear();
         mAliasPlacements.clear();
         mAliasLiveDelta.clear();
         mAliasPredecessors.clear();
         mAliasPredecessorBegin.clear();
         mAliasPredecessorCount.clear();
+
+        mWasInvalid = IsInvalid();
+        mIsInvalid.store(false, std::memory_order_relaxed);
 
         mAliasingReport = FrameGraphAliasingReport{};
         mCompiled = false;
@@ -144,8 +130,6 @@ namespace Vulkyrie::detail {
     FrameGraphCore::DeclareResource(bool isTransient, StaticString name, FrameGraphPassID producer, const ResourceMemoryRequirements &memory) {
         VE_MEMORY_SCOPE(MemoryTag::Rendering);
 
-        VASSERT(!mCompiled, "FrameGraph resources cannot be declared after Compile(); call Reset() to start a new frame.");
-
         const auto entryID = FrameGraphResourceEntryID{ static_cast<u32>(mEntryStates.size()) };
 
         mEntryStates.push_back(EntryState{ .IsTransient = isTransient });
@@ -159,7 +143,10 @@ namespace Vulkyrie::detail {
             });
         }
 
-        return DeclaredResource{ .EntryID = entryID, .ResourceID = createResourceNode(name, entryID, producer) };
+        const FrameGraphResourceID resourceID = createResourceNode(name, entryID, producer);
+
+        return DeclaredResource{ .EntryID = entryID,
+                                 .Handle = { .ID = resourceID, .DeclaredBy = producer.IsValid() ? GetPassNumber(producer.Get()) : mImportNumber } };
     }
 
     void FrameGraphCore::AssertContiguousRanges([[maybe_unused]] const PassNode &passNode) const {
@@ -202,25 +189,20 @@ namespace Vulkyrie::detail {
         ++passNode.mCreateCount;
     }
 
-    FrameGraphResourceID FrameGraphCore::registerRead(PassNode &passNode, FrameGraphResourceID resourceID, const ResourceUsage &usage, bool orderingOnly) {
+    FrameGraphResourceID FrameGraphCore::registerRead(PassNode &passNode, FrameGraphResourceID resourceID, const ResourceUsage &usage) {
         VE_MEMORY_SCOPE(MemoryTag::Rendering);
-
-        VASSERT(!passCreatesResource(passNode, resourceID), "A pass cannot read a resource it creates in the same pass.");
 
         for (u32 i = 0; i < passNode.mReadCount; ++i) {
             ResourceAccess &access = mReads[passNode.mReadBegin + i];
 
             if (access.Resource == resourceID) {
-                MergeUsage(access.Usage, usage);
-
-                // One real read is enough to make the merged access real, whichever order the two arrived in.
-                access.OrderingOnly = access.OrderingOnly && orderingOnly;
+                mergeUsage(passNode.mPassID, resourceID, access.Usage, usage);
 
                 return resourceID;
             }
         }
 
-        mReads.push_back(ResourceAccess{ .Resource = resourceID, .Usage = usage, .OrderingOnly = orderingOnly });
+        mReads.push_back(ResourceAccess{ .Resource = resourceID, .Usage = usage });
         ++passNode.mReadCount;
 
         return resourceID;
@@ -233,7 +215,7 @@ namespace Vulkyrie::detail {
             ResourceAccess &access = mWrites[passNode.mWriteBegin + i];
 
             if (access.Resource == resourceID) {
-                MergeUsage(access.Usage, usage);
+                mergeUsage(passNode.mPassID, resourceID, access.Usage, usage);
                 return resourceID;
             }
         }
@@ -252,19 +234,62 @@ namespace Vulkyrie::detail {
         return createResourceNode(name, entryID, producer);
     }
 
-    bool FrameGraphCore::isCurrentVersion(FrameGraphResourceID resourceID) const {
-        if (!resourceID.IsValid() || resourceID.Get() >= mResourceNodes.size()) {
+    bool FrameGraphCore::checkUsable(const PassNode &passNode, FrameGraphUntypedHandle handle) const {
+        if (!IsFromThisFrame(handle)) [[unlikely]] {
+            ReportInvalid(std::format("The pass \"{}\" reads or writes a resource through a handle that is empty or from an earlier frame.",
+                                      GetPassName(passNode.mPassID)));
+
             return false;
         }
 
-        const ResourceNode &node = mResourceNodes[resourceID.Get()];
-
         // The latest node for an entry is by definition its current version, so a handle naming any earlier node
         // is stale. `createResourceNode` keeps this up to date for every entry it touches.
-        return mLatestVersionOfEntry[node.mResourceEntryID.Get()] == resourceID;
+        if (mLatestVersionOfEntry[GetEntryID(handle.ID).Get()] != handle.ID) [[unlikely]] {
+            ReportInvalid(std::format("The pass \"{}\" reads or writes an old version of the resource \"{}\". Another pass has written it since, so use the "
+                                      "handle that this `Write` returned.",
+                                      GetPassName(passNode.mPassID),
+                                      GetResourceName(handle.ID)));
+
+            return false;
+        }
+
+        return true;
+    }
+
+    void FrameGraphCore::mergeUsage(FrameGraphPassID passID, FrameGraphResourceID resourceID, ResourceUsage &target, const ResourceUsage &addition) const {
+        // An empty usage says nothing, not even which queue, so it can't contradict the other one.
+        if (ResourceUsage{} == addition) {
+            return;
+        }
+
+        if (ResourceUsage{} == target) {
+            target = addition;
+            return;
+        }
+
+        target.Stages |= addition.Stages;
+        target.Access |= addition.Access;
+
+        if (target.Queue != addition.Queue) [[unlikely]] {
+            ReportInvalid(std::format(
+                "The pass \"{}\" uses the resource \"{}\" on two queues, but a pass runs on one.", GetPassName(passID), GetResourceName(resourceID)));
+        }
+
+        if (ImageLayout::Undefined == target.Layout) {
+            target.Layout = addition.Layout;
+        } else if (ImageLayout::Undefined != addition.Layout && target.Layout != addition.Layout) [[unlikely]] {
+            ReportInvalid(std::format("The pass \"{}\" uses the resource \"{}\" in two image layouts, but an image is in one layout per pass.",
+                                      GetPassName(passID),
+                                      GetResourceName(resourceID)));
+        }
     }
 
     bool FrameGraphCore::passCreatesResource(const PassNode &passNode, FrameGraphResourceID resourceID) const {
+        // Usually another pass produced it, and then nothing is searched.
+        if (mResourceNodes[resourceID.Get()].mProducer != passNode.mPassID) {
+            return false;
+        }
+
         for (u32 i = 0; i < passNode.mCreateCount; ++i) {
             if (mCreates[passNode.mCreateBegin + i] == resourceID) {
                 return true;
@@ -274,30 +299,71 @@ namespace Vulkyrie::detail {
         return false;
     }
 
-    FrameGraphResourceID FrameGraphCore::ReadImpl(PassNode &passNode, FrameGraphResourceID resourceID, const ResourceUsage &usage) {
-        VASSERT(isCurrentVersion(resourceID), "Resource handle is stale: another pass has written this resource since the handle was obtained.");
+    FrameGraphUntypedHandle FrameGraphCore::ReadImpl(PassNode &passNode, FrameGraphUntypedHandle handle, const ResourceUsage &usage) {
+        if (!checkUsable(passNode, handle)) [[unlikely]] {
+            return {};
+        }
 
-        return registerRead(passNode, resourceID, usage, /*orderingOnly=*/false);
+        if (passCreatesResource(passNode, handle.ID)) [[unlikely]] {
+            ReportInvalid(std::format("The pass \"{}\" reads the resource \"{}\", which it creates itself, so there is nothing in it yet.",
+                                      GetPassName(passNode.mPassID),
+                                      GetResourceName(handle.ID)));
+
+            return {};
+        }
+
+        return { .ID = registerRead(passNode, handle.ID, usage), .DeclaredBy = GetPassNumber(passNode.mPassID.Get()) };
     }
 
-    FrameGraphResourceID FrameGraphCore::WriteImpl(PassNode &passNode, FrameGraphResourceID resourceID, const ResourceUsage &usage) {
-        VASSERT(isCurrentVersion(resourceID), "Resource handle is stale: another pass has written this resource since the handle was obtained.");
+    FrameGraphUntypedHandle FrameGraphCore::WriteImpl(PassNode &passNode, FrameGraphUntypedHandle handle, const ResourceUsage &usage) {
+        if (!checkUsable(passNode, handle)) [[unlikely]] {
+            return {};
+        }
 
-        if (!mEntryStates[GetEntryID(resourceID).Get()].IsTransient) {
+        const u32 passNumber = GetPassNumber(passNode.mPassID.Get());
+
+        if (!mEntryStates[GetEntryID(handle.ID).Get()].IsTransient) {
             // An imported resource is observable outside the graph, so writing one is a side effect by definition.
             passNode.MarkSideEffect();
         }
 
-        if (passCreatesResource(passNode, resourceID)) {
-            return RegisterWrite(passNode, resourceID, usage);
+        if (passCreatesResource(passNode, handle.ID)) {
+            return { .ID = RegisterWrite(passNode, handle.ID, usage), .DeclaredBy = passNumber };
         }
 
         // Writing a resource the pass did not create renames it: the pass consumes the current version and
         // produces the next one. That is what forces two passes modifying the same resource into a defined order
         // and makes a stale handle detectable.
-        const FrameGraphResourceID previous = registerRead(passNode, resourceID, ResourceUsage{}, /*orderingOnly=*/true);
+        const FrameGraphResourceID previous = registerRead(passNode, handle.ID, ResourceUsage{});
 
-        return RegisterWrite(passNode, createNextVersion(previous, passNode.GetPassID()), usage);
+        return { .ID = RegisterWrite(passNode, createNextVersion(previous, passNode.GetPassID()), usage), .DeclaredBy = passNumber };
+    }
+
+    // ===========================================================================================
+    // Mistakes
+    // ===========================================================================================
+
+    void FrameGraphCore::ReportInvalid(std::string_view message) const {
+        VASSERT(false, "Invalid frame graph: {}", message);
+
+        // The next frame usually repeats the mistake, and one mistake often causes others.
+        if (!mIsInvalid.exchange(true, std::memory_order_relaxed) && !mWasInvalid) {
+            VERROR("Invalid frame graph: {} No pass is recorded until this is fixed.", message);
+        }
+    }
+
+    void FrameGraphCore::ReportUndeclared(u32 passNumber, FrameGraphUntypedHandle handle) const {
+        const StaticString pass = GetPassName(FrameGraphPassID{ passNumber - GetPassNumber(0) });
+
+        if (IsFromThisFrame(handle)) {
+            ReportInvalid(
+                std::format("The pass \"{}\" uses the resource \"{}\" through a handle that isn't its own. It must declare the resource, and keep the "
+                            "handle that its `Create`, `Read` or `Write` returned.",
+                            pass,
+                            GetResourceName(handle.ID)));
+        } else {
+            ReportInvalid(std::format("The pass \"{}\" uses a handle that is empty or from an earlier frame.", pass));
+        }
     }
 
     // ===========================================================================================
@@ -323,8 +389,7 @@ namespace Vulkyrie::detail {
     void FrameGraphCore::computeReferenceCounts() {
         for (PassNode &pass : mPassNodes) {
             // Creating a resource registers a write for it, so the write list already holds each distinct output
-            // exactly once. Counting "creates" separately is what used to seed 2 for a single `Write(Create(...))`
-            // output and floor the refcount at 1, silently making every such pass uncullable.
+            // exactly once. Counting creates as well would seed 2 for a single output, and the pass could never be culled.
             pass.mLiveOutputCount = pass.mWriteCount;
 
             for (u32 i = 0; i < pass.mReadCount; ++i) {
@@ -452,17 +517,8 @@ namespace Vulkyrie::detail {
 
         if (mExecutionOrder.size() != executableCount) {
             // Not reachable through the Builder - handles only flow forward, so derived edges cannot form a cycle -
-            // but a future graph source could produce one, and silently dropping passes would be worse.
-            VERROR("Frame graph contains a dependency cycle: {} of {} executable passes could not be ordered. Appending them in declaration order.",
-                   executableCount - mExecutionOrder.size(),
-                   executableCount);
-
-            for (u32 passIndex = 0; passIndex < mPassNodes.size(); ++passIndex) {
-                if (mPassNodes[passIndex].ShouldExecute() && mPassNodes[passIndex].mExecutionIndex == UNORDERED) {
-                    mPassNodes[passIndex].mExecutionIndex = static_cast<u32>(mExecutionOrder.size());
-                    mExecutionOrder.push_back(passIndex);
-                }
-            }
+            // but a future graph source could produce one.
+            ReportInvalid(std::format("{} of {} passes depend on each other in a cycle.", executableCount - mExecutionOrder.size(), executableCount));
         }
     }
 
@@ -491,38 +547,6 @@ namespace Vulkyrie::detail {
             for (u32 i = 0; i < pass.mReadCount; ++i) {
                 touch(mReads[pass.mReadBegin + i].Resource, order);
             }
-        }
-
-        // Bucket the releases by last-use position in two linear passes.
-        mReleaseCounts.assign(mExecutionOrder.size(), 0);
-
-        for (const EntryState &state : mEntryStates) {
-            if (state.IsTransient && state.LastUse != UNORDERED) {
-                ++mReleaseCounts[state.LastUse];
-            }
-        }
-
-        u32 running = 0;
-
-        for (u32 order = 0; order < mExecutionOrder.size(); ++order) {
-            PassNode &pass = mPassNodes[mExecutionOrder[order]];
-            pass.mReleaseBegin = running;
-            pass.mReleaseCount = 0;
-            running += mReleaseCounts[order];
-        }
-
-        mReleases.resize(running);
-
-        for (u32 entryIndex = 0; entryIndex < mEntryStates.size(); ++entryIndex) {
-            const EntryState &state = mEntryStates[entryIndex];
-
-            if (!state.IsTransient || state.LastUse == UNORDERED) {
-                continue;
-            }
-
-            PassNode &pass = mPassNodes[mExecutionOrder[state.LastUse]];
-            mReleases[pass.mReleaseBegin + pass.mReleaseCount] = FrameGraphResourceEntryID{ entryIndex };
-            ++pass.mReleaseCount;
         }
     }
 
@@ -735,7 +759,7 @@ namespace Vulkyrie::detail {
             current = desired;
         };
 
-        const auto addUsage = [this](const ResourceAccess &access) {
+        const auto addUsage = [this](FrameGraphPassID passID, const ResourceAccess &access) {
             // Nothing declared, so nothing to wait for. This is every access in a graph without usages, and the read that
             // `Write` registers only for its order. A barrier for one would move the image to `Undefined` and lose its contents.
             if (ResourceUsage{} == access.Usage) {
@@ -748,7 +772,7 @@ namespace Vulkyrie::detail {
             if (existing == mPassUsages.end()) {
                 mPassUsages.emplace_back(entryIndex, access.Usage);
             } else {
-                MergeUsage(existing->second, access.Usage);
+                mergeUsage(passID, access.Resource, existing->second, access.Usage);
             }
         };
 
@@ -760,11 +784,11 @@ namespace Vulkyrie::detail {
             mPassUsages.clear();
 
             for (u32 i = 0; i < pass.mReadCount; ++i) {
-                addUsage(mReads[pass.mReadBegin + i]);
+                addUsage(pass.mPassID, mReads[pass.mReadBegin + i]);
             }
 
             for (u32 i = 0; i < pass.mWriteCount; ++i) {
-                addUsage(mWrites[pass.mWriteBegin + i]);
+                addUsage(pass.mPassID, mWrites[pass.mWriteBegin + i]);
             }
 
             for (const auto &[entryIndex, usage] : mPassUsages) {

@@ -256,34 +256,6 @@ TEST_CASE("FrameGraphTexture - A pass binds the image the pool handed over", "[f
     REQUIRE(boundImageId == 1);
 }
 
-TEST_CASE("FrameGraphTexture - Release clears the handle so a stale bind is visible", "[framegraph][resources]") {
-    ResourceFixture fixture;
-    FrameGraph<Backend> &graph = fixture.Graph;
-
-    TargetHandle target;
-
-    struct PassData {
-        TargetHandle Target;
-        PassProbe Probe;
-    };
-
-    graph.AddPass<PassData>(
-        "Draw",
-        [&target, &fixture](FrameGraph<Backend>::Builder &builder, PassData &data) {
-            data.Target = builder.Create<Texture>("Target", fixture.Target);
-            target = data.Target;
-            builder.MarkSideEffect();
-        },
-        [](const PassData &, FrameGraphPassContext<Backend> &) {});
-
-    graph.Compile();
-    graph.Execute(fixture.Frame);
-
-    // The pool reclaims in bulk at frame end, so releasing hands nothing back - but the resource drops its handle,
-    // which is what turns a use-after-release into an obvious zero rather than a bind of whatever took the image.
-    REQUIRE(graph.GetResource(target).Image().Id == 0);
-}
-
 TEST_CASE("FrameGraphTexture - A barrier names the pooled image", "[framegraph][barriers][resources]") {
     // Entries count from 0 and pooled images from 1, and the last texture gets the first one's image back. So a
     // barrier that named its entry would print another number for every one of these.
@@ -625,10 +597,11 @@ TEST_CASE("FrameGraph - A capturing pass body is not a pass body", "[framegraph]
 
 TEST_CASE("FrameGraph - A pass cannot drive a resource's lifetime", "[framegraph][typing]") {
     // Both halves of the door being shut. There is no mutable resource accessor to reach at all, and what a pass
-    // does get is a const reference, through which the non-const lifetime hooks are unreachable.
+    // does get is a const reference, through which the non-const `Acquire` is unreachable.
     STATIC_REQUIRE(std::is_same_v<decltype(std::declval<const FrameGraphResources<Backend> &>().Get(std::declval<TargetHandle>())), const Texture &>);
     STATIC_REQUIRE(std::is_same_v<decltype(std::declval<FrameGraph<Backend> &>().GetResource(std::declval<TargetHandle>())), const Texture &>);
-    STATIC_REQUIRE_FALSE(LifetimeReachableThroughConst<Texture, Backend>);
+    STATIC_REQUIRE(Acquirable<Texture, Backend>);
+    STATIC_REQUIRE_FALSE(Acquirable<const Texture, Backend>);
 }
 
 TEST_CASE("TransientRegistry - A frame costs no descriptor queries at all", "[framegraph][resources]") {

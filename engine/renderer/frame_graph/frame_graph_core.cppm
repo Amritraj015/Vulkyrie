@@ -24,7 +24,7 @@ namespace Vulkyrie {
 
         /** @brief Everything `Compile` needs to know about one resource entry, with none of the type erasure.
          *
-         * Split out of the entry itself so the compile walks scan a packed 24-byte POD instead of dragging six
+         * Split out of the entry itself so the compile walks scan a packed 24-byte POD instead of dragging
          * trampoline pointers through cache for data they never read - and, more importantly, so the whole compile
          * pipeline can stay non-template while the resource objects it plans for are backend-typed. */
         struct EntryState final {
@@ -32,8 +32,7 @@ namespace Vulkyrie {
              * Together with `LastUse` this is the interval the aliasing allocator packs. */
             u32 FirstUse = std::numeric_limits<u32>::max();
 
-            /** @brief Execution-order position of the last pass that touches this resource, or `~0U` if unused.
-             * The resource is released after that pass. */
+            /** @brief Execution-order position of the last pass that touches this resource, or `~0U` if unused. */
             u32 LastUse = std::numeric_limits<u32>::max();
 
             /** @brief Offset the byte-packing aliasing plan assigned; meaningful only when `IsAliased` is set. */
@@ -68,10 +67,10 @@ namespace Vulkyrie {
          * Not a public API. `FrameGraph<B>` owns one of these and is the only thing that talks to it. */
         class FrameGraphCore final {
         public:
-            /** @brief One newly declared resource: the entry backing it and its first version node. */
+            /** @brief One newly declared resource: the entry backing it and a handle to its first version. */
             struct DeclaredResource final {
                 FrameGraphResourceEntryID EntryID{};
-                FrameGraphResourceID ResourceID{};
+                FrameGraphUntypedHandle Handle{};
             };
 
             explicit FrameGraphCore(const FrameGraphConfig &config);
@@ -100,11 +99,19 @@ namespace Vulkyrie {
             /** @brief Records a write, merging into an existing access if the pass already writes the resource. */
             FrameGraphResourceID RegisterWrite(PassNode &passNode, FrameGraphResourceID resourceID, const ResourceUsage &usage);
 
-            /** @brief Registers a read for a pass, asserting the handle is not stale. */
-            [[nodiscard]] FrameGraphResourceID ReadImpl(PassNode &passNode, FrameGraphResourceID resourceID, const ResourceUsage &usage);
+            /** @brief Registers a read for a pass.
+             * @param passNode The pass that reads.
+             * @param handle The resource to read.
+             * @param usage How the pass reads it.
+             * @returns The pass's own handle to the resource. Empty if the pass can't read it, which makes the graph invalid. */
+            [[nodiscard]] FrameGraphUntypedHandle ReadImpl(PassNode &passNode, FrameGraphUntypedHandle handle, const ResourceUsage &usage);
 
-            /** @brief Registers a write for a pass, renaming the resource when the pass did not create it. */
-            [[nodiscard]] FrameGraphResourceID WriteImpl(PassNode &passNode, FrameGraphResourceID resourceID, const ResourceUsage &usage);
+            /** @brief Registers a write for a pass, renaming the resource when the pass did not create it.
+             * @param passNode The pass that writes.
+             * @param handle The resource to write.
+             * @param usage How the pass writes it.
+             * @returns The pass's own handle to the new version. Empty if the pass can't write it, which makes the graph invalid. */
+            [[nodiscard]] FrameGraphUntypedHandle WriteImpl(PassNode &passNode, FrameGraphUntypedHandle handle, const ResourceUsage &usage);
 
             // --- Compilation ----------------------------------------------------------------------------------
 
@@ -113,6 +120,37 @@ namespace Vulkyrie {
 
             /** @brief Returns the graph to empty while keeping every buffer's capacity. */
             void Reset();
+
+            // --- Mistakes -------------------------------------------------------------------------------------
+
+            /** @brief Reports a mistake in how the graph is used. A Debug build stops here. A Release build marks the graph invalid
+             * until `Reset`, and logs only the first mistake of several invalid frames in a row. Several threads may call it at once.
+             * @param message What is wrong, as a whole sentence that names the pass and the resource. */
+            void ReportInvalid(std::string_view message) const;
+
+            /** @brief Reports a pass that uses a handle that isn't its own.
+             * @param passNumber The number of the pass, from `GetPassNumber`.
+             * @param handle The handle it used. */
+            void ReportUndeclared(u32 passNumber, FrameGraphUntypedHandle handle) const;
+
+            /** @brief Returns whether a mistake was reported since the last `Reset`. Nothing from such a graph may reach the GPU. */
+            [[nodiscard]] VE_INLINE bool IsInvalid() const noexcept {
+                return mIsInvalid.load(std::memory_order_relaxed);
+            }
+
+            /** @brief Returns the number that every handle declared by a pass carries.
+             * @param passIndex The pass to look up. */
+            [[nodiscard]] VE_INLINE u32 GetPassNumber(u32 passIndex) const noexcept {
+                return mImportNumber + 1 + passIndex;
+            }
+
+            /** @brief Returns whether a handle refers to a resource of this frame. False for an empty one, and for one that was kept
+             * from an earlier frame.
+             * @param handle The handle to check. */
+            [[nodiscard]] VE_INLINE bool IsFromThisFrame(FrameGraphUntypedHandle handle) const noexcept {
+                // Smaller numbers wrap around, so this checks both ends. The id is checked for a handle of another graph.
+                return handle.DeclaredBy - mImportNumber <= mPassNodes.size() && handle.ID.Get() < mResourceNodes.size();
+            }
 
             // --- Queries --------------------------------------------------------------------------------------
 
@@ -183,14 +221,7 @@ namespace Vulkyrie {
                 return { mWrites.data() + pass.mWriteBegin, pass.mWriteCount };
             }
 
-            /** @brief Returns the entries released after one pass. */
-            [[nodiscard]] VE_INLINE std::span<const FrameGraphResourceEntryID> GetReleases(u32 passIndex) const {
-                const PassNode &pass = mPassNodes[passIndex];
-
-                return { mReleases.data() + pass.mReleaseBegin, pass.mReleaseCount };
-            }
-
-            /** @brief Returns the transitions to emit before one pass. */
+            /** @brief Returns the barriers to emit before one pass. */
             [[nodiscard]] VE_INLINE std::span<const ResourceBarrier> GetBarriers(u32 passIndex) const {
                 const PassNode &pass = mPassNodes[passIndex];
 
@@ -221,6 +252,14 @@ namespace Vulkyrie {
                 return mResourceNames[resourceID.Get()];
             }
 
+            /** @brief Returns the name a resource was declared with, whichever version is meant.
+             * @param entryID The resource to look up. */
+            [[nodiscard]] VE_INLINE StaticString GetEntryName(FrameGraphResourceEntryID entryID) const {
+                VASSERT(entryID.IsValid() && entryID.Get() < mLatestVersionOfEntry.size(), "Resource entry ID is out of range.");
+
+                return GetResourceName(mLatestVersionOfEntry[entryID.Get()]);
+            }
+
             /** @brief Returns what to ask the transient pool for on behalf of an entry. Only valid after `Compile`.
              * @param entryID The entry to look up.
              * @returns When the entry is in use, and what its last pass does with it. */
@@ -243,18 +282,29 @@ namespace Vulkyrie {
             [[nodiscard]] FrameGraphResourceID createResourceNode(StaticString name, FrameGraphResourceEntryID entryID, FrameGraphPassID producer);
 
             /** @brief Records a read, merging into an existing access if the pass already reads the resource.
-             * @param orderingOnly Whether the read exists only to order two passes and describes no GPU work; see
-             * `ResourceAccess::OrderingOnly`. */
-            FrameGraphResourceID registerRead(PassNode &passNode, FrameGraphResourceID resourceID, const ResourceUsage &usage, bool orderingOnly);
+             * @param usage Empty for a read that only orders two passes. */
+            FrameGraphResourceID registerRead(PassNode &passNode, FrameGraphResourceID resourceID, const ResourceUsage &usage);
 
             /** @brief Produces the next version of a resource, so two passes writing it are forced into an order. */
             [[nodiscard]] FrameGraphResourceID createNextVersion(FrameGraphResourceID resourceID, FrameGraphPassID producer);
 
-            /** @brief Checks that a handle refers to the current version of its resource. */
-            [[nodiscard]] bool isCurrentVersion(FrameGraphResourceID resourceID) const;
+            /** @brief Checks that a pass can read or write a resource through a handle, and reports why not.
+             * @param passNode The pass that uses the handle.
+             * @param handle The handle it got. Only one to the current version of a resource in this frame is usable. */
+            [[nodiscard]] bool checkUsable(const PassNode &passNode, FrameGraphUntypedHandle handle) const;
 
             /** @brief Returns whether a pass creates the given resource, scanning only that pass's create range. */
             [[nodiscard]] bool passCreatesResource(const PassNode &passNode, FrameGraphResourceID resourceID) const;
+
+            /** @brief Folds a second access to the same resource within one pass into the first, and reports a contradiction.
+             *
+             * Stage and access masks union. A queue and a layout do not: a pass runs on one queue, and an image is in exactly one
+             * layout for the duration of a pass. So a second access either agrees, names no layout at all, or is a mistake.
+             * @param passID The pass, for the report.
+             * @param resourceID The resource, for the report.
+             * @param target The first access, which receives the union.
+             * @param addition The second access. */
+            void mergeUsage(FrameGraphPassID passID, FrameGraphResourceID resourceID, ResourceUsage &target, const ResourceUsage &addition) const;
 
             void computeReferenceCounts();
             void cullUnreferencedPasses();
@@ -303,10 +353,7 @@ namespace Vulkyrie {
             /** @brief What each pass writes, as the range `PassNode::mWriteBegin` names. */
             std::vector<ResourceAccess> mWrites;
 
-            /** @brief Entries released after each pass, as the range `PassNode::mReleaseBegin` names. From `Compile`. */
-            std::vector<FrameGraphResourceEntryID> mReleases;
-
-            /** @brief Transitions to emit before each pass, as the range `PassNode::mBarrierBegin` names. From `Compile`. */
+            /** @brief Barriers to emit before each pass, as the range `PassNode::mBarrierBegin` names. From `Compile`. */
             std::vector<ResourceBarrier> mBarriers;
 
             /** @brief The surviving passes in the order they run, as indices into `mPassNodes`. */
@@ -331,9 +378,6 @@ namespace Vulkyrie {
             /** @brief Barriers: the entries the current pass uses and everything it does with each, one element per entry. */
             std::vector<std::pair<u32, ResourceUsage>> mPassUsages;
 
-            /** @brief Lifetimes: how many entries die at each execution position, which the release ranges prefix-sum. */
-            std::vector<u32> mReleaseCounts;
-
             /** @brief The newest version node of each entry, indexed by entry. Links versions as they are declared,
              * and is what makes a stale handle a mismatch rather than a search. */
             std::vector<FrameGraphResourceID> mLatestVersionOfEntry;
@@ -356,14 +400,23 @@ namespace Vulkyrie {
             std::vector<u32> mAliasPredecessorBegin;
             std::vector<u32> mAliasPredecessorCount;
 
-            /** @brief Names, in side arrays because the compile and execute walks never read them. */
+            /** @brief Names, in side arrays because compiling and recording never read them. */
             std::vector<StaticString> mPassNames;
             std::vector<StaticString> mResourceNames;
 
             FrameGraphAliasingReport mAliasingReport;
 
+            /** @brief The number that this frame's imports carry. Its passes have the ones after it. Never 0, which means empty. */
+            u32 mImportNumber = 1;
+
             bool mCompiled = false;
             bool mInSetup = false;
+
+            /** @brief Whether the frame before was invalid, so that a mistake repeated every frame is logged once. */
+            bool mWasInvalid = false;
+
+            /** @brief Atomic, and writable through a const graph, because passes that are recorded at the same time report through one. */
+            mutable std::atomic<bool> mIsInvalid = false;
         };
 
     } // namespace detail

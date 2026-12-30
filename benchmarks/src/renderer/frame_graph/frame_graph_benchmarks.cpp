@@ -28,7 +28,7 @@ using namespace Vulkyrie;
 
 namespace {
 
-    // Not MockBackend: that one cannot record in parallel, so RecordParallel against it degrades to Record, and
+    // Not MockBackend: that one cannot record in parallel, so RecordParallel against it is Execute, and
     // its command list allocates a string per barrier batch - which would make these rows a measurement of the mock
     // rather than of the graph.
     using Backend = RendererTests::MockParallelBackend;
@@ -44,9 +44,6 @@ namespace {
         };
 
         void Acquire(const Descriptor &, const TransientRequest &, const FrameGraphContext<Backend> &) {
-        }
-
-        void Release(const FrameGraphContext<Backend> &) {
         }
 
         void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<Backend> &batch) const {
@@ -82,8 +79,7 @@ namespace {
         };
         Device<Backend> Dev{ Info };
 
-        // One command list per worker, because RecordParallel asserts there are at least as many as the job system
-        // has workers - two passes sharing a list would race.
+        // One command list per worker, so RecordParallel splits the graph over all of them.
         FrameContext<Backend> Frame{ Dev.Context(), 0, JobSystem::WorkerCount(), 0 };
         FrameGraphContext<Backend> Context{ Dev, Frame };
 
@@ -176,6 +172,41 @@ namespace {
                 builder.MarkSideEffect();
             },
             &BumpSink<SinkPassData>);
+    }
+
+    /** @brief Pass data for a body that looks up everything its pass uses, like a real pass that binds it. */
+    struct LookupPassData {
+    public:
+        std::array<BenchTextureHandle, READS_PER_PASS + 1> Textures;
+        u64 *Sink = nullptr;
+    };
+
+    /** @brief Declares passes that each create a texture, sample earlier ones, and look all of them up while recording.
+     * @param graph The graph to populate.
+     * @param sink Accumulator the pass bodies write to, keeping the lookups from being optimized away. */
+    void DeclareLookupGraph(FrameGraph<Backend> &graph, u64 &sink) {
+        std::array<BenchTextureHandle, READS_PER_PASS> previous{};
+
+        for (u32 pass = 0; pass < PASS_COUNT; ++pass) {
+            graph.AddPass<LookupPassData>(
+                "Lookup",
+                [&](FrameGraph<Backend>::Builder &builder, LookupPassData &data) {
+                    data.Textures.fill(builder.Create<BenchTexture>("Target", BenchTexture::Descriptor{ 1920, 1080 }, RENDER_TARGET));
+                    data.Sink = &sink;
+
+                    for (u32 read = 0; read < std::min(pass, READS_PER_PASS); ++read) {
+                        data.Textures[read + 1] = builder.Read(previous[read], SAMPLED);
+                    }
+
+                    previous[pass % READS_PER_PASS] = data.Textures[0];
+                    builder.MarkSideEffect();
+                },
+                [](const LookupPassData &data, FrameGraphPassContext<Backend> &context) {
+                    for (const BenchTextureHandle texture : data.Textures) {
+                        *data.Sink += reinterpret_cast<std::uintptr_t>(&context.Resources.Get(texture));
+                    }
+                });
+        }
     }
 
     /** @brief Declares a graph where half the passes feed the present chain and half are dead ends, so the cull
@@ -421,24 +452,22 @@ TEST_CASE("Frame graph execution", "[framegraph]") {
         });
     };
 
-    BENCHMARK_ADVANCED("Record + Submit (serial)")(Catch::Benchmark::Chronometer meter) {
+    BENCHMARK_ADVANCED("Execute 40 passes that look up 3 resources each")(Catch::Benchmark::Chronometer meter) {
         BenchDevice device;
-        FrameGraph<Backend> graph{ device.Dev, FrameGraphConfig{ .ExpectedPasses = 64, .ExpectedResources = 128, .InitialArenaBytes = 64 * 1024 } };
+        FrameGraph<Backend> graph{ device.Dev };
         u64 sink = 0;
-
-        DeclareSyntheticGraph(graph, sink);
+        DeclareLookupGraph(graph, sink);
         graph.Compile();
 
-        meter.measure([&graph, &sink, &device] {
-            graph.Record(device.Frame);
-            graph.Submit(device.Frame);
+        meter.measure([&graph, &device, &sink] {
+            graph.Execute(device.Frame);
             return sink;
         });
     };
 
-    BENCHMARK_ADVANCED("Record + Submit (parallel)")(Catch::Benchmark::Chronometer meter) {
+    BENCHMARK_ADVANCED("RecordParallel 41 passes")(Catch::Benchmark::Chronometer meter) {
         // The pass bodies here are deliberately tiny, so this row mostly reports the fan-out overhead rather than
-        // a speed-up. It is the baseline the number to beat once passes record real command buffers.
+        // a speed-up. It is the number to beat once passes record real command buffers.
         BenchDevice device;
         FrameGraph<Backend> graph{ device.Dev, FrameGraphConfig{ .ExpectedPasses = 64, .ExpectedResources = 128, .InitialArenaBytes = 64 * 1024 } };
         std::atomic<u64> sink{ 0 };
@@ -484,7 +513,6 @@ TEST_CASE("Frame graph execution", "[framegraph]") {
 
         meter.measure([&graph, &sink, &device] {
             graph.RecordParallel(device.Frame);
-            graph.Submit(device.Frame);
             return sink.load(std::memory_order_relaxed);
         });
     };

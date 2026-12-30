@@ -41,7 +41,12 @@ A green build proves the templates compile, not that anything renders: run the s
 
 - `FrameGraph<B>` is the template. The part that doesn't depend on the backend (culling, ordering, lifetimes, memory sharing,
   barriers) is `detail::FrameGraphCore`, private, compiled once in `frame_graph_core.cpp`. Put new backend-neutral logic there.
-- Graph-owned resources are **acquired from and released to** `TransientPool<B>`, never created or destroyed directly.
+- Graph-owned resources are **acquired from** `TransientPool<B>`, never created or destroyed directly. Nothing gives them back: the
+  pool takes everything back in `ResetFrame`.
 - Pass execute functions **must not capture**: they convert to plain function pointers.
+- A pass uses the handle that **its own** `Create`, `Read` or `Write` returned, never the one it was given. The graph reports any
+  other one.
+- A wrong graph is reported with `FrameGraphCore::ReportInvalid`, not with an assert: Debug stops there, and Release logs it and
+  records nothing for that frame.
 
 Use the frame graph and the job system as they are; both have their own documents in `docs/`.

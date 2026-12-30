@@ -140,6 +140,8 @@ of every barrier.
 
 ### 10. Parallel recording puts barriers last
 
+**Status: fixed**, 2026-12-30.
+
 **Where:** `FrameGraph::Submit` (`frame_graph.cppm`) emits every pass's barriers into worker 0's list after all bodies
 have recorded, and `Execute` is the only path that interleaves them. `RecordParallel` also puts the passes in the wrong
 order: each thread records whichever passes the job system gives it into its own list, and the lists are submitted by

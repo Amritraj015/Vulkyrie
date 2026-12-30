@@ -33,33 +33,47 @@ export namespace Vulkyrie {
     static_assert(std::is_trivially_copyable_v<FrameGraphResourceID>, "FrameGraphResourceID must be trivially copyable.");
     static_assert(std::is_trivially_copyable_v<FrameGraphResourceEntryID>, "FrameGraphResourceEntryID must be trivially copyable.");
 
-    /** @brief A resource handle carrying the type it was created with, so a buffer handle cannot be passed where a
-     * texture is expected and `FrameGraphResources::Get` cannot reinterpret the wrong type.
-     *
-     * `TResource` is phantom, so the handle is exactly one `u32`. The templates stop at the API boundary -
-     * `Builder::Read`/`Write` strip the handle down to a `FrameGraphResourceID` and tail-call a non-template
-     * implementation - so nothing is instantiated per resource type beyond the trivial wrappers.
-     *
-     * @tparam TResource The resource type this handle refers to. Deliberately unconstrained so the handle stays
-     * usable with an incomplete type; `FrameGraphResourceType` is applied at the methods that touch the type. */
-    template <typename TResource> struct FrameGraphHandle final {
+    /** @brief What a resource handle holds, without the resource's type. */
+    struct FrameGraphUntypedHandle {
     public:
-        /** @brief The untyped resource node this handle refers to. */
+        /** @brief The version of the resource this handle refers to. */
         FrameGraphResourceID ID{};
+
+        /** @brief The number of the pass whose `Builder` returned this handle, or the number that the frame's imports share if
+         * `Import` did. 0 if empty.
+         *
+         * Numbers are only repeated after about two billion passes. So one comparison tells whether a pass may use the handle, also
+         * for a handle that was kept from an earlier frame. */
+        u32 DeclaredBy = 0;
 
         /** @brief Checks whether the handle refers to a resource rather than being default-constructed. */
         [[nodiscard]] VE_INLINE constexpr bool IsValid() const noexcept {
             return ID.IsValid();
         }
+    };
 
-        friend constexpr bool operator==(FrameGraphHandle, FrameGraphHandle) = default;
+    /** @brief A resource handle carrying the type it was created with, so a buffer handle cannot be passed where a
+     * texture is expected and `FrameGraphResources::Get` cannot reinterpret the wrong type.
+     *
+     * `TResource` is phantom, so the type costs nothing. The templates stop at the API boundary - `Builder::Read`/`Write`
+     * strip the handle down to a `FrameGraphUntypedHandle` and tail-call a non-template implementation - so nothing is
+     * instantiated per resource type beyond the trivial wrappers.
+     *
+     * @tparam TResource The resource type this handle refers to. Deliberately unconstrained so the handle stays
+     * usable with an incomplete type; `FrameGraphResourceType` is applied at the methods that touch the type. */
+    template <typename TResource> struct FrameGraphHandle final : FrameGraphUntypedHandle {
+    public:
+        /** @brief Whether both refer to the same version of a resource, whichever pass declared them. */
+        friend constexpr bool operator==(FrameGraphHandle lhs, FrameGraphHandle rhs) noexcept {
+            return lhs.ID == rhs.ID;
+        }
     };
 
     /** @brief Incomplete probe type used only to assert the phantom parameter costs nothing. */
     struct FrameGraphHandleSizeProbe;
 
-    static_assert(sizeof(FrameGraphHandle<FrameGraphHandleSizeProbe>) == sizeof(u32),
-                  "FrameGraphHandle must be exactly one u32 - the resource parameter is phantom.");
+    static_assert(sizeof(FrameGraphHandle<FrameGraphHandleSizeProbe>) == 2 * sizeof(u32),
+                  "FrameGraphHandle must be exactly two u32s - the resource parameter is phantom.");
     static_assert(std::is_trivially_copyable_v<FrameGraphHandle<FrameGraphHandleSizeProbe>>, "FrameGraphHandle must be trivially copyable.");
 
 } // namespace Vulkyrie
@@ -98,17 +112,10 @@ export namespace Vulkyrie {
     struct ResourceAccess {
     public:
         FrameGraphResourceID Resource{};
-        ResourceUsage Usage{};
 
-        /** @brief Whether this access exists only to order passes, and describes no work the GPU does.
-         *
-         * Writing a resource the pass did not create registers a read of the previous version, which is what forces
-         * the two writers into an order. That read is bookkeeping: no stage of the pass actually reads the
-         * resource, and the usage attached to it is empty. Barrier generation and the resource types' access hooks
-         * both skip it - treating it as a real access transitions the resource to a null state and then back, which
-         * on an explicit API means transitioning *from* undefined and discarding what the pass was about to
-         * modify. Culling and lifetimes still count it, because the ordering edge is real. */
-        bool OrderingOnly = false;
+        /** @brief What the pass does with the resource. Empty if the pass didn't say, and for the read that writing a resource adds
+         * to order the two writers. An empty usage plans no barrier, but still counts for culling and lifetimes. */
+        ResourceUsage Usage{};
 
         friend constexpr bool operator==(const ResourceAccess &, const ResourceAccess &) = default;
     };

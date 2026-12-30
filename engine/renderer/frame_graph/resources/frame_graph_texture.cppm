@@ -19,8 +19,8 @@ export namespace Vulkyrie {
 
     /** @brief A texture the frame graph owns for the duration of a frame, backed by `TransientPool`.
      *
-     * Acquire and release rather than create and destroy: the pool hands out `B::Image` objects it already has and
-     * reclaims them all at frame end, so nothing here builds or tears down a GPU resource per frame. A texture
+     * Acquired rather than created: the pool hands out `B::Image` objects it already has and takes them all back in
+     * `ResetFrame`, so nothing here builds or tears down a GPU resource per frame. A texture
      * whose lifetime is disjoint from another same-descriptor texture's is handed the same underlying image, which
      * is the reuse the graph's compiled lifetimes exist to enable.
      *
@@ -61,20 +61,6 @@ export namespace Vulkyrie {
             mRequiresDiscard = acquisition.RequiresDiscard;
         }
 
-        /** @brief Returns the image to the pool.
-         *
-         * The pool reclaims in bulk at `ResetFrame`, so there is nothing to hand back here. Clearing the handle is
-         * the point: it turns a pass that binds a released texture into a Debug assertion instead of a stale bind
-         * that renders into whatever took the image over.
-         * @param context The frame context, unused. */
-        void Release(const FrameGraphContext<B> &context) {
-            (void)context;
-
-            mImage = typename B::Image{};
-            mLastUsage = ResourceUsage{};
-            mRequiresDiscard = true;
-        }
-
         /** @brief Adds this texture's barrier to the pass's batch.
          * @param barrier The planned barrier.
          * @param batch Receives it, naming the real image. */
@@ -111,9 +97,8 @@ export namespace Vulkyrie {
             return mImage;
         }
 
-        /** @brief Whether the contents must be treated as undefined - the image is either brand new or was last
-         * used by something else. A pass that fully overwrites the texture can ignore this; one that blends into
-         * it must not. */
+        /** @brief Whether the image holds old pixels: another texture's, or its own from an earlier frame. False only if the
+         * pool just created it. A pass that fully overwrites the texture can ignore this; one that blends into it must not. */
         [[nodiscard]] VE_INLINE bool RequiresDiscard() const noexcept {
             return mRequiresDiscard;
         }

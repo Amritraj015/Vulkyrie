@@ -5,7 +5,7 @@ import vulkyrie.rhi.backend_concepts;
 import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.common.frame_context;
 import vulkyrie.rhi.barrier_types;
-import vulkyrie.core.types;
+import vulkyrie.jobs.job;
 
 export namespace Vulkyrie {
 
@@ -13,7 +13,7 @@ export namespace Vulkyrie {
     // frame_graph_resources -> resource_entry -> frame_graph_concepts -> this partition.
     template <RendererBackend B> class FrameGraphResources;
 
-    /** @brief What acquiring and releasing a frame graph resource needs: the device that owns the transient pool,
+    /** @brief What acquiring a frame graph resource needs: the device that owns the transient pool,
      * and the frame the resources belong to.
      *
      * Deliberately carries no command list. Materializing a resource must not be able to record commands - that is
@@ -26,15 +26,15 @@ export namespace Vulkyrie {
         /** @brief The device owning the transient pool resources are acquired from. */
         Vulkyrie::Device<B> &Device;
 
-        /** @brief The frame in flight this graph is being executed for. */
+        /** @brief The frame in flight the graph is recorded into. */
         Vulkyrie::FrameContext<B> &Frame;
     };
 
-    /** @brief What one pass's execute function receives: the device, the resources it declared, the command list
-     * it records into, and which worker is doing the recording.
+    /** @brief What one pass's execute function receives: the device, the resources it declared, and the command list
+     * it records into.
      *
-     * Built per pass by the graph rather than passed in, because under `RecordParallel` each worker records into
-     * its own command list - a single list shared by the frame would be a data race by construction.
+     * Under `RecordParallel` several of these exist at once, each with its own command list. Memory that a pass needs per thread is
+     * indexed by `JobSystem::CurrentWorkerIndex()`.
      *
      * @tparam B The renderer backend trait struct. */
     template <RendererBackend B> struct FrameGraphPassContext final {
@@ -48,16 +48,12 @@ export namespace Vulkyrie {
 
         /** @brief The command list this pass records into. Owned by the frame, not by the pass. */
         typename B::CommandList &Commands;
-
-        /** @brief Which worker is recording this pass; always zero outside `RecordParallel`. Anything a pass needs
-         * to allocate while recording must be partitioned by this index. */
-        u32 WorkerIndex = 0;
     };
 
     /** @brief The barriers of one pass, naming real images and buffers. Reused from pass to pass: emptying a list keeps its
-     * memory.
+     * memory. Aligned, because threads that record at the same time fill neighbors in one array.
      * @tparam B The renderer backend trait struct. */
-    template <typename B> struct BarrierBatch final {
+    template <typename B> struct alignas(VE_CACHE_LINE_SIZE) BarrierBatch final {
         std::vector<ImageBarrier<typename B::Image>> ImageBarriers{};
         std::vector<BufferBarrier<typename B::Buffer>> BufferBarriers{};
 

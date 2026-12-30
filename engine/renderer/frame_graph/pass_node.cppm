@@ -81,10 +81,6 @@ export namespace Vulkyrie {
         u32 mWriteBegin = 0;
         u32 mWriteCount = 0;
 
-        /** @brief Range into the graph's release array, filled by `Compile`. */
-        u32 mReleaseBegin = 0;
-        u32 mReleaseCount = 0;
-
         /** @brief Range into the graph's barrier array, filled by `Compile`. */
         u32 mBarrierBegin = 0;
         u32 mBarrierCount = 0;
@@ -98,10 +94,10 @@ export namespace Vulkyrie {
 
     static_assert(std::is_move_assignable_v<PassNode>, "PassNode must be move-assignable so the graph can reuse its node array across frames.");
 
-    // 56 bytes: fourteen u32s of ranges and counters, and a flag. The pass's payload and dispatch pointers live in
+    // 48 bytes: eleven u32s of ranges and counters, and a flag. The pass's payload and dispatch pointers live in
     // the typed facade rather than here, because the topology walks never read them; names live in a side array for
-    // the same reason, being debug-only data that `Compile` and `Execute` never touch. Growing past this should be
+    // the same reason, being debug-only data that compiling and recording never touch. Growing past this should be
     // a deliberate decision, not a side effect of adding a field.
-    static_assert(sizeof(PassNode) <= 56, "PassNode exceeded its 56-byte budget; see the note above before raising it.");
+    static_assert(sizeof(PassNode) <= 48, "PassNode exceeded its 48-byte budget; see the note above before raising it.");
 
 } // namespace Vulkyrie
