@@ -101,7 +101,7 @@ export namespace Vulkyrie {
              * @returns A typed handle to the new resource. */
             template <FrameGraphResourceType<B> T>
             [[nodiscard]] FrameGraphHandle<T> Create(StaticString name, const typename T::Descriptor &descriptor, const ResourceUsage &usage = {}) {
-                const FrameGraphUntypedHandle handle = mFrameGraph.template declareResource<T>(true, name, descriptor, T{}, mPassNode.GetPassID());
+                const FrameGraphUntypedHandle handle = mFrameGraph.template declareTransient<T>(name, descriptor, mPassNode.GetPassID());
 
                 mFrameGraph.mCore.RegisterCreate(mPassNode, handle.ID);
                 (void)mFrameGraph.mCore.RegisterWrite(mPassNode, handle.ID, usage);
@@ -229,18 +229,28 @@ export namespace Vulkyrie {
 
         /** @brief Brings an externally owned resource into the graph. The graph will schedule around it but never
          * acquire it, and any pass that writes it is automatically treated as having side effects.
+         * `GetDescriptor` returns an empty descriptor for it.
          * @tparam T The resource type.
          * @param name A human-readable identifier. Must be a string literal; see `AddPass` for names that vary.
-         * @param descriptor The descriptor describing the resource.
          * @param resource The existing resource object, moved into the graph.
+         * @param state How the resource arrives, and how the graph must leave it.
          * @returns A typed handle to the imported resource. Empty after `Compile`, when it's too late to import anything. */
-        template <FrameGraphResourceType<B> T> FrameGraphHandle<T> Import(StaticString name, const typename T::Descriptor &descriptor, T &&resource) {
+        template <FrameGraphResourceType<B> T> [[nodiscard]] FrameGraphHandle<T> Import(StaticString name, T &&resource, const ImportState &state) {
+            VE_MEMORY_SCOPE(MemoryTag::Rendering);
+
             if (mCore.IsCompiled()) [[unlikely]] {
                 mCore.ReportInvalid(std::format("The resource \"{}\" was imported after `Compile`.", name));
                 return {};
             }
 
-            return FrameGraphHandle<T>{ declareResource<T>(false, name, descriptor, std::forward<T>(resource), FrameGraphPassID{}) };
+            auto *storage = mArena.template Emplace<FrameGraphResourceStorage<T>>(typename T::Descriptor{}, std::forward<T>(resource));
+            const auto declared = mCore.DeclareImport(name, state);
+
+            VASSERT(declared.EntryID.Get() == mEntries.size(), "FrameGraph entry arrays fell out of step with the core entry states.");
+
+            mEntries.push_back(ResourceEntry<B>::template create<T>(storage));
+
+            return FrameGraphHandle<T>{ declared.Handle };
         }
 
         /** @brief Culls, orders and analyses the graph: reference counting, dead-pass removal, a topological sort
@@ -413,33 +423,26 @@ export namespace Vulkyrie {
             void (*Destroy)(void *payload) = nullptr;
         };
 
-        /** @brief Declares a resource entry and its first version node, and constructs the typed resource object
-         * in the frame arena beside its descriptor.
-         * @param isTransient Whether the graph owns the resource's lifetime.
+        /** @brief Declares a resource that the graph owns: its object in the arena, and its entry in the core.
          * @param name A human-readable identifier, stored by pointer.
          * @param descriptor The descriptor the resource is acquired with.
-         * @param resource The resource object, moved into an arena-allocated storage block.
-         * @param producer The pass producing the resource, or an invalid id when imported.
-         * @returns A handle to the first version. */
+         * @param producer The pass that creates the resource.
+         * @returns The creating pass's handle to the first version. */
         template <FrameGraphResourceType<B> T>
-        [[nodiscard]] FrameGraphUntypedHandle
-        declareResource(bool isTransient, StaticString name, const typename T::Descriptor &descriptor, T &&resource, FrameGraphPassID producer) {
+        [[nodiscard]] FrameGraphUntypedHandle declareTransient(StaticString name, const typename T::Descriptor &descriptor, FrameGraphPassID producer) {
             VE_MEMORY_SCOPE(MemoryTag::Rendering);
 
             using Storage = FrameGraphResourceStorage<T>;
-
-            auto *storage = mArena.template Emplace<Storage>(descriptor, std::forward<T>(resource));
+            auto *storage = mArena.template Emplace<Storage>(descriptor, T{});
 
             ResourceMemoryRequirements memory{};
 
-            // A resource is only planned if the backend shares memory. An import takes no memory from the graph.
+            // A resource is only planned if the backend shares memory.
             if constexpr (B::kHasMemoryAliasing && HasMemoryRequirements<T, B>) {
-                if (isTransient) {
-                    memory = storage->Resource.GetMemoryRequirements(storage->Descriptor, mDevice);
-                }
+                memory = storage->Resource.GetMemoryRequirements(storage->Descriptor, mDevice);
             }
 
-            const auto declared = mCore.DeclareResource(isTransient, name, producer, memory);
+            const auto declared = mCore.DeclareTransient(name, producer, memory);
 
             VASSERT(declared.EntryID.Get() == mEntries.size(), "Frame graph entry arrays fell out of step with the core's entry states.");
 
@@ -505,8 +508,8 @@ export namespace Vulkyrie {
             return true;
         }
 
-        /** @brief Records one group of neighboring passes into the frame's list number `group`. Groups are recorded at the same time,
-         * so a group may only write to its own list and its own barrier batch.
+        /** @brief Records one group of neighboring passes into the frame's list number `group`, and the final barriers after the last
+         * group. Groups are recorded at the same time, so a group may only write to its own list and its own barrier batch.
          * @param frame The frame in flight to record into.
          * @param group Which group to record.
          * @param groupCount How many groups there are. */
@@ -516,8 +519,9 @@ export namespace Vulkyrie {
             const std::span<const u32> order = mCore.GetExecutionOrder();
             const usize begin = order.size() * group / groupCount;
             const usize end = order.size() * (group + 1) / groupCount;
+            const std::span<const ResourceBarrier> finalBarriers = group + 1 == groupCount ? mCore.GetFinalBarriers() : std::span<const ResourceBarrier>{};
 
-            if (begin == end) {
+            if (begin == end && finalBarriers.empty()) {
                 return;
             }
 
@@ -533,6 +537,8 @@ export namespace Vulkyrie {
                 const TypedPass &pass = mTypedPasses[passIndex];
                 pass.Invoke(pass.Payload, passContext);
             }
+
+            emitBarriers(finalBarriers, mBarrierBatches[group], commands);
         }
 
         /** @brief Emits barriers in one call, or does nothing if there are none.

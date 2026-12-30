@@ -29,10 +29,10 @@ namespace {
     /** @brief Declares an import and three passes: one creates a resource, one reads it and one writes it. */
     [[nodiscard]] Handles DeclareSmallGraph(detail::FrameGraphCore &core) {
         Handles handles;
-        handles.Imported = core.DeclareResource(false, "Imported", FrameGraphPassID{}, {}).Handle;
+        handles.Imported = core.DeclareImport("Imported", {}).Handle;
 
         PassNode &creator = core.CreatePassNode("Creator");
-        handles.Created = core.DeclareResource(true, "Created", creator.GetPassID(), {}).Handle;
+        handles.Created = core.DeclareTransient("Created", creator.GetPassID(), {}).Handle;
         core.RegisterCreate(creator, handles.Created.ID);
         (void)core.RegisterWrite(creator, handles.Created.ID, {});
 
@@ -98,7 +98,7 @@ TEST_CASE("FrameGraphCore - A handle belongs to the frame that declared it", "[f
 TEST_CASE("FrameGraphCore - A handle from a larger graph can't reach past the resources", "[framegraph]") {
     detail::FrameGraphCore larger{ FrameGraphConfig{} };
     (void)DeclareSmallGraph(larger);
-    const FrameGraphUntypedHandle handle = larger.DeclareResource(false, "Another", FrameGraphPassID{}, {}).Handle;
+    const FrameGraphUntypedHandle handle = larger.DeclareImport("Another", {}).Handle;
 
     detail::FrameGraphCore core{ FrameGraphConfig{} };
     const Handles handles = DeclareSmallGraph(core);

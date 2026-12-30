@@ -80,6 +80,15 @@ export namespace Vulkyrie {
             });
         }
 
+        /** @brief Makes one from an image that the graph doesn't own, for `FrameGraph::Import`.
+         * @param image The existing image. It must exist until the GPU has finished the frame.
+         * @returns The texture, which has no registered descriptor. */
+        [[nodiscard]] static FrameGraphTexture Wrap(const typename B::Image &image) {
+            FrameGraphTexture wrapped;
+            wrapped.mImage = image;
+            return wrapped;
+        }
+
         /** @brief Reports the storage this texture needs, as the driver reports it.
          *
          * An array read: the backend was asked once, when the descriptor was registered. Sizing a texture by
@@ -98,7 +107,8 @@ export namespace Vulkyrie {
         }
 
         /** @brief Whether the image holds old pixels: another texture's, or its own from an earlier frame. False only if the
-         * pool just created it. A pass that fully overwrites the texture can ignore this; one that blends into it must not. */
+         * pool just created it. A pass that fully overwrites the texture can ignore this; one that blends into it must not.
+         * Always true for a wrapped image, because only its `ImportState` says what it holds. */
         [[nodiscard]] VE_INLINE bool RequiresDiscard() const noexcept {
             return mRequiresDiscard;
         }

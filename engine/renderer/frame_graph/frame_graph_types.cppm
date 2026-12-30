@@ -120,6 +120,16 @@ export namespace Vulkyrie {
         friend constexpr bool operator==(const ResourceAccess &, const ResourceAccess &) = default;
     };
 
+    /** @brief How a resource that the graph doesn't own arrives, and how the graph must leave it. */
+    struct ImportState final {
+        /** @brief What its last user did with it, which its first pass waits for. If the layout is `Undefined`, an image's old contents
+         * are lost. To keep contents from one frame to the next, this must be the `Final` of the frame before. */
+        ResourceUsage Initial{};
+
+        /** @brief What its next user will do with it. If empty, it stays as its last pass leaves it. */
+        ResourceUsage Final{};
+    };
+
     /** @brief Up-front sizing for a `FrameGraph` reused across frames. These are reserve hints, not limits: a frame
      * may exceed any of them. Reserving is what makes the steady state allocation-free - frame 1 grows the arena
      * and the node vectors, every later frame runs off the retained capacity. */

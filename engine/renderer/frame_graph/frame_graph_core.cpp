@@ -47,6 +47,7 @@ namespace Vulkyrie::detail {
         mResourceNames.reserve(config.ExpectedResources);
         mNextVersion.reserve(config.ExpectedResources);
         mEntryStates.reserve(config.ExpectedResources);
+        mImports.reserve(config.ExpectedResources);
         mLatestVersionOfEntry.reserve(config.ExpectedResources);
         mCreates.reserve(config.ExpectedResources);
         mReads.reserve(static_cast<size_t>(config.ExpectedResources) * 2);
@@ -84,6 +85,7 @@ namespace Vulkyrie::detail {
         mResourceNames.clear();
         mNextVersion.clear();
         mEntryStates.clear();
+        mImports.clear();
         mLatestVersionOfEntry.clear();
         mCreates.clear();
         mReads.clear();
@@ -104,6 +106,7 @@ namespace Vulkyrie::detail {
         mAliasPredecessorCount.clear();
 
         mWasInvalid = IsInvalid();
+        mFinalBarrierBegin = 0;
         mIsInvalid.store(false, std::memory_order_relaxed);
 
         mAliasingReport = FrameGraphAliasingReport{};
@@ -126,13 +129,12 @@ namespace Vulkyrie::detail {
             PassNode{ passID, static_cast<u32>(mCreates.size()), static_cast<u32>(mReads.size()), static_cast<u32>(mWrites.size()) });
     }
 
-    FrameGraphCore::DeclaredResource
-    FrameGraphCore::DeclareResource(bool isTransient, StaticString name, FrameGraphPassID producer, const ResourceMemoryRequirements &memory) {
+    FrameGraphCore::DeclaredResource FrameGraphCore::DeclareTransient(StaticString name, FrameGraphPassID producer, const ResourceMemoryRequirements &memory) {
         VE_MEMORY_SCOPE(MemoryTag::Rendering);
 
         const auto entryID = FrameGraphResourceEntryID{ static_cast<u32>(mEntryStates.size()) };
 
-        mEntryStates.push_back(EntryState{ .IsTransient = isTransient });
+        mEntryStates.push_back(EntryState{ .IsTransient = true });
 
         if (memory.Size > 0) {
             mAliasCandidates.push_back(AliasCandidate{
@@ -145,8 +147,20 @@ namespace Vulkyrie::detail {
 
         const FrameGraphResourceID resourceID = createResourceNode(name, entryID, producer);
 
-        return DeclaredResource{ .EntryID = entryID,
-                                 .Handle = { .ID = resourceID, .DeclaredBy = producer.IsValid() ? GetPassNumber(producer.Get()) : mImportNumber } };
+        return DeclaredResource{ .EntryID = entryID, .Handle = { .ID = resourceID, .DeclaredBy = GetPassNumber(producer.Get()) } };
+    }
+
+    FrameGraphCore::DeclaredResource FrameGraphCore::DeclareImport(StaticString name, const ImportState &state) {
+        VE_MEMORY_SCOPE(MemoryTag::Rendering);
+
+        const auto entryID = FrameGraphResourceEntryID{ static_cast<u32>(mEntryStates.size()) };
+
+        mEntryStates.push_back(EntryState{ .IsTransient = false });
+        mImports.push_back(Import{ .EntryID = entryID, .State = state });
+
+        const FrameGraphResourceID resourceID = createResourceNode(name, entryID, FrameGraphPassID{});
+
+        return DeclaredResource{ .EntryID = entryID, .Handle = { .ID = resourceID, .DeclaredBy = mImportNumber } };
     }
 
     void FrameGraphCore::AssertContiguousRanges([[maybe_unused]] const PassNode &passNode) const {
@@ -724,6 +738,10 @@ namespace Vulkyrie::detail {
     void FrameGraphCore::buildBarriers() {
         mCurrentUsages.assign(mEntryStates.size(), ResourceUsage{});
 
+        for (const Import &import : mImports) {
+            mCurrentUsages[import.EntryID.Get()] = import.State.Initial;
+        }
+
         const auto transition = [this](u32 entryIndex, const ResourceUsage &desired) {
             ResourceUsage &current = mCurrentUsages[entryIndex];
 
@@ -796,6 +814,14 @@ namespace Vulkyrie::detail {
             }
 
             pass.mBarrierCount = static_cast<u32>(mBarriers.size()) - pass.mBarrierBegin;
+        }
+
+        mFinalBarrierBegin = mBarriers.size();
+
+        for (const Import &import : mImports) {
+            if (ResourceUsage{} != import.State.Final) {
+                transition(import.EntryID.Get(), import.State.Final);
+            }
         }
     }
 

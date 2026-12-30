@@ -84,14 +84,19 @@ namespace Vulkyrie {
             /** @brief Appends a pass node whose access ranges start at the current end of the graph-level arrays. */
             [[nodiscard]] PassNode &CreatePassNode(StaticString name);
 
-            /** @brief Creates a resource entry and its first version node.
-             * @param isTransient Whether the graph owns the resource's lifetime.
+            /** @brief Creates the entry and the first version of a resource that the graph owns.
              * @param name A human-readable identifier, stored by pointer.
-             * @param producer The pass producing the resource, or an invalid id when imported.
-             * @param memory What the resource needs in the memory plan. A `Size` of zero keeps it out of the plan, as for an
-             * import, a type without `GetMemoryRequirements`, and everything on a backend that doesn't share memory. */
-            [[nodiscard]] DeclaredResource
-            DeclareResource(bool isTransient, StaticString name, FrameGraphPassID producer, const ResourceMemoryRequirements &memory);
+             * @param producer The pass that creates the resource.
+             * @param memory What the resource needs in the memory plan. A `Size` of zero keeps it out of the plan, as for a type
+             * without `GetMemoryRequirements`, and everything on a backend that doesn't share memory.
+             * @returns The entry, and the creating pass's handle to the first version. */
+            [[nodiscard]] DeclaredResource DeclareTransient(StaticString name, FrameGraphPassID producer, const ResourceMemoryRequirements &memory);
+
+            /** @brief Creates the entry and the first version of a resource that something else owns.
+             * @param name A human-readable identifier, stored by pointer.
+             * @param state How the resource arrives, and how it must be left.
+             * @returns The entry, and a handle to the first version, which no pass declared. */
+            [[nodiscard]] DeclaredResource DeclareImport(StaticString name, const ImportState &state);
 
             /** @brief Records that a pass materializes a resource, adding it to the pass's create range. */
             void RegisterCreate(PassNode &passNode, FrameGraphResourceID resourceID);
@@ -269,6 +274,11 @@ namespace Vulkyrie {
                 return TransientRequest{ .Lifetime = { .FirstUse = state.FirstUse, .LastUse = state.LastUse }, .FinalUsage = mCurrentUsages[entryID.Get()] };
             }
 
+            /** @brief Returns the barriers to emit after the last pass, which leave every import as its `ImportState` asks. */
+            [[nodiscard]] VE_INLINE std::span<const ResourceBarrier> GetFinalBarriers() const {
+                return std::span{ mBarriers }.subspan(mFinalBarrierBegin);
+            }
+
             /** @brief Renders the compiled graph as a GraphViz DOT document. */
             [[nodiscard]] std::string ToDot() const;
 
@@ -278,6 +288,12 @@ namespace Vulkyrie {
             void AssertContiguousRanges(const PassNode &passNode) const;
 
         private:
+            /** @brief One imported resource and its states. */
+            struct Import final {
+                FrameGraphResourceEntryID EntryID{};
+                ImportState State{};
+            };
+
             /** @brief Appends a resource version node and links it to the previous version of the same entry. */
             [[nodiscard]] FrameGraphResourceID createResourceNode(StaticString name, FrameGraphResourceEntryID entryID, FrameGraphPassID producer);
 
@@ -340,6 +356,9 @@ namespace Vulkyrie {
              * resource objects themselves live in the typed facade at the same indices. */
             std::vector<EntryState> mEntryStates;
 
+            /** @brief Every import of this frame. */
+            std::vector<Import> mImports;
+
             /** @brief For each ResourceNode version, the index of the ResourceNode holding the next version of the same entry,
              * or an invalid id. Lets `Compile` derive write-after-read edges without a per-entry search. */
             std::vector<FrameGraphResourceID> mNextVersion;
@@ -353,7 +372,8 @@ namespace Vulkyrie {
             /** @brief What each pass writes, as the range `PassNode::mWriteBegin` names. */
             std::vector<ResourceAccess> mWrites;
 
-            /** @brief Barriers to emit before each pass, as the range `PassNode::mBarrierBegin` names. From `Compile`. */
+            /** @brief Barriers to emit before each pass, as the range `PassNode::mBarrierBegin` names, then the final ones. From
+             * `Compile`. */
             std::vector<ResourceBarrier> mBarriers;
 
             /** @brief The surviving passes in the order they run, as indices into `mPassNodes`. */
@@ -405,6 +425,9 @@ namespace Vulkyrie {
             std::vector<StaticString> mResourceNames;
 
             FrameGraphAliasingReport mAliasingReport;
+
+            /** @brief Where the final barriers begin in `mBarriers`. */
+            usize mFinalBarrierBegin = 0;
 
             /** @brief The number that this frame's imports carry. Its passes have the ones after it. Never 0, which means empty. */
             u32 mImportNumber = 1;

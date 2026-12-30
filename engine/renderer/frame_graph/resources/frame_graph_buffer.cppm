@@ -67,6 +67,15 @@ export namespace Vulkyrie {
             });
         }
 
+        /** @brief Makes one from a buffer that the graph doesn't own, for `FrameGraph::Import`.
+         * @param buffer The existing buffer. It must exist until the GPU has finished the frame.
+         * @returns The buffer, which has no registered descriptor. */
+        [[nodiscard]] static FrameGraphBuffer Wrap(const typename B::Buffer &buffer) {
+            FrameGraphBuffer wrapped;
+            wrapped.mBuffer = buffer;
+            return wrapped;
+        }
+
         /** @brief Reports the storage this buffer needs, as the driver reports it.
          *
          * An array read: the backend was asked once, when the descriptor was registered. A buffer's size is its
@@ -84,7 +93,8 @@ export namespace Vulkyrie {
         }
 
         /** @brief Whether the buffer holds old data: another buffer's, or its own from an earlier frame. False only if the pool
-         * just created it. A pass that fully overwrites it can ignore this; one that accumulates into it must not. */
+         * just created it. A pass that fully overwrites it can ignore this; one that accumulates into it must not.
+         * Always true for a wrapped buffer, because only its `ImportState` says what it holds. */
         [[nodiscard]] VE_INLINE bool RequiresDiscard() const noexcept {
             return mRequiresDiscard;
         }

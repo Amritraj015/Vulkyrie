@@ -749,6 +749,8 @@ Run each in a process of its own.
 
 ### 7. Import with a known state
 
+**Status: done**, 2026-12-30.
+
 **Why this step is needed:** the graph plans a barrier from how a resource was used before. For its own textures it
 knows that. For an imported image it knows nothing, so two barriers are missing or wrong:
 
@@ -760,34 +762,155 @@ knows that. For an imported image it knows nothing, so two barriers are missing 
 
 `RecordTriangle` writes both barriers by hand today, so step 9 can't delete it before the graph can do them.
 
-**What to do:** give `Import` both states, how the resource arrives and how it must be left:
+**What to do:** give `Import` both states, how the resource arrives and how it must be left. The core stores them and
+plans the barriers.
 
-```cpp
-struct ImportState final {
-    ResourceUsage Initial{};   // how it was last used, before this frame
-    ResourceUsage Final{};     // how it must be left. Empty: as its last pass leaves it
-};
+1. In `frame_graph_types.cppm`, add this after `ResourceAccess`:
 
-template <FrameGraphResourceType<B> T>
-[[nodiscard]] FrameGraphHandle<T> Import(StaticString name, T &&resource, const ImportState &state);
-```
+   ```cpp
+   struct ImportState final {
+   public:
+       ResourceUsage Initial{};   // what its last user did with it. With the layout Undefined, an image's old contents are lost
+       ResourceUsage Final{};     // what its next user will do with it. Empty: it stays as its last pass leaves it
+   };
+   ```
 
-1. Add `ImportState` to `frame_graph_types.cppm`.
-2. In `frame_graph.cppm`, change `Import` as above. Don't give the state a default: forgetting it would compile, and its
-   barriers would wait for nothing. Remove the descriptor: an import has no registered one, so the only one that a
-   caller could pass is an empty id, which says nothing. `GetDescriptor` returns an empty one for an import. Since step
-   5, the graph doesn't ask for an import's size, so the registry never sees that empty id.
-3. Add `static FrameGraphTexture Wrap(const typename B::Image &image)` to `FrameGraphTexture`, and the same for a buffer
-   to `FrameGraphBuffer`. They make a resource from an image or a buffer that something else owns. `RequiresDiscard()`
-   is always true for a wrapped one, even if it holds something to keep, because only its `ImportState` says what it
-   holds. Say that in its comment.
-   `Import` still reports a call after `Compile` and returns an empty handle, as since step 6.
-4. In `frame_graph_core.{cppm,cpp}`, keep a list of the imports with their states. In `buildBarriers`, start each from
-   `Initial`. After the last pass, plan the barriers to every `Final` that isn't empty, by step 3's rules, and return
-   them from `GetFinalBarriers()`.
-5. In `recordGroup`, let the last group record the final barriers after its last pass. They must be recorded even if
-   every pass was culled, or the window's image couldn't be presented in that frame. `Execute` and `RecordParallel`
-   always have at least one group, so that group does it.
+2. In `frame_graph_core.{cppm,cpp}`, replace `DeclareResource` with one function for each kind of resource:
+
+   ```cpp
+   [[nodiscard]] DeclaredResource DeclareTransient(StaticString name, FrameGraphPassID producer, const ResourceMemoryRequirements &memory);
+   [[nodiscard]] DeclaredResource DeclareImport(StaticString name, const ImportState &state);
+   ```
+
+   One call then gives an import its state. With a second call for the state, forgetting it would compile, and the first
+   barrier would wait for nothing.
+
+   - `DeclareTransient` is `DeclareResource` without the `bool`. A transient always has a producer, so its handle always
+     carries `GetPassNumber(producer.Get())`.
+   - `DeclareImport` stores the state in a new list, `mImports`:
+
+     ```cpp
+     FrameGraphCore::DeclaredResource FrameGraphCore::DeclareImport(StaticString name, const ImportState &state) {
+         VE_MEMORY_SCOPE(MemoryTag::Rendering);
+
+         const auto entryID = FrameGraphResourceEntryID{ static_cast<u32>(mEntryStates.size()) };
+
+         mEntryStates.push_back(EntryState{ .IsTransient = false });
+         mImports.push_back(Import{ .EntryID = entryID, .State = state });
+
+         const FrameGraphResourceID resourceID = createResourceNode(name, entryID, FrameGraphPassID{});
+
+         return DeclaredResource{ .EntryID = entryID, .Handle = { .ID = resourceID, .DeclaredBy = mImportNumber } };
+     }
+     ```
+
+3. In the same files, add the private members that this needs, and the function that returns the final barriers:
+
+   ```cpp
+   struct Import final {
+   public:
+       FrameGraphResourceEntryID EntryID{};
+       ImportState State{};
+   };
+
+   std::vector<Import> mImports;    // every import of this frame
+   usize mFinalBarrierBegin = 0;    // where the final barriers begin in mBarriers
+
+   [[nodiscard]] VE_INLINE std::span<const ResourceBarrier> GetFinalBarriers() const {   // public
+       return std::span{ mBarriers }.subspan(mFinalBarrierBegin);
+   }
+   ```
+
+   - The constructor reserves `config.ExpectedResources` for `mImports`, so that a frame allocates nothing.
+   - `Reset` clears `mImports` and sets `mFinalBarrierBegin` to 0. Without the 0, `GetFinalBarriers` would start behind
+     the end of the emptied `mBarriers`.
+4. In `buildBarriers`, start each import from its `Initial`, right after the line that fills `mCurrentUsages`:
+
+   ```cpp
+   for (const Import &import : mImports) {
+       mCurrentUsages[import.EntryID.Get()] = import.State.Initial;
+   }
+   ```
+
+   At the end, after the loop over the passes, plan the way to every `Final`. `transition` follows step 3's rules, so an
+   import that is already there gets no barrier:
+
+   ```cpp
+   mFinalBarrierBegin = mBarriers.size();
+
+   for (const Import &import : mImports) {
+       if (ResourceUsage{} != import.State.Final) {
+           transition(import.EntryID.Get(), import.State.Final);
+       }
+   }
+   ```
+
+5. In `frame_graph.cppm`, change `Import`. Below the check for a call after `Compile`, which stays:
+
+   ```cpp
+   template <FrameGraphResourceType<B> T> [[nodiscard]] FrameGraphHandle<T> Import(StaticString name, T &&resource, const ImportState &state) {
+       VE_MEMORY_SCOPE(MemoryTag::Rendering);
+
+       // ... the check from step 6
+
+       auto *storage = mArena.template Emplace<FrameGraphResourceStorage<T>>(typename T::Descriptor{}, std::forward<T>(resource));
+       const auto declared = mCore.DeclareImport(name, state);
+
+       VASSERT(declared.EntryID.Get() == mEntries.size(), "Frame graph entry arrays fell out of step with the core's entry states.");
+
+       mEntries.push_back(ResourceEntry<B>::template create<T>(storage));
+
+       return FrameGraphHandle<T>{ declared.Handle };
+   }
+   ```
+
+   - **Don't give the state a default.** Forgetting it would compile, and its barriers would wait for nothing.
+   - **The descriptor is gone.** An import has no registered one, so the only one that a caller could pass is an empty
+     id, which says nothing. `GetDescriptor` returns an empty one for an import; say that in the comment. It reports no
+     error for this, which is [accepted](../known-bugs.md#23-an-import-has-no-descriptor).
+6. In the same file, `declareResource` now only serves `Create`. Rename it to `declareTransient`, and remove the
+   parameters `isTransient` and `resource`, which are always `true` and `T{}` there. The check of `isTransient` around
+   `GetMemoryRequirements` goes too:
+
+   ```cpp
+   template <FrameGraphResourceType<B> T>
+   [[nodiscard]] FrameGraphUntypedHandle declareTransient(StaticString name, const typename T::Descriptor &descriptor, FrameGraphPassID producer) {
+   ```
+
+7. In `recordGroup`, let the last group record the final barriers after its last pass:
+
+   ```cpp
+   const std::span<const ResourceBarrier> finalBarriers = group + 1 == groupCount ? mCore.GetFinalBarriers() : std::span<const ResourceBarrier>{};
+
+   if (begin == end && finalBarriers.empty()) {
+       return;
+   }
+   ```
+
+   After the loop over the passes:
+
+   ```cpp
+   emitBarriers(finalBarriers, mBarrierBatches[group], commands);
+   ```
+
+   They must be recorded even if every pass was culled, or the window's image couldn't be presented in that frame.
+   `Execute` and `RecordParallel` always have at least one group, so that group does it.
+8. Add `Wrap` to `FrameGraphTexture`, and the same for a buffer to `FrameGraphBuffer`. They make a resource from an
+   image or a buffer that something else owns:
+
+   ```cpp
+   [[nodiscard]] static FrameGraphTexture Wrap(const typename B::Image &image) {
+       FrameGraphTexture wrapped;
+       wrapped.mImage = image;
+
+       return wrapped;
+   }
+   ```
+
+   `RequiresDiscard()` is always true for a wrapped one, even if it holds something to keep, because only its
+   `ImportState` says what it holds. Say that in its comment.
+
+**How to choose the two states:**
 
 - **Something that keeps its contents from one frame to the next needs an `Initial` equal to the `Final` of the frame
   before,** and that `Final` must not be empty. With an empty one, how a frame leaves it depends on which passes ran,
@@ -798,23 +921,26 @@ template <FrameGraphResourceType<B> T>
   `Undefined`, which drops the old contents.
 - A pass reads a texture's size from `Image().Extents`, which works for imports too.
 
-**Change these tests:**
+**Change these tests.** Their assertions stay:
 
-- In `tests/src/renderer/frame_graph/frame_graph_tests.cpp`, "Write-after-read orders a reader before the next writer"
-  and "Imported resources are handed an unplaced placement" call `Import`. So does step 5's "An import needs no
-  registered descriptor and stays out of the memory plan" in `frame_graph_resource_tests.cpp`. Pass a state, and remove
-  the descriptor. The assertions stay.
-- In `tests/support/mock_backend.cppm`, add `std::vector<ImageBarrier<MockImage>> ImageBarriers` to `MockCommandList`,
-  and append every image barrier that `EmitBarriers` gets. The new tests need whole barriers, and the text in
-  `BarrierBatches` leaves parts of them out.
+- **Every call to `Import`:** pass a state, `{}` in all of these, and remove the descriptor. There are two in
+  `frame_graph_tests.cpp` ("Write-after-read orders a reader before the next writer" and "Imported resources are handed
+  an unplaced placement"), one in `frame_graph_resource_tests.cpp` ("An import needs no registered descriptor and stays
+  out of the memory plan") and two in `frame_graph_misuse_release_tests.cpp`. **A Debug build skips that last file, so
+  only a Release build shows if a call in it is wrong.**
+- **Every call to `DeclareResource`:** `frame_graph_core_tests.cpp` has three, two of them for imports.
+- **"Recording in parallel allocates nothing once warmed up"** in `frame_graph_recording_tests.cpp`: import something
+  with a `Final` in each frame, so that the test also covers the list of imports.
+- **`LoggedResource`** in `frame_graph_tests.cpp`: add a constructor that takes the log, because an import is never
+  acquired and would have none.
 
 **Write these tests:**
 
 - `tests/src/renderer/frame_graph/frame_graph_tests.cpp`: an import goes from `Initial`, through its passes, to `Final`;
-  the same if every pass is culled; with an empty `Final` it stays as its last pass leaves it; it follows step 3's
-  rules; its state doesn't carry over into the next frame.
-- `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp`: the final barriers come last, also in a graph
-  without passes.
+  the same if every pass is culled or there is none; with an empty `Final` it stays as its last pass leaves it; it
+  follows step 3's rules; its state doesn't carry over into the next frame. `LoggedResource` shows whole barriers.
+- `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp`: the final barriers are recorded once, after every
+  pass, in the last list, for several numbers of groups and passes. Without passes, there's one list with only them.
 - `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp`: wrapped images and buffers are used as they are, and
   cost the graph no memory.
 
@@ -911,8 +1037,10 @@ data.Depth = builder.SetDepthAttachment(data.Depth, { .Load = LoadOp::Clear, .St
 
 **Change the mocks** in `tests/support/mock_backend.cppm`:
 
-- `MockCommandList` writes the four calls into `Commands`, and keeps a copy of every `RenderingInfo` it gets.
-  `MockSilentCommandList` gets them as empty functions.
+- `MockCommandList` writes the four calls into `Commands`, and keeps a copy of every `RenderingInfo` it gets. It also
+  keeps every image barrier, in a new `std::vector<ImageBarrier<MockImage>> ImageBarriers`: a test compares the usage in
+  the table with whole barriers, and the text in `BarrierBatches` leaves parts of them out. `MockSilentCommandList` gets
+  the four calls as empty functions.
 - `MockImage` gets `Extents`, filled in by `CreateImage` and by the swapchain's `Acquire`.
 
 **Write these tests:**
@@ -1538,6 +1666,7 @@ bugs whose state this phase changes.
 | Joining a pass's read and write of one resource | O(reads × writes) within the pass | No | Small |
 | Last usage in the pool | O(1) per transient | No | None |
 | Checking the graph for mistakes | One comparison for each `Get`, about three for each `Read` and `Write`: less than 1 µs with 100 passes | Only to report a mistake | Small |
+| The two states of an import | About 15 ns per import | No, after warm-up | Not measured |
 | Memory of its own only for large attachments | None. One driver query when an image is created | No | None |
 | Dropping the passes of a frame without memory, or with a mistake | Two checks. O(resources) in such a frame | No | None |
 | Timestamps | 2 per pass, one read and one reset per frame | No | None |
@@ -1673,6 +1802,38 @@ lowest mean of 60 samples from five runs.
 each, the checks take about 0.7 µs, which is 0.02% of a frame at 300 FPS. `Compile` doesn't do less than before; that
 difference is noise.
 
+#### Numbers after step 7
+
+Step 6 as committed against step 7, run in turn in `clang-benchmarks-release` on one core, and "RecordParallel" on all
+cores. Each number is the lowest mean of eight runs with 30 samples each, or six runs for "RecordParallel". Runs of the
+same code mostly differ by 5 to 15%.
+
+| Row | Before | After |
+|---|---|---|
+| Declare 41 passes into a warm graph | 2.43 µs | 2.43 µs |
+| Declare 41 passes into a fresh graph | 3.87 µs | 3.97 µs |
+| Compile 41 passes / 41 resources | 1.77 µs | 1.77 µs |
+| Compile 41 passes / 41 resources, with usages | 2.30 µs | 2.29 µs |
+| Compile a graph that is half dead | 1.48 µs | 1.47 µs |
+| Compile only, 60 / 80 / 100 passes | 2.69 / 3.69 / 4.63 µs | 2.65 / 3.69 / 4.58 µs |
+| Declare + compile a full frame | 4.20 µs | 4.18 µs |
+| Full frame cycle, 60 / 80 / 100 passes | 6.32 / 8.69 / 10.83 µs | 6.20 / 8.43 / 10.65 µs |
+| Execute 41 passes (serial, fused) | 0.45 µs | 0.46 µs |
+| Execute 41 passes, with usages | 0.90 µs | 0.91 µs |
+| Execute 40 passes that look up 3 resources each | 0.94 µs | 0.96 µs |
+| RecordParallel 41 passes | 6.12 µs | 5.90 µs |
+| Full frame, 32 pooled transients | 3.88 µs | 3.88 µs |
+| Whole frame of 41 passes, no import (not in the repo) | 4.69 µs | 4.54 µs |
+| The same, with 1 import (not in the repo) | 4.72 µs | 4.70 µs |
+| The same, with 16 imports (not in the repo) | 5.70 µs | 5.79 µs |
+
+**A graph without imports costs the same as before:** no row changed by more than 3.5%, some up and some down. Two runs
+of the same code differ by more than that.
+
+**An import costs about 80 ns, about 15 ns more than before.** That pays for keeping its two states and for its second
+barrier. Both numbers come from the rows with no import and with 16, and the 15 ns are close to the noise. The mock
+command list does nothing with a barrier, so the driver's part of the cost isn't in these numbers.
+
 #### Numbers to expect after steps 5 and 11
 
 A trial of steps 5 to 11, step 5 and step 4, run in turn in `clang-all-release` on one core, and "in parallel" on all
@@ -1721,11 +1882,12 @@ passes isn't in these numbers.
 - [ ] The benchmark numbers of the last step are in this document, and no row is slower without a reason
 
 **What the trial of steps 5 to 11 didn't check,** so check it here: a RenderDoc capture, any GPU other than the RX 6900
-XT, Windows with MSVC or MinGW, clang-tidy on the files of steps 7 to 11, and step 12. F3 was sent from code, not
-pressed on a keyboard. Step 5 on its own, step 6 on top of it, and steps 5 to 11 together passed all tests with Clang
-and GCC in Debug, and with Clang in Release. Steps 7 to 10 weren't tested on their own on top of these steps 5 and 6,
-only on top of earlier versions of them: steps 7 and 8 with Clang in Debug, and steps 9 and 10 with Clang and GCC in
-Debug. So check steps 7 and 8 with GCC too.
+XT, Windows with MSVC or MinGW, clang-tidy on the files of steps 8 to 11, and step 12. F3 was sent from code, not
+pressed on a keyboard. Steps 5, 6 and 7, each on top of the one before, and steps 5 to 11 together passed all tests with
+Clang and GCC in Debug, and with Clang in Release. In the run of steps 5 to 11, the core got an import's state in a
+second call instead of through `DeclareImport`. Steps 8 to 10 weren't tested on their own on top of these steps 5 to 7,
+only on top of earlier versions of them: step 8 with Clang in Debug, and steps 9 and 10 with Clang and GCC in Debug. So
+check step 8 with GCC too.
 
 **Suggestion for the end of this phase:** set up automated builds. The repo has no `.github/workflows`, and from here on
 the `[gpu]` tests can run on the software driver, on any machine.

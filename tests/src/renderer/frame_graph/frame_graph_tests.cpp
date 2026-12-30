@@ -37,6 +37,14 @@ namespace {
             std::vector<ResourceBarrier> *Log = nullptr;
         };
 
+        LoggedResource() = default;
+
+        /** @brief Makes one for `Import`, which never acquires it.
+         * @param log Receives the barriers. */
+        explicit LoggedResource(std::vector<ResourceBarrier> *log)
+            : mLog(log) {
+        }
+
         void Acquire(const Descriptor &descriptor, const TransientRequest &, const FrameGraphContext<Backend> &) {
             mLog = descriptor.Log;
         }
@@ -727,7 +735,7 @@ TEST_CASE("FrameGraph - Write-after-read orders a reader before the next writer"
     // their handle exists before any pass is declared. Reading the imported version and then writing it is a
     // write-after-read hazard: the sort must keep the reader first, which it derives from the version chain
     // rather than from declaration order.
-    const MockTextureHandle backbuffer = graph.Import<MockTexture>("Backbuffer", MockTextureDescriptor{ 1920, 1080, "RGBA8" }, MockTexture{});
+    const MockTextureHandle backbuffer = graph.Import("Backbuffer", MockTexture{}, {});
 
     graph.AddPass<PresentData>(
         "Present",
@@ -1354,6 +1362,109 @@ TEST_CASE("FrameGraph - An access without a usage changes nothing", "[framegraph
     }
 }
 
+namespace {
+
+    constexpr ResourceUsage PRESENTED{ .Layout = ImageLayout::Present };
+    constexpr ResourceUsage RELEASED_BY_WINDOW{ .Stages = PipelineStage::ColorAttachmentOutput };
+
+    /** @brief Imports a resource into a graph and returns the barriers planned for it, in order.
+     * @param state The resource's states.
+     * @param passes How each pass uses it. A pass that uses it for nothing is culled. */
+    [[nodiscard]] std::vector<UsageChange> PlanImportBarriers(const ImportState &state, std::span<const PassUsages> passes) {
+        GraphFixture fixture;
+        std::vector<ResourceBarrier> log;
+        FrameGraphHandle<LoggedResource> resource = fixture.Graph.Import("Import", LoggedResource{ &log }, state);
+
+        struct PassData {};
+
+        for (const PassUsages &pass : passes) {
+            fixture.Graph.AddPass<PassData>(
+                "Use",
+                [&](FrameGraph<Backend>::Builder &builder, PassData &) {
+                    if (pass.Read.has_value()) {
+                        resource = builder.Read(resource, *pass.Read);
+                        builder.MarkSideEffect();
+                    }
+                    if (pass.Write.has_value()) {
+                        resource = builder.Write(resource, *pass.Write);
+                    }
+                },
+                [](const PassData &, FrameGraphPassContext<Backend> &) {});
+        }
+
+        fixture.Graph.Compile();
+        fixture.Graph.Execute(fixture.Frame);
+
+        std::vector<UsageChange> changes;
+        for (const ResourceBarrier &barrier : log) {
+            changes.emplace_back(barrier.Before, barrier.After);
+        }
+
+        return changes;
+    }
+
+} // namespace
+
+TEST_CASE("FrameGraph - An import goes from its initial state, through its passes, to its final one", "[framegraph][barriers][import]") {
+    const std::array passes{ PassUsages{ .Write = ATTACHMENT }, PassUsages{ .Read = SAMPLED } };
+
+    REQUIRE(PlanImportBarriers({ .Initial = RELEASED_BY_WINDOW, .Final = PRESENTED }, passes) == std::vector<UsageChange>{
+                                                                                                     { RELEASED_BY_WINDOW, ATTACHMENT },
+                                                                                                     { ATTACHMENT, SAMPLED },
+                                                                                                     { SAMPLED, PRESENTED },
+                                                                                                 });
+}
+
+TEST_CASE("FrameGraph - An import reaches its final state even if every pass is culled", "[framegraph][barriers][import]") {
+    const std::vector<UsageChange> expected{ { RELEASED_BY_WINDOW, PRESENTED } };
+    const std::array unrelated{ PassUsages{}, PassUsages{} };
+
+    REQUIRE(PlanImportBarriers({ .Initial = RELEASED_BY_WINDOW, .Final = PRESENTED }, unrelated) == expected);
+    REQUIRE(PlanImportBarriers({ .Initial = RELEASED_BY_WINDOW, .Final = PRESENTED }, {}) == expected);
+}
+
+TEST_CASE("FrameGraph - An import with an empty final state stays as its last pass leaves it", "[framegraph][barriers][import]") {
+    const std::array passes{ PassUsages{ .Write = ATTACHMENT } };
+
+    REQUIRE(PlanImportBarriers({ .Initial = SAMPLED }, passes) == std::vector<UsageChange>{ { SAMPLED, ATTACHMENT } });
+    REQUIRE(PlanImportBarriers({ .Initial = SAMPLED }, {}).empty());
+}
+
+TEST_CASE("FrameGraph - An import follows the same rules as any other resource", "[framegraph][barriers][import]") {
+    const std::array read{ PassUsages{ .Read = SAMPLED } };
+    const std::array write{ PassUsages{ .Write = COMPUTE_WRITE } };
+
+    // Repeating a read needs no barrier, at either end.
+    REQUIRE(PlanImportBarriers({ .Initial = SAMPLED, .Final = SAMPLED }, read).empty());
+
+    // Repeating a write does.
+    REQUIRE(PlanImportBarriers({ .Initial = COMPUTE_WRITE, .Final = COMPUTE_WRITE }, write) == std::vector<UsageChange>{
+                                                                                                   { COMPUTE_WRITE, COMPUTE_WRITE },
+                                                                                                   { COMPUTE_WRITE, COMPUTE_WRITE },
+                                                                                               });
+}
+
+TEST_CASE("FrameGraph - Import states don't carry over into the next frame", "[framegraph][barriers][import]") {
+    GraphFixture fixture;
+    std::vector<ResourceBarrier> log;
+
+    (void)fixture.Graph.Import("Import", LoggedResource{ &log }, { .Initial = SAMPLED, .Final = PRESENTED });
+    fixture.Graph.Compile();
+    fixture.Graph.Execute(fixture.Frame);
+    fixture.Frame.EndFrame();
+    REQUIRE(1 == log.size());
+    REQUIRE(1 == fixture.Frame.Lists(QueueType::Graphics).size());
+
+    // The second frame imports nothing, so it has nothing to record.
+    fixture.Graph.Reset();
+    fixture.Frame.BeginFrame(1);
+    fixture.Graph.Compile();
+    fixture.Graph.Execute(fixture.Frame);
+    fixture.Frame.EndFrame();
+    REQUIRE(1 == log.size());
+    REQUIRE(fixture.Frame.Lists(QueueType::Graphics).empty());
+}
+
 TEST_CASE("FrameGraph - A resource is acquired with the usage its last pass declares", "[framegraph][barriers]") {
     GraphFixture fixture;
     FrameGraph<Backend> &graph = fixture.Graph;
@@ -1846,7 +1957,7 @@ TEST_CASE("FrameGraph - Imported resources are handed an unplaced placement", "[
         PassProbe Probe;
     };
 
-    const MockPlacedTextureHandle imported = graph.Import<MockPlacedTexture>("Backbuffer", MockTextureDescriptor{ 64, 64, "RGBA8" }, MockPlacedTexture{});
+    const MockPlacedTextureHandle imported = graph.Import("Backbuffer", MockPlacedTexture{}, {});
 
     graph.AddPass<PassData>(
         "Draw",

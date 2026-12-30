@@ -29,6 +29,7 @@ and 22 have. Write the regression test first and see it fail; if it passes, the 
 | [20](#20-presenting-on-a-queue-that-might-not-support-it) | Presenting uses the graphics queue even if it can't present | 1 | Startup only |
 | [21](#21-validation-messages-are-never-shown) | Validation messages are never shown after startup | 1 | Startup only |
 | [22](#22-validation-misses-hazards-between-frames) | Validation misses every hazard between two frames | 3 | O(1), one comparison per wait. It saves a driver call |
+| [23](#23-an-import-has-no-descriptor) | `GetDescriptor` returns an empty descriptor for an import, without an error | 3, accepted | O(1), one check per call |
 
 ---
 
@@ -286,3 +287,25 @@ value isn't protected against other threads, so only the thread that submits may
 `vkWaitSemaphores`. Waiting for 0, for a value twice and for an older one asks the driver only once. The test in [phase
 3](phases/03-frame-graph-on-vulkan.md#tests) that takes out the wait for the frame before shows that validation reports
 it.
+
+### 23. An import has no descriptor
+
+**Status: accepted**, 2026-12-30. It stays as it is. It comes with [phase 3, step
+7](phases/03-frame-graph-on-vulkan.md#7-import-with-a-known-state).
+
+**Where:** `GetDescriptor` in `FrameGraph` and in `FrameGraphResources`. The descriptor of a `FrameGraphTexture` or a
+`FrameGraphBuffer` is the id that `TransientRegistry` gave it. An import doesn't come from the pool, so it has no such
+id, and `Import` doesn't ask for one. For an import, `GetDescriptor` therefore returns an empty id and reports nothing.
+A pass that looks that id up with `TransientRegistry::Descriptor` stops at an assert in Debug, but reads outside the
+array in Release. This was found by reading the code, not by running it.
+
+**What to do instead:** read what you need from the resource itself. `VulkanImage` holds its size and format, and
+`VulkanBuffer` holds its size:
+
+```cpp
+const Extent3D size = context.Resources.Get(data.Target).Image().Extents;
+```
+
+**Why it's accepted:** no engine code asks an import for its descriptor. **If that changes,** let `GetDescriptor` report
+an import with `ReportInvalid`, so that Debug stops there and Release skips the frame. **Test:** in Release, asking an
+import for its descriptor makes the graph invalid.

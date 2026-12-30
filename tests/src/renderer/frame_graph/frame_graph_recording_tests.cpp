@@ -162,6 +162,25 @@ TEST_CASE("FrameGraph - A graph without passes records nothing", "[framegraph][r
     REQUIRE(fixture.EndFrame().empty());
 }
 
+TEST_CASE("FrameGraph - The final barriers come after every pass, in the last list", "[framegraph][record][import]") {
+    const u32 groupCount = GENERATE(1U, 2U, 7U, 16U);
+    const u32 passCount = GENERATE(0U, 1U, 5U, 16U);
+    CAPTURE(groupCount, passCount);
+
+    Fixture fixture{ groupCount };
+    (void)fixture.Graph.Import("Window", Texture{}, { .Final = { .Layout = ImageLayout::Present } });
+    fixture.AddChain(passCount);
+    fixture.Graph.RecordParallel(fixture.Frame);
+
+    // Without passes, there's still one list for the barriers.
+    const std::vector<Commands> lists = fixture.EndFrame();
+    REQUIRE(lists.size() == std::clamp(passCount, 1U, groupCount));
+
+    const std::string finalBarriers = "Batch(1):" + Transition(0, ImageLayout::Undefined, ImageLayout::Present);
+    REQUIRE(lists.back().back() == finalBarriers);
+    REQUIRE(1 == std::ranges::count(lists | std::views::join | std::ranges::to<Commands>(), finalBarriers));
+}
+
 TEST_CASE("FrameGraph - A single group is recorded on the calling thread", "[framegraph][record]") {
     struct ThreadData {
         std::thread::id *Recorder = nullptr;
@@ -204,6 +223,8 @@ TEST_CASE("FrameGraph - Recording in parallel allocates nothing once warmed up",
     FrameGraph<SilentBackend> graph{ device };
 
     const auto runFrame = [&](u64 frameIndex) {
+        (void)graph.Import("Window", SilentTexture{}, { .Final = { .Layout = ImageLayout::Present } });
+
         FrameGraphHandle<SilentTexture> previous;
 
         for (u32 pass = 0; pass < 32; ++pass) {

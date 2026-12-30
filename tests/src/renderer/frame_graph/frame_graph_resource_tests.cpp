@@ -156,7 +156,7 @@ TEST_CASE("FrameGraphTexture - An import needs no registered descriptor and stay
         AliasedTargetHandle Created;
     };
 
-    const AliasedTargetHandle imported = graph.Import<AliasedTexture>("Imported", TransientTextureID{}, AliasedTexture{});
+    const AliasedTargetHandle imported = graph.Import("Imported", AliasedTexture{}, {});
 
     graph.AddPass<PassData>(
         "Draw",
@@ -539,6 +539,52 @@ TEST_CASE("FrameGraphBuffer - Only the first barrier waits for the buffer's last
         REQUIRE(batch.BufferBarriers[i].Buffer.Id == reused.Buffer().Id);
         REQUIRE(batch.BufferBarriers[i].After == (0 == i % 2 ? FILLED : DRAWN_FROM));
     }
+}
+
+TEST_CASE("FrameGraph - Wrapped images and buffers are used as they are, and cost the graph nothing", "[framegraph][barriers][resources][import]") {
+    ResourceFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    const TargetHandle target =
+        graph.Import("Window", Texture::Wrap({ .Id = 7 }), { .Initial = { .Stages = PipelineStage::ColorAttachmentOutput }, .Final = SAMPLED });
+    const ScratchHandle scratch = graph.Import("Objects", Buffer::Wrap({ .Id = 9 }), { .Initial = DRAWN_FROM, .Final = DRAWN_FROM });
+
+    struct PassData {
+        TargetHandle Target;
+        ScratchHandle Scratch;
+        std::pair<u32, u32> *Bound = nullptr;
+    };
+
+    std::pair<u32, u32> bound{};
+
+    graph.AddPass<PassData>(
+        "Draw",
+        [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+            data = { .Target = builder.Write(target, ATTACHMENT), .Scratch = builder.Write(scratch, FILLED), .Bound = &bound };
+        },
+        [](const PassData &data, FrameGraphPassContext<Backend> &context) {
+            *data.Bound = { context.Resources.Get(data.Target).Image().Id, context.Resources.Get(data.Scratch).Buffer().Id };
+        });
+
+    graph.Compile();
+    graph.Execute(fixture.Frame);
+
+    REQUIRE(bound == std::pair{ 7U, 9U });
+    REQUIRE(fixture.BarrierBatches() ==
+            std::vector{ "Batch(2):" + Transition(7, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(PipelineStage::ColorAttachmentOutput) +
+                             BufferTransition(9, PipelineStage::DrawIndirect, PipelineStage::ComputeShader),
+                         "Batch(2):" + Transition(7, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
+                             BufferTransition(9, PipelineStage::ComputeShader, PipelineStage::DrawIndirect) });
+
+    REQUIRE(graph.GetAliasingReport().ResourceCount == 0);
+    REQUIRE(fixture.Dev.Context().ImagesCreated() == 0);
+    REQUIRE(fixture.Dev.Context().BuffersCreated() == 0);
+
+    // The graph hands both back: they are still there after the frame.
+    REQUIRE(graph.GetResource(target).Image().Id == 7);
+    REQUIRE(graph.GetResource(scratch).Buffer().Id == 9);
+    REQUIRE(graph.GetResource(target).RequiresDiscard());
+    REQUIRE(graph.GetResource(scratch).RequiresDiscard());
 }
 
 TEST_CASE("FrameGraphBuffer - Sizing is exact and reaches the aliasing report", "[framegraph][resources]") {

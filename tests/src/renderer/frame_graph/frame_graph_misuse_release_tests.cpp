@@ -236,7 +236,7 @@ namespace {
                  "The pass \"Wrong\" uses the resource \"Imported\" through a handle that isn't its own.",
                  true,
                  [](Fixture &fixture) {
-                     const Handle imported = fixture.Graph.Import<Texture>("Imported", SIZE, {});
+                     const Handle imported = fixture.Graph.Import("Imported", Texture{}, {});
                      CompileWith(fixture, [&](Builder &, Lookup &data) { data = { imported, &GetTexture, data.Runs }; });
                  } },
         Mistake{ "a pass gets an empty handle",
@@ -364,7 +364,7 @@ namespace {
                  false,
                  [](Fixture &fixture) {
                      fixture.Graph.Compile();
-                     const Handle late = fixture.Graph.Import<Texture>("Late", SIZE, {});
+                     const Handle late = fixture.Graph.Import("Late", Texture{}, {});
                      REQUIRE_FALSE(late.IsValid());
 
                      // What a caller would do next with the empty handle.
