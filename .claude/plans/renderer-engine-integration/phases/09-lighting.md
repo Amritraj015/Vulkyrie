@@ -40,8 +40,9 @@ objects](06-renderer-api-and-meshes.md#9-let-the-gpu-choose-what-to-draw) runs o
   doesn't punch holes.
 - Lighting and the debug lines test against depth without writing it. [Phase
   3](03-frame-graph-on-vulkan.md#8-attachments) leaves that out, so add `bool ReadOnly` to `DepthAttachmentOptions`. It
-  declares a read in layout `DepthStencilReadOnly` instead of a write, and returns the same handle. Such an attachment
-  is always loaded, and Vulkan stores it with `VK_ATTACHMENT_STORE_OP_NONE`: [both other store actions count as a
+  declares a read in layout `DepthStencilReadOnly` instead of a write, and returns the pass's own handle, as `Read` does.
+  Such an attachment is always loaded. Add `StoreOp::None`, which is `VK_ATTACHMENT_STORE_OP_NONE`, and let the graph
+  choose it for these: [both other store actions count as a
   write](https://docs.vulkan.org/refpages/latest/refpages/source/VkAttachmentStoreOp.html).
 
 ### 2. Surface

@@ -89,4 +89,11 @@ export namespace Vulkyrie {
         } -> std::same_as<ResourceMemoryRequirements>;
     };
 
+    /** @brief Whether a pass can draw into the type. `Image()` must return the same object before and after `Acquire`, because the
+     * graph keeps a pointer to it from when a pass declares the attachment. */
+    template <typename T, typename B>
+    concept HasImage = requires(const T &resource) {
+        { resource.Image() } -> std::same_as<const typename B::Image &>;
+    };
+
 } // namespace Vulkyrie

@@ -10,8 +10,10 @@ import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.pipeline_types;
 import vulkyrie.rhi.resource_types;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.rendering_types;
 import vulkyrie.rhi.shader_types;
 import vulkyrie.rhi.formats;
+import vulkyrie.rhi.viewport_types;
 import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
 
@@ -50,35 +52,14 @@ namespace Vulkyrie {
         /** @brief The constants that describe a backend. They never depend on which GPU is used. */
         template <typename B>
         concept RendererBackendConstants = requires {
+            { B::kName } -> std::convertible_to<StaticString>;  /** The name of the renderer as a `StaticString`. */
+            { B::kType } -> std::convertible_to<GraphicsAPI>;   /** The type of the renderer (represented by `GraphicsAPI`). */
+            { B::kFramesInFlight } -> std::convertible_to<u32>; /** How many frames can be in progress at once, counting the one being recorded. */
             {
-                /** The name of the renderer as a `StaticString`. */
-                B::kName
-            } -> std::convertible_to<StaticString>;
-
-            {
-                /** The type of the renderer (represented by `GraphicsAPI`). */
-                B::kType
-            } -> std::convertible_to<GraphicsAPI>;
-
-            {
-                /** How many frames can be in progress at once, counting the one being recorded. */
-                B::kFramesInFlight
-            } -> std::convertible_to<u32>;
-
-            {
-                /** False if the API orders reads and writes by itself. `EmitBarriers` then does nothing. */
                 B::kHasExplicitBarriers
-            } -> std::convertible_to<bool>;
-
-            {
-                /** True if two resources can share the same memory. */
-                B::kHasMemoryAliasing
-            } -> std::convertible_to<bool>;
-
-            {
-                /** False if only one thread can record commands. */
-                B::kRecordsInParallel
-            } -> std::convertible_to<bool>;
+            } -> std::convertible_to<bool>;                         /** False if the API orders reads and writes by itself. `EmitBarriers` then does nothing. */
+            { B::kHasMemoryAliasing } -> std::convertible_to<bool>; /** True if two resources can share the same memory. */
+            { B::kRecordsInParallel } -> std::convertible_to<bool>; /** False if only one thread can record commands. */
         };
 
         /** @brief What the context must do. It owns the device and the queues, and creates and frees GPU resources.
@@ -100,22 +81,17 @@ namespace Vulkyrie {
                                                      const typename B::ShaderModule &shaderModule,
                                                      std::string_view name,
                                                      const std::span<const typename B::ShaderModule> shaderModules) {
-            {
-                /** Creates the device and its queues. Call it before anything that uses the GPU. */
-                c.Initialize()
-            } -> std::same_as<StatusCode>;
-
+            { c.Initialize() } -> std::same_as<StatusCode>; /** Creates the device and its queues. Call it before anything that uses the GPU. */
             { c.CreateImage(name, td) } -> std::same_as<std::expected<typename B::Image, StatusCode>>;
             { c.CreateBuffer(name, bd) } -> std::same_as<std::expected<typename B::Buffer, StatusCode>>;
             { c.CreateSampler(name, sd) } -> std::same_as<std::expected<typename B::Sampler, StatusCode>>;
             { c.CreateShaderModule(name, blob) } -> std::same_as<std::expected<typename B::ShaderModule, StatusCode>>;
-            {
-                /**
-                 * Takes one module for each shader key that the description fills in, in the order it declares them. Several
-                 * threads may call it at once.
-                 */
-                c.CreateGraphicsPipeline(name, gpd, shaderModules)
-            } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
+
+            /**
+             * Takes one module for each shader key that the description fills in, in the order it declares them. Several
+             * threads may call it at once.
+             */
+            { c.CreateGraphicsPipeline(name, gpd, shaderModules) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
             { c.CreateComputePipeline(name, cpd, shaderModule) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
 
             { c.DestroyImage(image) } -> std::same_as<void>;
@@ -124,44 +100,30 @@ namespace Vulkyrie {
             { c.DestroyShaderModule(shaderModule) } -> std::same_as<void>;
             { c.DestroyPipeline(pipeline) } -> std::same_as<void>;
 
-            {
-                /**
-                 * How much memory an image needs, asked without creating one. The answer must come from the driver:
-                 * if it is too small, two resources that share memory overwrite each other. Only a backend without
-                 * `kHasMemoryAliasing` may estimate it.
-                 */
-                cb.GetImageMemoryRequirements(td)
-            } -> std::same_as<ResourceMemoryRequirements>;
+            /**
+             * How much memory an image needs, asked without creating one. The answer must come from the driver:
+             * if it is too small, two resources that share memory overwrite each other. Only a backend without
+             * `kHasMemoryAliasing` may estimate it.
+             */
+            { cb.GetImageMemoryRequirements(td) } -> std::same_as<ResourceMemoryRequirements>;
 
-            {
-                /** The same for a buffer. */
-                cb.GetBufferMemoryRequirements(bd)
-            } -> std::same_as<ResourceMemoryRequirements>;
+            /** The same for a buffer. */
+            { cb.GetBufferMemoryRequirements(bd) } -> std::same_as<ResourceMemoryRequirements>;
 
-            {
-                /** Blocks until the GPU has finished everything. Only call it from the thread that created the queues. */
-                cb.WaitIdle()
-            } -> std::same_as<void>;
+            /** Blocks until the GPU has finished everything. Only call it from the thread that created the queues. */
+            { cb.WaitIdle() } -> std::same_as<void>;
 
-            {
-                /** What the chosen GPU supports. */
-                cb.QueryCapabilities()
-            } -> std::convertible_to<const DeviceCapabilities &>;
+            /** What the chosen GPU supports. */
+            { cb.QueryCapabilities() } -> std::convertible_to<const DeviceCapabilities &>;
 
-            {
-                /** True once rendering must stop for good, after any failed submit, wait or recording. */
-                cb.DeviceLost()
-            } -> std::same_as<bool>;
+            /** True once rendering must stop for good, after any failed submit, wait or recording. */
+            { cb.DeviceLost() } -> std::same_as<bool>;
 
-            {
-                /** Makes `DeviceLost` return true from now on. Any thread may call it. */
-                c.MarkDeviceLost()
-            } -> std::same_as<void>;
+            /** Makes `DeviceLost` return true from now on. Any thread may call it. */
+            { c.MarkDeviceLost() } -> std::same_as<void>;
 
-            {
-                /** True once `Initialize` has succeeded. */
-                cb.ContextCreated()
-            } -> std::same_as<bool>;
+            /** True once `Initialize` has succeeded. */
+            { cb.ContextCreated() } -> std::same_as<bool>;
 
             // Several of these can use the same GPU queue, so only the thread that created them may use any of them.
             { c.GraphicsQueue() } -> std::same_as<typename B::Queue &>;
@@ -171,22 +133,21 @@ namespace Vulkyrie {
 
         /** @brief What a command list must do. Only one thread at a time may record into it. */
         template <typename B>
-        concept RendererBackendCommandOps = requires(
-            typename B::CommandList &cl, std::span<const ImageBarrier<typename B::Image>> ibs, std::span<const BufferBarrier<typename B::Buffer>> bbs) {
-            {
-                /** Opens the list for recording. If it was used before, its pool must have been reset since. */
-                cl.Begin()
-            } -> std::same_as<void>;
+        concept RendererBackendCommandOps = requires(typename B::CommandList &cl,
+                                                     std::span<const ImageBarrier<typename B::Image>> ibs,
+                                                     std::span<const BufferBarrier<typename B::Buffer>> bbs,
+                                                     const RenderingInfo<typename B::Image> &ri,
+                                                     const ViewportRect &vr,
+                                                     const ScissorRect &sr
 
-            {
-                /** Closes the list. Only closed lists can be submitted. */
-                cl.End()
-            } -> std::same_as<void>;
-
-            {
-                /** Called at most once per pass, with every barrier the pass needs. */
-                cl.EmitBarriers(ibs, bbs)
-            } -> std::same_as<void>;
+        ) {
+            { cl.Begin() } -> std::same_as<void>;                // Opens the list for recording. If it was used before, its pool must have been reset since.
+            { cl.End() } -> std::same_as<void>;                  // Closes the list. Only closed lists can be submitted.
+            { cl.EmitBarriers(ibs, bbs) } -> std::same_as<void>; // Called at most once per pass, with every barrier the pass needs.
+            { cl.BeginRendering(ri) } -> std::same_as<void>;     // Every draw until `EndRendering` goes to these images. No barriers or copies in between.
+            { cl.EndRendering() } -> std::same_as<void>;         // Ends what `BeginRendering` started.
+            { cl.SetViewport(vr) } -> std::same_as<void>;        // Undefined in every new list, so set it before the first draw.
+            { cl.SetScissor(sr) } -> std::same_as<void>;         // The same.
         };
 
         /** @brief What a queue must do. Only the thread that created it may submit. */
@@ -197,39 +158,27 @@ namespace Vulkyrie {
                                                    std::span<const typename B::SemaphoreSubmit> waits,
                                                    std::span<const typename B::SemaphoreSubmit> signals,
                                                    u64 v) {
-            {
-                /** Runs the lists in order on the GPU. Returns the value that `WaitValue` takes to wait for them. */
-                b.Submit(lists, waits, signals)
-            } -> std::same_as<u64>;
+            /** Runs the lists in order on the GPU. Returns the value that `WaitValue` takes to wait for them. */
+            { b.Submit(lists, waits, signals) } -> std::same_as<u64>;
 
-            {
-                /** The role the queue serves. */
-                cb.Type()
-            } noexcept -> std::same_as<QueueType>;
+            /** The role the queue serves. */
+            { cb.Type() } noexcept -> std::same_as<QueueType>;
 
-            {
-                /** Blocks until the submit that returned `v` has finished. Must also return once the device is lost: a failed submit never finishes. */
-                b.WaitValue(v)
-            } -> std::same_as<void>;
+            /** Blocks until the submit that returned `v` has finished. Must also return once the device is lost: a failed submit never finishes. */
+            { b.WaitValue(v) } -> std::same_as<void>;
         };
 
         /** @brief What a command pool must do. Only one thread at a time may use a pool or record into its lists. */
         template <typename B>
         concept RendererBackendCommandPoolOps = requires(B::CommandPool &pool, B::Context &context, QueueType queueType, usize capacity) {
-            {
-                /** `capacity` is how many lists the pool can hand out between resets. */
-                B::CommandPool::Create(&context, queueType, capacity)
-            } -> std::same_as<std::expected<typename B::CommandPool, StatusCode>>;
+            /** `capacity` is how many lists the pool can hand out between resets. */
+            { B::CommandPool::Create(&context, queueType, capacity) } -> std::same_as<std::expected<typename B::CommandPool, StatusCode>>;
 
-            {
-                /** Hands out a list, which the pool still owns. Null if none is left or the driver fails. */
-                pool.Acquire()
-            } -> std::same_as<typename B::CommandList *>;
+            /** Hands out a list, which the pool still owns. Null if none is left or the driver fails. */
+            { pool.Acquire() } -> std::same_as<typename B::CommandList *>;
 
-            {
-                /** Takes every list back. The GPU must be finished with all of them. */
-                pool.ResetAll()
-            } -> std::same_as<void>;
+            /** Takes every list back. The GPU must be finished with all of them. */
+            { pool.ResetAll() } -> std::same_as<void>;
         };
 
         /** @brief What a swapchain must do. It owns the window's images, and the window system may choose their size. */
@@ -240,50 +189,25 @@ namespace Vulkyrie {
                                                        Extent2D extents,
                                                        bool vSync,
                                                        const typename B::Swapchain::AcquiredImage &image) {
-            {
-                /**
-                 * `extents` is only a request; `GetExtents` has the real size, which is 0x0 while the window has no area. A window can
-                 * have only one swapchain at a time.
-                 */
-                B::Swapchain::Create(&context, extents, vSync)
-            } -> std::same_as<std::expected<typename B::Swapchain, StatusCode>>;
+            /**
+             * `extents` is only a request; `GetExtents` has the real size, which is 0x0 while the window has no area. A window can
+             * have only one swapchain at a time.
+             */
+            { B::Swapchain::Create(&context, extents, vSync) } -> std::same_as<std::expected<typename B::Swapchain, StatusCode>>;
 
-            {
-                /**
-                 * Replaces the images, once the GPU has finished with the old ones. Returns `InvalidSizeForVulkanSwapchain` and
-                 * keeps the old images while the window has no area, as when it is minimised.
-                 */
-                s.Recreate(extents, vSync)
-            } -> std::same_as<StatusCode>;
+            /**
+             * Replaces the images, once the GPU has finished with the old ones. Returns `InvalidSizeForVulkanSwapchain` and
+             * keeps the old images while the window has no area, as when it is minimized.
+             */
+            { s.Recreate(extents, vSync) } -> std::same_as<StatusCode>;
 
-            {
-                /** The size of the images in pixels. */
-                cs.GetExtents()
-            } -> std::same_as<Extent2D>;
-
-            {
-                /** The format of the images. */
-                cs.ImageFormat()
-            } -> std::same_as<Format>;
-
-            {
-                /** How many images there are. */
-                cs.ImageCount()
-            } -> std::same_as<u32>;
-
-            {
-                /** True if presenting waits for the display's refresh. */
-                cs.VSync()
-            } -> std::same_as<bool>;
-
-            { s.Acquire() } -> std::same_as<typename B::Swapchain::AcquiredImage>;
-            { s.Present(image) } -> std::same_as<bool>;
-
-            {
-                /** Waits for the GPU to finish everything, then frees the images. */
-                s.Destroy()
-            } -> std::same_as<void>;
-
+            { cs.GetExtents() } -> std::same_as<Extent2D>;                         // The size of the images in pixels.
+            { cs.ImageFormat() } -> std::same_as<Format>;                          // The format of the images.
+            { cs.ImageCount() } -> std::same_as<u32>;                              // How many images there are.
+            { cs.VSync() } -> std::same_as<bool>;                                  // True if presenting waits for the display's refresh.
+            { s.Acquire() } -> std::same_as<typename B::Swapchain::AcquiredImage>; // Acquires a swapchain image.
+            { s.Present(image) } -> std::same_as<bool>;                            // Presents a swapchain image.
+            { s.Destroy() } -> std::same_as<void>;                                 // Waits for the GPU to finish everything, then frees the images.
             { image.Image } -> std::same_as<const typename B::Image &>;
             { image.SubOptimal } -> std::convertible_to<bool>;
             { image.Valid() } -> std::same_as<bool>;
@@ -295,6 +219,7 @@ namespace Vulkyrie {
         template <typename B>
         concept RendererBackendImageOps = requires(const typename B::Image &c) {
             { c.Valid() } -> std::same_as<bool>;
+            { c.Extents } -> std::same_as<const Extent3D &>; // The size of the largest mip, in pixels.
         };
 
         /** @brief The same for a buffer handle. */

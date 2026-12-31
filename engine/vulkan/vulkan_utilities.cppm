@@ -13,6 +13,7 @@ import vulkyrie.rhi.formats;
 import vulkyrie.rhi.pipeline_types;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
+import vulkyrie.rhi.rendering_types;
 import vulkyrie.rhi.rhi_types;
 import vulkyrie.rhi.resource_types;
 
@@ -633,6 +634,40 @@ namespace Vulkyrie {
      */
     [[nodiscard]] VE_INLINE constexpr VkAccessFlags2 ToVkAccessFlags(AccessFlags access) noexcept {
         return detail::ToVkFlags(std::to_underlying(access), detail::kAccessFlags);
+    }
+
+    /**
+     * @brief Maps what an attachment holds at the start of a pass.
+     * @param loadOp The operation to map.
+     * @returns The matching VkAttachmentLoadOp.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkAttachmentLoadOp ToVkAttachmentLoadOp(LoadOp loadOp) noexcept {
+        switch (loadOp) {
+            case LoadOp::Load:
+                return VK_ATTACHMENT_LOAD_OP_LOAD;
+            case LoadOp::Clear:
+                return VK_ATTACHMENT_LOAD_OP_CLEAR;
+            case LoadOp::DontCare:
+                return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        }
+
+        std::unreachable();
+    }
+
+    /**
+     * @brief Maps what happens to an attachment at the end of a pass.
+     * @param storeOp The operation to map.
+     * @returns The matching VkAttachmentStoreOp.
+     */
+    [[nodiscard]] VE_INLINE constexpr VkAttachmentStoreOp ToVkAttachmentStoreOp(StoreOp storeOp) noexcept {
+        switch (storeOp) {
+            case StoreOp::Store:
+                return VK_ATTACHMENT_STORE_OP_STORE;
+            case StoreOp::DontCare:
+                return VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        }
+
+        std::unreachable();
     }
 
     /**

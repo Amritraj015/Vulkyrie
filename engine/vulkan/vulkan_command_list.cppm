@@ -11,6 +11,7 @@ import vulkyrie.core.status_codes;
 import vulkyrie.rhi.barrier_types;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
+import vulkyrie.rhi.rendering_types;
 import vulkyrie.rhi.rhi_types;
 import vulkyrie.rhi.viewport_types;
 import :internal.vulkan_types;
@@ -37,6 +38,14 @@ namespace Vulkyrie {
         void Begin();
         void End();
 
+        /** @brief Sends the draws until `EndRendering` to these images. Each must be in the layout of its kind of attachment, and have one
+         * mip and one layer.
+         * @param info The images. */
+        void BeginRendering(const RenderingInfo<VulkanImage> &info);
+
+        /** @brief Ends what `BeginRendering` started. */
+        void EndRendering();
+
         [[nodiscard]] VE_INLINE VkCommandBuffer Handle() const noexcept {
             return mVkCommandBufferHandle;
         }
@@ -48,6 +57,10 @@ namespace Vulkyrie {
         /** @brief Sets where the next draws land in the image. Flips Y: it points down in Vulkan, and up in the rest of the engine.
          * @param rect The area to draw in. Its height must be positive. */
         void SetViewport(const ViewportRect &rect);
+
+        /** @brief Sets the only pixels that the next draws may change.
+         * @param rect The area, whose left and top edges must not be negative. */
+        void SetScissor(const ScissorRect &rect);
 
         /** @brief Emits one pass's barriers as `vkCmdPipelineBarrier2`.
          * @param imageBarriers One per image, for the whole image. If `Before.Layout` is `Undefined`, its old contents are lost.

@@ -17,6 +17,7 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.handle;
 import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.memory_types;
+import vulkyrie.rhi.rendering_types;
 
 namespace Vulkyrie {
 
@@ -137,6 +138,22 @@ namespace Vulkyrie {
              * @param passNumber The number of the pass, from `GetPassNumber`.
              * @param handle The handle it used. */
             void ReportUndeclared(u32 passNumber, FrameGraphUntypedHandle handle) const;
+
+            /** @brief Returns whether a resource holds anything when a pass starts: another pass wrote it, or it was imported with
+             * contents.
+             * @param passNode The pass that is about to use it.
+             * @param resourceID The version it's about to use. */
+            [[nodiscard]] bool HasContents(const PassNode &passNode, FrameGraphResourceID resourceID) const;
+
+            /** @brief Returns what happens to an attachment after a pass. It's kept if a later pass uses it, or if something outside the
+             * graph owns it. Only valid after `Compile`.
+             * @param passIndex The pass that draws into it, which must not be culled.
+             * @param entryID The attachment. */
+            [[nodiscard]] VE_INLINE StoreOp GetStoreOp(u32 passIndex, FrameGraphResourceEntryID entryID) const {
+                const EntryState &state = GetEntryState(entryID);
+
+                return !state.IsTransient || state.LastUse > mPassNodes[passIndex].mExecutionIndex ? StoreOp::Store : StoreOp::DontCare;
+            }
 
             /** @brief Returns whether a mistake was reported since the last `Reset`. Nothing from such a graph may reach the GPU. */
             [[nodiscard]] VE_INLINE bool IsInvalid() const noexcept {

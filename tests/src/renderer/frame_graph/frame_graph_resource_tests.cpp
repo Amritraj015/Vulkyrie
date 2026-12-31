@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 import std;
+import glm;
 import vulkyrie;
 import tests.renderer.frame_graph.frame_graph_test_support;
 import tests.support.mock_backend;
@@ -49,6 +51,8 @@ static_assert(HasMemoryRequirements<Texture, Backend>, "FrameGraphTexture report
 static_assert(HasMemoryRequirements<Buffer, Backend>, "FrameGraphBuffer reports memory requirements so the aliasing plan can size it.");
 static_assert(HasAppendBarrier<Texture, Backend>, "FrameGraphTexture must add its own barriers, or they are lost.");
 static_assert(HasAppendBarrier<Buffer, Backend>, "FrameGraphBuffer must add its own barriers, or they are lost.");
+static_assert(HasImage<Texture, Backend>, "A pass must be able to draw into a FrameGraphTexture.");
+static_assert(!HasImage<Buffer, Backend>, "A pass can't draw into a buffer.");
 
 // ===========================================================================================
 // The frame graph and the transient pool are one system
@@ -608,6 +612,409 @@ TEST_CASE("FrameGraphBuffer - Sizing is exact and reaches the aliasing report", 
 
     REQUIRE(graph.GetAliasingReport().ResourceCount == 1);
     REQUIRE(graph.GetAliasingReport().UnaliasedBytes == SCRATCH_DESCRIPTOR.Size);
+}
+
+// ===========================================================================================
+// Attachments
+// ===========================================================================================
+
+namespace {
+
+    using Commands = std::vector<std::string>;
+
+    struct DrawData {
+        TargetHandle Color;
+        TargetHandle Depth;
+    };
+
+    /** @brief A pass body that only shows where it ran. */
+    template <typename TPassData> void WriteBody(const TPassData &, FrameGraphPassContext<Backend> &context) {
+        context.Commands.Commands.emplace_back("Body");
+    }
+
+    /** @brief A window image, as the swapchain hands it out. */
+    constexpr RendererTests::MockImage WINDOW_IMAGE{ .Id = 7, .Extents = Extent3D{ 1920, 1080, 1 } };
+
+    constexpr ImportState WINDOW_STATE{ .Initial = { .Stages = PipelineStage::ColorAttachmentOutput }, .Final = { .Layout = ImageLayout::Present } };
+
+} // namespace
+
+TEST_CASE("FrameGraph - Attachments are drawn into between their barriers and the next pass", "[framegraph][attachments][resources]") {
+    ResourceFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    const TargetHandle window = graph.Import("Window", Texture::Wrap(WINDOW_IMAGE), WINDOW_STATE);
+    TargetHandle drawn;
+
+    graph.AddPass<DrawData>(
+        "Draw",
+        [&](FrameGraph<Backend>::Builder &builder, DrawData &data) {
+            data.Color = builder.AddColorAttachment(window, { .ClearColor = glm::vec4(0.1F, 0.2F, 0.3F, 0.4F) });
+            data.Depth = builder.SetDepthAttachment(builder.Create<Texture>("Depth", fixture.Target), { .Load = LoadOp::DontCare, .ClearDepth = 0.5F });
+            drawn = data.Color;
+        },
+        &WriteBody<DrawData>);
+
+    // Drawing into an image makes a new version, as `Write` does.
+    REQUIRE(drawn.IsValid());
+    REQUIRE(drawn != window);
+
+    graph.AddPass<DrawData>(
+        "Blend",
+        [&](FrameGraph<Backend>::Builder &builder, DrawData &data) { data.Color = builder.AddColorAttachment(drawn, { .Load = LoadOp::Load }); },
+        &WriteBody<DrawData>);
+
+    graph.Compile();
+    REQUIRE(graph.Execute(fixture.Frame));
+
+    const RendererTests::MockCommandList &list = fixture.Frame.AcquireCommandList(0, QueueType::Graphics);
+
+    REQUIRE(list.Commands == Commands{
+                                 "Begin",
+                                 "Batch(2):" + Transition(7, ImageLayout::Undefined, ImageLayout::ColorAttachment) +
+                                     Discard(PipelineStage::ColorAttachmentOutput) + Transition(1, ImageLayout::Undefined, ImageLayout::DepthStencilAttachment),
+                                 "BeginRendering(1920x1080): color 7 depth 1",
+                                 "SetViewport(0, 0, 1920, 1080)",
+                                 "SetScissor(0, 0, 1920, 1080)",
+                                 "Body",
+                                 "EndRendering",
+                                 "Batch(1):" + Transition(7, ImageLayout::ColorAttachment, ImageLayout::ColorAttachment),
+                                 "BeginRendering(1920x1080): color 7",
+                                 "SetViewport(0, 0, 1920, 1080)",
+                                 "SetScissor(0, 0, 1920, 1080)",
+                                 "Body",
+                                 "EndRendering",
+                                 "Batch(1):" + Transition(7, ImageLayout::ColorAttachment, ImageLayout::Present),
+                             });
+
+    REQUIRE(list.Renderings.size() == 2);
+    REQUIRE(list.Renderings[0].Colors.at(0).Options.Load == LoadOp::Clear);
+    REQUIRE(list.Renderings[0].Colors.at(0).Options.ClearColor == glm::vec4(0.1F, 0.2F, 0.3F, 0.4F));
+    REQUIRE(list.Renderings[0].Depth.Options.Load == LoadOp::DontCare);
+    REQUIRE(list.Renderings[0].Depth.Options.ClearDepth == 0.5F);
+    REQUIRE(list.Renderings[1].Colors.at(0).Options.Load == LoadOp::Load);
+}
+
+TEST_CASE("FrameGraph - An attachment is kept only if something needs it later", "[framegraph][attachments][resources]") {
+    ResourceFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    const TargetHandle window = graph.Import("Window", Texture::Wrap(WINDOW_IMAGE), WINDOW_STATE);
+    TargetHandle sampled, ordering, drawnAgain, readByCulledPass, depth;
+
+    graph.AddPass<DrawData>(
+        "Draw",
+        [&](FrameGraph<Backend>::Builder &builder, DrawData &) {
+            sampled = builder.AddColorAttachment(builder.Create<Texture>("Sampled", fixture.Target));
+            ordering = builder.AddColorAttachment(builder.Create<Texture>("Ordering", fixture.Target));
+            drawnAgain = builder.AddColorAttachment(builder.Create<Texture>("DrawnAgain", fixture.Target));
+            readByCulledPass = builder.AddColorAttachment(builder.Create<Texture>("ReadByCulledPass", fixture.Target));
+            (void)builder.AddColorAttachment(builder.Create<Texture>("Unused", fixture.Target));
+            (void)builder.AddColorAttachment(window);
+            depth = builder.SetDepthAttachment(builder.Create<Texture>("Depth", fixture.Target));
+        },
+        &WriteBody<DrawData>);
+
+    graph.AddPass<DrawData>(
+        "Culled",
+        [&](FrameGraph<Backend>::Builder &builder, DrawData &data) {
+            (void)builder.Read(readByCulledPass, SAMPLED);
+            data.Color = builder.Create<Texture>("Ignored", fixture.Target, ATTACHMENT);
+        },
+        &WriteBody<DrawData>);
+
+    graph.AddPass<DrawData>(
+        "Read",
+        [&](FrameGraph<Backend>::Builder &builder, DrawData &) {
+            (void)builder.Read(sampled, SAMPLED);
+            (void)builder.Read(ordering);
+            builder.MarkSideEffect();
+        },
+        &WriteBody<DrawData>);
+
+    graph.AddPass<DrawData>(
+        "Blend",
+        [&](FrameGraph<Backend>::Builder &builder, DrawData &data) {
+            data.Color = builder.AddColorAttachment(drawnAgain, { .Load = LoadOp::Load });
+            data.Depth = builder.SetDepthAttachment(depth, { .Load = LoadOp::Load });
+            builder.MarkSideEffect();
+        },
+        &WriteBody<DrawData>);
+
+    graph.Compile();
+    REQUIRE(graph.GetExecutionOrder().size() == 3);
+    REQUIRE(graph.Execute(fixture.Frame));
+
+    const std::vector<RendererTests::MockRendering> &renderings = fixture.Frame.AcquireCommandList(0, QueueType::Graphics).Renderings;
+    REQUIRE(renderings.size() == 2);
+
+    const auto stores = [](const RendererTests::MockRendering &rendering) {
+        return rendering.Colors | std::views::transform(&ColorAttachment<RendererTests::MockImage>::Store) | std::ranges::to<std::vector>();
+    };
+
+    REQUIRE(stores(renderings[0]) == std::vector{ StoreOp::Store, StoreOp::Store, StoreOp::Store, StoreOp::DontCare, StoreOp::DontCare, StoreOp::Store });
+    REQUIRE(renderings[0].Depth.Store == StoreOp::Store);
+
+    // Nothing comes after the last pass that draws into them.
+    REQUIRE(stores(renderings[1]) == std::vector{ StoreOp::DontCare });
+    REQUIRE(renderings[1].Depth.Store == StoreOp::DontCare);
+}
+
+TEST_CASE("FrameGraph - An attachment is declared with every access that drawing makes", "[framegraph][attachments][barriers]") {
+    ResourceFixture fixture;
+
+    fixture.Graph.AddPass<DrawData>(
+        "Draw",
+        [&](FrameGraph<Backend>::Builder &builder, DrawData &data) {
+            data.Color = builder.AddColorAttachment(builder.Create<Texture>("Color", fixture.Target));
+            data.Depth = builder.SetDepthAttachment(builder.Create<Texture>("Depth", fixture.Target));
+            builder.MarkSideEffect();
+        },
+        &WriteBody<DrawData>);
+
+    fixture.Graph.Compile();
+    REQUIRE(fixture.Graph.Execute(fixture.Frame));
+
+    const auto &barriers = fixture.Frame.AcquireCommandList(0, QueueType::Graphics).ImageBarriers;
+
+    REQUIRE(barriers.size() == 2);
+    REQUIRE(barriers[0].After == ResourceUsage{ .Stages = PipelineStage::ColorAttachmentOutput,
+                                                .Access = AccessFlags::ColorAttachmentRead | AccessFlags::ColorAttachmentWrite,
+                                                .Layout = ImageLayout::ColorAttachment });
+    REQUIRE(barriers[1].After == ResourceUsage{ .Stages = PipelineStage::EarlyFragmentTests | PipelineStage::LateFragmentTests,
+                                                .Access = AccessFlags::DepthStencilAttachmentRead | AccessFlags::DepthStencilAttachmentWrite,
+                                                .Layout = ImageLayout::DepthStencilAttachment });
+}
+
+TEST_CASE("FrameGraph - Color attachments are in the order they were added, not created", "[framegraph][attachments][resources]") {
+    ResourceFixture fixture;
+
+    struct GBufferData {
+        std::array<TargetHandle, kMaxColorAttachments> Targets;
+    };
+
+    fixture.Graph.AddPass<GBufferData>(
+        "GBuffer",
+        [&](FrameGraph<Backend>::Builder &builder, GBufferData &data) {
+            for (TargetHandle &target : data.Targets) {
+                target = builder.Create<Texture>("Target", fixture.Target);
+            }
+
+            for (TargetHandle &target : data.Targets | std::views::reverse) {
+                target = builder.AddColorAttachment(target);
+                REQUIRE(target.IsValid());
+            }
+
+            builder.MarkSideEffect();
+        },
+        &WriteBody<GBufferData>);
+
+    fixture.Graph.Compile();
+    REQUIRE(fixture.Graph.Execute(fixture.Frame));
+
+    REQUIRE(std::ranges::contains(fixture.Frame.AcquireCommandList(0, QueueType::Graphics).Commands,
+                                  std::string("BeginRendering(1920x1080): color 8 color 7 color 6 color 5 color 4 color 3 color 2 color 1")));
+}
+
+TEST_CASE("FrameGraph - Every pass draws into its own attachments, however they are recorded", "[framegraph][attachments][record]") {
+    using ParallelTexture = FrameGraphTexture<RecordingBackend>;
+
+    struct PassData {
+        u32 Pass = 0;
+    };
+
+    constexpr u32 PASS_COUNT = 24;
+    const u32 groupCount = GENERATE(1U, 2U, 7U);
+    CAPTURE(groupCount);
+
+    Device<RecordingBackend> device{ DeviceCreationInfo{} };
+    FrameContext<RecordingBackend> frame{ device.Context(), 0, groupCount, 0 };
+    REQUIRE(frame.Initialize() == StatusCode::Successful);
+
+    FrameGraph<RecordingBackend> graph{ device };
+    const TransientTextureID target = device.GetTransientRegistry().Register(TARGET_DESCRIPTOR);
+
+    // The second frame shows that nothing is left of the first one's attachments.
+    for (u32 frameIndex = 0; frameIndex < 2; ++frameIndex) {
+        graph.Reset();
+        device.Transients().ResetFrame();
+        frame.BeginFrame(frameIndex);
+
+        Commands expected;
+
+        for (u32 pass = 0; pass < PASS_COUNT; ++pass) {
+            // 0 to 3 color attachments, with depth in every other group of four passes. The images' ids and size name the pass.
+            const u32 colorCount = pass % 4;
+            const bool hasDepth = 0 != pass / 4 % 2;
+            const Extent3D size{ pass + 1, pass + 2, 1 };
+            std::string line = std::format("BeginRendering({}x{}):", size.Width, size.Height);
+
+            const auto import = [&](u32 id) { return graph.Import("Image", ParallelTexture::Wrap({ .Id = id, .Extents = size }), {}); };
+
+            graph.AddPass<PassData>(
+                "Pass",
+                [&](FrameGraph<RecordingBackend>::Builder &builder, PassData &data) {
+                    data.Pass = pass;
+                    builder.MarkSideEffect();
+
+                    for (u32 color = 0; color < colorCount; ++color) {
+                        const u32 id = (100 * (pass + 1)) + color;
+                        REQUIRE(builder.AddColorAttachment(import(id)).IsValid());
+                        line += std::format(" color {}", id);
+                    }
+
+                    if (hasDepth) {
+                        const u32 id = (100 * (pass + 1)) + 99;
+                        REQUIRE(builder.SetDepthAttachment(import(id)).IsValid());
+                        line += std::format(" depth {}", id);
+                    }
+                },
+                [](const PassData &data, FrameGraphPassContext<RecordingBackend> &context) {
+                    context.Commands.Commands.push_back(std::format("Pass {}", data.Pass));
+                });
+
+            if (colorCount > 0 || hasDepth) {
+                expected.push_back(line);
+                expected.push_back(std::format("SetViewport(0, 0, {}, {})", size.Width, size.Height));
+                expected.push_back(std::format("SetScissor(0, 0, {}, {})", size.Width, size.Height));
+                expected.push_back(std::format("Pass {}", pass));
+                expected.emplace_back("EndRendering");
+            } else {
+                expected.push_back(std::format("Pass {}", pass));
+            }
+
+            // A culled pass's attachments lie between those of its neighbors.
+            graph.AddPass<PassData>(
+                "Culled",
+                [&](FrameGraph<RecordingBackend>::Builder &builder, PassData &) {
+                    (void)builder.AddColorAttachment(builder.Create<ParallelTexture>("Unused", target));
+                },
+                [](const PassData &, FrameGraphPassContext<RecordingBackend> &) { FAIL("A culled pass must not run."); });
+        }
+
+        graph.Compile();
+        REQUIRE(graph.RecordParallel(frame));
+        frame.EndFrame();
+
+        Commands recorded;
+
+        for (const auto *list : frame.Lists(QueueType::Graphics)) {
+            std::ranges::copy_if(list->Commands, std::back_inserter(recorded), [](const std::string &command) {
+                return "Begin" != command && "End" != command && !command.starts_with("Batch");
+            });
+        }
+
+        REQUIRE(recorded == expected);
+    }
+}
+
+TEST_CASE("FrameGraph - A pass can draw only depth", "[framegraph][attachments][resources]") {
+    ResourceFixture fixture;
+
+    fixture.Graph.AddPass<DrawData>(
+        "Shadow",
+        [&](FrameGraph<Backend>::Builder &builder, DrawData &data) {
+            data.Depth = builder.SetDepthAttachment(builder.Create<Texture>("Shadow", fixture.Target));
+            builder.MarkSideEffect();
+        },
+        &WriteBody<DrawData>);
+
+    fixture.Graph.Compile();
+    REQUIRE(fixture.Graph.Execute(fixture.Frame));
+
+    REQUIRE(fixture.Frame.AcquireCommandList(0, QueueType::Graphics).Commands ==
+            Commands{ "Begin",
+                      "Batch(1):" + Transition(1, ImageLayout::Undefined, ImageLayout::DepthStencilAttachment),
+                      "BeginRendering(1920x1080): depth 1",
+                      "SetViewport(0, 0, 1920, 1080)",
+                      "SetScissor(0, 0, 1920, 1080)",
+                      "Body",
+                      "EndRendering" });
+}
+
+TEST_CASE("FrameGraph - A pass without attachments draws into nothing", "[framegraph][attachments][resources]") {
+    ResourceFixture fixture;
+
+    fixture.Graph.AddPass<DrawData>(
+        "Compute",
+        [&](FrameGraph<Backend>::Builder &builder, DrawData &data) {
+            data.Color = builder.Create<Texture>(
+                "Output",
+                fixture.Target,
+                ResourceUsage{ .Stages = PipelineStage::ComputeShader, .Access = AccessFlags::ShaderStorageWrite, .Layout = ImageLayout::General });
+            builder.MarkSideEffect();
+        },
+        &WriteBody<DrawData>);
+
+    fixture.Graph.Compile();
+    REQUIRE(fixture.Graph.Execute(fixture.Frame));
+
+    REQUIRE(fixture.Frame.AcquireCommandList(0, QueueType::Graphics).Commands ==
+            Commands{ "Begin", "Batch(1):" + Transition(1, ImageLayout::Undefined, ImageLayout::General), "Body" });
+}
+
+TEST_CASE("FrameGraph - An import that arrives with contents can keep them", "[framegraph][attachments][resources][import]") {
+    ResourceFixture fixture;
+    const TargetHandle history = fixture.Graph.Import("History", Texture::Wrap(WINDOW_IMAGE), { .Initial = SAMPLED, .Final = SAMPLED });
+
+    fixture.Graph.AddPass<DrawData>(
+        "Accumulate",
+        [&](FrameGraph<Backend>::Builder &builder, DrawData &data) { data.Color = builder.AddColorAttachment(history, { .Load = LoadOp::Load }); },
+        &WriteBody<DrawData>);
+
+    fixture.Graph.Compile();
+    REQUIRE(fixture.Graph.Execute(fixture.Frame));
+
+    REQUIRE(fixture.BarrierBatches().front() == "Batch(1):" + Transition(7, ImageLayout::ShaderReadOnly, ImageLayout::ColorAttachment));
+    REQUIRE(fixture.Frame.AcquireCommandList(0, QueueType::Graphics).Renderings.at(0).Colors.at(0).Options.Load == LoadOp::Load);
+}
+
+TEST_CASE("FrameGraph - Attachments allocate nothing once warmed up", "[framegraph][attachments][alloc]") {
+    // Its command list does nothing. The one of `MockBackend` allocates text for every command.
+    using SilentBackend = RendererTests::MockParallelBackend;
+    using SilentTexture = FrameGraphTexture<SilentBackend>;
+
+    struct PassData {};
+
+    Device<SilentBackend> device{ DeviceCreationInfo{} };
+    FrameContext<SilentBackend> frame{ device.Context(), 0, 8, 0 };
+    REQUIRE(StatusCode::Successful == frame.Initialize());
+
+    // Fewer passes than are added, so the lists must grow in the first frame.
+    FrameGraph<SilentBackend> graph{ device, FrameGraphConfig{ .ExpectedPasses = 4, .ExpectedResources = 4 } };
+    const TransientTextureID target = device.GetTransientRegistry().Register(TARGET_DESCRIPTOR);
+
+    const auto runFrame = [&](u64 frameIndex) {
+        graph.Reset();
+        device.Transients().ResetFrame();
+        frame.BeginFrame(frameIndex);
+
+        for (u32 pass = 0; pass < 32; ++pass) {
+            graph.AddPass<PassData>(
+                "Pass",
+                [&](FrameGraph<SilentBackend>::Builder &builder, PassData &) {
+                    (void)builder.AddColorAttachment(builder.Create<SilentTexture>("First", target));
+                    (void)builder.AddColorAttachment(builder.Create<SilentTexture>("Second", target));
+                    (void)builder.SetDepthAttachment(builder.Create<SilentTexture>("Depth", target));
+                    builder.MarkSideEffect();
+                },
+                [](const PassData &, FrameGraphPassContext<SilentBackend> &) {});
+        }
+
+        graph.Compile();
+        REQUIRE(graph.RecordParallel(frame));
+        frame.EndFrame();
+    };
+
+    runFrame(0);
+    runFrame(1);
+
+    const i64 allocated = MemoryTracker::TotalAllocated(MemoryTag::Rendering);
+
+    runFrame(2);
+    runFrame(3);
+
+    REQUIRE(allocated == MemoryTracker::TotalAllocated(MemoryTag::Rendering));
 }
 
 // ===========================================================================================

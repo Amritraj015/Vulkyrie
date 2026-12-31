@@ -14,9 +14,11 @@ import vulkyrie.rhi.memory_types;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.formats;
 import vulkyrie.rhi.pipeline_types;
+import vulkyrie.rhi.rendering_types;
 import vulkyrie.rhi.resource_types;
 import vulkyrie.rhi.rhi_types;
 import vulkyrie.rhi.shader_types;
+import vulkyrie.rhi.viewport_types;
 import vulkyrie.rhi.device_creation_info;
 import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
@@ -30,6 +32,9 @@ export namespace Vulkyrie::RendererTests {
     struct MockImage final {
         /** @brief Counts up from 1. 0 is null. */
         u32 Id = 0;
+
+        /** @brief The size it was created with. */
+        Extent3D Extents{};
 
         /** @brief Returns whether this names a created object. */
         [[nodiscard]] bool Valid() const noexcept {
@@ -83,6 +88,13 @@ export namespace Vulkyrie::RendererTests {
     static_assert(std::is_trivially_copyable_v<MockPipeline>);
     static_assert(std::is_trivially_copyable_v<MockShaderModule>);
 
+    /** @brief A copy of what `BeginRendering` was given. The pointers to the images are only valid until the graph is reset. */
+    struct MockRendering final {
+        Extent2D Extents{};
+        std::vector<ColorAttachment<MockImage>> Colors;
+        DepthAttachment<MockImage> Depth{};
+    };
+
     class MockCommandList final {
     public:
         void Begin() {
@@ -122,6 +134,35 @@ export namespace Vulkyrie::RendererTests {
 
             Commands.push_back(line);
             BarrierBatches.push_back(std::move(line));
+            ImageBarriers.append_range(images);
+        }
+
+        /** @brief Prints the size, then the ids of the color images and of the depth image. */
+        void BeginRendering(const RenderingInfo<MockImage> &info) {
+            std::string line = std::format("BeginRendering({}x{}):", info.Extents.Width, info.Extents.Height);
+
+            for (const ColorAttachment<MockImage> &color : info.Colors) {
+                line += std::format(" color {}", color.Image->Id);
+            }
+
+            if (nullptr != info.Depth.Image) {
+                line += std::format(" depth {}", info.Depth.Image->Id);
+            }
+
+            Commands.push_back(std::move(line));
+            Renderings.push_back({ .Extents = info.Extents, .Colors = { info.Colors.begin(), info.Colors.end() }, .Depth = info.Depth });
+        }
+
+        void EndRendering() {
+            Commands.emplace_back("EndRendering");
+        }
+
+        void SetViewport(const ViewportRect &rect) {
+            Commands.push_back(std::format("SetViewport({}, {}, {}, {})", rect.X, rect.Y, rect.Width, rect.Height));
+        }
+
+        void SetScissor(const ScissorRect &rect) {
+            Commands.push_back(std::format("SetScissor({}, {}, {}, {})", rect.X, rect.Y, rect.Width, rect.Height));
         }
 
         /** @brief Every call since the last `Begin`, in order, starting with that `Begin`. */
@@ -129,6 +170,12 @@ export namespace Vulkyrie::RendererTests {
 
         /** @brief One entry per `EmitBarriers` call, in order. */
         std::vector<std::string> BarrierBatches;
+
+        /** @brief Every image barrier since the list was created, in order. `BarrierBatches` prints only parts of them. */
+        std::vector<ImageBarrier<MockImage>> ImageBarriers;
+
+        /** @brief What every `BeginRendering` since the list was created was given, in order. */
+        std::vector<MockRendering> Renderings;
 
         /** @brief How many times `Begin` was called. */
         u32 Begins = 0;
@@ -304,7 +351,7 @@ export namespace Vulkyrie::RendererTests {
                 pDisplay->Record("CreateImage", mImagesCreated);
             }
 
-            return MockImage{ .Id = mImagesCreated };
+            return MockImage{ .Id = mImagesCreated, .Extents = descriptor.Extents };
         }
 
         [[nodiscard]] std::expected<MockBuffer, StatusCode> CreateBuffer(std::string_view, const BufferDescriptor &) {
@@ -641,7 +688,8 @@ export namespace Vulkyrie::RendererTests {
 
             mNextImage = id % ImageCount();
 
-            return AcquiredImage{ .Image = MockImage{ .Id = id }, .SubOptimal = nullptr != pDisplay && pDisplay->SubOptimal };
+            return AcquiredImage{ .Image = MockImage{ .Id = id, .Extents = Extent3D{ mExtents, 1 } },
+                                  .SubOptimal = nullptr != pDisplay && pDisplay->SubOptimal };
         }
 
         /** @brief Shows nothing.
@@ -819,6 +867,18 @@ export namespace Vulkyrie::RendererTests {
         VE_INLINE void EmitBarriers(std::span<const ImageBarrier<MockImage>> images, std::span<const BufferBarrier<MockBuffer>> buffers) {
             (void)images;
             (void)buffers;
+        }
+
+        VE_INLINE void BeginRendering(const RenderingInfo<MockImage> &) {
+        }
+
+        VE_INLINE void EndRendering() {
+        }
+
+        VE_INLINE void SetViewport(const ViewportRect &) {
+        }
+
+        VE_INLINE void SetScissor(const ScissorRect &) {
         }
     };
 

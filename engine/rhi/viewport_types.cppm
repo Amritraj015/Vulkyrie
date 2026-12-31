@@ -19,4 +19,19 @@ export namespace Vulkyrie {
         f32 Height{ 0 };
     };
 
+    /** @brief The only pixels that a draw may change, counted from the image's top left corner. */
+    struct ScissorRect final {
+        /** @brief The left edge. */
+        i32 X{ 0 };
+
+        /** @brief The top edge. */
+        i32 Y{ 0 };
+
+        /** @brief The distance from the left edge to the right edge. */
+        u32 Width{ 0 };
+
+        /** @brief The distance from the top edge to the bottom edge. */
+        u32 Height{ 0 };
+    };
+
 } // namespace Vulkyrie

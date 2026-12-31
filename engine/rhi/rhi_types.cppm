@@ -9,10 +9,6 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie {
 
-    // enum class IndexType : u8 { UInt8, UInt16, UInt32 };
-    // enum class LoadOp : u8 { Load, Clear, DontCare };
-    // enum class StoreOp : u8 { Store, DontCare, Resolve };
-
     /** @brief When a depth or stencil test passes: the new value on the left, the stored one on the right. */
     enum class CompareOp : u8 { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
 

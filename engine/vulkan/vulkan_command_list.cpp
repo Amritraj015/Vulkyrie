@@ -8,11 +8,14 @@ module;
 module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
+import glm;
 import vulkyrie.core.logger;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.barrier_types;
+import vulkyrie.rhi.pipeline_types;
+import vulkyrie.rhi.rendering_types;
 import vulkyrie.rhi.rhi_types;
 import vulkyrie.rhi.viewport_types;
 
@@ -30,6 +33,30 @@ namespace Vulkyrie {
 
         [[nodiscard]] VE_INLINE constexpr StaticString toCommandBufferDebugName(QueueType queueType) {
             return kCommandBufferNames[static_cast<usize>(queueType)];
+        }
+
+        /** @brief Describes one attachment.
+         * @param image The image to draw into.
+         * @param layout The layout that the frame graph's barrier left it in.
+         * @param load What the image holds at the start.
+         * @param store What happens to it at the end.
+         * @param clearValue What every pixel holds at the start, for `LoadOp::Clear`. */
+        [[nodiscard]] VE_INLINE constexpr VkRenderingAttachmentInfo
+        toVkAttachment(const VulkanImage &image, ImageLayout layout, LoadOp load, StoreOp store, VkClearValue clearValue) {
+            VASSERT(1 == image.Mips && 1 == image.Layers, "An attachment must have one mip and one layer: its view covers the whole image.");
+
+            return {
+                .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                .pNext = VK_NULL_HANDLE,
+                .imageView = image.ImageViewHandle,
+                .imageLayout = ToVkImageLayout(layout),
+                .resolveMode = VK_RESOLVE_MODE_NONE,
+                .resolveImageView = VK_NULL_HANDLE,
+                .resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                .loadOp = ToVkAttachmentLoadOp(load),
+                .storeOp = ToVkAttachmentStoreOp(store),
+                .clearValue = clearValue,
+            };
         }
 
     } // namespace
@@ -74,6 +101,49 @@ namespace Vulkyrie {
         VE_VK_MARK_DEVICE_LOST_ON_FAILURE(pContext, vkEndCommandBuffer(mVkCommandBufferHandle));
     }
 
+    void VulkanCommandList::BeginRendering(const RenderingInfo<VulkanImage> &info) {
+        VASSERT(info.Colors.size() <= kMaxColorAttachments, "Too many color attachments (allowed: {}, found: {})", kMaxColorAttachments, info.Colors.size());
+
+        std::array<VkRenderingAttachmentInfo, kMaxColorAttachments> colors;
+        VkRenderingAttachmentInfo depth;
+
+        for (usize i = 0; i < info.Colors.size(); ++i) {
+            const auto &[image, options, store] = info.Colors[i];
+            const VkClearValue clearValue{ .color = { .float32 = { options.ClearColor.r, options.ClearColor.g, options.ClearColor.b, options.ClearColor.a } } };
+
+            colors[i] = toVkAttachment(*image, ImageLayout::ColorAttachment, options.Load, store, clearValue);
+        }
+
+        const bool hasDepth = nullptr != info.Depth.Image;
+
+        if (hasDepth) {
+            const auto &[image, options, store] = info.Depth;
+            const VkClearValue clearValue{ .depthStencil = { .depth = options.ClearDepth, .stencil = 0 } };
+
+            depth = toVkAttachment(*image, ImageLayout::DepthStencilAttachment, options.Load, store, clearValue);
+        }
+
+        const VkRenderingInfo renderingInfo {
+            .sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .pNext = VK_NULL_HANDLE, .flags = 0,
+            .renderArea = {
+                .offset = { .x = 0, .y = 0 },
+                .extent = { .width = info.Extents.Width, .height = info.Extents.Height },
+            },
+            .layerCount = 1,
+            .viewMask = 0,
+            .colorAttachmentCount = static_cast<u32>(info.Colors.size()),
+            .pColorAttachments = colors.data(),
+            .pDepthAttachment = hasDepth ? &depth : VK_NULL_HANDLE,
+            .pStencilAttachment = VK_NULL_HANDLE,
+        };
+
+        vkCmdBeginRendering(mVkCommandBufferHandle, &renderingInfo);
+    }
+
+    void VulkanCommandList::EndRendering() {
+        vkCmdEndRendering(mVkCommandBufferHandle);
+    }
+
     void VulkanCommandList::SetViewport(const ViewportRect &rect) {
         const VkViewport viewport{
             .x = rect.X,
@@ -91,6 +161,15 @@ namespace Vulkyrie {
         constexpr u32 viewportCount{ 1 };
 
         vkCmdSetViewport(mVkCommandBufferHandle, firstViewport, viewportCount, &viewport);
+    }
+
+    void VulkanCommandList::SetScissor(const ScissorRect &rect) {
+        const VkRect2D scissor{
+            .offset = { .x = rect.X, .y = rect.Y },
+            .extent = { .width = rect.Width, .height = rect.Height },
+        };
+
+        vkCmdSetScissor(mVkCommandBufferHandle, 0, 1, &scissor);
     }
 
     void VulkanCommandList::EmitBarriers(ImageBarriers imageBarriers, BufferBarriers bufferBarriers) {

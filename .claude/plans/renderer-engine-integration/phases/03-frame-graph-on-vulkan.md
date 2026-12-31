@@ -361,8 +361,7 @@ fails. Use `AliasingGraphFixture` and `MockAliasedTexture`, and keep the asserti
   the fragment shader, already in the first frame, where there is nothing to wait for.
 - **An import stays out of the plan,** also with an empty id as its descriptor. Without this step the registry asserts.
 
-**Then run the benchmarks** in Release, and compare them with [the numbers to
-expect](#numbers-to-expect-after-steps-5-and-11).
+**Then run the benchmarks** in Release, and compare them with the step's column in [the table](#benchmarks).
 
 **Not now:** [phase 10, step 8](10-hidden-objects-and-frame-budget.md#8-turn-memory-sharing-on) builds what's missing
 and turns sharing on.
@@ -418,7 +417,7 @@ mistake does this:
 | Debug | The program logs the mistake and stops at it, as with every assert. The call stack shows the pass |
 | Release | The mistake is logged once, not every frame. Nothing of that frame's graph is recorded, `Execute` returns `false`, and the program goes on. The next correct frame is drawn as always |
 
-This costs less than 1 µs per frame with 100 passes ([measured](#numbers-of-step-6s-checks)), because no check searches
+This costs less than 1 µs per frame with 100 passes ([measured](#benchmarks)), because no check searches
 anything. **Every pass has a number, and each handle carries the number of the pass that declared it.** `Get` compares
 the two. Numbers aren't repeated from frame to frame, so the same comparison finds a handle that was kept from an
 earlier frame.
@@ -946,6 +945,8 @@ plans the barriers.
 
 ### 8. Attachments
 
+**Status: done**, 2026-12-30.
+
 **Why this step is needed:** a pass that draws has to do two things that must agree. It declares the write, so that the
 graph plans the barriers. And it calls `vkCmdBeginRendering` with the same images, in the layout that those barriers end
 in, and says what the images hold at the start and at the end. If every pass did both by hand, they could disagree: a
@@ -956,6 +957,8 @@ So a pass declares each attachment once, and the graph does the rest:
 - **One declaration gives both the barrier and the drawing,** so they can't disagree.
 - **The graph begins and ends the drawing,** because barriers must come before it. Vulkan doesn't allow them while a
   pass is drawing.
+- **The graph decides whether an image is kept after the pass.** It knows each resource's last use. If a pass decided
+  it and were wrong, the image would hold garbage on some GPUs, and nothing would report it.
 - **Bodies only bind and draw.** They never call `vkCmdBeginRendering`, and they don't need the images at all.
 
 It comes before step 9 because the triangle is the first pass that needs it.
@@ -963,96 +966,395 @@ It comes before step 9 because the triangle is the first pass that needs it.
 **What to do:** give the builder two functions, which a pass uses like this:
 
 ```cpp
-data.Color = builder.SetColorAttachment(0, data.Color, { .Load = LoadOp::Clear, .Store = StoreOp::Store, .Clear = glm::vec4(0.0f) });
-data.Depth = builder.SetDepthAttachment(data.Depth, { .Load = LoadOp::Clear, .Store = StoreOp::DontCare, .ClearDepth = 0.0f });
+data.Color = builder.AddColorAttachment(data.Color, { .Load = LoadOp::Clear, .ClearColor = glm::vec4(0.0f) });
+data.Depth = builder.SetDepthAttachment(data.Depth, { .Load = LoadOp::Clear, .ClearDepth = 0.0f });
 ```
 
-1. Create `engine/rhi/rendering_types.cppm` with the types below, and export it from `engine/rhi.cppm`. Delete the
-   commented-out `LoadOp` and `StoreOp` in `rhi_types.cppm`.
+**The shared types,** in `engine/rhi/`:
+
+1. Create `rendering_types.cppm`, and export it from `engine/rhi.cppm`. Delete the commented-out `LoadOp` and `StoreOp`
+   in `rhi_types.cppm`.
 
    ```cpp
    enum class LoadOp : u8 { Load, Clear, DontCare };
-   enum class StoreOp : u8 { Store, DontCare };
+   enum class StoreOp : u8 { Store, DontCare };   // the graph decides it, never a pass
 
    struct ColorAttachmentOptions final {
        LoadOp Load{ LoadOp::Clear };
-       StoreOp Store{ StoreOp::Store };
-       glm::vec4 Clear{ 0.0f };
+       glm::vec4 ClearColor{ 0.0f };
    };
 
    struct DepthAttachmentOptions final {
        LoadOp Load{ LoadOp::Clear };
-       StoreOp Store{ StoreOp::Store };
        f32 ClearDepth{ 0.0f };   // the far end: depth is reversed
    };
 
-   template <typename TImage> struct ColorAttachment final { TImage Image{}; ColorAttachmentOptions Options{}; };
-   template <typename TImage> struct DepthAttachment final { TImage Image{}; DepthAttachmentOptions Options{}; };
+   template <typename TImage> struct ColorAttachment final {
+       const TImage *Image{ nullptr };
+       ColorAttachmentOptions Options{};
+       StoreOp Store{ StoreOp::Store };
+   };
+
+   template <typename TImage> struct DepthAttachment final {
+       const TImage *Image{ nullptr };   // null for a pass without depth
+       DepthAttachmentOptions Options{};
+       StoreOp Store{ StoreOp::Store };
+   };
 
    template <typename TImage> struct RenderingInfo final {
        Extent2D Extents{};
-       std::span<const ColorAttachment<TImage>> Colors{};
-       const DepthAttachment<TImage> *Depth{ nullptr };   // null without depth
+       std::span<const ColorAttachment<TImage>> Colors{};   // a shader's output number is the place in here
+       DepthAttachment<TImage> Depth{};
    };
    ```
 
-2. Add `ScissorRect` to `viewport_types.cppm`: `i32 X, Y` and `u32 Width, Height`.
-3. In `backend_concepts.cppm`, ask the command list for `BeginRendering`, `EndRendering`, `SetViewport` and
-   `SetScissor`, and an image for `Extents`, an `Extent3D`. `VulkanImage` has it already.
-4. Add `BeginRendering`, `EndRendering` and `SetScissor` to `VulkanCommandList`, which has `SetViewport` already.
-   `BeginRendering` passes the layout that the barriers end in, through `ToVkImageLayout`: that's `ATTACHMENT_OPTIMAL`
-   for color and for depth. It asserts that each image has one mip and one layer, because an image's view covers all of
-   it. Add `ToVkAttachmentLoadOp` and `ToVkAttachmentStoreOp` to `vulkan_utilities.cppm`. `StoreOp::DontCare` is there
-   because it saves memory bandwidth for depth that nothing reads later.
-5. Add the concept `HasImage` to `frame_graph_concepts.cppm`: the type has an `Image()` that returns
-   `const typename B::Image &`. The builder's functions need it, because `frame_graph.cppm` can't name
-   `FrameGraphTexture`, whose file imports it.
-6. Add `SetColorAttachment(slot, handle, options)` and `SetDepthAttachment(handle, options)` to `Builder`. Like `Write`,
-   both are `[[nodiscard]]` and return the new handle. Each also declares the write with the usage below, so no pass can
-   forget it. The read is always there, because blending, the depth test and `LoadOp::Load` all read. Without it, a pass
-   could read an image before the writes of the pass before are visible.
+2. Add `ScissorRect` to `viewport_types.cppm`: `i32 X, Y` and `u32 Width, Height`, all 0 by default.
+3. In `backend_concepts.cppm`, ask the command list for `BeginRendering(const RenderingInfo<Image> &)`,
+   `EndRendering()`, `SetViewport(const ViewportRect &)` and `SetScissor(const ScissorRect &)`. Ask an image for
+   `Extents`, an `Extent3D`. `VulkanImage` has it already.
 
-   | Attachment | Stages | Access | Layout |
-   |---|---|---|---|
-   | Color | `ColorAttachmentOutput` | `ColorAttachmentRead`, `ColorAttachmentWrite` | `ColorAttachment` |
-   | Depth | `EarlyFragmentTests`, `LateFragmentTests` | `DepthStencilAttachmentRead`, `DepthStencilAttachmentWrite` | `DepthStencilAttachment` |
+**The Vulkan side,** in `engine/vulkan/`:
 
-7. Store a pass's attachments in one block in the frame arena: `kMaxColorAttachments` color slots and one for depth. A
-   slot holds the resource's id, the options and a function pointer that gets the image out of the entry. `TypedPass`
-   points to the block, and the pointer is null for a pass that draws into nothing. The arena is emptied every frame and
-   keeps its memory, so this allocates nothing after the first frames.
-8. In `recordGroup`, if a pass has attachments: after its barriers, call `BeginRendering`, set the viewport and the
-   scissor to the whole image, run the body, and call `EndRendering`. A body may set a smaller scissor, as phase 5's UI
-   pass does. Compute and copy passes have no attachments, so nothing is called for them.
-9. Report these mistakes with `ReportInvalid`, like [step 6](#6-parallel-recording-thats-correct), so that a Release
-   build finds them too:
-   - A slot number that's too high, or a slot that's set twice. Return an empty handle, and don't write into the slot.
-   - A gap between the slots. Check it in `AddPass`, after the setup, and only for a pass with attachments. A pass may
-     set its slots in any order, so it can't be checked earlier.
-   - `LoadOp::Load` on an image that holds nothing: one that the same pass created, or an import whose `Initial` layout
-     is `Undefined` and that no pass has written. Look at the image only if `IsFromThisFrame` accepts the handle.
-     `Write` reports the other handles.
-   - Attachments of different sizes in one pass. Check it in `recordGroup`, when the images are known. Record the pass
-     anyway: nothing of the frame is submitted.
+4. Add `ToVkAttachmentLoadOp` and `ToVkAttachmentStoreOp` to `vulkan_utilities.cppm`, each a `switch` without a
+   `default`.
+5. Add `BeginRendering`, `EndRendering` and `SetScissor` to `VulkanCommandList`, which has `SetViewport` already. One
+   function in the `.cpp` describes an attachment, for color and for depth:
+
+   ```cpp
+   [[nodiscard]] VkRenderingAttachmentInfo
+   toVkAttachment(const VulkanImage &image, ImageLayout layout, LoadOp load, StoreOp store, VkClearValue clearValue) {
+       VASSERT(1 == image.Mips && 1 == image.Layers, "An attachment must have one mip and one layer: its view covers the whole image.");
+
+       return {
+           .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+           .pNext = VK_NULL_HANDLE,
+           .imageView = image.ImageViewHandle,
+           .imageLayout = ToVkImageLayout(layout),
+           .resolveMode = VK_RESOLVE_MODE_NONE,
+           .resolveImageView = VK_NULL_HANDLE,
+           .resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+           .loadOp = ToVkAttachmentLoadOp(load),
+           .storeOp = ToVkAttachmentStoreOp(store),
+           .clearValue = clearValue,
+       };
+   }
+   ```
+
+   ```cpp
+   void VulkanCommandList::BeginRendering(const RenderingInfo<VulkanImage> &info) {
+       std::array<VkRenderingAttachmentInfo, kMaxColorAttachments> colors;
+       VkRenderingAttachmentInfo depth;
+
+       VASSERT(info.Colors.size() <= colors.size(), "A pass has too many color attachments.");
+
+       for (usize i = 0; i < info.Colors.size(); ++i) {
+           const auto &[image, options, store] = info.Colors[i];
+           const VkClearValue clear{ .color = { .float32 = { options.ClearColor.r, options.ClearColor.g, options.ClearColor.b, options.ClearColor.a } } };
+
+           colors[i] = toVkAttachment(*image, ImageLayout::ColorAttachment, options.Load, store, clear);
+       }
+
+       const bool hasDepth = nullptr != info.Depth.Image;
+
+       if (hasDepth) {
+           const auto &[image, options, store] = info.Depth;
+
+           depth = toVkAttachment(
+               *image, ImageLayout::DepthStencilAttachment, options.Load, store, { .depthStencil = { .depth = options.ClearDepth, .stencil = 0 } });
+       }
+
+       const VkRenderingInfo renderingInfo{
+           .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+           .pNext = VK_NULL_HANDLE,
+           .flags = 0,
+           .renderArea = { .offset = { .x = 0, .y = 0 }, .extent = { .width = info.Extents.Width, .height = info.Extents.Height } },
+           .layerCount = 1,
+           .viewMask = 0,
+           .colorAttachmentCount = static_cast<u32>(info.Colors.size()),
+           .pColorAttachments = colors.data(),
+           .pDepthAttachment = hasDepth ? &depth : VK_NULL_HANDLE,
+           .pStencilAttachment = VK_NULL_HANDLE,
+       };
+
+       vkCmdBeginRendering(mVkCommandBufferHandle, &renderingInfo);
+   }
+
+   void VulkanCommandList::EndRendering() {
+       vkCmdEndRendering(mVkCommandBufferHandle);
+   }
+
+   void VulkanCommandList::SetScissor(const ScissorRect &rect) {
+       const VkRect2D scissor{ .offset = { .x = rect.X, .y = rect.Y }, .extent = { .width = rect.Width, .height = rect.Height } };
+
+       vkCmdSetScissor(mVkCommandBufferHandle, 0, 1, &scissor);
+   }
+   ```
+
+   - The two layouts are the ones that the graph's barriers end in. `ToVkImageLayout` makes both `ATTACHMENT_OPTIMAL`.
+   - The assert is there because an image's view covers all of it, and a pass draws into one mip of one layer. It also
+     catches an image that was never filled in, because that one has 0 mips.
+
+**The graph's core,** in `engine/renderer/frame_graph/frame_graph_core.{cppm,cpp}`. Both functions are public there,
+because `FrameGraph<B>` calls them:
+
+6. Add `HasContents`, for the check of `LoadOp::Load` in item 10. A version that a pass produced holds something, unless
+   this same pass created it. A version without a producer is an import, and its `Initial` layout says it:
+
+   ```cpp
+   bool FrameGraphCore::HasContents(const PassNode &passNode, FrameGraphResourceID resourceID) const {
+       if (mResourceNodes[resourceID.Get()].mProducer.IsValid()) {
+           return !passCreatesResource(passNode, resourceID);
+       }
+
+       const auto import = std::ranges::find(mImports, GetEntryID(resourceID), &Import::EntryID);
+
+       return import != mImports.end() && ImageLayout::Undefined != import->State.Initial.Layout;
+   }
+   ```
+
+7. Add `GetStoreOp`. An import is always kept, because something outside the graph owns it. A resource of the graph is
+   kept only if a later pass uses it. A culled pass doesn't count, because lifetimes are worked out after culling:
+
+   ```cpp
+   [[nodiscard]] VE_INLINE StoreOp GetStoreOp(u32 passIndex, FrameGraphResourceEntryID entryID) const {
+       const EntryState &state = GetEntryState(entryID);
+
+       return !state.IsTransient || state.LastUse > mPassNodes[passIndex].mExecutionIndex ? StoreOp::Store : StoreOp::DontCare;
+   }
+   ```
+
+   An image that a later pass only clears is kept too, although nobody needs it. That wastes a little memory bandwidth
+   and is never wrong.
+
+**The typed graph,** in `engine/renderer/frame_graph/`:
+
+8. Add the concept `HasImage` to `frame_graph_concepts.cppm`. The builder's functions need it, because
+   `frame_graph.cppm` can't name `FrameGraphTexture`, whose file imports it:
+
+   ```cpp
+   template <typename T, typename B>
+   concept HasImage = requires(const T &resource) {
+       { resource.Image() } -> std::same_as<const typename B::Image &>;
+   };
+   ```
+
+   Its comment must say that `Image()` returns the same object before and after `Acquire`, because the graph keeps a
+   pointer to it. `FrameGraphTexture` does, and the resource stays at its place in the frame arena until `Reset`.
+9. In `frame_graph.cppm`, store what each pass draws into. Add this to the private part of `FrameGraph`:
+
+   ```cpp
+   static constexpr ResourceUsage kColorAttachmentUsage{ .Stages = PipelineStage::ColorAttachmentOutput,
+                                                         .Access = AccessFlags::ColorAttachmentRead | AccessFlags::ColorAttachmentWrite,
+                                                         .Layout = ImageLayout::ColorAttachment };
+   static constexpr ResourceUsage kDepthAttachmentUsage{ .Stages = PipelineStage::EarlyFragmentTests | PipelineStage::LateFragmentTests,
+                                                         .Access = AccessFlags::DepthStencilAttachmentRead | AccessFlags::DepthStencilAttachmentWrite,
+                                                         .Layout = ImageLayout::DepthStencilAttachment };
+
+   template <typename TOptions> struct DeclaredAttachment final {
+   public:
+       const typename B::Image *Image = nullptr;   // in the frame arena, filled in when recording starts
+       FrameGraphResourceEntryID Entry{};          // for GetStoreOp
+       TOptions Options{};
+   };
+
+   std::vector<DeclaredAttachment<ColorAttachmentOptions>> mColorAttachments;   // of all passes, one after the other
+   ```
+
+   `TypedPass` gets its range in that list, and its depth attachment:
+
+   ```cpp
+   u32 ColorBegin = 0;
+   u32 ColorCount = 0;
+   DeclaredAttachment<DepthAttachmentOptions> Depth{};   // without an image if the pass has no depth
+   ```
+
+   - **The usages always contain the read,** because blending, the depth test and `LoadOp::Load` all read. Without it, a
+     pass could read an image before the writes of the pass before are visible.
+   - The constructor reserves `config.ExpectedPasses` for `mColorAttachments`, and `Reset` clears it. It allocates
+     nothing after the first frames, and a color attachment takes 32 bytes.
+   - `Builder` needs its pass's `TypedPass`. Add a `TypedPass &mTypedPass` to it, and declare `struct TypedPass;` at the
+     top of `FrameGraph`, before `public:`, because `Builder` comes before the struct.
+   - In `AddPass`, set the range before the setup runs, and pass the element on:
+
+     ```cpp
+     typed.ColorBegin = static_cast<u32>(mColorAttachments.size());
+     mTypedPasses.push_back(typed);
+
+     mCore.SetInSetup(true);
+     Builder builder{ *this, passNode, mTypedPasses.back() };
+     ```
+
+     The reference stays valid during the setup, because a pass can't be added inside another one.
+10. Add the two functions to `Builder`. Like `Write`, both are `[[nodiscard]]` and return the pass's own handle to the
+    new version. Each declares the write itself, so no pass can forget it. The place of a color attachment is the number
+    of the shader's output, so the first call is for output 0:
+
+    ```cpp
+    template <FrameGraphResourceType<B> T>
+        requires HasImage<T, B>
+    [[nodiscard]] FrameGraphHandle<T> AddColorAttachment(FrameGraphHandle<T> handle, const ColorAttachmentOptions &options = {}) {
+        if (kMaxColorAttachments == mTypedPass.ColorCount) [[unlikely]] {
+            reportAttachment("has too many color attachments");
+            return {};
+        }
+
+        const FrameGraphHandle<T> written = writeAttachment(handle, kColorAttachmentUsage, options.Load);
+
+        if (!written.IsValid()) [[unlikely]] {
+            return {};
+        }
+
+        const auto *image = &mFrameGraph.GetResource(written).Image();
+
+        if (std::ranges::contains(mFrameGraph.colorAttachments(mTypedPass), image, &DeclaredAttachment<ColorAttachmentOptions>::Image)) [[unlikely]] {
+            reportAttachment("adds the same color attachment twice");
+            return {};
+        }
+
+        mFrameGraph.mColorAttachments.push_back({ .Image = image, .Entry = mFrameGraph.mCore.GetEntryID(written.ID), .Options = options });
+        ++mTypedPass.ColorCount;
+
+        return written;
+    }
+
+    template <FrameGraphResourceType<B> T>
+        requires HasImage<T, B>
+    [[nodiscard]] FrameGraphHandle<T> SetDepthAttachment(FrameGraphHandle<T> handle, const DepthAttachmentOptions &options = {}) {
+        if (nullptr != mTypedPass.Depth.Image) [[unlikely]] {
+            reportAttachment("sets its depth attachment twice");
+            return {};
+        }
+
+        const FrameGraphHandle<T> written = writeAttachment(handle, kDepthAttachmentUsage, options.Load);
+
+        if (!written.IsValid()) [[unlikely]] {
+            return {};
+        }
+
+        mTypedPass.Depth = { .Image = &mFrameGraph.GetResource(written).Image(),
+                             .Entry = mFrameGraph.mCore.GetEntryID(written.ID),
+                             .Options = options };
+
+        return written;
+    }
+    ```
+
+    Both use these private functions of `Builder`:
+
+    ```cpp
+    template <typename T> [[nodiscard]] FrameGraphHandle<T> writeAttachment(FrameGraphHandle<T> handle, const ResourceUsage &usage, LoadOp load) {
+        // `Write` reports a handle that is empty or from an earlier frame.
+        if (LoadOp::Load == load && mFrameGraph.mCore.IsFromThisFrame(handle) && !mFrameGraph.mCore.HasContents(mPassNode, handle.ID)) [[unlikely]] {
+            reportAttachment("loads an attachment that nothing has drawn into. Use `Clear` or `DontCare`");
+        }
+
+        return Write(handle, usage);
+    }
+
+    void reportAttachment(std::string_view mistake) const {
+        mFrameGraph.mCore.ReportInvalid(std::format("The pass \"{}\" {}.", mFrameGraph.GetPassName(mPassNode.GetPassID()), mistake));
+    }
+    ```
+
+    Mistakes go to `ReportInvalid`, like in [step 6](#6-parallel-recording-thats-correct), so that a Release build
+    finds them too. One image for color and depth needs no check here, because `Compile` already reports a resource in
+    two layouts.
+11. Begin and end the drawing in `recordGroup`, around the call of the pass's body:
+
+    ```cpp
+    const TypedPass &pass = mTypedPasses[passIndex];
+    const bool draws = pass.ColorCount > 0 || nullptr != pass.Depth.Image;
+
+    if (draws) {
+        beginRendering(passIndex, commands);
+    }
+
+    pass.Invoke(pass.Payload, passContext);
+
+    if (draws) {
+        commands.EndRendering();
+    }
+    ```
+
+    The barriers come before this, because `emitBarriers` runs first. Compute and copy passes have no attachments, so
+    nothing is called for them. These are the two private functions that this and item 10 need:
+
+    ```cpp
+    void beginRendering(u32 passIndex, typename B::CommandList &commands) {
+        const TypedPass &pass = mTypedPasses[passIndex];
+        const std::span declared = colorAttachments(pass);
+        const Extent2D extents = declared.empty() ? pass.Depth.Image->Extents : declared.front().Image->Extents;
+
+        std::array<ColorAttachment<typename B::Image>, kMaxColorAttachments> colors;
+        DepthAttachment<typename B::Image> depth;
+        bool sameSize = true;
+
+        for (usize i = 0; i < declared.size(); ++i) {
+            const auto &[image, entryID, options] = declared[i];
+
+            colors[i] = { .Image = image, .Options = options, .Store = mCore.GetStoreOp(passIndex, entryID) };
+            sameSize = sameSize && extents == Extent2D{ image->Extents };
+        }
+
+        if (nullptr != pass.Depth.Image) {
+            const auto &[image, entryID, options] = pass.Depth;
+
+            depth = { .Image = image, .Options = options, .Store = mCore.GetStoreOp(passIndex, entryID) };
+            sameSize = sameSize && extents == Extent2D{ image->Extents };
+        }
+
+        if (!sameSize) [[unlikely]] {
+            mCore.ReportInvalid(std::format("The pass \"{}\" draws into attachments of different sizes.", GetPassName(FrameGraphPassID{ passIndex })));
+        }
+
+        commands.BeginRendering({ .Extents = extents, .Colors = std::span{ std::as_const(colors) }.first(declared.size()), .Depth = depth });
+        commands.SetViewport({ .Width = static_cast<f32>(extents.Width), .Height = static_cast<f32>(extents.Height) });
+        commands.SetScissor({ .Width = extents.Width, .Height = extents.Height });
+    }
+
+    [[nodiscard]] VE_INLINE std::span<const DeclaredAttachment<ColorAttachmentOptions>> colorAttachments(const TypedPass &pass) const {
+        return std::span{ mColorAttachments }.subspan(pass.ColorBegin, pass.ColorCount);
+    }
+    ```
+
+    - The sizes are compared here and not in the builder, because an image gets its size when it's acquired. The pass is
+      recorded anyway: nothing of an invalid frame is submitted.
+    - The viewport and the scissor both start out undefined in every command list, so the graph sets them. A body may
+      set a smaller scissor, as phase 5's UI pass does.
 
 **Change the mocks** in `tests/support/mock_backend.cppm`:
 
-- `MockCommandList` writes the four calls into `Commands`, and keeps a copy of every `RenderingInfo` it gets. It also
-  keeps every image barrier, in a new `std::vector<ImageBarrier<MockImage>> ImageBarriers`: a test compares the usage in
-  the table with whole barriers, and the text in `BarrierBatches` leaves parts of them out. `MockSilentCommandList` gets
-  the four calls as empty functions.
+- `MockCommandList` writes the four calls into `Commands`, such as `BeginRendering(1920x1080): color 7 depth 1`,
+  `SetViewport(0, 0, 1920, 1080)`, `SetScissor(0, 0, 1920, 1080)` and `EndRendering`. It keeps a copy of every
+  `RenderingInfo` it gets, in a new `Renderings`. It also keeps every image barrier, in a new
+  `std::vector<ImageBarrier<MockImage>> ImageBarriers`: a test compares whole barriers with the usages in item 9, and
+  the text in `BarrierBatches` leaves parts of them out.
+- `MockSilentCommandList` gets the four calls as empty `VE_INLINE` functions.
 - `MockImage` gets `Extents`, filled in by `CreateImage` and by the swapchain's `Acquire`.
 
-**Write these tests:**
+**Write these tests.** No existing test changes.
 
-- `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp`: an attachment is declared with the usage in the table
-  and returns the new handle; the options reach `BeginRendering`; the viewport and the scissor cover the image; drawing
-  starts after the barriers and ends before the next pass; slots can be set in any order; a pass can draw only depth; an
-  import can keep its contents; a pass without attachments gets no `BeginRendering`.
-- `tests/src/renderer/frame_graph/frame_graph_misuse_release_tests.cpp`: each mistake in item 9, and `LoadOp::Load` with
-  an empty handle.
-- `tests/src/vulkan/command_list_tests.cpp`, without a GPU: `SetScissor`; what `BeginRendering` passes on, without
-  color, without depth, and with every slot in use.
+- `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp`:
+  - Drawing starts after the barriers and ends before the next pass. The options reach `BeginRendering`, the viewport
+    and the scissor cover the image, and the returned handle is a new one.
+  - An attachment is kept if a later pass samples it, draws over it or only waits for it, and if it's an import. It
+    isn't kept if nothing uses it later, or only a culled pass does.
+  - An attachment is declared with the usage in item 9.
+  - Color attachments are in the order in which they were added, not created. Use all 8.
+  - Every pass draws into its own attachments, with different numbers of them, with culled passes in between, with 1, 2
+    and 7 groups, and also in the frame after a `Reset`.
+  - A pass can draw only depth. A pass without attachments gets no `BeginRendering`. An import can keep its contents.
+  - Attachments allocate nothing once warmed up.
+  - `HasImage` holds for a texture and not for a buffer, as `static_assert`s.
+- `tests/src/renderer/frame_graph/frame_graph_misuse_release_tests.cpp`: more than 8 color attachments; one image added
+  twice, both one that the pass created and an import; one image for color and depth, both kinds again; depth set twice;
+  `LoadOp::Load` on color and on depth that the pass created, and on an import without contents; an empty handle, with
+  and without `LoadOp::Load`; different sizes, of two colors, and of color and depth.
+- `tests/src/vulkan/command_list_tests.cpp`, without a GPU: what `BeginRendering` passes on, with every `LoadOp` and
+  `StoreOp`; without color, without depth, and with 8 colors; `EndRendering`; `SetScissor`.
+
+**What this costs:** about 20 ns more per pass with three attachments than declaring the same three writes by hand, in
+Release, and about 0.6 µs in Debug. A pass without attachments pays one check. The driver's part isn't in these numbers.
 
 **Not now:** depth that's tested but not written (phase 9), whole-number clear values (phase 11), stencil.
 
@@ -1097,8 +1399,8 @@ Three problems appear as soon as the graph owns textures, and this step solves t
        graph.template AddPass<PassData>(
            "Triangle",
            [&](typename FrameGraph<B>::Builder &builder, PassData &pass) {
-               target = builder.SetColorAttachment(0, target, { .Clear = glm::vec4(0.01f, 0.01f, 0.01f, 1.0f) });
-               (void)builder.SetDepthAttachment(builder.template Create<FrameGraphTexture<B>>("Depth", depth), { .Store = StoreOp::DontCare });
+               target = builder.AddColorAttachment(target, { .ClearColor = glm::vec4(0.01f, 0.01f, 0.01f, 1.0f) });
+               (void)builder.SetDepthAttachment(builder.template Create<FrameGraphTexture<B>>("Depth", depth));
 
                pass.Pipeline = pipeline;
            },
@@ -1596,8 +1898,7 @@ zeros, because counting would be work that a benchmark measures.
   clears it.
 - `tests/src/renderer/renderer_impl_tests.cpp`: every field above, also after a resize and in a frame without memory.
 
-**Then run the benchmarks** in Release, and compare them with [the numbers to
-expect](#numbers-to-expect-after-steps-5-and-11).
+**Then run the benchmarks** in Release, and compare them with the step's column in [the table](#benchmarks).
 
 ### 12. Update the documents
 
@@ -1615,7 +1916,7 @@ bugs whose state this phase changes.
    | "The vocabulary", `ResourceUsage` | Both say that the graph never interprets a usage. Say that it checks two things: whether the access writes, because then it can't skip the barrier, and whether an import's `Initial` layout is `Undefined`, because `LoadOp::Load` then has nothing to keep |
    | "Quick start" | Use a registered description and attachments, instead of a filled-in `TextureDescriptor` and `BindRenderTarget`. Take the size from `Image().Extents` |
    | Setup and execute, "Why pass bodies cannot capture", "Running the compiled frame" | Describe `Execute`, `RecordParallel`, groups, and what happens if a texture can't be created. A pass may only get resources that it declared, through the handle that its own `Create`, `Read` or `Write` returned. Say what a mistake does in Debug and in Release, and what the checks don't find: step 6 has both lists. Say that every pass gets a label with its name, and when labels are on. Remove `Record` and `Submit` |
-   | "Declaring what a pass touches" and the `Builder` table | Add `SetColorAttachment` and `SetDepthAttachment`. A second layout for one resource is a mistake; it doesn't replace the first. `Read` returns the pass's own handle and not the same one, and the examples must keep it |
+   | "Declaring what a pass touches" and the `Builder` table | Add `AddColorAttachment` and `SetDepthAttachment`. The order of the calls is the order of the shader's outputs, and the graph decides whether an image is kept. A second layout for one resource is a mistake; it doesn't replace the first. `Read` returns the pass's own handle and not the same one, and the examples must keep it |
    | Lifetimes step, barriers step, "The aliasing discard", troubleshooting table | Remove the release lists and `ResourceAccess::OrderingOnly`: the read that a write adds has an empty usage, and that is why it plans no barrier. Say when a barrier is skipped, that each resource gets one barrier per pass, and that takeovers need `kHasMemoryAliasing`. Write `Undefined` instead of `AliasingTransition` |
    | "Handles", troubleshooting table | A handle is two `u32`s, not one: the version, and the number of the pass that declared it. A stale handle is reported in Release too. Add the messages that the log can show |
    | `FrameGraph<B>` table, contexts, `ResourceBarrier` | Give `Import` its state, and `Execute` and `RecordParallel` their return values and the profiler. Add `BarrierBatch`, `ImageBarrier` and `BufferBarrier`. Say that each group of passes has its own command list, not each worker. Remove `WorkerIndex`: a pass that needs memory per thread calls `JobSystem::CurrentWorkerIndex()`. Correct the third rule for `RecordParallel` in the same way, and remove the second, about access hooks. Below the table, `Acquire` is the only function that no pass can reach. Remove `Reset(frame)` from the table and the text below it |
@@ -1642,8 +1943,8 @@ bugs whose state this phase changes.
 | Importing the window image with stage `None` | The layout can change while the window still shows the image. Validation didn't report it when tried, so nothing warns you |
 | `Layout = Undefined` in the `Initial` of something with contents to keep | Works on some GPUs, garbage on others |
 | An empty `Final` for something that lives across frames | The next frame's `Initial` is wrong whenever another pass runs last, or none does |
-| Declaring a blended target with `Write` and only the write flag, instead of `SetColorAttachment` | Works on some GPUs, wrong on others |
-| `StoreOp::DontCare` on something a later pass reads | Works on some GPUs, garbage on others |
+| Declaring a blended target with `Write` and only the write flag, instead of `AddColorAttachment` | Works on some GPUs, wrong on others |
+| Calling `AddColorAttachment` in another order than the shader's outputs | Each output lands in the wrong image. Validation only notices if the formats differ |
 | An `AppendBarrier` whose signature is slightly off | The type gets no barriers, which makes the graph invalid as soon as it needs one |
 | Using a texture in a pass body that the pass didn't declare | Another texture may already be using its image, so the graph is invalid |
 | `(void)builder.Read(handle)`, then using `handle` in the body | The graph is invalid: that handle belongs to another pass. Keep the one that `Read` returns |
@@ -1667,6 +1968,7 @@ bugs whose state this phase changes.
 | Last usage in the pool | O(1) per transient | No | None |
 | Checking the graph for mistakes | One comparison for each `Get`, about three for each `Read` and `Write`: less than 1 µs with 100 passes | Only to report a mistake | Small |
 | The two states of an import | About 15 ns per import | No, after warm-up | Not measured |
+| Attachments | About 20 ns per pass with three of them, one check per pass without | No, after warm-up | About 0.6 µs per pass with three |
 | Memory of its own only for large attachments | None. One driver query when an image is created | No | None |
 | Dropping the passes of a frame without memory, or with a mistake | Two checks. O(resources) in such a frame | No | None |
 | Timestamps | 2 per pass, one read and one reset per frame | No | None |
@@ -1697,170 +1999,54 @@ barriers that name the pool's image and wait for its last user, and imports that
 
 ### Benchmarks
 
-- **Before step 2,** add a compile row and an execute row whose resources declare usages, and write down their numbers.
-  **Done**, 2026-12-29: the two "with usages" rows, and [the numbers](#numbers-before-step-2). The other rows declare no
-  usages, so the only barriers they plan are for textures that take over another's memory, and from step 3 on they plan
-  none. After step 2 the resource type gets `AppendBarrier`, or the new work isn't measured.
-- Step 6 renames one row, deletes one, and moves "Full frame, 32 pooled transients" to `MockParallelBackend`. To compare
-  that last row with an older commit, make the same change there first.
-- Run the frame graph benchmarks before and after each step that changes the graph, in Release, and write the numbers
-  down here. `Compile` shouldn't get slower by more than a few percent.
+- **Before step 2,** add a compile row and an execute row whose resources declare usages. **Done**, 2026-12-29: the two
+  "with usages" rows. The other rows declare none, so they plan no barriers from step 3 on.
+- After each step that changes the graph, run the frame graph benchmarks in Release, in turn with the step before, and
+  add a column. `Compile` shouldn't get slower by more than a few percent.
+- To measure a commit from before step 6, first change `pooled_transients_benchmarks.cpp` there to
+  `MockParallelBackend`.
 
-#### Numbers before step 2
+Time in µs after each step. All columns were measured together on 2026-12-30, in turn, with `clang-benchmarks-release`
+on an i9-9900K. Each number is the lowest mean of nine runs on one core, or of six runs on all cores for the parallel
+row.
 
-`clang-benchmarks-release`, Clang 23.1.8, i9-9900K. Each is the lowest mean of six runs of
-`./benchmarks "[framegraph]" --benchmark-warmup-time 20`, 100 samples each. The six runs differ by up to 11%, so a
-smaller change needs more runs to be believed.
+| Row | Before | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 11, expected |
+|---|---|---|---|---|---|---|---|---|---|
+| Declare 41 passes into a warm graph | 2.33 | 2.33 | 2.34 | 2.35 | 2.35 | 2.53 | 2.52 | 2.56 | 2.58 |
+| Declare 41 passes into a fresh graph | 3.99 | 4.04 | 4.14 | 4.10 | 4.03 | 4.10 | 4.15 | 4.27 | 4.20 |
+| Declare + compile a full frame | 7.32 | 7.45 | 6.78 | 7.04 | 4.39 | 4.35 | 4.35 | 4.38 | 4.42 |
+| Compile 41 passes / 41 resources | 5.30 | 5.37 | 4.68 | 4.89 | 2.07 | 1.81 | 1.83 | 1.82 | 1.87 |
+| Compile 41 passes / 41 resources, with usages | 5.37 | 5.48 | 5.46 | 5.65 | 2.63 | 2.36 | 2.39 | 2.38 | 2.41 |
+| Compile a graph that is half dead | 5.57 | 5.78 | 5.02 | 5.06 | 1.81 | 1.52 | 1.52 | 1.54 | 1.55 |
+| Compile only, 60 passes | 9.13 | 9.44 | 8.09 | 8.42 | 3.09 | 2.71 | 2.74 | 2.74 | 2.79 |
+| Compile only, 80 passes | 14.65 | 15.37 | 12.93 | 13.29 | 4.18 | 3.78 | 3.84 | 3.85 | 3.93 |
+| Compile only, 100 passes | 21.41 | 21.88 | 18.39 | 19.31 | 5.31 | 4.75 | 4.88 | 4.85 | 4.89 |
+| Full frame cycle, 60 passes | 12.18 | 12.35 | 11.09 | 11.41 | 6.55 | 6.52 | 6.57 | 6.61 | 6.65 |
+| Full frame cycle, 80 passes | 18.62 | 19.23 | 16.85 | 17.26 | 8.98 | 8.87 | 8.94 | 8.97 | 9.02 |
+| Full frame cycle, 100 passes | 25.91 | 26.57 | 23.57 | 24.38 | 11.28 | 11.24 | 11.24 | 11.31 | 11.43 |
+| Execute 41 passes (serial, fused) | 0.62 | 0.94 | 0.73 | 0.76 | 0.74 | 0.46 | 0.46 | 0.49 | 0.53 |
+| Execute 41 passes, with usages | 0.63 | 1.24 | 1.24 | 1.25 | 1.25 | 0.93 | 0.93 | 0.96 | 0.98 |
+| Execute 40 passes that look up 3 resources each | – | – | – | – | – | 0.97 | 0.97 | 1.00 | 1.01 |
+| Record + Submit (serial) | 0.64 | 0.92 | 0.63 | 0.67 | 0.70 | – | – | – | – |
+| Record + Submit (parallel), from step 6 on RecordParallel | 15.72 | 17.02 | 15.36 | 16.22 | 15.76 | 7.13 | 7.63 | 7.37 | 7.42 |
+| Full frame, 32 pooled transients | 6.10 | 6.30 | 6.20 | 6.45 | 4.32 | 4.02 | 3.99 | 4.11 | 4.04 |
 
-| Row | Time |
+**Differences below 3% mean nothing,** or below 7% in the parallel row: steps 6 and 7 differ by that much, although
+step 7 changes almost nothing for these graphs. The mock command list does nothing with a barrier or a drawing call, so
+the driver's part isn't in the numbers.
+
+| Step | Why the numbers changed |
 |---|---|
-| Compile 41 passes / 41 resources | 5.10 µs |
-| **Compile 41 passes / 41 resources, with usages** | **5.28 µs** |
-| Execute 41 passes (serial, fused) | 0.61 µs |
-| **Execute 41 passes, with usages** | **0.61 µs** |
-| Declare 41 passes into a warm graph | 2.30 µs |
-| Declare 41 passes into a fresh graph | 3.90 µs |
-| Declare + compile a full frame | 7.17 µs |
-| Compile a graph that is half dead | 5.38 µs |
-| Compile only, 60 / 80 / 100 passes | 9.08 / 14.14 / 21.03 µs |
-| Full frame cycle, 60 / 80 / 100 passes | 12.25 / 18.21 / 26.37 µs |
-| Full frame, 32 pooled transients | 6.13 µs |
-| Record + Submit (parallel) | 19.01 µs |
+| 2 | `Execute` names a real image in each barrier, about 8 ns each: 37 barriers without usages, 80 with |
+| 3 | A graph without usages plans no barriers |
+| 4 | `Execute` hands each resource 20 bytes instead of 8. Why `Compile` is 4% slower isn't known: its code didn't change |
+| 5 | `Compile` makes no memory plan |
+| 6 | No release lists, access hooks or releasing. The checks for mistakes make declaring 8% slower. With 100 passes that look up 3 resources each, they cost about 0.7 µs per frame |
+| 7 | Nothing here, because these graphs import nothing. An import costs about 80 ns, 15 ns more than before |
+| 8 | One check per pass, less than 1 ns. A pass with three attachments costs about 20 ns more than one that declares the same writes by hand |
+| 11 | From a trial of steps 6 to 11, with earlier versions of steps 7 and 8. It has no profiler, so timing the passes isn't included |
 
-The graph with usages plans 80 barriers in 41 batches, and the one without plans 37 in 37. The mock command list does
-nothing with them, so the execute rows measure only the graph's own work.
-
-#### Numbers after step 2
-
-Measured the same way, but with the commit before step 2 and step 2 itself run in turn, six times each. Every row that
-isn't here stayed within 4%, which is less than two runs of the same code differ by.
-
-| Row | Before | After |
-|---|---|---|
-| Compile 41 passes / 41 resources | 5.02 µs | 4.95 µs |
-| Compile 41 passes / 41 resources, with usages | 5.12 µs | 5.12 µs |
-| Execute 41 passes (serial, fused) | 0.60 µs | 0.91 µs |
-| Record + Submit (serial) | 0.61 µs | 0.88 µs |
-| Execute 41 passes, with usages | 0.60 µs | 1.18 µs |
-
-`Execute` now turns each planned barrier into one that names a real image, which takes 7 to 8 ns: 37 barriers in the
-first graph, 80 in the second.
-
-#### Numbers after step 3
-
-Step 2 and step 3 run in turn, six times each. The computer was in use, so runs of the same code differ by 5 to 25%,
-and by more in a few rows. A row that isn't here changed by less than that.
-
-| Row | Before | After |
-|---|---|---|
-| Compile 41 passes / 41 resources | 4.87 µs | 4.38 µs |
-| Compile 41 passes / 41 resources, with usages | 4.98 µs | 5.32 µs |
-| Compile only, 60 / 80 / 100 passes | 8.58 / 13.72 / 20.08 µs | 7.59 / 12.35 / 17.88 µs |
-| Execute 41 passes (serial, fused) | 0.89 µs | 0.71 µs |
-| Record + Submit (serial) | 0.91 µs | 0.61 µs |
-| Execute 41 passes, with usages | 1.21 µs | 1.19 µs |
-
-A graph without usages plans no barriers, which is what makes it faster. With usages, `Compile` first joins each pass's
-accesses to one resource. That cost 7% here and 4% in an earlier comparison of three runs each.
-
-#### Numbers after step 4
-
-Step 3 and step 4 run in turn, ten times each, half of them with step 4 first. Runs of the same code mostly differ by 5
-to 15%. A row that isn't here changed by less than 3%.
-
-| Row | Before | After |
-|---|---|---|
-| Execute 41 passes (serial, fused) | 0.69 µs | 0.73 µs |
-| Record + Submit (serial) | 0.60 µs | 0.63 µs |
-| Compile 41 passes / 41 resources | 4.46 µs | 4.61 µs |
-| Compile only, 60 / 80 / 100 passes | 7.81 / 12.12 / 17.64 µs | 8.08 / 12.39 / 18.56 µs |
-| Full frame cycle, 60 / 80 / 100 passes | 10.82 / 16.04 / 22.98 µs | 11.06 / 16.75 / 23.77 µs |
-| Full frame, 32 pooled transients | 6.12 µs | 6.18 µs |
-| The same, with usages (not in the repo) | 7.00 µs | 7.19 µs |
-
-`Execute` hands each resource 20 bytes instead of 8, about 1 ns each. Why `Compile` measures slower isn't known: step 4
-doesn't change `frame_graph_core.cpp`. The last two rows ran on `MockParallelBackend`, because the command list of
-`MockBackend` writes text for every barrier.
-
-#### Numbers of step 6's checks
-
-Step 6 with an assert that searched the pass's accesses, which Release leaves out, against step 6 with the checks that
-Release keeps. Run in turn in `clang-all-release` on one core, and "RecordParallel" on all cores. Each number is the
-lowest mean of 60 samples from five runs.
-
-| Row | Without the checks | With them |
-|---|---|---|
-| Declare 41 passes into a warm graph | 2.26 µs | 2.42 µs |
-| Compile only, 60 / 80 / 100 passes | 2.64 / 3.66 / 4.62 µs | 2.55 / 3.58 / 4.42 µs |
-| Execute 41 passes (serial, fused) | 0.39 µs | 0.44 µs |
-| Execute 41 passes, with usages | 0.85 µs | 0.89 µs |
-| Execute 40 passes that look up 3 resources each | 0.79 µs | 0.93 µs |
-| RecordParallel 41 passes | 7.51 µs | 7.53 µs |
-| Full frame cycle, 60 / 80 / 100 passes | 5.81 / 8.12 / 10.24 µs | 6.19 / 8.44 / 10.58 µs |
-
-"Full frame cycle" doesn't record, so add the difference of the `Execute` rows. With 100 passes that look up 3 resources
-each, the checks take about 0.7 µs, which is 0.02% of a frame at 300 FPS. `Compile` doesn't do less than before; that
-difference is noise.
-
-#### Numbers after step 7
-
-Step 6 as committed against step 7, run in turn in `clang-benchmarks-release` on one core, and "RecordParallel" on all
-cores. Each number is the lowest mean of eight runs with 30 samples each, or six runs for "RecordParallel". Runs of the
-same code mostly differ by 5 to 15%.
-
-| Row | Before | After |
-|---|---|---|
-| Declare 41 passes into a warm graph | 2.43 µs | 2.43 µs |
-| Declare 41 passes into a fresh graph | 3.87 µs | 3.97 µs |
-| Compile 41 passes / 41 resources | 1.77 µs | 1.77 µs |
-| Compile 41 passes / 41 resources, with usages | 2.30 µs | 2.29 µs |
-| Compile a graph that is half dead | 1.48 µs | 1.47 µs |
-| Compile only, 60 / 80 / 100 passes | 2.69 / 3.69 / 4.63 µs | 2.65 / 3.69 / 4.58 µs |
-| Declare + compile a full frame | 4.20 µs | 4.18 µs |
-| Full frame cycle, 60 / 80 / 100 passes | 6.32 / 8.69 / 10.83 µs | 6.20 / 8.43 / 10.65 µs |
-| Execute 41 passes (serial, fused) | 0.45 µs | 0.46 µs |
-| Execute 41 passes, with usages | 0.90 µs | 0.91 µs |
-| Execute 40 passes that look up 3 resources each | 0.94 µs | 0.96 µs |
-| RecordParallel 41 passes | 6.12 µs | 5.90 µs |
-| Full frame, 32 pooled transients | 3.88 µs | 3.88 µs |
-| Whole frame of 41 passes, no import (not in the repo) | 4.69 µs | 4.54 µs |
-| The same, with 1 import (not in the repo) | 4.72 µs | 4.70 µs |
-| The same, with 16 imports (not in the repo) | 5.70 µs | 5.79 µs |
-
-**A graph without imports costs the same as before:** no row changed by more than 3.5%, some up and some down. Two runs
-of the same code differ by more than that.
-
-**An import costs about 80 ns, about 15 ns more than before.** That pays for keeping its two states and for its second
-barrier. Both numbers come from the rows with no import and with 16, and the 15 ns are close to the noise. The mock
-command list does nothing with a barrier, so the driver's part of the cost isn't in these numbers.
-
-#### Numbers to expect after steps 5 and 11
-
-A trial of steps 5 to 11, step 5 and step 4, run in turn in `clang-all-release` on one core, and "in parallel" on all
-cores. Each number is the lowest mean of 40 samples, from two runs of step 4 and six of each of the others. A row that
-isn't here changed by less than 7%. The trial didn't have [step 6's checks](#numbers-of-step-6s-checks) yet, so expect
-up to 0.7 µs more for a whole frame.
-
-| Row | Step 4 | Step 5 | Step 11 |
-|---|---|---|---|
-| Compile 41 passes / 41 resources | 4.70 µs | 2.01 µs | 1.75 µs |
-| Compile 41 passes / 41 resources, with usages | 5.32 µs | 2.49 µs | 2.28 µs |
-| Compile only, 60 passes | 8.38 µs | 2.91 µs | 2.63 µs |
-| Compile only, 80 passes | 12.58 µs | 4.06 µs | 3.56 µs |
-| Compile only, 100 passes | 18.73 µs | 5.04 µs | 4.55 µs |
-| Compile a graph that is half dead | 4.92 µs | 1.72 µs | 1.48 µs |
-| Full frame cycle, 60 passes | 11.04 µs | 6.27 µs | 5.87 µs |
-| Full frame cycle, 80 passes | 16.63 µs | 8.60 µs | 8.10 µs |
-| Full frame cycle, 100 passes | 23.35 µs | 10.66 µs | 10.12 µs |
-| Declare + compile a full frame | 7.17 µs | 4.24 µs | 4.03 µs |
-| Execute 41 passes (serial, fused) | 0.74 µs | 0.72 µs | 0.47 µs |
-| Execute 41 passes, with usages | 1.24 µs | 1.20 µs | 0.91 µs |
-| Record + Submit (parallel), then RecordParallel 41 passes | 19.00 µs | 18.17 µs | 8.61 µs |
-| Full frame, 32 pooled transients, all on `MockParallelBackend` | 6.24 µs | 4.08 µs | 3.65 µs |
-
-`Compile` has less to do: step 5 makes no memory plan, and step 6 removes the release lists. `Execute` is faster
-because step 6 removes the access hooks and releasing. The benchmarks don't use a profiler, so the cost of timing
-passes isn't in these numbers.
+The costs of the checks, imports and attachments were measured separately, with rows that aren't in the repo.
 
 ## Done when
 
@@ -1882,12 +2068,13 @@ passes isn't in these numbers.
 - [ ] The benchmark numbers of the last step are in this document, and no row is slower without a reason
 
 **What the trial of steps 5 to 11 didn't check,** so check it here: a RenderDoc capture, any GPU other than the RX 6900
-XT, Windows with MSVC or MinGW, clang-tidy on the files of steps 8 to 11, and step 12. F3 was sent from code, not
-pressed on a keyboard. Steps 5, 6 and 7, each on top of the one before, and steps 5 to 11 together passed all tests with
-Clang and GCC in Debug, and with Clang in Release. In the run of steps 5 to 11, the core got an import's state in a
-second call instead of through `DeclareImport`. Steps 8 to 10 weren't tested on their own on top of these steps 5 to 7,
-only on top of earlier versions of them: step 8 with Clang in Debug, and steps 9 and 10 with Clang and GCC in Debug. So
-check step 8 with GCC too.
+XT, Windows with MSVC or MinGW, clang-tidy on the files of steps 9 to 11, and step 12. F3 was sent from code, not
+pressed on a keyboard. Steps 5 to 8, each on top of the one before, and steps 5 to 11 together passed all tests with
+Clang and GCC in Debug, and with Clang in Release. Step 8 also drew into textures on the RX 6900 XT without validation
+errors, and every pixel was right. The run of steps 5 to 11 had earlier versions of two steps: the core got an import's
+state in a second call instead of through `DeclareImport`, and a pass set its color attachments by number and chose
+`StoreOp` itself. Steps 9 and 10 weren't tested on their own on top of these steps 5 to 8, only on top of earlier
+versions of them, with Clang and GCC in Debug.
 
 **Suggestion for the end of this phase:** set up automated builds. The repo has no `.github/workflows`, and from here on
 the `[gpu]` tests can run on the software driver, on any machine.

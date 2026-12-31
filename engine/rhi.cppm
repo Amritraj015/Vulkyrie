@@ -12,6 +12,7 @@ export import vulkyrie.rhi.formats;
 export import vulkyrie.rhi.frame_packet;
 export import vulkyrie.rhi.memory_types;
 export import vulkyrie.rhi.pipeline_types;
+export import vulkyrie.rhi.rendering_types;
 export import vulkyrie.rhi.resource_types;
 export import vulkyrie.rhi.rhi_types;
 export import vulkyrie.rhi.shader_types;

@@ -10,6 +10,7 @@ import std;
 import vulkyrie.core.logger;
 import vulkyrie.jobs.parallel_for;
 import vulkyrie.core.types.static_string;
+import vulkyrie.core.types.application_types;
 import vulkyrie.memory.allocators.arena_allocator;
 import vulkyrie.memory.memory_scope;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
@@ -23,6 +24,8 @@ import vulkyrie.renderer.common.pipeline_cache;
 import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.memory_types;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.pipeline_types;
+import vulkyrie.rhi.rendering_types;
 
 export import :frame_graph_concepts;
 export import :frame_graph_context;
@@ -50,6 +53,8 @@ export namespace Vulkyrie {
      *
      * @tparam B The renderer backend trait struct this graph acquires resources against. */
     template <RendererBackend B> class FrameGraph final {
+        struct TypedPass;
+
     public:
         /** @brief Constructs a graph sized for the expected per-frame workload.
          * @param device The device this graph acquires resources from and sizes its transients against.
@@ -63,6 +68,7 @@ export namespace Vulkyrie {
 
             mEntries.reserve(config.ExpectedResources);
             mTypedPasses.reserve(config.ExpectedPasses);
+            mColorAttachments.reserve(config.ExpectedPasses);
         }
 
         VE_DELETE_MOVE_AND_COPY(FrameGraph);
@@ -109,6 +115,72 @@ export namespace Vulkyrie {
                 return FrameGraphHandle<T>{ handle };
             }
 
+            /** @brief Makes the pass draw into an image. This declares the write too, so no `Write` is needed. The graph starts and ends the
+             * drawing around the execute function, and sets the viewport and the scissor to the whole image. The first call is for
+             * the shader's output 0, the next one for output 1, and so on.
+             * @tparam T The resource type.
+             * @param handle The image to draw into. Every attachment of a pass must have the same size.
+             * @param options What the image holds at the start.
+             * @returns This pass's own handle to the new version, as from `Write`. Empty if the graph is invalid. */
+            template <FrameGraphResourceType<B> T>
+                requires HasImage<T, B>
+            [[nodiscard]] FrameGraphHandle<T> AddColorAttachment(FrameGraphHandle<T> handle, const ColorAttachmentOptions &options = {}) {
+                if (kMaxColorAttachments == mTypedPass.ColorCount) [[unlikely]] {
+                    reportAttachment("has too many color attachments");
+                    return {};
+                }
+
+                const FrameGraphHandle<T> written = writeAttachment(handle, kColorAttachmentUsage, options.Load);
+
+                if (!written.IsValid()) [[unlikely]] {
+                    return {};
+                }
+
+                const auto *image = &mFrameGraph.GetResource(written).Image();
+
+                if (std::ranges::contains(mFrameGraph.colorAttachments(mTypedPass), image, &DeclaredAttachment<ColorAttachmentOptions>::Image)) [[unlikely]] {
+                    reportAttachment("adds the same color attachment twice");
+                    return {};
+                }
+
+                mFrameGraph.mColorAttachments.push_back({
+                    .Image = image,
+                    .Entry = mFrameGraph.mCore.GetEntryID(written.ID),
+                    .Options = options,
+                });
+                ++mTypedPass.ColorCount;
+
+                return written;
+            }
+
+            /** @brief Makes the pass test and write depth in an image. Otherwise like `AddColorAttachment`. A pass has at most one.
+             * @tparam T The resource type.
+             * @param handle The depth image. It must have the same size as the color attachments.
+             * @param options What the image holds at the start.
+             * @returns This pass's own handle to the new version, as from `Write`. Empty if the graph is invalid. */
+            template <FrameGraphResourceType<B> T>
+                requires HasImage<T, B>
+            [[nodiscard]] FrameGraphHandle<T> SetDepthAttachment(FrameGraphHandle<T> handle, const DepthAttachmentOptions &options = {}) {
+                if (nullptr != mTypedPass.Depth.Image) [[unlikely]] {
+                    reportAttachment("sets its depth attachment twice");
+                    return {};
+                }
+
+                const FrameGraphHandle<T> written = writeAttachment(handle, kDepthAttachmentUsage, options.Load);
+
+                if (!written.IsValid()) [[unlikely]] {
+                    return {};
+                }
+
+                mTypedPass.Depth = {
+                    .Image = &mFrameGraph.GetResource(written).Image(),
+                    .Entry = mFrameGraph.mCore.GetEntryID(written.ID),
+                    .Options = options,
+                };
+
+                return written;
+            }
+
             /** @brief Registers a read access to a resource.
              * @tparam T The resource type.
              * @param handle The resource to read.
@@ -142,13 +214,31 @@ export namespace Vulkyrie {
             }
 
         private:
-            Builder(FrameGraph &frameGraph, PassNode &passNode)
+            Builder(FrameGraph &frameGraph, PassNode &passNode, TypedPass &typedPass)
                 : mFrameGraph{ frameGraph }
-                , mPassNode{ passNode } {
+                , mPassNode{ passNode }
+                , mTypedPass(typedPass) {
             }
 
             FrameGraph &mFrameGraph;
             PassNode &mPassNode;
+            TypedPass &mTypedPass;
+
+            /** @brief Declares the write of an attachment, and reports one that should keep its old contents but has none. */
+            template <typename T> [[nodiscard]] FrameGraphHandle<T> writeAttachment(FrameGraphHandle<T> handle, const ResourceUsage &usage, LoadOp load) {
+                // `Write` reports a handle that is empty or from an earlier frame.
+                if (LoadOp::Load == load && mFrameGraph.mCore.IsFromThisFrame(handle) && !mFrameGraph.mCore.HasContents(mPassNode, handle.ID)) [[unlikely]] {
+                    reportAttachment("loads an attachment that nothing has drawn into. Use `Clear` or `DontCare`");
+                }
+
+                return Write(handle, usage);
+            }
+
+            /** @brief Reports a mistake with an attachment.
+             * @param mistake What the pass does, to follow its name. It has no period at the end. */
+            void reportAttachment(std::string_view mistake) const {
+                mFrameGraph.mCore.ReportInvalid(std::format("The pass \"{}\" {}.", mFrameGraph.GetPassName(mPassNode.GetPassID()), mistake));
+            }
         };
 
         /** @brief The one shape a pass body may take. A plain function pointer, never a closure. */
@@ -201,6 +291,7 @@ export namespace Vulkyrie {
 
             TypedPass typed{};
             typed.Payload = payload;
+            typed.ColorBegin = static_cast<u32>(mColorAttachments.size());
             typed.Invoke = [](void *p, FrameGraphPassContext<B> &passContext) {
                 auto *block = static_cast<Payload *>(p);
                 block->Execute(std::as_const(block->Data), passContext);
@@ -215,7 +306,7 @@ export namespace Vulkyrie {
             mTypedPasses.push_back(typed);
 
             mCore.SetInSetup(true);
-            Builder builder{ *this, passNode };
+            Builder builder{ *this, passNode, mTypedPasses.back() };
             setup(builder, payload->Data);
             mCore.SetInSetup(false);
 
@@ -293,6 +384,7 @@ export namespace Vulkyrie {
             // which is what makes the next frame allocation-free.
             mEntries.clear();
             mTypedPasses.clear();
+            mColorAttachments.clear();
 
             mArena.Reset();
         }
@@ -398,6 +490,33 @@ export namespace Vulkyrie {
     private:
         friend class Builder;
 
+        /** @brief How a pass uses its attachments. It always reads them, because blending, the depth test and `LoadOp::Load` do. */
+        static constexpr ResourceUsage kColorAttachmentUsage{
+            .Stages = PipelineStage::ColorAttachmentOutput,
+            .Access = AccessFlags::ColorAttachmentRead | AccessFlags::ColorAttachmentWrite,
+            .Layout = ImageLayout::ColorAttachment,
+        };
+
+        static constexpr ResourceUsage kDepthAttachmentUsage{
+            .Stages = PipelineStage::EarlyFragmentTests | PipelineStage::LateFragmentTests,
+            .Access = AccessFlags::DepthStencilAttachmentRead | AccessFlags::DepthStencilAttachmentWrite,
+            .Layout = ImageLayout::DepthStencilAttachment,
+        };
+
+        /** @brief One image that a pass draws into, as the pass declared it.
+         * @tparam TOptions `ColorAttachmentOptions` or `DepthAttachmentOptions`. */
+        template <typename TOptions> struct DeclaredAttachment final {
+        public:
+            /** @brief Points into the resource in the frame arena, so it stays valid until `Reset`. The resource fills it in when
+             * recording starts. */
+            const typename B::Image *Image{ nullptr };
+
+            /** @brief The resource, for deciding whether it must be kept. */
+            FrameGraphResourceEntryID Entry{};
+
+            TOptions Options{};
+        };
+
         /** @brief The arena block a pass owns: its data struct followed by its execute function pointer. */
         template <typename TPassData> struct PassPayload final {
         public:
@@ -416,6 +535,13 @@ export namespace Vulkyrie {
          * walks - culling, the topological sort, lifetimes - do not drag it through cache for data they never read. */
         struct TypedPass final {
         public:
+            /** @brief Range into `mColorAttachments`. */
+            u32 ColorBegin{ 0 };
+            u32 ColorCount{ 0 };
+
+            /** @brief Without an image if the pass has no depth. */
+            DeclaredAttachment<DepthAttachmentOptions> Depth{};
+
             void *Payload = nullptr;
             void (*Invoke)(void *payload, FrameGraphPassContext<B> &passContext) = nullptr;
 
@@ -535,10 +661,73 @@ export namespace Vulkyrie {
                 resources.mPassNumber = mCore.GetPassNumber(passIndex);
 
                 const TypedPass &pass = mTypedPasses[passIndex];
+                const bool draws = pass.ColorCount > 0 || nullptr != pass.Depth.Image;
+
+                if (draws) {
+                    beginRendering(passIndex, commands);
+                }
+
                 pass.Invoke(pass.Payload, passContext);
+
+                if (draws) {
+                    commands.EndRendering();
+                }
             }
 
             emitBarriers(finalBarriers, mBarrierBatches[group], commands);
+        }
+
+        /** @brief Starts drawing into a pass's attachments, with the viewport and the scissor covering all of them.
+         * @param passIndex The pass, which has at least one attachment.
+         * @param commands The list to record into. */
+        void beginRendering(u32 passIndex, typename B::CommandList &commands) {
+            const TypedPass &pass = mTypedPasses[passIndex];
+            const std::span declared = colorAttachments(pass);
+            const Extent2D extents = declared.empty() ? pass.Depth.Image->Extents : declared.front().Image->Extents;
+
+            std::array<ColorAttachment<typename B::Image>, kMaxColorAttachments> colors;
+            DepthAttachment<typename B::Image> depth;
+            bool sameSize = true;
+
+            for (usize i = 0; i < declared.size(); ++i) {
+                const auto &[image, entryID, options] = declared[i];
+
+                colors[i] = {
+                    .Image = image,
+                    .Options = options,
+                    .Store = mCore.GetStoreOp(passIndex, entryID),
+                };
+                sameSize = sameSize && extents == Extent2D{ image->Extents };
+            }
+
+            if (nullptr != pass.Depth.Image) {
+                const auto &[image, entryID, options] = pass.Depth;
+
+                depth = {
+                    .Image = image,
+                    .Options = options,
+                    .Store = mCore.GetStoreOp(passIndex, entryID),
+                };
+                sameSize = sameSize && extents == Extent2D{ image->Extents };
+            }
+
+            if (!sameSize) [[unlikely]] {
+                mCore.ReportInvalid(std::format("The pass \"{}\" draws into attachments of different sizes.", GetPassName(FrameGraphPassID{ passIndex })));
+            }
+
+            commands.BeginRendering({
+                .Extents = extents,
+                .Colors = std::span{ std::as_const(colors) }.first(declared.size()),
+                .Depth = depth,
+            });
+            commands.SetViewport({ .Width = static_cast<f32>(extents.Width), .Height = static_cast<f32>(extents.Height) });
+            commands.SetScissor({ .Width = extents.Width, .Height = extents.Height });
+        }
+
+        /** @brief Returns a pass's color attachments, in the order of the shader's outputs.
+         * @param pass The pass, which can still be in its setup function. */
+        [[nodiscard]] VE_INLINE std::span<const DeclaredAttachment<ColorAttachmentOptions>> colorAttachments(const TypedPass &pass) const {
+            return std::span{ mColorAttachments }.subspan(pass.ColorBegin, pass.ColorCount);
         }
 
         /** @brief Emits barriers in one call, or does nothing if there are none.
@@ -597,6 +786,9 @@ export namespace Vulkyrie {
 
         /** @brief Every pass's data and body, indexed by pass id. */
         std::vector<TypedPass> mTypedPasses;
+
+        /** @brief What each pass draws colors into, as the range `TypedPass::ColorBegin` names. */
+        std::vector<DeclaredAttachment<ColorAttachmentOptions>> mColorAttachments;
     };
 
 } // namespace Vulkyrie

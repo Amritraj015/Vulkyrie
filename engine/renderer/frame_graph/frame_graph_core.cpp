@@ -380,6 +380,16 @@ namespace Vulkyrie::detail {
         }
     }
 
+    bool FrameGraphCore::HasContents(const PassNode &passNode, FrameGraphResourceID resourceID) const {
+        if (mResourceNodes[resourceID.Get()].mProducer.IsValid()) {
+            return !passCreatesResource(passNode, resourceID);
+        }
+
+        const auto import = std::ranges::find(mImports, GetEntryID(resourceID), &Import::EntryID);
+
+        return import != mImports.end() && ImageLayout::Undefined != import->State.Initial.Layout;
+    }
+
     // ===========================================================================================
     // Compilation
     // ===========================================================================================

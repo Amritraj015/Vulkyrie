@@ -7,8 +7,12 @@ module;
 module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
+import glm;
 import vulkyrie.core.types;
+import vulkyrie.core.types.application_types;
 import vulkyrie.rhi.barrier_types;
+import vulkyrie.rhi.pipeline_types;
+import vulkyrie.rhi.rendering_types;
 import vulkyrie.rhi.viewport_types;
 import tests.vulkan.function_override;
 
@@ -27,6 +31,41 @@ namespace {
 
     VKAPI_ATTR void VKAPI_CALL recordSetViewport(VkCommandBuffer, u32 first, u32 count, const VkViewport *viewports) {
         sViewportCalls.push_back({ .First = first, .Viewports = { viewports, viewports + count } });
+    }
+
+    std::vector<VkRect2D> sScissors;
+
+    VKAPI_ATTR void VKAPI_CALL recordSetScissor(VkCommandBuffer, u32 first, u32 count, const VkRect2D *scissors) {
+        CHECK(first == 0);
+        sScissors.append_range(std::span{ scissors, count });
+    }
+
+    /** @brief One call to `vkCmdBeginRendering`, with copies of its attachments. */
+    struct RenderingCall final {
+        VkRenderingInfo Info{};
+        std::vector<VkRenderingAttachmentInfo> Colors;
+        std::optional<VkRenderingAttachmentInfo> Depth;
+    };
+
+    std::vector<RenderingCall> sRenderingCalls;
+
+    VKAPI_ATTR void VKAPI_CALL recordBeginRendering(VkCommandBuffer, const VkRenderingInfo *info) {
+        sRenderingCalls.push_back({
+            .Info = *info,
+            .Colors = { info->pColorAttachments, info->pColorAttachments + info->colorAttachmentCount },
+            .Depth = nullptr == info->pDepthAttachment ? std::nullopt : std::optional{ *info->pDepthAttachment },
+        });
+    }
+
+    u32 sEndRenderingCalls = 0;
+
+    VKAPI_ATTR void VKAPI_CALL recordEndRendering(VkCommandBuffer) {
+        ++sEndRenderingCalls;
+    }
+
+    /** @brief An image that can be an attachment, whose view has the given handle. */
+    [[nodiscard]] VulkanImage attachmentImage(u64 view) {
+        return { .ImageViewHandle = reinterpret_cast<VkImageView>(view), .Mips = 1, .Layers = 1 };
     }
 
     /** @brief One call to `vkCmdPipelineBarrier2`, with copies of its arrays: the real ones are gone when it returns. */
@@ -102,6 +141,106 @@ TEST_CASE("VulkanCommandList::SetViewport - flips Y and stays inside the given a
     CHECK(viewport.height == -200.0F);
     CHECK(viewport.minDepth == 0.0F);
     CHECK(viewport.maxDepth == 1.0F);
+}
+
+TEST_CASE("VulkanCommandList::SetScissor - passes the area on unchanged", "[vulkan][commandlist]") {
+    sScissors.clear();
+    const FunctionOverride setScissor(vkCmdSetScissor, &recordSetScissor);
+
+    VulkanCommandList list;
+    list.SetScissor({ .X = 10, .Y = 20, .Width = 300, .Height = 200 });
+
+    REQUIRE(sScissors.size() == 1);
+    CHECK(sScissors[0].offset.x == 10);
+    CHECK(sScissors[0].offset.y == 20);
+    CHECK(sScissors[0].extent.width == 300);
+    CHECK(sScissors[0].extent.height == 200);
+}
+
+TEST_CASE("VulkanCommandList::BeginRendering - passes on every attachment, in the layout its barrier ends in", "[vulkan][commandlist]") {
+    sRenderingCalls.clear();
+    const FunctionOverride beginRendering(vkCmdBeginRendering, &recordBeginRendering);
+
+    const std::array images{ attachmentImage(1), attachmentImage(2), attachmentImage(3), attachmentImage(4) };
+    const std::array colors{
+        ColorAttachment<VulkanImage>{ .Image = &images[0], .Options = { .ClearColor = glm::vec4(0.1F, 0.2F, 0.3F, 0.4F) } },
+        ColorAttachment<VulkanImage>{ .Image = &images[1], .Options = { .Load = LoadOp::Load }, .Store = StoreOp::DontCare },
+        ColorAttachment<VulkanImage>{ .Image = &images[2], .Options = { .Load = LoadOp::DontCare } },
+    };
+    const DepthAttachment<VulkanImage> depth{ .Image = &images[3], .Options = { .ClearDepth = 0.25F }, .Store = StoreOp::DontCare };
+
+    VulkanCommandList list;
+    list.BeginRendering({ .Extents = Extent2D{ 640, 480 }, .Colors = colors, .Depth = depth });
+
+    REQUIRE(sRenderingCalls.size() == 1);
+
+    const RenderingCall &call = sRenderingCalls[0];
+    CHECK(call.Info.sType == VK_STRUCTURE_TYPE_RENDERING_INFO);
+    CHECK(call.Info.pNext == nullptr);
+    CHECK(call.Info.flags == 0);
+    CHECK(call.Info.renderArea.offset.x == 0);
+    CHECK(call.Info.renderArea.offset.y == 0);
+    CHECK(call.Info.renderArea.extent.width == 640);
+    CHECK(call.Info.renderArea.extent.height == 480);
+    CHECK(call.Info.layerCount == 1);
+    CHECK(call.Info.viewMask == 0);
+    CHECK(call.Info.pStencilAttachment == nullptr);
+
+    REQUIRE(call.Colors.size() == 3);
+
+    for (usize i = 0; i < call.Colors.size(); ++i) {
+        CAPTURE(i);
+        CHECK(call.Colors[i].sType == VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+        CHECK(call.Colors[i].pNext == nullptr);
+        CHECK(call.Colors[i].imageView == images[i].ImageViewHandle);
+        CHECK(call.Colors[i].imageLayout == ToVkImageLayout(ImageLayout::ColorAttachment));
+        CHECK(call.Colors[i].resolveMode == VK_RESOLVE_MODE_NONE);
+    }
+
+    CHECK(call.Colors[0].loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR);
+    CHECK(call.Colors[0].storeOp == VK_ATTACHMENT_STORE_OP_STORE);
+    CHECK(std::ranges::equal(call.Colors[0].clearValue.color.float32, std::array{ 0.1F, 0.2F, 0.3F, 0.4F }));
+    CHECK(call.Colors[1].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
+    CHECK(call.Colors[1].storeOp == VK_ATTACHMENT_STORE_OP_DONT_CARE);
+    CHECK(call.Colors[2].loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+    CHECK(call.Colors[2].storeOp == VK_ATTACHMENT_STORE_OP_STORE);
+
+    REQUIRE(call.Depth.has_value());
+    CHECK(call.Depth->sType == VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+    CHECK(call.Depth->imageView == images[3].ImageViewHandle);
+    CHECK(call.Depth->imageLayout == ToVkImageLayout(ImageLayout::DepthStencilAttachment));
+    CHECK(call.Depth->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR);
+    CHECK(call.Depth->storeOp == VK_ATTACHMENT_STORE_OP_DONT_CARE);
+    CHECK(call.Depth->clearValue.depthStencil.depth == 0.25F);
+    CHECK(call.Depth->clearValue.depthStencil.stencil == 0);
+}
+
+TEST_CASE("VulkanCommandList::BeginRendering - works without color, without depth, and with as many colors as possible", "[vulkan][commandlist]") {
+    sRenderingCalls.clear();
+    const FunctionOverride beginRendering(vkCmdBeginRendering, &recordBeginRendering);
+
+    const VulkanImage image = attachmentImage(1);
+    const std::vector<ColorAttachment<VulkanImage>> colors(kMaxColorAttachments, { .Image = &image });
+
+    VulkanCommandList list;
+    list.BeginRendering({ .Extents = Extent2D{ 1, 1 }, .Colors = colors });
+    list.BeginRendering({ .Extents = Extent2D{ 1, 1 }, .Depth = { .Image = &image } });
+
+    REQUIRE(sRenderingCalls.size() == 2);
+    CHECK(sRenderingCalls[0].Colors.size() == kMaxColorAttachments);
+    CHECK_FALSE(sRenderingCalls[0].Depth.has_value());
+    CHECK(sRenderingCalls[1].Colors.empty());
+    CHECK(sRenderingCalls[1].Depth.has_value());
+}
+
+TEST_CASE("VulkanCommandList::EndRendering - ends the drawing once", "[vulkan][commandlist]") {
+    sEndRenderingCalls = 0;
+    const FunctionOverride endRendering(vkCmdEndRendering, &recordEndRendering);
+
+    VulkanCommandList list;
+    list.EndRendering();
+
+    CHECK(sEndRenderingCalls == 1);
 }
 
 TEST_CASE("VulkanCommandList::EmitBarriers - sends up to 64 of each kind per call", "[vulkan][commandlist]") {

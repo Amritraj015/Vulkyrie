@@ -486,4 +486,126 @@ TEST_CASE("Release: a barrier that a resource type can't emit makes the graph in
     REQUIRE(fixture.Graph.Execute(fixture.Frame));
 }
 
+TEST_CASE("Release: a mistake with an attachment makes the graph invalid", "[framegraph][attachments][invalid]") {
+    using Target = FrameGraphTexture<Backend>;
+    using TargetHandle = FrameGraphHandle<Target>;
+    using TargetBuilder = FrameGraph<Backend>::Builder;
+
+    struct PassData {};
+
+    /** @brief What a pass can draw into. */
+    struct Images {
+        TransientTextureID Large;
+        TransientTextureID Small;
+
+        /** @brief An import that arrives without contents. */
+        TargetHandle Window;
+    };
+
+    struct Case {
+        std::string_view Name;
+        std::string_view Message;
+        void (*Declare)(TargetBuilder &, const Images &);
+    };
+
+    static constexpr auto CREATE = [](TargetBuilder &builder, TransientTextureID id) { return builder.Create<Target>("Target", id); };
+
+    const std::array cases{
+        Case{ "too many color attachments",
+              "The pass \"Wrong\" has too many color attachments.",
+              [](TargetBuilder &builder, const Images &images) {
+                  for (u32 i = 0; i < kMaxColorAttachments; ++i) {
+                      REQUIRE(builder.AddColorAttachment(CREATE(builder, images.Large)).IsValid());
+                  }
+
+                  REQUIRE_FALSE(builder.AddColorAttachment(CREATE(builder, images.Large)).IsValid());
+              } },
+        Case{ "a color attachment that the pass created is added twice",
+              "The pass \"Wrong\" adds the same color attachment twice.",
+              [](TargetBuilder &builder, const Images &images) {
+                  const TargetHandle target = builder.AddColorAttachment(CREATE(builder, images.Large));
+                  REQUIRE(builder.AddColorAttachment(CREATE(builder, images.Large)).IsValid());
+                  REQUIRE_FALSE(builder.AddColorAttachment(target).IsValid());
+              } },
+        Case{ "an imported color attachment is added twice",
+              "The pass \"Wrong\" adds the same color attachment twice.",
+              [](TargetBuilder &builder, const Images &images) {
+                  const TargetHandle window = builder.AddColorAttachment(images.Window);
+                  REQUIRE(window.IsValid());
+                  REQUIRE_FALSE(builder.AddColorAttachment(window).IsValid());
+              } },
+        Case{
+            "one image for color and depth",
+            "The pass \"Wrong\" uses the resource \"Target\" in two image layouts, but an image is in one layout per pass.",
+            [](TargetBuilder &builder, const Images &images) { (void)builder.SetDepthAttachment(builder.AddColorAttachment(CREATE(builder, images.Large))); } },
+        Case{ "one imported image for color and depth",
+              "The pass \"Wrong\" uses the resource \"Window\" in two image layouts, but an image is in one layout per pass.",
+              [](TargetBuilder &builder, const Images &images) { (void)builder.SetDepthAttachment(builder.AddColorAttachment(images.Window)); } },
+        Case{ "depth that is set twice",
+              "The pass \"Wrong\" sets its depth attachment twice.",
+              [](TargetBuilder &builder, const Images &images) {
+                  REQUIRE(builder.SetDepthAttachment(CREATE(builder, images.Large)).IsValid());
+                  REQUIRE_FALSE(builder.SetDepthAttachment(CREATE(builder, images.Large)).IsValid());
+              } },
+        Case{ "loading what the pass creates",
+              "The pass \"Wrong\" loads an attachment that nothing has drawn into.",
+              [](TargetBuilder &builder, const Images &images) { (void)builder.AddColorAttachment(CREATE(builder, images.Large), { .Load = LoadOp::Load }); } },
+        Case{ "loading depth that the pass creates",
+              "The pass \"Wrong\" loads an attachment that nothing has drawn into.",
+              [](TargetBuilder &builder, const Images &images) { (void)builder.SetDepthAttachment(CREATE(builder, images.Large), { .Load = LoadOp::Load }); } },
+        Case{ "loading an import that arrives without contents",
+              "The pass \"Wrong\" loads an attachment that nothing has drawn into.",
+              [](TargetBuilder &builder, const Images &images) { (void)builder.AddColorAttachment(images.Window, { .Load = LoadOp::Load }); } },
+        Case{ "an empty handle",
+              "The pass \"Wrong\" reads or writes a resource through a handle that is empty or from an earlier frame.",
+              [](TargetBuilder &builder, const Images &) { REQUIRE_FALSE(builder.AddColorAttachment(TargetHandle{}).IsValid()); } },
+        Case{ "loading an empty handle",
+              "The pass \"Wrong\" reads or writes a resource through a handle that is empty or from an earlier frame.",
+              [](TargetBuilder &builder, const Images &) { REQUIRE_FALSE(builder.SetDepthAttachment(TargetHandle{}, { .Load = LoadOp::Load }).IsValid()); } },
+        Case{ "color attachments of different sizes",
+              "The pass \"Wrong\" draws into attachments of different sizes.",
+              [](TargetBuilder &builder, const Images &images) {
+                  (void)builder.AddColorAttachment(CREATE(builder, images.Large));
+                  (void)builder.AddColorAttachment(CREATE(builder, images.Small));
+              } },
+        Case{ "color and depth of different sizes",
+              "The pass \"Wrong\" draws into attachments of different sizes.",
+              [](TargetBuilder &builder, const Images &images) {
+                  (void)builder.AddColorAttachment(CREATE(builder, images.Large));
+                  (void)builder.SetDepthAttachment(CREATE(builder, images.Small));
+              } },
+    };
+
+    for (const Case &wrong : cases) {
+        DYNAMIC_SECTION(wrong.Name) {
+            GraphFixture fixture;
+            const LogCapture log;
+
+            const Images images{
+                .Large = fixture.Dev.GetTransientRegistry().Register({ .Extents = Extent3D{ 64, 64, 1 }, .Format = Format::RGBA8Unorm }),
+                .Small = fixture.Dev.GetTransientRegistry().Register({ .Extents = Extent3D{ 64, 32, 1 }, .Format = Format::RGBA8Unorm }),
+                .Window = fixture.Graph.Import("Window", Target::Wrap({ .Id = 77, .Extents = Extent3D{ 64, 64, 1 } }), {}),
+            };
+
+            fixture.Graph.AddPass<PassData>(
+                "Wrong",
+                [&](TargetBuilder &builder, PassData &) {
+                    wrong.Declare(builder, images);
+                    builder.MarkSideEffect();
+                },
+                [](const PassData &, FrameGraphPassContext<Backend> &) {});
+            fixture.Graph.Compile();
+
+            REQUIRE_FALSE(fixture.Graph.Execute(fixture.Frame));
+            fixture.Frame.EndFrame();
+            REQUIRE(fixture.Frame.Lists(QueueType::Graphics).empty());
+
+            const std::vector<std::string> lines = log.Lines();
+            CAPTURE(lines);
+            REQUIRE(1 == lines.size());
+            REQUIRE(lines.front().contains(wrong.Message));
+        }
+    }
+}
+
 #endif // !defined(VE_DEBUG)
