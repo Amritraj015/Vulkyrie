@@ -23,6 +23,7 @@ import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
+using Vulkyrie::Tests::MakeTestDeviceInfo;
 using Vulkyrie::Tests::NameRecorder;
 using Vulkyrie::Tests::SkipWithoutGpu;
 
@@ -39,7 +40,7 @@ namespace {
     class QueueTestDevice final {
     public:
         explicit QueueTestDevice(bool enableValidation = true) {
-            DeviceCreationInfo info{};
+            DeviceCreationInfo info = MakeTestDeviceInfo();
             info.Headless = true;
             info.ValidationSettings.Enabled = enableValidation;
             mContext.emplace(info);

@@ -118,9 +118,18 @@ Executables are written under `build/<preset-name>/...`. On Windows, use the `.e
 Graphics API validation is on in Debug builds and off in Release builds. To override that for one run, in either build:
 
 ```bash
-VULKYRIE_VALIDATION=1 ./sandbox   # on
-VULKYRIE_VALIDATION=0 ./sandbox   # off
+./sandbox --validation=on
+./sandbox --validation=off
 ```
+
+To run on another GPU, or on Mesa's software driver, give part of its name:
+
+```bash
+./sandbox --device=llvmpipe
+```
+
+Every app takes these arguments, and stops at any that it doesn't know. To add your own, take them from the `CommandLineArgs` that
+`DescribeApplication` receives.
 
 ### Vulkyrie Editor
 

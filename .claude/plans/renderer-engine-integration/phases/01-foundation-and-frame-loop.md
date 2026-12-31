@@ -57,13 +57,14 @@ Do this first. Every later step would otherwise need a second, empty version for
 **Status: done**, 2026-12-23.
 
 - Build `DeviceCreationInfo` in one function from `ApplicationSettings` and `JobSystem::WorkerCount()`, including VSync
-  and the framebuffer size. It also applies the `VULKYRIE_VALIDATION` environment variable.
+  and the framebuffer size. `--validation=on` or `=off` has already replaced the setting by then.
 - Fix [bug 3](../known-bugs.md#3-deletionqueue-writes-out-of-bounds) before passing the real worker count.
 - `OnFrameBufferResized` returns if `mRenderer` is null.
 - Take the first size from the framebuffer, not from the requested window size. They differ on high-DPI screens.
-- **Keep `Application`'s members in creation order:** platform, renderer, then everything that uses the renderer, and
-  layers last. C++ destroys them in reverse, so the window outlives the GPU's surface. Later phases insert
-  `AssetServer`, `RenderAssetCache` and `UIContext` between the renderer and the layers.
+- **Keep `Engine`'s members in creation order:** platform, renderer, then everything that uses the renderer, and the
+  application last. C++ destroys them in reverse, so the window outlives the GPU's surface. `~Engine` destroys the
+  layers before all of them, because they may use the application's own members. Later phases insert `AssetServer`,
+  `RenderAssetCache` and `UIContext` between the renderer and the application.
 - Add `Platform::GetFrameBufferSize()` and `Platform::WaitForEvents(f32 timeoutSeconds)`.
 - `Render` returns `FrameResult`. The loop becomes:
 
@@ -85,7 +86,7 @@ while (mRunning) {
             break;
         case FrameResult::DeviceLost:
             VFATAL("The GPU stopped responding.");
-            Stop();
+            Stop(StatusCode::GraphicsDeviceLost);
             break;
     }
 }
@@ -121,7 +122,7 @@ halves:
 - Enable `maintenance4`: `GetImageMemoryRequirements` uses functions that came with it, and Vulkan 1.3 requires support.
 - Enable `imageCubeArray`: without it, Vulkan [forbids a view of several cube
   maps](https://docs.vulkan.org/refpages/latest/refpages/source/VkImageViewCreateInfo.html).
-- `VULKYRIE_DEVICE=<part of a name>` overrides the choice, for testing on the software driver. If no
+- `--device=<part of a name>` overrides the choice, for testing on the software driver. If no
   suitable GPU matches, startup fails: falling back would test the wrong driver.
 - Validation: enumerate layers; if it's missing, warn and continue (`SelectInstanceLayers` in
   `vulkan_instance_layers.cppm`).
@@ -478,7 +479,7 @@ The tests in `tests/src/vulkan/` join the Vulkan library's module to reach its p
 modules](../testing.md#testing-private-modules).
 
 By hand: resize continuously for 30 seconds; minimise and restore ten times; start with the validation layer hidden;
-start with `VULKYRIE_DEVICE=llvmpipe`.
+start with `--device=llvmpipe`.
 
 ## Done when
 

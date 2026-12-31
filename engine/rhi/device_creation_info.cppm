@@ -23,6 +23,9 @@ export namespace Vulkyrie {
         /** @brief The window to draw in. Required unless `Headless` is set. */
         Vulkyrie::WindowHandle WindowHandle{};
 
+        /** @brief Only GPUs whose name contains this are used, ignoring case. Empty allows every GPU. */
+        std::string DeviceName{};
+
         /** @brief Where files are loaded from and saved to. */
         Vulkyrie::DeviceDirectories Directories{};
 

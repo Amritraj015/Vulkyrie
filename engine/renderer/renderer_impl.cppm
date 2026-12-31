@@ -203,7 +203,8 @@ export namespace Vulkyrie {
             const std::array signals{ image.PresentSignal() };
             mSlotTarget[slot] = queue.Submit(frame.Lists(QueueType::Graphics), waits, signals);
 
-            if (mSwapchain.has_value()) {
+            // After a failed submit, nothing signals the semaphore that presenting waits for, so it could wait forever.
+            if (mSwapchain.has_value() && !mDevice.DeviceLost()) {
                 if (!mSwapchain->Present(image) || image.SubOptimal) {
                     mSwapchainDirty = true;
                 }

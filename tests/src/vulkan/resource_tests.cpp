@@ -29,6 +29,7 @@ import vulkyrie.rhi.shader_types;
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
 using Vulkyrie::Tests::kShaderCode;
+using Vulkyrie::Tests::MakeTestDeviceInfo;
 using Vulkyrie::Tests::NameRecorder;
 using Vulkyrie::Tests::SkipWithoutGpu;
 
@@ -62,7 +63,7 @@ namespace {
     class ResourceTestDevice final {
     public:
         ResourceTestDevice() {
-            DeviceCreationInfo info{};
+            DeviceCreationInfo info = MakeTestDeviceInfo();
             info.Headless = true;
             info.ValidationSettings.Enabled = true;
             mContext.emplace(info);

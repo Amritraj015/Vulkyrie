@@ -5,45 +5,33 @@ module;
 export module vulkyrie.application.application;
 
 import std;
-import vulkyrie.platform.platform;
-import vulkyrie.core.types.application_types;
-import vulkyrie.platform.events.application.window_created_event;
-import vulkyrie.platform.events.application.frame_buffer_resized_event;
-import vulkyrie.renderer.renderer;
+import vulkyrie.application.command_line_args;
 import vulkyrie.core.types;
-import vulkyrie.core.status_codes;
-import vulkyrie.core.types.static_string;
-import vulkyrie.core.debug.profiler;
-import vulkyrie.platform.events.event;
+import vulkyrie.core.types.application_types;
 
+export import :engine;
 export import :layer;
 export import :layer_stack;
 
 // Private: nothing in these is exported.
 export import :internal.device_creation_info;
+export import :internal.engine_arguments;
 
 export namespace Vulkyrie {
 
-    /** @brief The Application class represents the main application and manages the application lifecycle,
-     * including window creation, event handling, and layer management. */
+    /** @brief A program that runs on the engine, such as a game or the editor. It holds the layers that the engine calls every frame.
+     *
+     * The engine creates it once the window and the renderer run, and destroys it before them. So its constructor is the place to push the first
+     * layers and to create whatever they share. */
     class Application {
     public:
-        /** @brief Constructs a new Application with the provided settings.
-         * @param appSettings The settings for the application to be created.
-         */
-        explicit Application(const ApplicationSettings &appSettings);
+        Application() = default;
 
-        /** @brief Destructor to clean up the application and its resources. */
-        virtual ~Application();
+        VE_DELETE_MOVE_AND_COPY(Application);
 
-        /** @brief Gets the singleton instance of the application.
-         * @returns A reference to the application instance.
-         */
-        [[nodiscard]] VE_INLINE static Application &GetSingleton() {
-            return *sInstance;
-        }
+        virtual ~Application() = default;
 
-        /** @brief Pushes a new layer onto the layer stack if the application is running.
+        /** @brief Pushes a new layer onto the layer stack. It is attached at the start of the next frame.
          * @tparam TLayer The type of layer to push.
          * @param args Arguments to forward to the layer's constructor.
          */
@@ -53,7 +41,7 @@ export namespace Vulkyrie {
             mLayers.QueuePushLayerOperation<TLayer>(std::forward<TArgs>(args)...);
         }
 
-        /** @brief Pushes a new overlay onto the layer stack if the application is running.
+        /** @brief Pushes a new overlay onto the layer stack. It is attached at the start of the next frame.
          * @tparam TLayer The type of overlay to push.
          * @param args Arguments to forward to the overlay's constructor.
          */
@@ -65,7 +53,6 @@ export namespace Vulkyrie {
 
         /** @brief Pops a layer from the layer stack.
          * @tparam TLayer The type of layer to pop.
-         * @tparam layerId The ID of the layer to pop.
          */
         template <typename TLayer>
             requires std::derived_from<TLayer, Layer>
@@ -75,7 +62,6 @@ export namespace Vulkyrie {
 
         /** @brief Pops an overlay from the layer stack.
          * @tparam TLayer The type of overlay to pop.
-         * @tparam layerId The ID of the overlay to pop.
          */
         template <typename TLayer>
             requires std::derived_from<TLayer, Layer>
@@ -121,94 +107,30 @@ export namespace Vulkyrie {
             return mLayers.GetActiveLayer<TLayer>();
         }
 
-        /** @brief Gets the native window handle.
-         * @returns A pointer to the native window.
-         */
-        [[nodiscard]] VE_INLINE void *GetWindowHandle() const {
-            return mPlatform->GetWindowHandle();
-        }
-
-        /** @brief Gets the dimensions of the application window.
-         * @returns The current size in screen coordinates, the units mouse positions use. On high-DPI screens it differs from the size in pixels.
-         */
-        [[nodiscard]] VE_INLINE Extent2D GetWindowDimensions() const {
-            return mPlatform->GetWindowSize();
-        }
-
-        /** @brief Gets the current time in seconds since the application started.
-         * @returns The current time in seconds.
-         */
-        [[nodiscard]] VE_INLINE f32 GetTime() const {
-            return mPlatform->GetTime();
-        }
-
-        /** @brief Sets whether the application should capture the mouse when the window is focused.
-         * @param capture True to capture the mouse on focus, false to not capture.
-         */
-        void VE_INLINE CaptureMouseOnFocus(bool capture) const {
-            mPlatform->CaptureMouseOnFocus(capture);
-        }
-
-        /** @brief Starts the application's main loop.
-         * @returns StatusCode indicating success or failure.
-         */
-        [[nodiscard]] StatusCode Run();
-
-        /** @brief Stops the application. */
-        VE_INLINE void Stop() {
-            mRunning = false;
-        }
-
-        /** @brief Turns VSync on or off from the next frame on. Does nothing before the application has started; use its settings then.
-         * @param enable True to wait for the display's refresh when presenting. */
-        VE_INLINE void SetVSync(bool enable) noexcept {
-            if (nullptr != mRenderer) {
-                mRenderer->SetVSync(enable);
-            }
-        }
-
-    protected:
-        /** @brief Called when the application window is created.
-         * @param event The window created event.
-         * @returns True if the event was handled successfully, false otherwise.
-         */
-        virtual bool OnInit(WindowCreatedEvent &event);
-
     private:
-        /** @brief The singleton instance of the application. */
-        static Application *sInstance;
-
-        /** @brief Settings for this application. */
-        ApplicationSettings mAppSettings;
-
-        /** @brief The main application window. */
-        Scope<Platform> mPlatform;
-
-        /** @brief The application renderer. */
-        Scope<Renderer> mRenderer;
-
-        /** @brief Indicates whether the application is running. */
-        bool mRunning;
+        // Calls the layers every frame, and destroys them first when the program ends.
+        friend class Engine;
 
         /** @brief The layers in the stack. */
         LayerStack mLayers;
+    };
 
-        /** @brief Raises an event to be handled by the application or other systems.
-         * @param event The event to raise.
-         */
-        void OnEvent(Event &event);
+    /** @brief What the engine needs to know about an app before it starts anything. */
+    struct ApplicationDescription final {
+        /** @brief What the engine starts with. The engine's own command line arguments override it. */
+        ApplicationSettings Settings;
 
-        /** @brief Handles framebuffer resize events.
-         * @param event The framebuffer resized event.
-         * @returns True if the event was handled successfully, false otherwise.
-         */
-        bool OnFrameBufferResized(const FrameBufferResizedEvent &event);
+        /** @brief Creates the application. The engine calls it once, when the window and the renderer run. If it is empty or returns null, the
+         * program ends with `StatusCode::InvalidApplication`, or with the failure that it gave to `Engine::Stop`. */
+        std::move_only_function<Scope<Application>()> Create;
     };
 
 } // namespace Vulkyrie
 
-// Each app defines it, outside this module: `extern "C++"` attaches it to the global module, or the app's definition doesn't link.
-/** @brief Creates the app's `Application`. The engine's `main` calls it once and owns the result.
- * @returns The application, or null to exit with `StatusCode::InvalidApplication`.
+// Defined outside this module: `extern "C++"` attaches it to the global module, or the definition doesn't link.
+/** @brief Describes the app. Every program that uses `Engine` defines it, and `Engine::Run` calls it once, before anything else.
+ * @param commandLineArgs The program's arguments. Take the app's own here, use them for the settings, and hand the rest to the application through
+ * `ApplicationDescription::Create`. If any is left afterwards, the program ends with `StatusCode::InvalidCommandLineArgs`, before a window opens.
+ * @returns The app's settings, and how to create it.
  */
-export extern "C++" Vulkyrie::Application *CreateApplication();
+export extern "C++" Vulkyrie::ApplicationDescription DescribeApplication(Vulkyrie::CommandLineArgs &commandLineArgs);

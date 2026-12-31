@@ -1,7 +1,7 @@
 # Known bugs
 
-Bugs 1 to 20 were found by reading the code. **Most of them haven't been reproduced by running it;** bugs 10, 11, 21
-and 22 have. Write the regression test first and see it fail; if it passes, the entry is wrong and should be removed.
+Bugs 1 to 20 were found by reading the code. **Most of them haven't been reproduced by running it;** bugs 10, 11, 21,
+22 and 24 have. Write the regression test first and see it fail; if it passes, the entry is wrong and should be removed.
 
 "Debug cost" is what the fix adds to a Debug build per frame.
 
@@ -30,6 +30,7 @@ and 22 have. Write the regression test first and see it fail; if it passes, the 
 | [21](#21-validation-messages-are-never-shown) | Validation messages are never shown after startup | 1 | Startup only |
 | [22](#22-validation-misses-hazards-between-frames) | Validation misses every hazard between two frames | 3 | O(1), one comparison per wait. It saves a driver call |
 | [23](#23-an-import-has-no-descriptor) | `GetDescriptor` returns an empty descriptor for an import, without an error | 3, accepted | O(1), one check per call |
+| [24](#24-a-frame-is-presented-after-a-failed-submit) | A frame is presented after a failed submit, which can hang the app | 1 | O(1), one check per frame |
 
 ---
 
@@ -64,7 +65,7 @@ once.
 
 **Status: fixed**, 2026-12-23.
 
-**Where:** `engine/application/application.cpp`. `DeviceCreationInfo` gets neither worker count nor VSync, so they stay
+**Where:** `engine/application/engine.cpp`. `DeviceCreationInfo` gets neither worker count nor VSync, so they stay
 1 and `false`. `OnFrameBufferResized` calls `mRenderer->` without a check, but the window exists before the renderer.
 **Fix:** pass `JobSystem::WorkerCount()` and `EnableVSync`; check for null. **Test:** the function that builds
 `DeviceCreationInfo` from settings is pure; test it. The null check has no
@@ -309,3 +310,12 @@ const Extent3D size = context.Resources.Get(data.Target).Image().Extents;
 **Why it's accepted:** no engine code asks an import for its descriptor. **If that changes,** let `GetDescriptor` report
 an import with `ReportInvalid`, so that Debug stops there and Release skips the frame. **Test:** in Release, asking an
 import for its descriptor makes the graph invalid.
+
+### 24. A frame is presented after a failed submit
+
+**Status: fixed**, 2026-12-31.
+
+**Where:** `RendererImpl<B>::Render()`. It called `Present` even if `Submit` had failed. Nothing signals the semaphore
+that presenting waits for then, so `vkQueuePresentKHR` never returned (RX 6900 XT, Mesa), and no layer could save.
+**Fix:** present only while the device isn't lost. **Test:** in "reports a lost device in the frame that loses it", a
+frame that loses the device at the submit presents nothing. A `[gpu]` test does the same with the whole engine.

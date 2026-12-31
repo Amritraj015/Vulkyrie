@@ -11,9 +11,6 @@ import vulkyrie.core.logger;
 
 export namespace Vulkyrie {
 
-    inline constexpr u8 MAX_LAYER_OPERATIONS = 20;
-    inline constexpr u8 MAX_LAYERS = 20;
-
     /** @brief Represents an operation to be performed on the layer stack. */
     struct LayerOperation {
     public:
@@ -57,19 +54,28 @@ export namespace Vulkyrie {
     /** @brief Manages a stack of layers and overlays for the application. */
     class LayerStack {
     public:
+        static constexpr u8 kMaxLayerOperations = 20;
+        static constexpr u8 kMaxLayers = 20;
+
         /** @brief Default constructor for the LayerStack class. */
         LayerStack()
             : _layerInsertIndex(0) {
             // Reserve space for layer operations to minimize reallocations.
-            _layerOperations.reserve(MAX_LAYER_OPERATIONS);
+            _layerOperations.reserve(kMaxLayerOperations);
 
             // Reserve space for layers to minimize reallocations.
-            _activeLayers.reserve(MAX_LAYERS);
-            _suspendedLayers.reserve(MAX_LAYERS);
+            _activeLayers.reserve(kMaxLayers);
+            _suspendedLayers.reserve(kMaxLayers);
         }
 
         /** @brief Destructor to clean up the layer stack and detach all layers. */
         ~LayerStack() {
+            Clear();
+        }
+
+        /** @brief Detaches and destroys every layer, active or suspended. Layers that wait to be pushed are destroyed without being
+         * attached. */
+        void Clear() {
             for (auto &layer : _activeLayers) {
                 layer->OnDetached();
             }
@@ -77,6 +83,11 @@ export namespace Vulkyrie {
             for (auto &layer : _suspendedLayers) {
                 layer->OnDetached();
             }
+
+            _activeLayers.clear();
+            _suspendedLayers.clear();
+            _layerOperations.clear();
+            _layerInsertIndex = 0;
         }
 
         /** @brief Queues a layer to be pushed onto the layer stack.
@@ -86,10 +97,10 @@ export namespace Vulkyrie {
         template <typename TLayer, typename... TArgs>
             requires std::derived_from<TLayer, Layer>
         void QueuePushLayerOperation(TArgs &&...args) {
-            if (MAX_LAYER_OPERATIONS >= _layerOperations.size()) {
+            if (kMaxLayerOperations > _layerOperations.size()) {
                 _layerOperations.emplace_back(LayerOperation::OperationType::PushLayer, CreateScope<TLayer>(std::forward<TArgs>(args)...));
             } else {
-                VERROR("Maximum layer operations exceeded {}. Cannot push more layers or overlays this frame.", MAX_LAYER_OPERATIONS);
+                VERROR("Maximum layer operations exceeded {}. Cannot push more layers or overlays this frame.", kMaxLayerOperations);
             }
         }
 
@@ -100,10 +111,10 @@ export namespace Vulkyrie {
         template <typename TLayer, typename... TArgs>
             requires std::derived_from<TLayer, Layer>
         void QueuePushOverlayOperation(TArgs &&...args) {
-            if (MAX_LAYER_OPERATIONS >= _layerOperations.size()) {
+            if (kMaxLayerOperations > _layerOperations.size()) {
                 _layerOperations.emplace_back(LayerOperation::OperationType::PushOverlay, CreateScope<TLayer>(std::forward<TArgs>(args)...));
             } else {
-                VERROR("Maximum layer operations exceeded {}. Cannot push more layers or overlays this frame.", MAX_LAYER_OPERATIONS);
+                VERROR("Maximum layer operations exceeded {}. Cannot push more layers or overlays this frame.", kMaxLayerOperations);
             }
         }
 
@@ -114,10 +125,10 @@ export namespace Vulkyrie {
         template <typename TLayer>
             requires std::derived_from<TLayer, Layer>
         void QueuePopLayerOperation() {
-            if (MAX_LAYER_OPERATIONS >= _layerOperations.size()) {
+            if (kMaxLayerOperations > _layerOperations.size()) {
                 _layerOperations.emplace_back(LayerOperation::OperationType::PopLayer, std::type_index(typeid(TLayer)));
             } else {
-                VERROR("Maximum layer operations exceeded {}. Cannot pop more layers or overlays this frame.", MAX_LAYER_OPERATIONS);
+                VERROR("Maximum layer operations exceeded {}. Cannot pop more layers or overlays this frame.", kMaxLayerOperations);
             }
         }
 
@@ -128,10 +139,10 @@ export namespace Vulkyrie {
         template <typename TLayer>
             requires std::derived_from<TLayer, Layer>
         void QueuePopOverlayOperation() {
-            if (MAX_LAYER_OPERATIONS >= _layerOperations.size()) {
+            if (kMaxLayerOperations > _layerOperations.size()) {
                 _layerOperations.emplace_back(LayerOperation::OperationType::PopOverlay, std::type_index(typeid(TLayer)));
             } else {
-                VERROR("Maximum layer operations exceeded {}. Cannot pop more layers or overlays this frame.", MAX_LAYER_OPERATIONS);
+                VERROR("Maximum layer operations exceeded {}. Cannot pop more layers or overlays this frame.", kMaxLayerOperations);
             }
         }
 
@@ -141,10 +152,10 @@ export namespace Vulkyrie {
         template <typename TLayer>
             requires std::derived_from<TLayer, Layer>
         void QueueSuspendLayerOperation() {
-            if (MAX_LAYER_OPERATIONS >= _layerOperations.size()) {
+            if (kMaxLayerOperations > _layerOperations.size()) {
                 _layerOperations.emplace_back(LayerOperation::OperationType::SuspendLayer, std::type_index(typeid(TLayer)));
             } else {
-                VERROR("Maximum layer operations exceeded {}. Cannot suspend more layers this frame.", MAX_LAYER_OPERATIONS);
+                VERROR("Maximum layer operations exceeded {}. Cannot suspend more layers this frame.", kMaxLayerOperations);
             }
         }
 
@@ -154,10 +165,10 @@ export namespace Vulkyrie {
         template <typename TLayer>
             requires std::derived_from<TLayer, Layer>
         void QueueResumeLayerOperation() {
-            if (MAX_LAYER_OPERATIONS >= _layerOperations.size()) {
+            if (kMaxLayerOperations > _layerOperations.size()) {
                 _layerOperations.emplace_back(LayerOperation::OperationType::ResumeLayer, std::type_index(typeid(TLayer)));
             } else {
-                VERROR("Maximum layer operations exceeded {}. Cannot resume more layers this frame.", MAX_LAYER_OPERATIONS);
+                VERROR("Maximum layer operations exceeded {}. Cannot resume more layers this frame.", kMaxLayerOperations);
             }
         }
 
@@ -208,14 +219,14 @@ export namespace Vulkyrie {
 
         /** @brief Processes queued operations on the layer stack. */
         VE_INLINE void ProcessQueuedOperations() {
-            if (_layerOperations.empty()) {
-                return;
-            }
+            // By index, because a layer may queue more operations while it is attached, and those are for this frame too. The list never grows
+            // beyond the room reserved for it, so the reference stays valid.
+            for (usize index = 0; index < _layerOperations.size(); ++index) {
+                LayerOperation &operation = _layerOperations[index];
 
-            for (auto &operation : _layerOperations) {
                 switch (operation.Type) {
                     case LayerOperation::OperationType::PushLayer: {
-                        if (MAX_LAYERS >= _activeLayers.size()) {
+                        if (kMaxLayers > _activeLayers.size()) {
                             // Get a reference to the layer before moving it.
                             auto &layerRef = *operation.LayerToPush;
 
@@ -228,7 +239,7 @@ export namespace Vulkyrie {
                             // Call OnAttach on the layer.
                             layerRef.OnAttached();
                         } else {
-                            VERROR("Maximum layers exceeded {}. Cannot push more layers.", MAX_LAYERS);
+                            VERROR("Maximum layers exceeded {}. Cannot push more layers.", kMaxLayers);
                         }
 
                         break;
@@ -255,7 +266,7 @@ export namespace Vulkyrie {
                         break;
                     }
                     case LayerOperation::OperationType::PushOverlay: {
-                        if (MAX_LAYERS >= _activeLayers.size()) {
+                        if (kMaxLayers > _activeLayers.size()) {
                             // Get a reference to the overlay before moving it.
                             auto &overlayRef = *operation.LayerToPush;
 
@@ -265,7 +276,7 @@ export namespace Vulkyrie {
                             // Call OnAttach on the overlay.
                             overlayRef.OnAttached();
                         } else {
-                            VERROR("Maximum layers exceeded {}. Cannot push overlay.", MAX_LAYERS);
+                            VERROR("Maximum layers exceeded {}. Cannot push overlay.", kMaxLayers);
                         }
 
                         break;

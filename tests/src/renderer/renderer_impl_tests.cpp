@@ -439,7 +439,8 @@ TEST_CASE("RendererImpl - reports a lost device in the frame that loses it", "[r
     const auto [loseAt, expected] = GENERATE(table<std::string, Events>({
         { "Wait", { "Wait(0)", "Acquire(1)" } },
         { "Acquire", { "Wait(0)", "Acquire(1)" } },
-        { "Submit", { "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" } },
+        // Presenting would wait forever, because a failed submit signals nothing.
+        { "Submit", { "Wait(0)", "Acquire(1)", "Submit(1)" } },
         { "Present", { "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" } },
     }));
     CAPTURE(loseAt);

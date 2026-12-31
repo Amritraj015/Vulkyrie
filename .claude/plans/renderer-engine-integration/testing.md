@@ -78,8 +78,11 @@ TEST_CASE("Renderer - A red quad fills the centre", "[gpu][renderer]") {
 }
 ```
 
-- **Choosing the driver.** `VULKYRIE_DEVICE=llvmpipe` picks the software driver, which is installed here and has
-  every feature this plan requires. Without it, the tests use the GPU the engine would choose.
+- **Choosing the driver.** `./tests --device=llvmpipe` picks the software driver, which is installed here and has
+  every feature this plan requires. Without it, the tests use the GPU the engine would choose. `ctest` can't pass the
+  argument on, so start `./tests` yourself.
+- **Every `[gpu]` test starts from `MakeTestDeviceInfo()`** (`tests.vulkan.gpu_test_support`), or it ignores `--device`.
+  With `--device=nothing`, every test that starts a device must be skipped.
 - **No driver:** `[gpu]` tests report themselves as skipped, with the reason. They must not pass silently. Pass what
   starting Vulkan returned to `SkipWithoutGpu`, from `tests.vulkan.gpu_test_support`: it skips only if the machine is the
   reason, and leaves every other failure to the test.
@@ -115,11 +118,11 @@ A golden image is a checked picture in `tests/src/assets/golden/`.
 
 - **Golden images come from the software driver**, so they don't depend on whose GPU made them. On a GPU the tolerance
   is 2% of pixels.
-- `VULKYRIE_UPDATE_GOLDEN=1` rewrites them, and fails on a GPU. **Look at every changed image before committing.** Updating one to
-  make a test pass is the same as deleting an assertion.
+- `--update-golden` rewrites them, and fails on a GPU. **Look at every changed image before committing.** Updating one
+  to make a test pass is the same as deleting an assertion.
 
   ```bash
-  VULKYRIE_DEVICE=llvmpipe VULKYRIE_UPDATE_GOLDEN=1 ./tests "<test name>"
+  ./tests "<test name>" --device=llvmpipe --update-golden
   ```
 
 - A test compares its picture with `RequireGoldenImage` (`tests/src/support/golden_image.cppm`).
@@ -210,12 +213,14 @@ The roof is there because nothing is hidden from it. It's the worst case, and pa
    and on the GPU, and prints the average, the time 99 of 100 frames stay under, and the worst, for the whole frame and
    for each pass.
 3. **The camera moves by frame number, not by time,** so every run draws the same 3,000 pictures.
-4. Leave out the first 200 frames: buffers grow and clocks rise.
+4. Leave out the first 200 frames: buffers grow and clocks rise. Then call `Renderer::SetProfiling(true)`, and collect
+   each frame's `Latest()` times, because the statistics keep only the last 1,000. Measuring costs about 0.2 µs per pass
+   on the CPU and 0.6 µs on the GPU.
 5. **Fix the GPU's clock when comparing two versions.** Otherwise the driver lowers it whenever there's little to do,
    and a faster version can look slower. On Linux, write `profile_standard` to
    `/sys/class/drm/card*/device/power_dpm_force_performance_level` ([kernel documentation](https://docs.kernel.org/gpu/amdgpu/thermal.html)), and `auto`
    afterwards. It needs root. That clock is lower than normal, so judge the target itself on `auto`.
-6. Run it again as a Debug build with `VULKYRIE_VALIDATION=0`, at 1080p.
+6. Run it again as a Debug build with `--validation=off`, at 1080p.
 7. Once per phase, also run it in a window with VSync off. That adds presenting and the desktop.
 8. Record the table in the phase's document, with the date and the commit.
 

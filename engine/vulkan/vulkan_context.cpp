@@ -797,7 +797,7 @@ namespace Vulkyrie {
     }
 
     StatusCode VulkanContext::selectPhysicalDevice() {
-        Expected<SelectedDevice> selected = SelectPhysicalDevice(mVkInstance, mVkSurface, mDeviceRequirements);
+        Expected<SelectedDevice> selected = SelectPhysicalDevice(mVkInstance, mVkSurface, mDeviceRequirements, mDeviceCreationInfo.DeviceName);
 
         if (!selected.has_value()) {
             return selected.error();

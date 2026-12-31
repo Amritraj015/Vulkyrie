@@ -3,7 +3,6 @@
 export module vulkyrie.platform;
 
 export import vulkyrie.platform.events.application.window_closed_event;
-export import vulkyrie.platform.events.application.window_created_event;
 export import vulkyrie.platform.events.application.frame_buffer_resized_event;
 export import vulkyrie.platform.events.enums.event_category;
 export import vulkyrie.platform.events.enums.event_type;

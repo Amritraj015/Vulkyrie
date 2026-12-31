@@ -19,7 +19,8 @@ add_executable(tests ${VULKYRIE_TEST_SOURCES})
 target_compile_features(tests PRIVATE cxx_std_26)
 
 target_link_libraries(tests PRIVATE
-    Catch2::Catch2WithMain
+    # Without its main: src/main.cpp adds our own options.
+    Catch2::Catch2
     Vulkyrie::Engine
     vulkyrie_test_support
     # For the Vulkan headers that tests/src/vulkan/ includes.

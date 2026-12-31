@@ -5,8 +5,7 @@ import editor.vulkyrie_layer_ui;
 
 namespace Vulkyrie::Editor {
 
-    VulkyrieEditor::VulkyrieEditor(const ApplicationSettings &settings)
-        : Application(settings) {
+    VulkyrieEditor::VulkyrieEditor() {
         PushOverlay<VulkyrieLayerUI>();
     }
 

@@ -1,4 +1,4 @@
-// The Catch2 `tests` binary gets its `main` from Catch2, not from `engine/main/main.cpp`, so the
+// The Catch2 `tests` binary has its own `main`, `tests/src/main.cpp`, not `engine/main/main.cpp`, so the
 // job system's explicit lifecycle is driven by this run listener instead: workers come up before
 // the first test and are joined after the last one (before Catch2's own teardown).
 

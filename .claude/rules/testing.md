@@ -37,8 +37,9 @@ import std;
 ## Tests
 
 - Tag each test with its area, such as `[physics]`, `[jobs]` or `[vulkan]`.
-- Tag a test that needs a Vulkan driver `[gpu]` too, set `DeviceCreationInfo::Headless` unless it tests presenting, and call
-  `SkipWithoutGpu` (`tests/src/vulkan/gpu_test_support.cppm`) with what starting Vulkan returned.
+- Tag a test that needs a Vulkan driver `[gpu]` too. Start from `MakeTestDeviceInfo()`, so that `--device` works, set
+  `DeviceCreationInfo::Headless` unless it tests presenting, and call `SkipWithoutGpu` with what starting Vulkan returned.
+  Both are in `tests/src/vulkan/gpu_test_support.cppm`.
 - A listener starts the job system for the whole run (`tests/src/jobs/jobs_test_listener.cpp`), so a test can use it
   without starting it.
 - A compile error in one test file stops the whole `tests` program from building.

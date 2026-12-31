@@ -6,8 +6,10 @@ module;
 export module tests.vulkan.gpu_test_support;
 
 import std;
+import tests.support.test_options;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
+import vulkyrie.rhi.device_creation_info;
 
 export namespace Vulkyrie::Tests {
 
@@ -21,6 +23,11 @@ export namespace Vulkyrie::Tests {
         0x000200F8, 0x00000006, 0x000100FD, 0x00010038, 0x00050036, 0x00000004, 0x00000002, 0x00000000, 0x00000005, 0x000200F8, 0x00000007, 0x000100FD,
         0x00010038, 0x00050036, 0x00000004, 0x00000003, 0x00000000, 0x00000005, 0x000200F8, 0x00000008, 0x000100FD, 0x00010038,
     };
+
+    /** @brief Returns the defaults, for the GPU that `--device` names. Every test that starts Vulkan begins with it. */
+    [[nodiscard]] DeviceCreationInfo MakeTestDeviceInfo() {
+        return DeviceCreationInfo{ .DeviceName = TestOptions::sDeviceName };
+    }
 
     /** @brief Skips the test if starting Vulkan failed because this machine has no driver or no suitable GPU. Any other failure is a bug,
      * so it returns and leaves that to the test.

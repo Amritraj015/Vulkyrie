@@ -3,3 +3,4 @@
 export module vulkyrie.application;
 
 export import vulkyrie.application.application;
+export import vulkyrie.application.command_line_args;

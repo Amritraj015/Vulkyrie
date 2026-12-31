@@ -773,7 +773,8 @@ namespace Vulkyrie {
         return chosen;
     }
 
-    std::expected<SelectedDevice, StatusCode> SelectPhysicalDevice(VkInstance instance, VkSurfaceKHR surface, const DeviceRequirements &requirements) {
+    std::expected<SelectedDevice, StatusCode>
+    SelectPhysicalDevice(VkInstance instance, VkSurfaceKHR surface, const DeviceRequirements &requirements, std::string_view nameFilter) {
         u32 deviceCount = 0;
         VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr), StatusCode::FailedToQueryVulkanPhysicalDevices);
 
@@ -808,16 +809,13 @@ namespace Vulkyrie {
             capabilities.push_back(std::move(*queried));
         }
 
-        const char *variable = std::getenv("VULKYRIE_DEVICE");
-        const std::string_view nameFilter = nullptr == variable ? std::string_view{} : std::string_view{ variable };
-
         const std::optional<usize> chosen = ChooseDevice(capabilities, requirements, nameFilter);
 
         if (!chosen.has_value()) {
             if (nameFilter.empty()) {
                 VERROR("None of the {} physical device(s) meet the engine's requirements.", deviceCount);
             } else {
-                VERROR("No physical device that meets the engine's requirements has a name containing VULKYRIE_DEVICE=\"{}\".", nameFilter);
+                VERROR("No physical device that meets the engine's requirements has a name containing {:?}.", nameFilter);
             }
 
             return std::unexpected(StatusCode::NoSuitablePhysicalDeviceFound);

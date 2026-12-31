@@ -1,7 +1,5 @@
 module;
 
-#include <cstdlib>
-
 #include <stb_image.h>
 #include <stb_image_write.h>
 #include <catch2/catch_test_macros.hpp>
@@ -9,6 +7,7 @@ module;
 module tests.support.golden_image;
 
 import std;
+import tests.support.test_options;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.rhi.capabilities;
@@ -84,7 +83,7 @@ namespace Vulkyrie::Tests {
 
         const std::filesystem::path golden = std::filesystem::path{ VULKYRIE_GOLDEN_DIRECTORY } / std::format("{}.png", name);
 
-        if (const char *update = std::getenv("VULKYRIE_UPDATE_GOLDEN"); nullptr != update && std::string_view{ update } == "1") {
+        if (TestOptions::sUpdateGolden) {
             INFO("Golden images must come from the software driver.");
             REQUIRE(DeviceType::CPU == device);
 

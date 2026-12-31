@@ -52,7 +52,7 @@ Engine code is named modules, one per `.cppm`, named after its path: `engine/job
 - `inline` or `VE_INLINE` on a declaration with no body is an error.
 - Namespace-scope constants are `inline constexpr`, not `static`.
 - `std::` specializations sit outside the `export` block.
-- A function declared in a module but defined outside it is `extern "C++"`: `CreateApplication`,
+- A function declared in a module but defined outside it is `extern "C++"`: `DescribeApplication`,
   `detail::ForceLinkGlobalNewDelete`.
 - `global_new_delete.cpp`, `stb_image.cpp` and `vulkan_memory_allocator_impl.cpp` have no module line; keep them that way.
 - A template that another library instantiates can only use private code from a file declared with `export module`. Clang

@@ -3,21 +3,12 @@ import sandbox.sandbox_application;
 
 using namespace Vulkyrie;
 
-Application *CreateApplication() {
-    const Vulkyrie::ApplicationInfo appInfo{
-        .Name = "Sandbox",
-        .Version = { 1, 0, 0 },
-    };
-
-    const Vulkyrie::ApplicationSettings settings = {
-        .GeneralSettings = appInfo,
-        .GraphicsSettings = {
-            .ValidationSettings = {},
-            .WindowDimensions = Vulkyrie::Extent2D{ 1500, 800 },
-            .API = GraphicsAPI::Vulkan,
-            .EnableVSync = false,
+ApplicationDescription DescribeApplication([[maybe_unused]] CommandLineArgs &commandLineArgs) {
+    return {
+        .Settings = {
+            .GeneralSettings = { .Name = "Sandbox", .Version = { 1, 0, 0 } },
+            .GraphicsSettings = { .WindowDimensions = Extent2D{ 1500, 800 } },
         },
+        .Create = [] { return CreateScope<Sandbox::SandboxApplication>(); },
     };
-
-    return new Sandbox::SandboxApplication(settings);
 }

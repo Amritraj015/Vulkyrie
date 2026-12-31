@@ -12,7 +12,7 @@ The sandbox can show the same overlay.
 | Action | Files |
 |---|---|
 | Add | `engine/ui/` (`CMakeLists.txt`, `ui_context.{cppm,cpp}`, `ui_overlay.{cppm,cpp}`, `imgui_input.{cppm,cpp}`, private), `engine/ui.cppm`, `engine/renderer/ui_draw_data.cppm`, `engine/renderer/passes/ui_pass.cppm`, `engine/renderer/shaders/ui.slang`, `engine/renderer/renderer_types.cppm` and `engine/renderer/common/handle_pool.cppm` (described in [phase 6, step 1](06-renderer-api-and-meshes.md#1-handlepool)) |
-| Change | `engine/application/{application,layer}.*`, `engine/platform/input/`, `editor/src/vulkyrie_layer_ui.*`, `editor/CMakeLists.txt`, `examples/sandbox/`, `vcpkg.json`, `engine/vulkyrie.cppm`, `docs/architecture.md` |
+| Change | `engine/application/{engine,layer}.*`, `engine/platform/input/`, `editor/src/vulkyrie_layer_ui.*`, `editor/CMakeLists.txt`, `examples/sandbox/`, `vcpkg.json`, `engine/vulkyrie.cppm`, `docs/architecture.md` |
 | Delete | `examples/sandbox/src/frame_times_layer.cppm`: the overlay replaces phase 3's table |
 
 ## Steps
@@ -76,7 +76,7 @@ nobody sees.
 
 ### 5. `Layer::OnUI` and input routing
 
-- `Application` calls `UIContext::BeginFrame`, every layer's `OnUI`, then `EndFrame`, each frame.
+- `Engine` calls `UIContext::BeginFrame`, every layer's `OnUI`, then `EndFrame`, each frame.
 - Events go to `UIContext` first. When ImGui wants the mouse or keyboard, the event is marked handled and layers don't
   receive it. **Release events always reach layers**, or a key held while clicking into a panel stays stuck.
 - Polled input (`IsKeyPressed` in `engine/platform/input/inputs.cppm`) must respect this too, or the camera moves while
@@ -96,12 +96,14 @@ totals to `RendererStatistics`.
 ### 8. The overlay
 
 `UIOverlay::Draw(const RendererStatistics &)`: frame times, GPU time per pass, CPU time in record and compile, draws,
-pipeline binds, barriers, GPU memory, upload ring peak. F3 toggles it. It reads [the
-statistics](../api-design.md#statistics) only, so it works in any app.
+pipeline binds, barriers, GPU memory, upload ring peak. F3 toggles it, and with it `Renderer::SetProfiling`, because
+times are measured only while somebody looks. It reads [the statistics](../api-design.md#statistics) only, so it works
+in any app.
 
 - **Frame times:** a graph of the last 1,000 frames for the CPU and the GPU, with a line at the target. That's three
-  seconds at 300 FPS; a shorter graph is gone before you can read it. Beside it, the time 99 of 100 frames stay under,
-  and the worst. The line is at 3.33 ms in Release and 16.7 ms in Debug.
+  seconds at 300 FPS; a shorter graph is gone before you can read it. It starts empty each time the overlay opens.
+  Beside it, the time 99 of 100 frames stay under, and the worst. The line is at 3.33 ms in Release and 16.7 ms in
+  Debug.
 - Show the FPS that the slowest 1 in 100 gives, not the average.
 - **Summarise the times four times a second, not every frame.** Each summary goes through 1,000 values, for the frame
   and for every pass, which is slow in a Debug build. Nobody can read numbers that change 300 times a second anyway.

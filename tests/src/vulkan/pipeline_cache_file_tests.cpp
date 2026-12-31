@@ -23,6 +23,7 @@ import vulkyrie.rhi.shader_types;
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
 using Vulkyrie::Tests::kShaderCode;
+using Vulkyrie::Tests::MakeTestDeviceInfo;
 using Vulkyrie::Tests::SkipWithoutGpu;
 using Vulkyrie::Tests::TemporaryDirectory;
 
@@ -69,7 +70,7 @@ namespace {
     /** @brief Starts Vulkan without a window. Skips the test on a machine that can't.
      * @param cacheDirectory The cache folder. Empty for none. */
     [[nodiscard]] Scope<VulkanContext> start(const std::filesystem::path &cacheDirectory) {
-        DeviceCreationInfo info{};
+        DeviceCreationInfo info = MakeTestDeviceInfo();
         info.Headless = true;
         info.ValidationSettings.Enabled = true;
         info.Directories.Cache = cacheDirectory;

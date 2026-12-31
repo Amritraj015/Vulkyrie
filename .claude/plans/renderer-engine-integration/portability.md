@@ -114,7 +114,7 @@ The smallest limit among the three APIs is the engine's limit.
 4. Implement in this order, so something is always testable: context, buffers, queue, windowless clear, images, readback
    (golden images now work), pipelines, barriers, swapchain, uploads, indirect draws.
 5. Instantiate `RendererImpl` and every renderer template explicitly in the factory's `.cpp`.
-6. Add the case to `CreateRenderer` (`engine/application/application.cpp`) and the PRIVATE link.
+6. Add the case to `CreateRenderer` (`engine/application/engine.cpp`) and the PRIVATE link.
 7. Add the shader target to `vulkyrie_add_shaders` (`cmake/Shaders.cmake`).
 8. Run the renderer tests tagged `[gpu]` on it. They compare with the same golden images as Vulkan.
 

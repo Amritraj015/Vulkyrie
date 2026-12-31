@@ -25,7 +25,7 @@ the table. Everything links statically. A library lists every engine library it 
 | `audio/`        | `Vulkyrie::Audio`       | Audio clips and sources, the audio system                                                                                         | Core                                                                      | Memory                    | `OpenAL::OpenAL`                                   |
 | `networking/`   | `Vulkyrie::Networking`  | Client and server                                                                                                                 | Core                                                                      | —                         | —                                                  |
 | `scene/`        | `Vulkyrie::Scene`       | The camera                                                                                                                        | Core, Platform                                                            | —                         | —                                                  |
-| `application/`  | `Vulkyrie::Application` | `Application`, layers and the layer stack, the choice of renderer backend                                                         | Core, Platform, Renderer                                                  | Jobs, RHI, Vulkan         | —                                                  |
+| `application/`  | `Vulkyrie::Application` | `Engine`, `Application`, layers and the layer stack, command line arguments, the choice of renderer backend                       | Core, Platform, Renderer                                                  | Jobs, RHI, Vulkan         | —                                                  |
 | `main/`         | `Vulkyrie::Main`        | The program's `main`                                                                                                              | Core                                                                      | Memory, Jobs, Application | —                                                  |
 | `engine/*.cppm` | `Vulkyrie::Engine`      | The umbrella modules                                                                                                              | The twelve libraries the umbrellas re-export: all but `vulkan` and `main` | —                         | —                                                  |
 
@@ -71,7 +71,7 @@ graph BT
   use, or invert the dependency so the higher library hands the lower one what it needs:
   - the platform gives the input functions their window through `BindInputWindow`
     (`platform/input/input_window.cppm`), so input never asks the application for it;
-  - each backend exports its own factory, and the application chooses between them, so the renderer never depends
+  - each backend exports its own factory, and `Engine` chooses between them, so the renderer never depends
     on a backend ([The renderer seam](#the-renderer-seam)).
 
   Never link a library the graph forbids, and never declare a function `extern "C++"` to reach code in a library you
@@ -123,7 +123,7 @@ graph BT
   | `vulkyrie.physics.world` (`physics/world.cppm`)                       | `physics_world`, `body.body`, `body.rigid_body`, `collision.collider`, `constraint.joint`, `constraint.ball_and_socket_joint`, `constraint.fixed_joint`, `constraint.hinge_joint`, `constraint.slider_joint`, `physics_context` |
   | `vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms` | `capsule_vs_convex_polyhedron_algorithm`, `convex_polyhedron_vs_convex_polyhedron_algorithm`, `sphere_vs_convex_polyhedron_algorithm`                                                                                           |
   | `vulkyrie.platform.platform`                                          | `input.inputs`                                                                                                                                                                                                                  |
-  | `vulkyrie.application.application`                                    | `layer`, `layer_stack`                                                                                                                                                                                                          |
+  | `vulkyrie.application.application`                                    | `engine`, `layer`, `layer_stack`                                                                                                                                                                                                |
   | `vulkyrie.renderer.frame_graph.frame_graph`                           | `frame_graph_concepts`, `frame_graph_context`, `frame_graph_resources`, `pass_node`, `resource_entry`, `resource_node`                                                                                                          |
   | `vulkyrie.core.logger`                                                | `log_sink`                                                                                                                                                                                                                      |
 
@@ -159,7 +159,7 @@ template over a backend trait struct, checked by the `RendererBackend` concept (
 
 | Library       | Its part                                                                                                                   |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `application` | `CreateRenderer`, in `application.cpp`, calls the factory that matches the `GraphicsAPI` setting.                          |
+| `application` | `CreateRenderer`, in `engine.cpp`, calls the factory that matches the `GraphicsAPI` setting.                               |
 | `vulkan`      | The trait struct `VulkanBackend` and the backend types, all private. The library's one public module declares its factory. |
 | `renderer`    | `Renderer`, `RendererImpl<B>`, `Device<B>`, `FrameGraph<B>`.                                                               |
 | `rhi`         | The types every layer above shares, and the `RendererBackend` concept.                                                     |
@@ -169,18 +169,33 @@ template over a backend trait struct, checked by the `RendererBackend` concept (
   (`template class RendererImpl<VulkanBackend>;` in `vulkan/vulkan_renderer.cpp`), next to the `static_assert`s that
   its trait struct satisfies the concepts. The same file instantiates the templates below it, such as `Device<B>`,
   because `RendererImpl` alone compiles only the functions of theirs that something calls.
-- `application.cpp` is the only file that knows every backend. A new backend needs its own library with a factory
+- `engine.cpp` is the only file that knows every backend. A new backend needs its own library with a factory
   module, a `GraphicsAPI` value (`core/graphics_api.cppm`), a case in `CreateRenderer`, and a PRIVATE link from
   `Vulkyrie::Application`.
 
 ## Program entry and static linking
 
-- **`Vulkyrie::Main`** (`main/main.cpp`) defines `main`, which calls `CreateApplication()`. Each app defines
-  `CreateApplication`, and `application/application.cppm` declares it `export extern "C++"`: that attaches the
-  declaration to the global module, so the app's definition, which is outside the engine's modules, has the same
-  symbol name. The editor and the sandbox link `Vulkyrie::Main`.
-- **Tests and benchmarks don't link `Vulkyrie::Main`.** Their `main` comes from `Catch2::Catch2WithMain`, and Catch2
-  listeners start and stop the job system (`tests/src/jobs/jobs_test_listener.cpp`,
+- **`Vulkyrie::Main`** (`main/main.cpp`) defines `main`, which starts the logger, the memory system and the job system,
+  and calls `Engine::Run(arguments)`. The editor and the sandbox link it.
+- **`Engine` runs the program, and `Application` is the program that runs on it.** `Engine`
+  (`application/engine.cppm`) owns the window, the renderer, the main loop and the application. It exists only while
+  `Engine::Run` runs. An app derives from `Application` (`application/application.cppm`), which holds its layers.
+  The class `Engine` is not the CMake target `Vulkyrie::Engine`, which holds the umbrella modules.
+- **Each app defines `DescribeApplication(commandLineArgs)`,** which returns its settings and a function that creates
+  its `Application`. The settings must exist before the window, and the application after the renderer, so the engine
+  gets them separately. An app's constructor, and those of its layers, can therefore use the whole engine.
+  `application/application.cppm` declares the function `export extern "C++"`: that attaches the declaration to the
+  global module, so the app's definition, which is outside the engine's modules, has the same symbol name.
+- **Command line arguments** are written `--name=value`. `Engine::Run` puts them into a `CommandLineArgs`
+  (`application/command_line_args.cppm`), and whoever knows an argument takes it out: first the app, in
+  `DescribeApplication`, then the engine (`application/engine_arguments.cppm`). If any is left, it is unknown or has a
+  wrong value, and the program ends before a window opens. Arguments can come from strangers, such as a web page with
+  a link that starts the game, so the engine's own never name a library, a program or a file, and an app checks the
+  values it takes.
+- **Tests and benchmarks don't link `Vulkyrie::Main`.** The tests have their own `main` (`tests/src/main.cpp`), which
+  adds `--device` and `--update-golden` to Catch2's options. They also define `DescribeApplication`, in
+  `tests/src/application/engine_tests.cpp`, to run test applications on the engine. The benchmarks' `main` comes from
+  `Catch2::Catch2WithMain`. Catch2 listeners start and stop the job system (`tests/src/jobs/jobs_test_listener.cpp`,
   `benchmarks/src/support/benchmark_listener.cpp`). The CLI, `vulky`, has its own `main`.
 - **The `operator new` anchor.** `memory/global_new_delete.cpp` replaces the global `operator new` and
   `operator delete`, which no code calls by name. The linker takes an object file from a static library only when it
@@ -201,13 +216,22 @@ template over a backend trait struct, checked by the `RendererBackend` concept (
 2. `MemorySystem::Initialize` sets up memory reporting. Allocations are attributed to their tags before this, from
    static storage.
 3. `JobSystem::Initialize` starts the workers. It comes after the memory system so the job pools are tracked.
-4. `CreateApplication()` builds the app, and `Application::Run()` runs it inside a profiling session.
-5. The application is deleted.
-6. `JobSystem::Shutdown` joins the workers before the memory report, so no counter is read mid-flight.
-7. `MemorySystem::Shutdown` prints the per-subsystem memory report.
+4. `Engine::Run(arguments)` runs the app inside a profiling session.
+5. `JobSystem::Shutdown` joins the workers before the memory report, so no counter is read mid-flight.
+6. `MemorySystem::Shutdown` prints the per-subsystem memory report.
 
-If step 1 or 3 fails, `main` returns its status code. If `CreateApplication()` returns null, `main` returns
-`StatusCode::InvalidApplication`.
+If step 1 or 3 fails, `main` returns its status code. Otherwise it returns that of `Engine::Run`, after steps 5 and 6.
+
+`Engine::Run` (`application/engine.cpp`) does this:
+
+1. `DescribeApplication(commandLineArgs)` returns the app's settings, and the engine's own arguments override them. If
+   an argument is left, it returns `StatusCode::InvalidCommandLineArgs`.
+2. It opens the window and starts the renderer. If either fails, it returns why.
+3. It creates the application. If that gives null, it returns `StatusCode::InvalidApplication`.
+4. It draws frames until something calls `Engine::Stop`, and returns what that was given. If the GPU is lost, that is
+   `StatusCode::GraphicsDeviceLost`.
+5. However it ends, it destroys the layers, the application, the renderer and the window, in this order, so each can
+   use what comes after it. Every attached layer gets `OnDetached` first, which is where it saves its work.
 
 ## Checklists
 

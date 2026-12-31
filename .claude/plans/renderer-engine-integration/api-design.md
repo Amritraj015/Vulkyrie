@@ -13,7 +13,7 @@ the code shows a better shape, and then updates this file.
 - [UI](#ui)
 - [Assets](#assets)
 - [Scene](#scene) · [World](#world)
-- [Application and layers](#application-and-layers)
+- [Engine, application and layers](#engine-application-and-layers)
 - [Job priorities](#job-priorities)
 - [The backend interface](#the-backend-interface)
 - [What the GPU sees](#what-the-gpu-sees)
@@ -39,8 +39,8 @@ using namespace Vulkyrie;
 class GameLayer final : public Layer {
 public:
     void OnAttached() override {
-        Application &app = Application::GetSingleton();
-        AssetServer &assets = app.GetAssets();
+        Engine &engine = Engine::GetSingleton();
+        AssetServer &assets = engine.GetAssets();
 
         Scene scene;
 
@@ -57,7 +57,7 @@ public:
         scene.Add<RigidBodyComponent>(crate, { .Mass = 2.0f });
         scene.Add<BoxColliderComponent>(crate, { .HalfExtents = glm::vec3(0.5f) });
 
-        mWorld = CreateScope<World>(std::move(scene), app.GetRenderAssets());
+        mWorld = CreateScope<World>(std::move(scene), engine.GetRenderAssets());
         mCamera = camera;
     }
 
@@ -134,6 +134,7 @@ public:
 
     virtual void OnFrameBufferResized(Extent2D extents) noexcept = 0;
     virtual void SetVSync(bool enable) noexcept = 0;
+    virtual void SetProfiling(bool enable) noexcept = 0;   // off at first. True forgets all earlier times
     virtual void SetGeometryPath(GeometryPath path) = 0;   // phase 13
 
     // Meshes, textures, materials, scenes, viewports: see the sections below.
@@ -171,8 +172,12 @@ struct PassTimes final { StaticString Name; TimeHistory Gpu; TimeHistory Cpu; };
 
 struct RendererStatistics {
     u64 FrameIndex = 0;                  // how many frames were submitted
-    TimeHistory CpuFrame, GpuFrame;      // each frame as a whole
-    std::span<const PassTimes> Passes;   // in the order they first ran
+
+    // Measured only after SetProfiling(true).
+    TimeHistory Frame;                   // from one Render to the next
+    TimeHistory CpuFrame;                // the same, without waiting for the GPU or for the window's next image
+    TimeHistory GpuFrame;                // from the start of the first pass to the end of the last
+    std::span<const PassTimes> Passes;   // in the order they first ran. Valid until the next Render or SetProfiling
 
     // The last frame.
     u64 TransientBytes = 0;
@@ -181,6 +186,8 @@ struct RendererStatistics {
 };
 ```
 
+- **Nothing is measured until `SetProfiling(true)`,** so a frame costs nothing extra while nobody looks. After
+  `SetProfiling(false)`, the times so far can still be read.
 - **Call `Summarize` a few times a second, not every frame.** It goes through all 1,000 values, which is slow in a Debug
   build.
 - The times of passes, and `GpuFrame`, arrive two frames late, when the GPU has finished. The two times of a pass are
@@ -614,6 +621,7 @@ struct WorldSettings final {
 class World final {
 public:
     World(Scene scene, RenderAssetCache &renderAssets, const WorldSettings &settings = {});
+    ~World();                                                   // waits for its physics step, then calls DestroyScene
 
     void Update(Timestep deltaTime);
     void Extract(FramePacketBuilder &frame, ViewportHandle target, Entity camera);
@@ -643,7 +651,7 @@ public:
 - A large world is opened with `World::OpenStreamed(path, renderAssets, settings)` instead of a `Scene`. It loads parts
   around the camera that `Extract` was last given ([phase 12](phases/12-large-worlds.md)).
 
-## Application and layers
+## Engine, application and layers
 
 ```cpp
 class Layer {
@@ -656,8 +664,27 @@ public:
     virtual void OnEvent(Event &) {}
 };
 
+// Your game, or the editor. Its constructor pushes the first layers, and can use the whole engine.
 class Application {
 public:
+    Application() = default;
+    template <typename TLayer, typename... TArgs> void PushLayer(TArgs &&...);   // also PushOverlay, PopLayer, ...
+};
+
+struct ApplicationDescription final {
+    ApplicationSettings Settings;                                // what the engine starts with
+    std::move_only_function<Scope<Application>()> Create;        // called once the window and the renderer run
+};
+
+// Every app defines it.
+ApplicationDescription DescribeApplication(CommandLineArgs &);
+
+// Runs the application: owns it, the window, the renderer and the frame loop.
+class Engine final {
+public:
+    [[nodiscard]] static StatusCode Run(std::span<const char *const> arguments);   // the whole program; called by main
+    [[nodiscard]] static Engine &GetSingleton();
+    void Stop(StatusCode result = StatusCode::Successful);       // Run returns it, and main makes it the exit code
     [[nodiscard]] Renderer &GetRenderer();           // from phase 3
     [[nodiscard]] AssetServer &GetAssets();
     [[nodiscard]] RenderAssetCache &GetRenderAssets();
@@ -667,8 +694,25 @@ public:
 
 Events go to ImGui first. If it uses one, layers don't see it.
 
-`Application::sInstance` stays: apps already use `GetSingleton()`. **Engine libraries must not call it;** they get what
-they need through their constructors.
+An app takes its own arguments in `DescribeApplication`. They can change its settings, and `Create` hands them on:
+
+```cpp
+ApplicationDescription DescribeApplication(CommandLineArgs &commandLineArgs) {
+    const std::string level{ commandLineArgs.Take("--level").value_or("menu") };   // --level=town
+
+    return {
+        .Settings = { .GeneralSettings = { .Name = "My Game", .Version = { 1, 0, 0 } } },
+        .Create = [level] { return CreateScope<MyGame>(level); },
+    };
+}
+```
+
+If an argument is left afterwards, the program ends before a window opens. The values are unchecked, and can come from a
+web page with a link that starts the game.
+
+The application and its layers reach the engine through `Engine::GetSingleton()`, from their constructors to their
+destructors. **Engine libraries must not call it;** they get what they need through their constructors. A layer that adds or removes other layers gets
+the application through its own constructor.
 
 ## Job priorities
 
@@ -783,8 +827,8 @@ void WriteTimestamp(const TimestampPool &, u32 index);    // the time when every
 void BeginLabel(StaticString);   void EndLabel();
 CommandCounts Counts() const;                       // draws, pipeline binds and barrier batches since Begin
 
-// TimestampPool: one per frame slot
-static std::expected<TimestampPool, StatusCode> Create(Context *, QueueType, u32 capacity);
+// TimestampPool: one per frame slot, only while measuring
+static TimestampPool Create(Context *, QueueType, u32 capacity);   // never fails, but the pool may never have any times
 void Reset();                                       // only when the GPU has finished with it
 bool Read(u32 count);                               // never waits. False if there are no times
 f32  Elapsed(u32 from, u32 to) const;               // milliseconds between two times that Read fetched

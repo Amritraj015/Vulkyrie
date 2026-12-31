@@ -17,7 +17,7 @@ namespace Vulkyrie::Editor {
 
         dispatcher.Dispatch<KeyPressedEvent>([](KeyPressedEvent &event) {
             if (event.KeyCode == KeyCode::Escape) {
-                Application::GetSingleton().Stop();
+                Engine::GetSingleton().Stop();
                 return true;
             }
 

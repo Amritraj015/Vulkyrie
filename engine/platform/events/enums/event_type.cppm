@@ -5,7 +5,6 @@ import vulkyrie.core.types;
 export namespace Vulkyrie {
     enum class EventType : u32 {
         Unknown = 0,         // Unknown event.
-        WindowCreated,       // Window created event.
         WindowClosed,        // Window close event.
         FrameBufferResized,  // Framebuffer resize event, in pixels.
         WindowFocused,       // Window focus event.

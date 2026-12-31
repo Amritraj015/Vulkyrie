@@ -26,7 +26,7 @@ A green build proves the templates compile, not that anything renders: run the s
 ## Structure
 
 - **`Renderer` is the only virtual interface between the app and a backend.** `CreateRenderer` in
-  `application/application.cpp` picks the backend once, at startup, and calls its factory (`CreateVulkanRenderer`).
+  `application/engine.cpp` picks the backend once, at startup, and calls its factory (`CreateVulkanRenderer`).
 - **Below it, everything is a template over the backend:** `RendererImpl<B>`, `Device<B>`, `FrameGraph<B>`. The
   `RendererBackend` concept (`rhi/backend_concepts.cppm`) says what a backend must provide.
 - **Vulkan is the only backend.** `VulkanBackend` (`vulkan/vulkan_backend.cppm`) is checked against the concept in

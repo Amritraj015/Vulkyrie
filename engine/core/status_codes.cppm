@@ -14,6 +14,7 @@ export namespace Vulkyrie {
         InvalidApplication,
         FailedToInitializeLogger,
         UnsupportedLoggerType,
+        InvalidCommandLineArgs,
         FailedToInitializeGLFW,
         FailedToCreateWindow,
         UnsupportedGraphicsAPI,
@@ -79,6 +80,7 @@ export namespace Vulkyrie {
         FailedToReflectSpirvShader,
         ShaderLibraryAlreadyLoaded,
         ShaderNotFound,
+        GraphicsDeviceLost,
     };
 
     /** @brief A value, or the status code that says why there isn't one.

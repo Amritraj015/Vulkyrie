@@ -35,7 +35,7 @@ export namespace Vulkyrie::Tests {
     /** @brief Fails the test unless a picture matches `tests/src/assets/golden/<name>.png`. A failure saves the picture and where it differs
      * in `golden_failures/`, beside the tests.
      *
-     * With the environment variable `VULKYRIE_UPDATE_GOLDEN=1` it saves the picture as the new golden image instead, which only the
+     * With `--update-golden` it saves the picture as the new golden image instead, which only the
      * software driver may do. Look at it before committing it.
      * @param name The golden image's file name, without `.png`.
      * @param image The picture to check. At most 256x256.

@@ -125,10 +125,12 @@ std::unordered_map<AssetID, std::vector<Entity>> mUsers;   // every entity that 
 - **A body that stops moving gets one more move, to its exact pose.** Otherwise it stays where the last blend put it.
 - `ResolvePick` looks up `InstanceOwner` and checks the generation. It's O(1).
 - `ViewInfo` comes from the camera's world matrix, inverted, without scale.
+- **`~World` calls `DestroyScene`,** which also removes every instance in it. Without that, each Play and Stop in the
+  editor would leave a scene behind in the renderer. A `World` can't be copied or moved, so this happens once.
 
 ### 9. Connect the application
 
-- `Application` owns `AssetServer` and `RenderAssetCache` and updates them each frame.
+- `Engine` owns `AssetServer` and `RenderAssetCache` and updates them each frame.
 - `CameraController` moves an entity with a `CameraComponent`. It has the settings today's `Camera` has. Clamp the look
   angle just below straight up and straight down.
 
@@ -182,7 +184,7 @@ more entities moved by code. `scene_benchmarks.cpp` gets this as a second case. 
 | `tests/src/world/physics_bridge_random_tests.cpp` `[random]` | 10,000 random actions |
 | `tests/src/world/world_tests.cpp` | Same result at 30, 60, 144 and 300 frames per second; steps capped; interpolation; pausing; collision events |
 | `tests/src/world/background_physics_tests.cpp` | After the same number of steps, poses equal those with `PhysicsInBackground = false`, bit for bit; a slow step holds the picture and drops no body; force, velocity and teleport during a step apply to the next one; a teleported body ignores the running step; destroying an entity, its body or the whole world during a step; events of a destroyed entity are dropped; with no job workers it still works |
-| `tests/src/world/frame_extraction_tests.cpp` | Nothing changed: no renderer call at all; add, move, change model, remove; a model that loads later; a reload that changes the part list; a body that comes to rest ends at its exact pose; children of a moving body; two viewports send changes once; a skipped frame loses nothing; a pick of a removed entity gives nothing |
+| `tests/src/world/frame_extraction_tests.cpp` | Nothing changed: no renderer call at all; add, move, change model, remove; a model that loads later; a reload that changes the part list; a body that comes to rest ends at its exact pose; children of a moving body; two viewports send changes once; a skipped frame loses nothing; a pick of a removed entity gives nothing; destroying a world destroys its renderer scene, once, and leaves another world's alone |
 | `tests/src/application/camera_controller_tests.cpp` | Movement, look limits |
 | `benchmarks/src/world/bridge_benchmarks.cpp` | 1,000 awake of 10,000; destroying 10,000 bodies |
 | `benchmarks/src/world/extraction_benchmarks.cpp` | 0, 1,000 and 10,000 objects moving, in scenes of 10,000 and 1,000,000. The size of the scene must make no difference |

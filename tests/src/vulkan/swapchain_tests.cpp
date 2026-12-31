@@ -22,6 +22,7 @@ import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
+using Vulkyrie::Tests::MakeTestDeviceInfo;
 using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
@@ -47,7 +48,7 @@ namespace {
             mWindow = glfwCreateWindow(64, 64, "VulkanSwapchain tests", nullptr, nullptr);
             REQUIRE(nullptr != mWindow);
 
-            DeviceCreationInfo info{};
+            DeviceCreationInfo info = MakeTestDeviceInfo();
             info.WindowHandle.NativeWindow = mWindow;
             info.ValidationSettings.Enabled = enableValidation;
             mContext.emplace(info);

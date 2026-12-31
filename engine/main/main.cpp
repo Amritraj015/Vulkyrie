@@ -15,7 +15,7 @@ import vulkyrie.core.types;
         if (Vulkyrie::StatusCode::Successful != _s) return std::to_underlying(_s);                                                                             \
     } while (false)
 
-int main([[maybe_unused]] i32 argc, [[maybe_unused]] char **argv) {
+int main(i32 argc, char **argv) {
     // Initialize the logger sub-system.
     VE_TERMINATE_ON_FAILURE(Vulkyrie::Logger::InitializeLogger(Vulkyrie::LoggerType::Console));
 
@@ -28,22 +28,9 @@ int main([[maybe_unused]] i32 argc, [[maybe_unused]] char **argv) {
     // the shutdown report is emitted.
     VE_TERMINATE_ON_FAILURE(Vulkyrie::JobSystem::Initialize());
 
-    // Initialize the Vulkyrie Application.
-    auto application = CreateApplication();
-
-    // If the application is invalid, return an invalid application error.
-    if (nullptr == application) {
-        return std::to_underlying(Vulkyrie::StatusCode::InvalidApplication);
-    }
-
     VLKY_PROFILE_BEGIN_SESSION("Game Loop", "profile_game_loop.json");
-
-    // Run the application and get its status code.
-    Vulkyrie::StatusCode statusCode = application->Run();
-
+    const Vulkyrie::StatusCode statusCode = Vulkyrie::Engine::Run(std::span{ argv, static_cast<usize>(argc) });
     VLKY_PROFILE_END_SESSION();
-
-    delete application;
 
     // Join every worker before the memory report so no counter is read mid-flight.
     Vulkyrie::JobSystem::Shutdown();
@@ -51,6 +38,5 @@ int main([[maybe_unused]] i32 argc, [[maybe_unused]] char **argv) {
     // Emit the per-subsystem memory report (and, in later phases, the leak check).
     Vulkyrie::MemorySystem::Shutdown();
 
-    // Terminate the logger sub-system and return its status code.
     return std::to_underlying(statusCode);
 }

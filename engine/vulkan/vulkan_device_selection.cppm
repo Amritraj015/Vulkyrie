@@ -83,13 +83,12 @@ namespace Vulkyrie {
     ChooseDevice(std::span<const VulkanDeviceCapabilities> candidates, const DeviceRequirements &requirements, std::string_view nameFilter);
 
     /** @brief Finds the physical device to run on.
-     *
-     * The `VULKYRIE_DEVICE` environment variable restricts the choice to devices whose name contains its value.
      * @param instance The instance to enumerate.
      * @param surface The surface to present to, or null when there is none.
      * @param requirements What the engine needs.
+     * @param nameFilter Considers only devices whose name contains this, ignoring case. Empty matches every device.
      * @returns The device and its capabilities, or the error. */
     [[nodiscard]] std::expected<SelectedDevice, StatusCode>
-    SelectPhysicalDevice(VkInstance instance, VkSurfaceKHR surface, const DeviceRequirements &requirements);
+    SelectPhysicalDevice(VkInstance instance, VkSurfaceKHR surface, const DeviceRequirements &requirements, std::string_view nameFilter);
 
 } // namespace Vulkyrie

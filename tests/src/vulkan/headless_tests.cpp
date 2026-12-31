@@ -27,6 +27,7 @@ import vulkyrie.rhi.captured_image;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
+using Vulkyrie::Tests::MakeTestDeviceInfo;
 using Vulkyrie::Tests::RequireGoldenImage;
 using Vulkyrie::Tests::SkipWithoutGpu;
 
@@ -60,7 +61,7 @@ namespace {
     class HeadlessRenderer final {
     public:
         explicit HeadlessRenderer(Extent2D size) {
-            DeviceCreationInfo info{};
+            DeviceCreationInfo info = MakeTestDeviceInfo();
             info.FramebufferSize = size;
             info.Headless = true;
             info.ValidationSettings.Enabled = true;
@@ -296,7 +297,7 @@ TEST_CASE("Headless renderer - reports why a frame can't be read back, and leaks
 }
 
 TEST_CASE("VulkanContext::ReadbackImage - refuses a null image", "[gpu][vulkan][headless]") {
-    DeviceCreationInfo info{};
+    DeviceCreationInfo info = MakeTestDeviceInfo();
     info.Headless = true;
     info.ValidationSettings.Enabled = true;
 

@@ -72,14 +72,11 @@ export namespace Vulkyrie {
 
         /** @brief Whether to enable vertical synchronization (VSync) for the window. */
         bool EnableVSync = true;
-
-        /** @brief The graphics API to use for rendering. */
-        Vulkyrie::GraphicsAPI GraphicsAPI = GraphicsAPI::Vulkan;
     };
 
     struct ValidationSettings {
         /** @brief Whether the graphics API checks every call the renderer makes: on in Debug builds, off in Release.
-         * Running an app with `VULKYRIE_VALIDATION=1` or `VULKYRIE_VALIDATION=0` overrides it. */
+         * Running an app with `--validation=on` or `--validation=off` overrides it. */
 #if defined(VE_DEBUG)
         bool Enabled = true;
 #else
@@ -102,6 +99,10 @@ export namespace Vulkyrie {
         Extent2D WindowDimensions{ 800, 600 };
         GraphicsAPI API{ GraphicsAPI::Vulkan };
         bool EnableVSync{ false };
+
+        /** @brief Only GPUs whose name contains this are used, ignoring case. Empty allows every GPU.
+         * Running an app with `--device=<part of the name>` overrides it. */
+        std::string DeviceName{};
     };
 
     struct AudioSettings {

@@ -1,5 +1,4 @@
-# The engine's `main`, which calls the app's CreateApplication. Apps link it; tests and benchmarks get theirs from
-# Catch2.
+# The engine's `main`, which starts the process-wide systems and runs the engine. Only apps link it.
 vulkyrie_add_library(main ALIAS Main
     PRIVATE_DEPS
         Vulkyrie::Memory

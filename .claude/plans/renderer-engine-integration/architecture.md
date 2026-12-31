@@ -32,7 +32,7 @@ Five are new: `assets`, `asset_import`, `shader_compiler`, `world`, `ui`. One is
 | `ecs` | Entity ids, `ComponentPool<T>` | Core | — | — | 8 |
 | `scene` | Entities, transforms, components, save and load | ECS, Assets | — | nlohmann-json | 8, 12 |
 | `world` | A running scene: `PhysicsWorld`, `PhysicsBridge`, `RenderAssetCache`, frame extraction, `WorldStreamer` | Scene, Physics, Renderer | Jobs | — | 7, 8, 12 |
-| `application` | `Application`, layers, the frame loop, `CameraController` | World, UI, Renderer, Platform | Vulkan, RHI | — | 1, 5, 8 |
+| `application` | `Engine` with the frame loop, `Application`, layers, `CameraController` | World, UI, Renderer, Platform | Vulkan, RHI | — | 1, 5, 8 |
 
 ```mermaid
 graph BT
@@ -81,20 +81,24 @@ One value flows back: the position of a moving body. The bridge writes it to the
 [scene-and-physics.md](scene-and-physics.md#who-owns-a-position) has the exact rule.
 
 ```
-Application
+Engine                       runs one application
  ├─ Platform                 the window; outlives the renderer
  ├─ Renderer                 the GPU
  ├─ AssetServer              files → decoded assets
  ├─ RenderAssetCache         decoded assets → GPU handles; shared by every World
  ├─ UIContext                ImGui
- └─ LayerStack
-     └─ your layer
-         └─ World            one running scene; the editor has an edit World and, while playing, a play World
-             ├─ Scene
-             └─ PhysicsBridge ─ PhysicsWorld
+ └─ Application              your game, or the editor
+     └─ LayerStack
+         └─ your layer
+             └─ World        one running scene; the editor has an edit World and, while playing, a play World
+                 ├─ Scene
+                 └─ PhysicsBridge ─ PhysicsWorld
 ```
 
-`RenderAssetCache` belongs to the application, not to `World`. Pressing Play creates a second `World` from a copy of the
+**The engine destroys these from the bottom up:** the layers, the application, then its own parts, and the window last.
+So a `World` can still reach the renderer when it is destroyed, whether a layer or the application itself holds it.
+
+`RenderAssetCache` belongs to the engine, not to `World`. Pressing Play creates a second `World` from a copy of the
 scene, and both must share the same GPU meshes or Play would upload everything again.
 
 ## Inside the renderer
@@ -134,10 +138,10 @@ and every template is instantiated explicitly in the backend's `*_renderer.cpp`.
 | 5 | Build the UI | `Layer::OnUI` | |
 | 6 | Tell the renderer which objects were added, moved and removed. Describe the cameras and lights | `World::Extract` → `MoveInstances` and `FramePacket` | O(changed objects + lights) |
 | 7 | Recreate the swapchain if the window changed | `RendererImpl::Render` | rare |
-| 8 | Wait until the GPU has finished this frame slot | `Queue::WaitValue` | the only place the CPU waits |
-| 9 | Acquire the window image. On failure, return `Skipped` | `Swapchain::Acquire` | |
+| 8 | Wait until the GPU has finished this frame slot | `Queue::WaitValue` | the only place the CPU waits for the GPU |
+| 9 | Acquire the window image. On failure, return `Skipped` | `Swapchain::Acquire` | with VSync, waits until an image is free |
 | 10 | Free objects this slot's old frame was using. Give up the graph's textures that no recent frame used | `DeletionQueue::BeginSlot`, `TransientPool::ResetFrame` | O(freed), and O(textures in the pool) if the last frame left one unused |
-| 11 | Read last results of this slot: pass timings, picks, captures | `GpuProfiler`, readback buffers | never waits |
+| 11 | Read last results of this slot: pass timings while somebody measures, picks, captures | `GpuProfiler`, readback buffers | never waits |
 | 12 | Copy changed objects into upload memory. Sort the see-through ones | `ParallelFor`, `UploadRing` | O(changed + see-through objects), no allocation |
 | 13 | Declare passes, compile the graph | `FrameGraph::Compile` | O(passes + accesses) |
 | 14 | Record | `FrameGraph::Execute`, or `RecordParallel` if phase 10 finds it faster | O(passes + pipelines), never O(objects) |
@@ -293,7 +297,7 @@ the GPU isn't there.** Keep it on its list until `FrameGraph::Execute` has retur
 | Startup fails | `StatusCode`, which becomes the exit code of `main`. Append new values; inserting one renumbers the rest | No GPU with the needed features |
 | A frame can't be drawn right now | `FrameResult::Skipped`. Normal, not logged | Window minimised |
 | A texture the frame graph owns can't be created | An error in the log and `FrameResult::Skipped`. The next frame tries again | Out of GPU memory |
-| The GPU is lost, or recording, submitting or waiting fails for any reason | `FrameResult::DeviceLost`. The application saves and stops | Driver reset; a submit that runs out of memory |
+| The GPU is lost, or recording, submitting or waiting fails for any reason | `FrameResult::DeviceLost`. The engine stops, and the exit code is `GraphicsDeviceLost`. Every layer still gets `OnDetached`, where it saves | Driver reset; a submit that runs out of memory |
 | A resource can't be created | An error in the log with its name, and an invalid handle. Draws use a visible fallback | A corrupt texture |
 | An import fails | The old version stays loaded and the error shows in the editor | A half-saved file |
 | Misuse | `VASSERT` in Debug. Release uses the fallback | Drawing a destroyed mesh |
@@ -313,14 +317,18 @@ are normal, and only a lost device stops rendering:
 | Present: any other error | [Not consumed](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html) | Log it and mark dirty. Recreating also replaces the semaphore, which stays signalled |
 | Either: `VK_ERROR_DEVICE_LOST` | — | `MarkDeviceLost()`, return `DeviceLost` |
 
-**Validation is on in Debug builds and off in Release.** `VULKYRIE_VALIDATION=1` or `=0` overrides that for one run, in
+**Validation is on in Debug builds and off in Release.** `--validation=on` or `=off` overrides that for one run, in
 either build.
+
+**The engine's command line arguments are switches and names, never paths.** A web page can pass arguments through a
+link that starts the game, so none of them may name a library, a program or a file. A new one is one more `if` in
+`ApplyEngineArguments` (`engine/application/engine_arguments.cppm`). `docs/architecture.md` says how apps add their own.
 
 **Validation layers warn; they never stop the app.** A missing layer logs a warning that names the fix (install the
 layer, or set `VK_ADD_LAYER_PATH`, which a shell may export but an app started from an IDE doesn't see).
 
 **Object names and pass labels are on in Debug builds and off in Release.** One switch controls both:
-`GraphicsSettings::EnableDebugNames`. `VULKYRIE_DEBUG_NAMES=1` or `=0` overrides it for one run, in either build, so a
+`GraphicsSettings::EnableDebugNames`. `--debug-names=on` or `=off` overrides it for one run, in either build, so a
 Release build can still give a RenderDoc capture with names in it ([phase 3, step
 10](phases/03-frame-graph-on-vulkan.md#10-time-and-label-every-pass)).
 

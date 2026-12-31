@@ -107,7 +107,6 @@ TEST_CASE("MakeDeviceCreationInfo - passes the window, application info and vali
 
 TEST_CASE("MakeDeviceCreationInfo - passes the validation switch on", "[application]") {
     const bool enabled = GENERATE(true, false);
-    const EnvironmentVariable variable("VULKYRIE_VALIDATION", nullptr);
 
     ApplicationSettings settings = MakeSettings();
     settings.GraphicsSettings.ValidationSettings.Enabled = enabled;
@@ -123,14 +122,12 @@ TEST_CASE("ValidationSettings - on by default in Debug builds only", "[applicati
 #endif
 }
 
-TEST_CASE("MakeDeviceCreationInfo - the environment variable overrides the validation switch", "[application]") {
+TEST_CASE("MakeDeviceCreationInfo - passes the GPU's name on", "[application]") {
     ApplicationSettings settings = MakeSettings();
-    settings.GraphicsSettings.ValidationSettings.Enabled = GENERATE(true, false);
+    REQUIRE(MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).DeviceName.empty());
 
-    const auto [value, expected] = GENERATE(std::pair{ "1", true }, std::pair{ "0", false });
-    const EnvironmentVariable variable("VULKYRIE_VALIDATION", value);
-
-    REQUIRE(MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).ValidationSettings.Enabled == expected);
+    settings.GraphicsSettings.DeviceName = "llvmpipe";
+    REQUIRE(MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).DeviceName == "llvmpipe");
 }
 
 TEST_CASE("MakeDeviceCreationInfo - keeps the application's own cache folder", "[application]") {

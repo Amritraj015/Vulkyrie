@@ -9,18 +9,11 @@ import vulkyrie;
 export namespace Sandbox {
     using namespace Vulkyrie;
 
-    class SandboxApplication : public Application {
+    /** @brief The sandbox: a place to try the engine's features. */
+    class SandboxApplication final : public Application {
     public:
-        SandboxApplication(const ApplicationSettings &settings)
-            : Application(settings) {
-        }
-
         ~SandboxApplication() override {
             VTRACE("Destroying application sandbox");
-        }
-
-        bool OnInit(WindowCreatedEvent &event) override {
-            return true;
         }
     };
 

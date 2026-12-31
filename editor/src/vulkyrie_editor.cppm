@@ -4,10 +4,11 @@ import vulkyrie;
 
 export namespace Vulkyrie::Editor {
 
-    class VulkyrieEditor : public Application {
+    /** @brief The editor. Its layers do the work. */
+    class VulkyrieEditor final : public Application {
     public:
-        VulkyrieEditor(const ApplicationSettings &settings);
-        ~VulkyrieEditor() override = default;
+        /** @brief Pushes the editor's layers. */
+        VulkyrieEditor();
     };
 
 } // namespace Vulkyrie::Editor
