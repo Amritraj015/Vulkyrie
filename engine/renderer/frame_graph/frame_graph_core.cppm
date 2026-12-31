@@ -127,6 +127,10 @@ namespace Vulkyrie {
             /** @brief Returns the graph to empty while keeping every buffer's capacity. */
             void Reset();
 
+            /** @brief Takes every pass out of the graph. Only the final barriers are left, and they take each import straight from its
+             * `Initial` to its `Final` state. */
+            void DropPasses();
+
             // --- Mistakes -------------------------------------------------------------------------------------
 
             /** @brief Reports a mistake in how the graph is used. A Debug build stops here. A Release build marks the graph invalid

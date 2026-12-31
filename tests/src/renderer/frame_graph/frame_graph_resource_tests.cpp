@@ -108,7 +108,7 @@ TEST_CASE("FrameGraphTexture - Disjoint lifetimes share one pooled image", "[fra
         [](const StageData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     // Two images for three textures. The pool only reaches that answer because the graph told it the intervals;
     // without them every request looks live-forever and each texture gets its own image.
@@ -226,7 +226,7 @@ TEST_CASE("FrameGraphTexture - Overlapping lifetimes get separate pooled images"
         [](const ConsumeData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(fixture.Dev.Transients().GetStats().ImagesCreatedThisFrame == 2);
 }
@@ -253,7 +253,7 @@ TEST_CASE("FrameGraphTexture - A pass binds the image the pool handed over", "[f
         [](const PassData &data, FrameGraphPassContext<Backend> &ctx) { *data.BoundImageId = ctx.Resources.Get(data.Target).Image().Id; });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     // The mock context hands out ids from one, so a non-zero id means the pass saw a real acquisition rather than
     // a default-constructed handle.
@@ -304,7 +304,7 @@ TEST_CASE("FrameGraphTexture - A barrier names the pooled image", "[framegraph][
         [](const StageData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(fixture.BarrierBatches().size() == 3);
     REQUIRE(fixture.BarrierBatches()[0] == "Batch(1):" + Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment));
@@ -344,7 +344,7 @@ TEST_CASE("FrameGraphBuffer - A barrier names the pooled buffer", "[framegraph][
         [](const PassData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     // The graph's only entry is 0, and the first pooled buffer is 1.
     REQUIRE(fixture.BarrierBatches().size() == 2);
@@ -387,7 +387,7 @@ TEST_CASE("FrameGraph - A reused texture and buffer wait for the frame before", 
             [](const PassData &, FrameGraphPassContext<Backend> &) {});
 
         graph.Compile();
-        graph.Execute(fixture.Frame);
+        REQUIRE(graph.Execute(fixture.Frame));
         graph.Reset();
     }
 
@@ -461,7 +461,7 @@ TEST_CASE("FrameGraphTexture - A reused image waits for its real last user, not 
         addRead("Sample second", second, SAMPLED_BY_COMPUTE);
 
         graph.Compile();
-        graph.Execute(fixture.Frame);
+        REQUIRE(graph.Execute(fixture.Frame));
         graph.Reset();
     }
 
@@ -571,7 +571,7 @@ TEST_CASE("FrameGraph - Wrapped images and buffers are used as they are, and cos
         });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(bound == std::pair{ 7U, 9U });
     REQUIRE(fixture.BarrierBatches() ==
@@ -589,6 +589,89 @@ TEST_CASE("FrameGraph - Wrapped images and buffers are used as they are, and cos
     REQUIRE(graph.GetResource(scratch).Buffer().Id == 9);
     REQUIRE(graph.GetResource(target).RequiresDiscard());
     REQUIRE(graph.GetResource(scratch).RequiresDiscard());
+}
+
+TEST_CASE("FrameGraph - Without memory for a texture, no pass runs and only the imports are finished", "[framegraph][resources][import]") {
+    ResourceFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+    const TransientTextureID other =
+        fixture.Dev.GetTransientRegistry().Register(TextureDescriptor{ .Extents = Extent3D{ 1920, 1080, 1 }, .Format = Format::R8Unorm });
+
+    const auto record = [&](bool parallel) {
+        graph.Reset();
+        fixture.Dev.Transients().ResetFrame();
+        fixture.Frame.BeginFrame(0);
+
+        const TargetHandle window = graph.Import(
+            "Window",
+            Texture::Wrap({ .Id = 7 }),
+            { .Initial = { .Stages = PipelineStage::ColorAttachmentOutput }, .Final = { .Stages = PipelineStage::None, .Layout = ImageLayout::Present } });
+        const TargetHandle history = graph.Import("History", Texture::Wrap({ .Id = 8 }), { .Initial = SAMPLED, .Final = SAMPLED });
+
+        struct PassData {};
+
+        graph.AddPass<PassData>(
+            "Draw",
+            [&](FrameGraph<Backend>::Builder &builder, PassData &) {
+                (void)builder.Read(history, SAMPLED);
+                (void)builder.Create<Texture>("First", fixture.Target, ATTACHMENT);
+                (void)builder.Create<Texture>("Second", other, ATTACHMENT);
+                (void)builder.Write(window, ATTACHMENT);
+            },
+            [](const PassData &, FrameGraphPassContext<Backend> &context) { context.Commands.Commands.emplace_back("Body"); });
+
+        graph.Compile();
+
+        // The caller's own work comes first, and stays if only memory is missing.
+        fixture.Frame.AcquireCommandList(0, QueueType::Graphics).Commands.emplace_back("Upload");
+
+        const bool drawn = parallel ? graph.RecordParallel(fixture.Frame) : graph.Execute(fixture.Frame);
+        fixture.Frame.EndFrame();
+
+        std::vector<std::string> commands;
+        for (const auto *list : fixture.Frame.Lists(QueueType::Graphics)) {
+            commands.append_range(list->Commands);
+        }
+
+        return std::pair{ drawn, commands };
+    };
+
+    const auto [firstDrawn, firstCommands] = record(false);
+    REQUIRE(firstDrawn);
+    REQUIRE(std::ranges::contains(firstCommands, std::string("Body")));
+
+    // Until the pool only has the first of the two textures.
+    for (u32 frame = 0; frame < 10; ++frame) {
+        fixture.Dev.Transients().ResetFrame();
+        REQUIRE(fixture.Dev.Transients().Acquire(fixture.Target).Image.Valid());
+    }
+
+    REQUIRE(fixture.Dev.Transients().GetStats().ImageCount == 1);
+    fixture.Dev.Context().FailResourceCreates = true;
+
+    for (const bool parallel : { false, true }) {
+        CAPTURE(parallel);
+        const auto [drawn, commands] = record(parallel);
+        REQUIRE_FALSE(drawn);
+        REQUIRE(graph.GetExecutionOrder().empty());
+
+        // The history texture is in its final state already.
+        REQUIRE(commands == std::vector<std::string>{ "Begin",
+                                                      "Upload",
+                                                      "Batch(1):" + Transition(7, ImageLayout::Undefined, ImageLayout::Present) +
+                                                          Discard(PipelineStage::ColorAttachmentOutput),
+                                                      "End" });
+    }
+
+    fixture.Dev.Context().FailResourceCreates = false;
+
+    // The first texture was handed out in the failed frames, so nobody knows its real last use anymore. The second one is new.
+    const auto [drawn, commands] = record(false);
+    REQUIRE(drawn);
+    REQUIRE(commands.at(2) == "Batch(3):" + Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(PipelineStage::AllCommands) +
+                                  Transition(3, ImageLayout::Undefined, ImageLayout::ColorAttachment) +
+                                  Transition(7, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(PipelineStage::ColorAttachmentOutput));
+    REQUIRE(commands.at(3) == "Body");
 }
 
 TEST_CASE("FrameGraphBuffer - Sizing is exact and reaches the aliasing report", "[framegraph][resources]") {
@@ -1089,7 +1172,7 @@ TEST_CASE("TransientRegistry - A frame costs no descriptor queries at all", "[fr
             [](const PassData &, FrameGraphPassContext<Backend> &) {});
 
         graph.Compile();
-        graph.Execute(fixture.Frame);
+        REQUIRE(graph.Execute(fixture.Frame));
         graph.Reset();
     };
 

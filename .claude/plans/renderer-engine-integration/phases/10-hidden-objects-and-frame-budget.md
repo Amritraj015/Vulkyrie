@@ -232,9 +232,10 @@ first 200 frames, and write them here:
 
 - **Don't use the report's `SavedBytes()`.** It compares with a frame that reuses nothing at all, so it also counts what
   the pool saves today by handing out whole textures again.
-- **Watch the GPU time.** Large images have memory of their own today, and [a driver can prefer
-  that](https://docs.vulkan.org/refpages/latest/refpages/source/VkMemoryDedicatedRequirements.html), because it may be
-  faster. It never requires it for the kind of image that the engine creates.
+- **Watch the GPU time.** [A driver can ask for an image to have memory of its
+  own](https://docs.vulkan.org/refpages/latest/refpages/source/VkMemoryDedicatedRequirements.html), because it may be
+  faster, and VMA does what it asks. Textures that share memory can't have that. The RX 6900 XT's driver doesn't ask for
+  it at any size, but another one may. It never requires it for the kind of image that the engine creates.
 - **Expect little in this phase.** At 4K the light texture takes 66 MB, and the only large texture that's finished
   before it starts is the depth pyramid, with about 22 MB. The depth texture is still needed while the light is drawn.
   Measure again whenever a pass adds a large texture, such as shadows, bloom, ambient occlusion or anti-aliasing.

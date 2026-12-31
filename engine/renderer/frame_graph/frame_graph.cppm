@@ -360,16 +360,18 @@ export namespace Vulkyrie {
 
         /** @brief Records every surviving pass into one command list, on the calling thread.
          * @param frame The frame in flight to record into.
-         * @returns False if the graph is invalid. Then none of `frame`'s command lists are used, whoever recorded into them. */
-        bool Execute(FrameContext<B> &frame) {
+         * @returns False if no pass is drawn, because the graph is invalid or a texture or buffer couldn't be created. Submit the frame
+         * anyway: its command lists still take every import to its `Final` state. If the graph is invalid, that's all they do, whatever
+         * was recorded into them before. */
+        [[nodiscard]] bool Execute(FrameContext<B> &frame) {
             return record(frame, 1);
         }
 
         /** @brief Records the same commands as `Execute`, but split over several command lists that the job system's threads fill at
          * the same time. `FrameContext::Lists` returns them in the order of the passes.
          * @param frame The frame in flight to record into. Its worker count limits how many lists are used.
-         * @returns False if the graph is invalid; see `Execute`. */
-        bool RecordParallel(FrameContext<B> &frame) {
+         * @returns What `Execute` returns. */
+        [[nodiscard]] bool RecordParallel(FrameContext<B> &frame) {
             return record(frame, std::clamp(static_cast<u32>(mCore.GetExecutionOrder().size()), 1U, frame.GetWorkerCount()));
         }
 
@@ -596,20 +598,45 @@ export namespace Vulkyrie {
         /** @brief Records the whole graph into `groupCount` command lists.
          * @param frame The frame in flight to record into.
          * @param groupCount How many groups of neighboring passes to split the graph into. Each gets its own list.
-         * @returns False if the graph is invalid. */
-        bool record(FrameContext<B> &frame, u32 groupCount) {
+         * @returns False if the passes were dropped. */
+        [[nodiscard]] bool record(FrameContext<B> &frame, u32 groupCount) {
             VE_MEMORY_SCOPE(MemoryTag::Rendering);
 
             if (!mCore.IsCompiled()) [[unlikely]] {
                 mCore.ReportInvalid("It was recorded before compiling.");
             }
 
-            // A pass may hold an empty handle, so none of them may run.
-            if (mCore.IsInvalid()) [[unlikely]] {
-                frame.BeginFrame(frame.GetFrameIndex());
-                return false;
+            if (mBarrierBatches.size() < groupCount) {
+                mBarrierBatches.resize(groupCount);
             }
 
+            // A pass of an invalid graph may hold an empty handle, so none of them may run.
+            if (!mCore.IsInvalid() && acquireTransients(frame)) [[likely]] {
+                ParallelFor(groupCount, 1, [this, &frame, groupCount](u32 group) { recordGroup(frame, group, groupCount); });
+
+                // A pass may have used a resource that it didn't declare. The barriers then don't fit what was recorded.
+                if (!mCore.IsInvalid()) [[likely]] {
+                    return true;
+                }
+
+                mDevice.Transients().DropFrame();
+            }
+
+            // Only the final barriers are left to record, into a list without any commands from an invalid graph.
+            if (mCore.IsInvalid()) {
+                frame.BeginFrame(frame.GetFrameIndex());
+            }
+
+            mCore.DropPasses();
+            recordGroup(frame, 0, 1);
+
+            return false;
+        }
+
+        /** @brief Acquires every transient, on the calling thread: the pool has no lock.
+         * @param frame The frame in flight to acquire them for.
+         * @returns False if one of them couldn't be created. */
+        [[nodiscard]] bool acquireTransients(FrameContext<B> &frame) {
             const FrameGraphContext<B> context{ mDevice, frame };
 
             // In first-use order: the pool tells each resource who used its image last, and that may be an earlier pass.
@@ -619,19 +646,7 @@ export namespace Vulkyrie {
                 }
             }
 
-            if (mBarrierBatches.size() < groupCount) {
-                mBarrierBatches.resize(groupCount);
-            }
-
-            ParallelFor(groupCount, 1, [this, &frame, groupCount](u32 group) { recordGroup(frame, group, groupCount); });
-
-            // A pass used a resource that it didn't declare, so the barriers don't fit what was recorded.
-            if (mCore.IsInvalid()) [[unlikely]] {
-                frame.BeginFrame(frame.GetFrameIndex());
-                return false;
-            }
-
-            return true;
+            return !mDevice.Transients().Failed();
         }
 
         /** @brief Records one group of neighboring passes into the frame's list number `group`, and the final barriers after the last

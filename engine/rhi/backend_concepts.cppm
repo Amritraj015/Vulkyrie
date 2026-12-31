@@ -133,14 +133,17 @@ namespace Vulkyrie {
 
         /** @brief What a command list must do. Only one thread at a time may record into it. */
         template <typename B>
-        concept RendererBackendCommandOps = requires(typename B::CommandList &cl,
-                                                     std::span<const ImageBarrier<typename B::Image>> ibs,
-                                                     std::span<const BufferBarrier<typename B::Buffer>> bbs,
-                                                     const RenderingInfo<typename B::Image> &ri,
-                                                     const ViewportRect &vr,
-                                                     const ScissorRect &sr
-
-        ) {
+        concept RendererBackendCommandListOps = requires(typename B::CommandList &cl,
+                                                         std::span<const ImageBarrier<typename B::Image>> ibs,
+                                                         std::span<const BufferBarrier<typename B::Buffer>> bbs,
+                                                         const RenderingInfo<typename B::Image> &ri,
+                                                         const ViewportRect &vr,
+                                                         const ScissorRect &sr,
+                                                         const typename B::Pipeline &p,
+                                                         u32 vc,
+                                                         u32 ic,
+                                                         u32 fv,
+                                                         u32 fi) {
             { cl.Begin() } -> std::same_as<void>;                // Opens the list for recording. If it was used before, its pool must have been reset since.
             { cl.End() } -> std::same_as<void>;                  // Closes the list. Only closed lists can be submitted.
             { cl.EmitBarriers(ibs, bbs) } -> std::same_as<void>; // Called at most once per pass, with every barrier the pass needs.
@@ -148,6 +151,8 @@ namespace Vulkyrie {
             { cl.EndRendering() } -> std::same_as<void>;         // Ends what `BeginRendering` started.
             { cl.SetViewport(vr) } -> std::same_as<void>;        // Undefined in every new list, so set it before the first draw.
             { cl.SetScissor(sr) } -> std::same_as<void>;         // The same.
+            { cl.BindPipeline(p) } -> std::same_as<void>;        // The next draws use it. Its formats must match the images of `BeginRendering`.
+            { cl.Draw(vc, ic, fv, fi) } -> std::same_as<void>;   // Vertex and instance count, first vertex and instance. Only while rendering.
         };
 
         /** @brief What a queue must do. Only the thread that created it may submit. */
@@ -256,7 +261,7 @@ export namespace Vulkyrie {
      * Change it together with `VulkanBackend` and the mocks in `tests/support/mock_backend.cppm`. */
     template <typename B>
     concept RendererBackend = detail::RendererBackendTypes<B> && detail::RendererBackendHandlesArePOD<B> && detail::RendererBackendConstants<B> &&
-                              detail::RendererBackendContextOps<B> && detail::RendererBackendCommandOps<B> && detail::RendererBackendQueueOps<B> &&
+                              detail::RendererBackendContextOps<B> && detail::RendererBackendCommandListOps<B> && detail::RendererBackendQueueOps<B> &&
                               detail::RendererBackendCommandPoolOps<B> && detail::RendererBackendSwapchainOps<B> && detail::RendererBackendImageOps<B> &&
                               detail::RendererBackendBufferOps<B> && detail::RendererBackendSamplerOps<B> && detail::RendererBackendPipelineOps<B> &&
                               detail::RendererBackendShaderModuleOps<B>;

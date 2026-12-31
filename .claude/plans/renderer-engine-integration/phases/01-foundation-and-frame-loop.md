@@ -266,10 +266,9 @@ GPU](../architecture.md#lifetimes-on-the-gpu) first; both existing bugs here com
   - The view covers the whole image, and `TextureDescriptor::Dimension` chooses its type. The number of layers can't: a
     shader that declares an array [can only read an array
     view](https://docs.vulkan.org/spec/latest/chapters/textures.html), even when the array has one element.
-  - Ask for `VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT` only when the usage includes `RenderTarget` or `DepthStencil`.
-    [VMA recommends it](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/usage_patterns.html) for
-    images that are recreated on resize. Other images share memory blocks, because a GPU may allow as few as 4,096
-    separate allocations.
+  - Don't set `VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT`. VMA decides which images get memory of their own, and the
+    others share memory blocks, because a GPU may allow as few as 4,096 separate allocations. See
+    [phase 3, step 9](03-frame-graph-on-vulkan.md#9-the-triangle-as-a-pass).
   - `DestroyImage` destroys the view, then the image with its memory. Start from the code in `destroySwapchain()`.
     Destroying a null handle does nothing.
 - The depth image moves too, as a plain member. Phase 3 turns it into a frame graph texture. Create it with

@@ -108,7 +108,7 @@ namespace {
         }
 
         fixture.Graph.Compile();
-        fixture.Graph.Execute(fixture.Frame);
+        REQUIRE(fixture.Graph.Execute(fixture.Frame));
 
         std::vector<UsageChange> changes;
         for (const ResourceBarrier &barrier : log) {
@@ -174,7 +174,7 @@ TEST_CASE("FrameGraph - Basic pass addition", "[framegraph]") {
     REQUIRE(data.Value == 42);
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(executionCount == 1);
 }
@@ -199,7 +199,7 @@ TEST_CASE("FrameGraph - Resource creation and access", "[framegraph]") {
         [](const PassData &data, FrameGraphPassContext<Backend> &) { *data.Probe.Flag = true; });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(passExecuted);
     REQUIRE(fixture.Acquisitions().front() == "Acquire:1920x1080");
@@ -230,7 +230,7 @@ TEST_CASE("FrameGraph - Execute functor can reach the resource it declared", "[f
         });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(observed != nullptr);
     REQUIRE(observed->Acquired); // The graph must have acquired the resource before the pass ran.
@@ -347,7 +347,7 @@ TEST_CASE("FrameGraph - Read and Write operations", "[framegraph]") {
         [](const ConsumerData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(fixture.Acquisitions() == std::vector<std::string>{ "Acquire:512x512" });
     REQUIRE(graph.GetResource(sharedTexture).Request.Lifetime == ResourceLifetime{ .FirstUse = 0, .LastUse = 1 });
@@ -375,7 +375,7 @@ TEST_CASE("FrameGraph - Multiple resource types", "[framegraph]") {
         [](const PassData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(executionCount == 1);
 
@@ -388,7 +388,7 @@ TEST_CASE("FrameGraph - Empty graph", "[framegraph]") {
     FrameGraph<Backend> &graph = fixture.Graph;
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(graph.GetExecutionOrder().empty());
 }
@@ -429,7 +429,7 @@ TEST_CASE("FrameGraph - Pass culling for unreferenced resources", "[framegraph][
         [](const ConsumerData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(producerExecuted == 0);
     REQUIRE(consumerExecuted == 1);
@@ -458,7 +458,7 @@ TEST_CASE("FrameGraph - Producer that writes what it creates is culled", "[frame
         [](const ProducerData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(producerExecuted == 0);
 }
@@ -501,7 +501,7 @@ TEST_CASE("FrameGraph - Dead chain of Write(Create(...)) producers is fully cull
         [](const SecondData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(firstExecuted == 0);
     REQUIRE(secondExecuted == 0);
@@ -528,7 +528,7 @@ TEST_CASE("FrameGraph - Side effects prevent culling", "[framegraph][cull]") {
         [](const PassData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(executionCount == 1);
 }
@@ -563,7 +563,7 @@ TEST_CASE("FrameGraph - All passes culled except side effects", "[framegraph][cu
         [](const PassData &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(executed == 1);
 }
@@ -626,7 +626,7 @@ TEST_CASE("FrameGraph - Multiple passes with dependencies", "[framegraph][order]
         [](const Pass3Data &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(executionOrder == std::vector<std::string>{ "Pass1", "Pass2", "Pass3" });
 }
@@ -711,7 +711,7 @@ TEST_CASE("FrameGraph - Independent chains keep declaration order", "[framegraph
         [](const PresentData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(executionOrder == std::vector<std::string>{ "A1", "B1", "A2", "B2", "Present" });
 }
@@ -757,7 +757,7 @@ TEST_CASE("FrameGraph - Write-after-read orders a reader before the next writer"
 
     graph.Compile();
 
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(executionOrder == std::vector<std::string>{ "Present", "RenderToBackbuffer" });
 
@@ -908,7 +908,7 @@ TEST_CASE("FrameGraph - Resource Write creates new version", "[framegraph][lifet
         [](const Pass3Data &data, FrameGraphPassContext<Backend> &) { ++*data.Probe.Counter; });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(pass1Executed == 1);
     REQUIRE(pass2Executed == 1);
@@ -982,7 +982,7 @@ TEST_CASE("FrameGraph - Multi-version resource has a single lifetime", "[framegr
         [](const ReadData &data, FrameGraphPassContext<Backend> &) { data.Probe.Order->push_back(data.Probe.Label); });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(executionOrder == std::vector<std::string>{ "Create", "Modify1", "Modify2", "Read" });
 
@@ -1050,7 +1050,7 @@ TEST_CASE("FrameGraph - Diamond resource lifetimes", "[framegraph][lifetime]") {
         [](const MergeData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     // The source is read by both branches, so it lives until the later of them. Both intermediates live until the merge.
     REQUIRE(fixture.Acquisitions() == std::vector<std::string>{ "Acquire:100x100", "Acquire:200x200", "Acquire:300x300" });
@@ -1121,7 +1121,7 @@ TEST_CASE("FrameGraph - Complex chain with multiple reads and writes", "[framegr
         [](const ReadData &data, FrameGraphPassContext<Backend> &) { data.Probe.IntOrder->push_back(data.Probe.IntLabel); });
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(executionOrder == std::vector<i32>{ 1, 2, 3, 4 });
 }
@@ -1167,7 +1167,7 @@ TEST_CASE("FrameGraph - Barriers are batched once per pass", "[framegraph][barri
         [](const LightingData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     // One call per pass, not one per resource: the G-buffer pass transitions both attachments in a single batch
     // and the lighting pass transitions both to sampled in a single batch.
@@ -1213,7 +1213,7 @@ TEST_CASE("FrameGraph - Unchanged usage emits no barrier", "[framegraph][barrier
         [](const ConsumeData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(fixture.BarrierBatches().empty());
 }
@@ -1248,7 +1248,7 @@ TEST_CASE("FrameGraph - Read-modify-write never transitions through undefined", 
         [](const PassData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     // The blend pass waits for the producer's writes, in the layout the target already has. The read that `Write`
     // registers to order the two passes carries an empty usage and must not surface here: as a transition it reads
@@ -1393,7 +1393,7 @@ namespace {
         }
 
         fixture.Graph.Compile();
-        fixture.Graph.Execute(fixture.Frame);
+        REQUIRE(fixture.Graph.Execute(fixture.Frame));
 
         std::vector<UsageChange> changes;
         for (const ResourceBarrier &barrier : log) {
@@ -1450,7 +1450,7 @@ TEST_CASE("FrameGraph - Import states don't carry over into the next frame", "[f
 
     (void)fixture.Graph.Import("Import", LoggedResource{ &log }, { .Initial = SAMPLED, .Final = PRESENTED });
     fixture.Graph.Compile();
-    fixture.Graph.Execute(fixture.Frame);
+    REQUIRE(fixture.Graph.Execute(fixture.Frame));
     fixture.Frame.EndFrame();
     REQUIRE(1 == log.size());
     REQUIRE(1 == fixture.Frame.Lists(QueueType::Graphics).size());
@@ -1459,7 +1459,7 @@ TEST_CASE("FrameGraph - Import states don't carry over into the next frame", "[f
     fixture.Graph.Reset();
     fixture.Frame.BeginFrame(1);
     fixture.Graph.Compile();
-    fixture.Graph.Execute(fixture.Frame);
+    REQUIRE(fixture.Graph.Execute(fixture.Frame));
     fixture.Frame.EndFrame();
     REQUIRE(1 == log.size());
     REQUIRE(fixture.Frame.Lists(QueueType::Graphics).empty());
@@ -1508,7 +1508,7 @@ TEST_CASE("FrameGraph - A resource is acquired with the usage its last pass decl
             [](const PassData &, FrameGraphPassContext<Backend> &) {});
 
         graph.Compile();
-        graph.Execute(fixture.Frame);
+        REQUIRE(graph.Execute(fixture.Frame));
 
         const TransientRequest usedRequest = graph.GetResource(used).Request;
         REQUIRE(usedRequest.Lifetime.FirstUse == 0);
@@ -1766,7 +1766,7 @@ TEST_CASE("FrameGraph - Taking over aliased storage emits a discard", "[framegra
         [](const StageData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(fixture.BarrierBatches().size() == 3);
 
@@ -1828,7 +1828,7 @@ TEST_CASE("FrameGraph - The first declared use of aliased storage waits for its 
         body);
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(graph.GetAliasingReport().BlockCount == 1);
 
@@ -1885,7 +1885,7 @@ TEST_CASE("FrameGraph - The plan's offsets reach the backend at acquire time", "
         [](const StageData &, FrameGraphPassContext<AliasingBackend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     constexpr u64 TEXTURE_BYTES = 256ULL * 256ULL * 4ULL;
 
@@ -1938,7 +1938,7 @@ TEST_CASE("FrameGraph - A backend without memory aliasing is never handed a plac
         [](const StageData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE_FALSE(graph.GetResource(first).Placement.IsAliased);
     REQUIRE_FALSE(graph.GetResource(second).Placement.IsAliased);
@@ -1965,7 +1965,7 @@ TEST_CASE("FrameGraph - Imported resources are handed an unplaced placement", "[
         [](const PassData &, FrameGraphPassContext<Backend> &) {});
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     // The graph never creates an imported resource, so nothing was placed and the backend keeps whatever storage
     // it already had.
@@ -2145,7 +2145,7 @@ TEST_CASE("FrameGraph - Reset carries no derived state into the next frame", "[f
 
     REQUIRE(firstReport.ResourceCount == 1);
 
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
     REQUIRE(executed == 2);
 
     graph.Reset();
@@ -2157,7 +2157,7 @@ TEST_CASE("FrameGraph - Reset carries no derived state into the next frame", "[f
     REQUIRE(graph.GetAliasingReport().AliasedBytes == firstReport.AliasedBytes);
     REQUIRE(graph.GetAliasingReport().UnaliasedBytes == firstReport.UnaliasedBytes);
 
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
     REQUIRE(executed == 4);
 }
 
@@ -2199,7 +2199,7 @@ TEST_CASE("FrameGraph - Execute acquires everything and runs every pass", "[fram
 
     graph.Compile();
 
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(executionOrder == std::vector<std::string>{ "Produce", "Consume" });
 
@@ -2249,7 +2249,7 @@ TEST_CASE("FrameGraph - Parallel recording runs every pass exactly once", "[fram
 
     graph.Compile();
 
-    graph.RecordParallel(fixture.Frame);
+    REQUIRE(graph.RecordParallel(fixture.Frame));
 
     REQUIRE(executed.load() == PASS_COUNT + 1);
 }
@@ -2281,7 +2281,7 @@ TEST_CASE("FrameGraph - Reset returns the graph to empty and keeps capacity", "[
     i32 firstFrame = 0;
     buildFrame(firstFrame);
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(firstFrame == 1);
     REQUIRE(graph.GetPassCount() == 1);
@@ -2296,7 +2296,7 @@ TEST_CASE("FrameGraph - Reset returns the graph to empty and keeps capacity", "[
     i32 secondFrame = 0;
     buildFrame(secondFrame);
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     REQUIRE(secondFrame == 1);
     REQUIRE(graph.GetPassCount() == 1);
@@ -2357,7 +2357,7 @@ TEST_CASE("FrameGraph - Steady state is allocation-free", "[framegraph][reset][a
     const auto runFrame = [&] {
         buildFrame();
         graph.Compile();
-        graph.Execute(fixture.Frame);
+        REQUIRE(graph.Execute(fixture.Frame));
         graph.Reset();
     };
 
@@ -2891,7 +2891,7 @@ TEST_CASE("FrameGraph - Complex deferred rendering pipeline", "[framegraph]") {
         &RunProbe<PresentData, AliasingBackend>);
 
     graph.Compile();
-    graph.Execute(fixture.Frame);
+    REQUIRE(graph.Execute(fixture.Frame));
 
     for (const std::string &name : { "DirectionalShadowMap",
                                      "SpotLight1ShadowMap",

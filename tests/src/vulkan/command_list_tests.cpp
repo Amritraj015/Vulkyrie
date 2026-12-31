@@ -68,6 +68,18 @@ namespace {
         return { .ImageViewHandle = reinterpret_cast<VkImageView>(view), .Mips = 1, .Layers = 1 };
     }
 
+    std::vector<std::pair<VkPipelineBindPoint, VkPipeline>> sBinds;
+
+    VKAPI_ATTR void VKAPI_CALL recordBindPipeline(VkCommandBuffer, VkPipelineBindPoint bindPoint, VkPipeline pipeline) {
+        sBinds.emplace_back(bindPoint, pipeline);
+    }
+
+    std::vector<std::array<u32, 4>> sDraws;
+
+    VKAPI_ATTR void VKAPI_CALL recordDraw(VkCommandBuffer, u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) {
+        sDraws.push_back({ vertexCount, instanceCount, firstVertex, firstInstance });
+    }
+
     /** @brief One call to `vkCmdPipelineBarrier2`, with copies of its arrays: the real ones are gone when it returns. */
     struct BarrierCall final {
         VkDependencyInfo Info{};
@@ -241,6 +253,31 @@ TEST_CASE("VulkanCommandList::EndRendering - ends the drawing once", "[vulkan][c
     list.EndRendering();
 
     CHECK(sEndRenderingCalls == 1);
+}
+
+TEST_CASE("VulkanCommandList::BindPipeline - binds for drawing or for compute work, as the pipeline says", "[vulkan][commandlist]") {
+    sBinds.clear();
+    const FunctionOverride bindPipeline(vkCmdBindPipeline, &recordBindPipeline);
+
+    const auto first = reinterpret_cast<VkPipeline>(u64{ 1 });
+    const auto second = reinterpret_cast<VkPipeline>(u64{ 2 });
+
+    VulkanCommandList list;
+    list.BindPipeline({ .PipelineHandle = first });
+    list.BindPipeline({ .PipelineHandle = second, .IsCompute = true });
+
+    CHECK(sBinds ==
+          std::vector<std::pair<VkPipelineBindPoint, VkPipeline>>{ { VK_PIPELINE_BIND_POINT_GRAPHICS, first }, { VK_PIPELINE_BIND_POINT_COMPUTE, second } });
+}
+
+TEST_CASE("VulkanCommandList::Draw - passes its counts on in order", "[vulkan][commandlist]") {
+    sDraws.clear();
+    const FunctionOverride draw(vkCmdDraw, &recordDraw);
+
+    VulkanCommandList list;
+    list.Draw(3, 4, 5, 6);
+
+    CHECK(sDraws == std::vector<std::array<u32, 4>>{ { 3, 4, 5, 6 } });
 }
 
 TEST_CASE("VulkanCommandList::EmitBarriers - sends up to 64 of each kind per call", "[vulkan][commandlist]") {

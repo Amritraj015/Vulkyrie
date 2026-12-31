@@ -432,10 +432,7 @@ TEST_CASE("Frame graph execution", "[framegraph]") {
         DeclareSyntheticGraph(graph, sink);
         graph.Compile();
 
-        meter.measure([&graph, &sink, &device] {
-            graph.Execute(device.Frame);
-            return sink;
-        });
+        meter.measure([&graph, &sink, &device] { return graph.Execute(device.Frame) ? sink : 0; });
     };
 
     BENCHMARK_ADVANCED("Execute 41 passes, with usages")(Catch::Benchmark::Chronometer meter) {
@@ -446,10 +443,7 @@ TEST_CASE("Frame graph execution", "[framegraph]") {
         DeclareSyntheticGraph(graph, sink, PASS_COUNT, RENDER_TARGET, SAMPLED);
         graph.Compile();
 
-        meter.measure([&graph, &sink, &device] {
-            graph.Execute(device.Frame);
-            return sink;
-        });
+        meter.measure([&graph, &sink, &device] { return graph.Execute(device.Frame) ? sink : 0; });
     };
 
     BENCHMARK_ADVANCED("Execute 40 passes that look up 3 resources each")(Catch::Benchmark::Chronometer meter) {
@@ -459,10 +453,7 @@ TEST_CASE("Frame graph execution", "[framegraph]") {
         DeclareLookupGraph(graph, sink);
         graph.Compile();
 
-        meter.measure([&graph, &device, &sink] {
-            graph.Execute(device.Frame);
-            return sink;
-        });
+        meter.measure([&graph, &device, &sink] { return graph.Execute(device.Frame) ? sink : 0; });
     };
 
     BENCHMARK_ADVANCED("RecordParallel 41 passes")(Catch::Benchmark::Chronometer meter) {
@@ -511,10 +502,7 @@ TEST_CASE("Frame graph execution", "[framegraph]") {
 
         graph.Compile();
 
-        meter.measure([&graph, &sink, &device] {
-            graph.RecordParallel(device.Frame);
-            return sink.load(std::memory_order_relaxed);
-        });
+        meter.measure([&graph, &sink, &device] { return graph.RecordParallel(device.Frame) ? sink.load(std::memory_order_relaxed) : 0; });
     };
 }
 

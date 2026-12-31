@@ -81,7 +81,7 @@ namespace {
     [[nodiscard]] Commands ExecuteChain(u32 passCount) {
         Fixture fixture{ 1 };
         fixture.AddChain(passCount);
-        fixture.Graph.Execute(fixture.Frame);
+        REQUIRE(fixture.Graph.Execute(fixture.Frame));
 
         const std::vector<Commands> lists = fixture.EndFrame();
         REQUIRE(lists.size() == 1);
@@ -117,7 +117,7 @@ TEST_CASE("FrameGraph - RecordParallel records what Execute records, split into 
     for (u32 repeat = 0; repeat < 20; ++repeat) {
         Fixture fixture{ groupCount };
         fixture.AddChain(passCount);
-        fixture.Graph.RecordParallel(fixture.Frame);
+        REQUIRE(fixture.Graph.RecordParallel(fixture.Frame));
 
         const std::vector<Commands> lists = fixture.EndFrame();
         REQUIRE(lists.size() == std::min(groupCount, passCount));
@@ -138,15 +138,15 @@ TEST_CASE("FrameGraph - A compiled graph can be recorded more than once", "[fram
     Fixture fixture{ 4 };
     fixture.AddChain(12);
 
-    fixture.Graph.RecordParallel(fixture.Frame);
+    REQUIRE(fixture.Graph.RecordParallel(fixture.Frame));
     const std::vector<Commands> first = fixture.EndFrame();
 
     fixture.Frame.BeginFrame(1);
-    fixture.Graph.RecordParallel(fixture.Frame);
+    REQUIRE(fixture.Graph.RecordParallel(fixture.Frame));
     REQUIRE(fixture.EndFrame() == first);
 
     fixture.Frame.BeginFrame(2);
-    fixture.Graph.Execute(fixture.Frame);
+    REQUIRE(fixture.Graph.Execute(fixture.Frame));
     REQUIRE(fixture.EndFrame() == std::vector<Commands>{ first | std::views::join | std::ranges::to<Commands>() });
 
     REQUIRE(std::ranges::all_of(fixture.Runs, [](const std::atomic<u32> &runs) { return 3 == runs; }));
@@ -156,8 +156,8 @@ TEST_CASE("FrameGraph - A graph without passes records nothing", "[framegraph][r
     Fixture fixture{ 4 };
     fixture.Graph.Compile();
 
-    fixture.Graph.Execute(fixture.Frame);
-    fixture.Graph.RecordParallel(fixture.Frame);
+    REQUIRE(fixture.Graph.Execute(fixture.Frame));
+    REQUIRE(fixture.Graph.RecordParallel(fixture.Frame));
 
     REQUIRE(fixture.EndFrame().empty());
 }
@@ -170,7 +170,7 @@ TEST_CASE("FrameGraph - The final barriers come after every pass, in the last li
     Fixture fixture{ groupCount };
     (void)fixture.Graph.Import("Window", Texture{}, { .Final = { .Layout = ImageLayout::Present } });
     fixture.AddChain(passCount);
-    fixture.Graph.RecordParallel(fixture.Frame);
+    REQUIRE(fixture.Graph.RecordParallel(fixture.Frame));
 
     // Without passes, there's still one list for the barriers.
     const std::vector<Commands> lists = fixture.EndFrame();
@@ -202,7 +202,7 @@ TEST_CASE("FrameGraph - A single group is recorded on the calling thread", "[fra
         [](const ThreadData &data, FrameGraphPassContext<RecordingBackend> &) { *data.Recorder = std::this_thread::get_id(); });
 
     fixture.Graph.Compile();
-    fixture.Graph.RecordParallel(fixture.Frame);
+    REQUIRE(fixture.Graph.RecordParallel(fixture.Frame));
 
     REQUIRE(std::this_thread::get_id() == recorder);
 }
@@ -243,7 +243,7 @@ TEST_CASE("FrameGraph - Recording in parallel allocates nothing once warmed up",
 
         frame.BeginFrame(frameIndex);
         graph.Compile();
-        graph.RecordParallel(frame);
+        REQUIRE(graph.RecordParallel(frame));
         frame.EndFrame();
         graph.Reset();
     };

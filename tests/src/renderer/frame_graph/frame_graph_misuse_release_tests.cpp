@@ -9,11 +9,13 @@
 
 import std;
 import vulkyrie;
+import tests.core.temporary_directory;
 import tests.renderer.frame_graph.frame_graph_test_support;
 import tests.support.mock_backend;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::FrameGraphTests;
+using Vulkyrie::Tests::TemporaryDirectory;
 
 namespace {
 
@@ -33,8 +35,9 @@ namespace {
     /** @brief Sends the log to a file while it exists, and reads the lines about invalid graphs back. */
     class LogCapture final {
     public:
-        LogCapture()
-            : mOldSize(std::filesystem::exists(PATH) ? std::filesystem::file_size(PATH) : 0) {
+        LogCapture() {
+            // The logger writes into the current folder, and other test processes may run in the same one.
+            std::filesystem::current_path(mFolder.Path());
             REQUIRE(StatusCode::Successful == Logger::InitializeLogger(LoggerType::File));
         }
 
@@ -42,12 +45,7 @@ namespace {
 
         ~LogCapture() {
             (void)Logger::InitializeLogger(LoggerType::Console);
-
-            if (0 == mOldSize) {
-                std::filesystem::remove(PATH);
-            } else {
-                std::filesystem::resize_file(PATH, mOldSize);
-            }
+            std::filesystem::current_path(mOldFolder);
         }
 
         /** @brief Returns every line about an invalid graph since the capture began. */
@@ -55,8 +53,7 @@ namespace {
             // Replacing the logger closes the file, which writes out what is still buffered.
             REQUIRE(StatusCode::Successful == Logger::InitializeLogger(LoggerType::File));
 
-            std::ifstream file{ PATH };
-            file.seekg(static_cast<std::streamoff>(mOldSize));
+            std::ifstream file{ "vulkyrie_log.txt" };
 
             std::vector<std::string> lines;
             for (std::string line; std::getline(file, line);) {
@@ -69,9 +66,8 @@ namespace {
         }
 
     private:
-        static constexpr const char *PATH = "vulkyrie_log.txt";
-
-        std::uintmax_t mOldSize = 0;
+        std::filesystem::path mOldFolder = std::filesystem::current_path();
+        TemporaryDirectory mFolder;
     };
 
     /** @brief What a pass body looks up, and what it got. */
@@ -484,6 +480,87 @@ TEST_CASE("Release: a barrier that a resource type can't emit makes the graph in
     addPass({});
     fixture.Graph.Compile();
     REQUIRE(fixture.Graph.Execute(fixture.Frame));
+}
+
+TEST_CASE("Release: an invalid frame still leaves the window's image ready to present", "[framegraph][invalid]") {
+    using Target = FrameGraphTexture<Backend>;
+
+    struct PassData {
+        FrameGraphHandle<Target> Target;
+    };
+
+    enum class Kind : u8 { None, InSetup, InBody, BeforeCompile };
+
+    GraphFixture fixture;
+    const TransientTextureID descriptor = fixture.Dev.GetTransientRegistry().Register({ .Extents = Extent3D{ 64, 64, 1 }, .Format = Format::RGBA8Unorm });
+    const LogCapture log;
+    u64 frame = 0;
+
+    // Returns what was submitted.
+    const auto runFrame = [&](Kind mistake) {
+        fixture.Graph.Reset();
+        fixture.Dev.Transients().ResetFrame();
+        fixture.Frame.BeginFrame(++frame);
+
+        const auto window =
+            fixture.Graph.Import("Window",
+                                 Target::Wrap({ .Id = 77 }),
+                                 { .Initial = { .Stages = PipelineStage::ColorAttachmentOutput }, .Final = { .Layout = ImageLayout::Present } });
+
+        fixture.Graph.AddPass<PassData>(
+            "Draw",
+            [&](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                data.Target = builder.Write(window, ATTACHMENT);
+                (void)builder.Create<Target>("Depth", descriptor, SAMPLED);
+
+                if (Kind::InSetup == mistake) {
+                    REQUIRE_FALSE(builder.Read(FrameGraphHandle<Target>{}).IsValid());
+                } else if (Kind::InBody == mistake) {
+                    data.Target = window;
+                }
+            },
+            [](const PassData &data, FrameGraphPassContext<Backend> &context) { (void)context.Resources.Get(data.Target); });
+
+        if (Kind::BeforeCompile != mistake) {
+            fixture.Graph.Compile();
+        }
+
+        REQUIRE((Kind::None == mistake) == fixture.Graph.Execute(fixture.Frame));
+        fixture.Frame.EndFrame();
+
+        std::vector<std::string> commands;
+        for (const auto *list : fixture.Frame.Lists(QueueType::Graphics)) {
+            commands.append_range(list->Commands);
+        }
+
+        return commands;
+    };
+
+    // What a frame records whose depth texture gets the image of the frame before.
+    const auto validFrame = [](PipelineStage depthWaitsFor) {
+        return std::vector<std::string>{ "Begin",
+                                         "Batch(2):" + Transition(77, ImageLayout::Undefined, ImageLayout::ColorAttachment) +
+                                             Discard(PipelineStage::ColorAttachmentOutput) +
+                                             Transition(1, ImageLayout::Undefined, ImageLayout::ShaderReadOnly) + Discard(depthWaitsFor),
+                                         "Batch(1):" + Transition(77, ImageLayout::ColorAttachment, ImageLayout::Present),
+                                         "End" };
+    };
+
+    (void)runFrame(Kind::None);
+    REQUIRE(runFrame(Kind::None) == validFrame(PipelineStage::FragmentShader));
+
+    for (const Kind mistake : { Kind::InSetup, Kind::InBody, Kind::BeforeCompile }) {
+        CAPTURE(std::to_underlying(mistake));
+        REQUIRE(runFrame(mistake) == std::vector<std::string>{ "Begin",
+                                                               "Batch(1):" + Transition(77, ImageLayout::Undefined, ImageLayout::Present) +
+                                                                   Discard(PipelineStage::ColorAttachmentOutput),
+                                                               "End" });
+        REQUIRE(fixture.Dev.Transients().Failed() == (Kind::InBody == mistake));
+
+        // A frame that was dropped after its passes ran had taken the image, so nobody knows its real last use anymore.
+        REQUIRE(runFrame(Kind::None) == validFrame(Kind::InBody == mistake ? PipelineStage::AllCommands : PipelineStage::FragmentShader));
+        REQUIRE(runFrame(Kind::None) == validFrame(PipelineStage::FragmentShader));
+    }
 }
 
 TEST_CASE("Release: a mistake with an attachment makes the graph invalid", "[framegraph][attachments][invalid]") {

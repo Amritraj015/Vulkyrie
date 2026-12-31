@@ -165,6 +165,14 @@ export namespace Vulkyrie::RendererTests {
             Commands.push_back(std::format("SetScissor({}, {}, {}, {})", rect.X, rect.Y, rect.Width, rect.Height));
         }
 
+        void BindPipeline(const MockPipeline &pipeline) {
+            Commands.push_back(std::format("BindPipeline({})", pipeline.Id));
+        }
+
+        void Draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) {
+            Commands.push_back(std::format("Draw({}, {}, {}, {})", vertexCount, instanceCount, firstVertex, firstInstance));
+        }
+
         /** @brief Every call since the last `Begin`, in order, starting with that `Begin`. */
         std::vector<std::string> Commands;
 
@@ -879,6 +887,12 @@ export namespace Vulkyrie::RendererTests {
         }
 
         VE_INLINE void SetScissor(const ScissorRect &) {
+        }
+
+        VE_INLINE void BindPipeline(const MockPipeline &) {
+        }
+
+        VE_INLINE void Draw(u32, u32, u32, u32) {
         }
     };
 

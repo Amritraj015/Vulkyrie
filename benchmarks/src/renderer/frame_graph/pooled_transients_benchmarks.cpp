@@ -118,16 +118,15 @@ TEST_CASE("Frame graph pooled transients", "[framegraph][pool]") {
         fixture.Dev.Transients().ResetFrame();
         DeclareFrame(graph, fixture);
         graph.Compile();
-        graph.Execute(fixture.Frame);
+        REQUIRE(graph.Execute(fixture.Frame));
         graph.Reset();
 
         meter.measure([&graph, &fixture] {
             fixture.Dev.Transients().ResetFrame();
             DeclareFrame(graph, fixture);
             graph.Compile();
-            graph.Execute(fixture.Frame);
 
-            const size_t ordered = graph.GetExecutionOrder().size();
+            const size_t ordered = graph.Execute(fixture.Frame) ? graph.GetExecutionOrder().size() : 0;
             graph.Reset();
 
             return ordered;

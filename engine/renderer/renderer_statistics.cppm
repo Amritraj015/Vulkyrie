@@ -6,7 +6,8 @@ export namespace Vulkyrie {
 
     /** @brief The frame count and what the last frame cost. Only `FrameIndex` is filled in so far. */
     struct RendererStatistics {
-        /** @brief How many frames were drawn. A skipped frame doesn't count. */
+        /** @brief How many frames were submitted. A skipped frame counts only if it was submitted without its passes; see
+         * `Renderer::Render`. */
         u64 FrameIndex{ 0 };
 
         /** @brief The most GPU memory the frame graph's own resources took at once. */

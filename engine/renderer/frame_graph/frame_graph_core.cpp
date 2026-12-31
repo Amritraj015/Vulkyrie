@@ -114,6 +114,13 @@ namespace Vulkyrie::detail {
         mInSetup = false;
     }
 
+    void FrameGraphCore::DropPasses() {
+        mExecutionOrder.clear();
+        mBarriers.clear();
+
+        buildBarriers();
+    }
+
     // ===========================================================================================
     // Graph construction
     // ===========================================================================================

@@ -1360,6 +1360,8 @@ Release, and about 0.6 µs in Debug. A pass without attachments pays one check. 
 
 ### 9. The triangle as a pass
 
+**Status: done**, 2026-12-30.
+
 **Why this step is needed:** the renderer builds and runs a frame graph every frame, but that graph has no passes.
 `RecordTriangle` draws beside it, with barriers written by hand, into a depth image that the renderer owns. So nothing
 from steps 1 to 8 has drawn anything on a GPU yet. This step makes the triangle the first real pass: the graph then does
@@ -1368,8 +1370,10 @@ every barrier and owns the depth texture, and phase 4 can add passes to somethin
 Three problems appear as soon as the graph owns textures, and this step solves them too:
 
 - **Old sizes pile up.** The pool keeps an image in case the same description comes back. After a resize it doesn't.
-- **Small textures waste allocations.** Every image that can be drawn into gets an allocation of its own today. That was
-  fine for one depth image, but not for a graph with many small ones: a GPU may allow as few as 4,096.
+- **Small textures get memory of their own.** `CreateImage` does that for every image that can be drawn into. That was
+  fine for one depth image, but not for a graph with many small ones: a GPU may allow as few as 4,096 allocations, and
+  validation warns about each one below 1 MiB. The picture tests fail on that warning, because the graph creates the
+  depth texture in the first frame, when they already collect warnings.
 - **A texture can fail to be created in the middle of a frame.** The depth image is created at startup and after a
   resize, before the window's image is acquired, so today the renderer can simply skip the frame. The graph creates its
   textures later, when the window's image is already acquired and must be presented. The same is true for a frame whose
@@ -1379,7 +1383,8 @@ Three problems appear as soon as the graph owns textures, and this step solves t
 **What to do, for the pass:**
 
 1. Add `BindPipeline(pipeline)` and `Draw(vertexCount, instanceCount, firstVertex, firstInstance)` to the concept, to
-   `VulkanCommandList` and to the mock command lists.
+   `VulkanCommandList` and to the mock command lists. `BindPipeline` binds for compute work if the pipeline's
+   `IsCompute` says so. `vulkan_command_list.cppm` needs `import vulkyrie.core.types;` for `u32`.
 2. Create `engine/renderer/passes/triangle_pass.cppm`, which starts with this line:
 
    ```cpp
@@ -1387,11 +1392,13 @@ Three problems appear as soon as the graph owns textures, and this step solves t
    ```
 
    List it in `renderer_impl.cppm` with `export import`. The Vulkan library instantiates it, and [Clang needs that form
-   for it](../../../rules/modules.md). Import `vulkyrie.renderer.frame_graph.frame_graph_types` for the handles.
+   for it](../../../rules/modules.md). The file imports `std`, `glm`, `transient_registry`, `frame_graph`,
+   `frame_graph_types`, `resources.frame_graph_texture`, `backend_concepts` and `rendering_types`.
 
    ```cpp
    template <RendererBackend B>
-   void AddTrianglePass(FrameGraph<B> &graph, FrameGraphHandle<FrameGraphTexture<B>> &target, TransientTextureID depth, const typename B::Pipeline &pipeline) {
+   [[nodiscard]] FrameGraphHandle<FrameGraphTexture<B>>
+   AddTrianglePass(FrameGraph<B> &graph, FrameGraphHandle<FrameGraphTexture<B>> target, TransientTextureID depth, const typename B::Pipeline &pipeline) {
        struct PassData final {
            typename B::Pipeline Pipeline;
        };
@@ -1408,9 +1415,14 @@ Three problems appear as soon as the graph owns textures, and this step solves t
                context.Commands.BindPipeline(pass.Pipeline);
                context.Commands.Draw(3, 1, 0, 0);
            });
+
+       return target;
    }
    ```
 
+   - It returns the new handle, because writing the image makes the old handle invalid, and phases 4 and 5 draw into the
+     same image after the triangle. With a returned value, the call in `Render` shows that `target` changes, and the
+     compiler reports a call that forgets it.
    - The clear color is the one in `triangle.png`. Another one fails the golden image.
    - The execute function can't capture, so the pipeline travels in the pass data. The body doesn't use the handles,
      because the graph has already begun drawing into the images.
@@ -1418,8 +1430,8 @@ Three problems appear as soon as the graph owns textures, and this step solves t
 **For the renderer,** in `renderer_impl.cppm`:
 
 3. Delete `mDepthImage` and `createDepthImage` there, and `RecordTriangle` in `vulkan_renderer.cpp`.
-4. Register the depth texture's description instead, at startup and in `updateSwapchain`. Don't do it every frame, or
-   while the window has no size. Each new window size adds about 100 bytes to `TransientRegistry` that stay there, which
+4. Register the depth texture's description instead, at startup (with and without a window) and in `updateSwapchain`,
+   and keep its id in `mDepthTexture`. Don't do it every frame, or while the window has no size. Each new window size adds about 100 bytes to `TransientRegistry` that stay there, which
    is harmless.
 5. Add the states of the two images that the renderer imports:
 
@@ -1445,18 +1457,63 @@ Three problems appear as soon as the graph owns textures, and this step solves t
 6. In `Render`, import the window's image, or the headless image with `kHeadlessState`:
 
    ```cpp
-   auto target = mFrameGraph.Import("Window", FrameGraphTexture<B>::Wrap(image.Image), kWindowState);
+   [[maybe_unused]] FrameGraphHandle<FrameGraphTexture<B>> target =
+       mSwapchain.has_value() ? mFrameGraph.Import("Window", FrameGraphTexture<B>::Wrap(image.Image), kWindowState)
+                              : mFrameGraph.Import("ColorImage", FrameGraphTexture<B>::Wrap(mColorImage), kHeadlessState);
+
+   if constexpr (GraphicsAPI::Vulkan == B::kType) {
+       target = AddTrianglePass(mFrameGraph, target, mDepthTexture, mTrianglePipeline);
+   }
    ```
 
-   Then call `AddTrianglePass`, and only then `Compile` and `Execute`. Write this directly in `Render`, because it's
+   Only then call `Compile` and `Execute`. Write this directly in `Render`, because it's
    only a few lines; `buildGraph` arrives with phase 6's passes. Use `Execute` and not `RecordParallel`: one pass has
    nothing to split.
 7. Keep `if constexpr (GraphicsAPI::Vulkan == B::kType)` around adding the pass and building its pipeline until phase 6
    deletes the triangle. The mocks have no shaders, so their graph has no passes. This breaks [rule
    9](../architecture.md#rules), for code that's about to go.
-8. Call `TransientPool::TrimUnused(8)` right after `ResetFrame`. Nothing calls it today, so every old window size would
-   leave a depth image behind. While someone drags the window, every frame can have a new size, so about ten old ones
-   are alive at once: 330 MB at 4K. They're gone about ten frames after the dragging stops.
+8. Let `TransientPool::ResetFrame` free what 8 frames in a row didn't take, and delete `TrimUnused`, which nothing calls.
+   Without this, every old window size would leave a depth image behind. While someone drags the window, every frame can
+   have a new size, so about ten old ones are alive at once: 330 MB at 4K, in blocks of 640 MB together. They're gone
+   about ten frames after the dragging stops.
+
+   ```cpp
+   void ResetFrame() {
+       if (mFailed) { // item 16
+           waitForEverything(mImages);
+           waitForEverything(mBuffers);
+       }
+
+       ++mFrameIndex;
+       mFailed = false; // item 11
+
+       freeUnused(mImages);
+       freeUnused(mBuffers);
+
+       // The statistics follow here.
+   }
+   ```
+
+   - Add `usize TakenCount = 0;` to `Pool`: how many entries the current frame has taken. In `acquireFrom`, write
+     `pool.TakenCount += fromEarlierFrame ? 1 : 0;` where an entry is reused, and `++pool.TakenCount;` where a new one is
+     added. One entry can be taken several times in a frame, but it must count once.
+   - `trimPool` becomes `freeUnused(pool)` and starts with this:
+
+     ```cpp
+     if (std::exchange(pool.TakenCount, 0) == pool.Entries.size()) {
+         return;
+     }
+     ```
+
+     If the last frame took everything, nothing can be too old. In a steady scene that's every frame, so the pool isn't
+     searched at all. Searching it every frame would cost time and find nothing.
+   - The condition in its loop becomes `mFrameIndex - e.LastUsedFrame > kMaxUnusedFrames`, with a private
+     `static constexpr u32 kMaxUnusedFrames = 8;`. The frame number only grows, so the check that it isn't smaller than
+     `LastUsedFrame` isn't needed.
+   - Delete `InUse` and `resetPool`. Every frame, `resetPool` goes through everything in the pool only to clear that flag,
+     and `LastUsedFrame` already says the same.
+   - `Render` calls `ResetFrame` after `DeletionQueue::BeginSlot`, and that must stay so: a freed image then waits for
+     every frame that may still use it.
 9. In `application_types.cppm`, add `static_assert(Extent3D{} == Extent3D{});` beside the same line for `Extent2D`.
    Without it, GCC 16 crashes on `tests/src/renderer/renderer_impl_tests.cpp`.
 
@@ -1466,7 +1523,7 @@ Three problems appear as soon as the graph owns textures, and this step solves t
 |---|---|
 | 1 | Return if the device is lost. Recreate the swapchain if it's dirty. Wait for the slot. Acquire |
 | 2 | `DeletionQueue::BeginSlot` |
-| 3 | `TransientPool::ResetFrame`, then `TrimUnused(8)` |
+| 3 | `TransientPool::ResetFrame`, which also frees what 8 frames in a row didn't take |
 | 4 | From step 10 on: read the times of the slot's last frame, then reset its timestamps |
 | 5 | `FrameGraph::Reset`, `FrameContext::BeginFrame` |
 | 6 | Import the image, add the triangle pass, `Compile` |
@@ -1474,12 +1531,16 @@ Three problems appear as soon as the graph owns textures, and this step solves t
 | 8 | Submit, present |
 | 9 | Count the frame |
 
-**For small images to draw into:**
+**For the memory of an image:**
 
-10. In `VulkanContext::CreateImage`, set `VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT` only if
-    `GetImageMemoryRequirements(descriptor).Size` is at least 1 MiB (`kMinDedicatedBytes`). Validation warns about every
-    smaller image that gets memory of its own, and the RX 6900 XT's driver doesn't ask for that at any size. This asks
-    the driver for the size once per created image, so never in a steady frame.
+10. In `VulkanContext::CreateImage`, delete the condition on `RenderTarget | DepthStencil` with its comment, so that
+    nothing sets `VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT`. VMA then decides: an image gets memory of its own if the
+    driver asks for it, or if it's larger than half a memory block, which is 128 MB. All others share blocks, and
+    `CreateImage` doesn't need to know what an image is for.
+    - Creating a depth image takes 10 µs instead of 30 µs (Release, RX 6900 XT).
+    - In return, more memory stays reserved. At 4K, the first depth image takes a block of 128 MB instead of 33 MB. Other
+      textures and buffers can use the rest of it. The memory of an old window size goes back to its block and not to the
+      GPU, and one empty block stays.
 
 **For a frame that runs out of GPU memory or has a mistake in its graph:**
 
@@ -1492,6 +1553,10 @@ Three problems appear as soon as the graph owns textures, and this step solves t
     `acquireTransients(frame)`, which returns `!mDevice.Transients().Failed()`:
 
     ```cpp
+    if (mBarrierBatches.size() < groupCount) {
+        mBarrierBatches.resize(groupCount);
+    }
+
     // A pass of an invalid graph may hold an empty handle, so none of them may run.
     if (!mCore.IsInvalid() && acquireTransients(frame)) [[likely]] {
         ParallelFor(groupCount, 1, [this, &frame, groupCount](u32 group) { recordGroup(frame, group, groupCount); });
@@ -1515,13 +1580,15 @@ Three problems appear as soon as the graph owns textures, and this step solves t
     return false;
     ```
 
+    - The `resize` must come first, because the frame without passes needs a batch for its final barriers too.
     - `recordGroup` is the function that every frame uses, now with one group and no passes. Don't write a second one
       for this case: it would run so rarely that a mistake in it could go unseen.
     - A frame that ran out of memory keeps what the caller recorded before the graph. An invalid one can't
       ([step 6](#6-parallel-recording-thats-correct), item 2).
     - An import that was refused because it came after `Compile` isn't in the graph, so nothing can bring it to its
       `Final` state. If that's the window's image, that frame is presented in the wrong layout.
-14. Correct the comments on `Execute` and `RecordParallel`: `false` also means that a transient couldn't be created, and
+14. Make `Execute`, `RecordParallel` and `record` `[[nodiscard]]`: a caller that ignores the result would count an empty
+    frame as drawn. Correct the comments of the first two: `false` also means that a transient couldn't be created, and
     the frame must be submitted anyway, because of the final barriers.
 15. In `Render`, submit, present and count such a frame as usual, because its slot and the window's image are in use
     until it's submitted. But return `Skipped`, because nothing was drawn. The next frame tries again. What the window
@@ -1529,22 +1596,10 @@ Three problems appear as soon as the graph owns textures, and this step solves t
 16. In `ResetFrame`, after a failed frame, set the `LastUsage` of everything that was taken in it to
     `PipelineStage::AllCommands` with `AccessFlags::MemoryRead | AccessFlags::MemoryWrite`. The stored usage names work
     that never ran, and the real one is lost, so the next user must wait for all earlier work. That's why `record` calls
-    `DropFrame` when it throws away passes that were already recorded: they had taken their images.
-17. In `TransientPool`, delete `InUse` and `resetPool`. Every frame, `resetPool` goes through everything in the pool
-    only to clear that flag, and only `trimPool` reads it. `LastUsedFrame` already says the same: whatever this frame
-    took has the age 0, which is never above the threshold. `ResetFrame` then goes through the pool only after a
-    failed frame, for item 16:
-
-    ```cpp
-    if (mFailed) {
-        waitForEverything(mImages);
-        waitForEverything(mBuffers);
-    }
-    ```
-
-    In `trimPool`, the condition becomes `mFrameIndex - e.LastUsedFrame > threshold`. The frame number only grows, so
-    the check that it isn't smaller than `LastUsedFrame` isn't needed either.
-18. Correct the comments on `Render` and `RendererStatistics::FrameIndex`. They say that a skipped frame changes nothing
+    `DropFrame` when it throws away passes that were already recorded: they had taken their images. Write it as
+    `waitForEverything(pool)`, which changes the entries whose `LastUsedFrame` is the current `mFrameIndex`. So
+    `ResetFrame` must call it before it counts `mFrameIndex` up, as in item 8.
+17. Correct the comments on `Render` and `RendererStatistics::FrameIndex`. They say that a skipped frame changes nothing
     and isn't counted. This is the only skipped frame that changes something: it's submitted, presented and counted.
 
 **A pass that copies changes to the GPU doesn't run in such a frame.** Keep the changes until `Execute` has returned
@@ -1564,20 +1619,33 @@ the depth texture use `MockTriangleBackend`, because `MockBackend` has no triang
 | "without a window, draws every frame into its own image", "…creates images of the configured size…" | The color image is created at startup, and the depth texture by the first frame. The second test uses `MockTriangleBackend` | The renderer owns only the color image |
 | "doesn't start without a depth image" | Becomes "without a window, doesn't start without its color image" | Only the color image is needed at startup |
 | "without a window, doesn't start if either image can't be created" | With room for one image, the renderer starts, and `Render` returns `Skipped` until there's room for the depth texture | The start creates only the color image |
-| "keeps exactly one depth image through any number of resizes" | Use `MockTriangleBackend`. Each image is created and destroyed once, and 12 frames after the last resize only the newest is left | `TrimUnused` and the deletion queue free the old ones a few frames later |
+| "keeps exactly one depth image through any number of resizes" | Use `MockTriangleBackend`. Each image is created and destroyed once, and 12 frames after the last resize only the newest is left | `ResetFrame` and the deletion queue free the old ones a few frames later |
 | "builds the triangle's pipeline once…", "never draws with a pipeline for another format…", "a window that starts hidden gets its pipeline…" | Read the pipeline from the recorded `BindPipeline` | There is no `RecordTriangle` that a test could read it from |
 
 **Change these tests** in `tests/src/vulkan/resource_tests.cpp`, which check that an image has memory of its own:
 
-- "gives a depth image's memory back at once" and "frees the image when its view can't be created": use 1024×1024
-  instead of 256×256, also in the number of bytes expected. An image gets memory of its own only from 1 MiB on. The
-  assertions stay.
+- "gives a depth image's memory back at once" and "frees the image when its view can't be created": use 6144×6144
+  instead of 256×256, also in the number of bytes expected. That's 144 MiB, so VMA gives the image memory of its own.
+  The assertions stay.
+
+**Change these tests** because of `ResetFrame` and `[[nodiscard]]`:
+
+- `tests/src/renderer/common/transient_pool_tests.cpp`: the two tests of `TrimUnused` check the same through `ResetFrame`,
+  with its 8 frames instead of the 2 that they passed: "ResetFrame frees what eight frames in a row didn't take" and
+  "ResetFrame keeps what is still being taken".
+- `frame_graph_tests.cpp`, `frame_graph_resource_tests.cpp` and `frame_graph_recording_tests.cpp`: 58 calls of `Execute`
+  and `RecordParallel` ignore the result. Put each into `REQUIRE(...)`.
+- `frame_graph_benchmarks.cpp` (4) and `pooled_transients_benchmarks.cpp` (2): the measured function returns
+  `graph.Execute(device.Frame) ? sink : 0`.
+- `frame_graph_misuse_release_tests.cpp`: `LogCapture` reads `vulkyrie_log.txt` in the current folder, which test
+  processes that run at the same time share. A test then fails because of another process's lines. Give `LogCapture` a
+  `TemporaryDirectory`, and make that the current folder until it's destroyed.
 
 **Write these tests:**
 
-- `tests/src/renderer/common/transient_pool_tests.cpp`: `Failed` lasts until the next `ResetFrame`; whoever reuses a
-  resource from a failed frame waits for all earlier work; `TrimUnused(0)` keeps what the current frame took, new or
-  reused, and frees it in the next frame if nobody takes it again.
+- `tests/src/renderer/common/transient_pool_tests.cpp`: `Failed` lasts until the next `ResetFrame`; a dropped frame counts
+  as failed; whoever reuses a resource from a failed frame waits for all earlier work; taking one resource twice in a
+  frame doesn't hide another one that nobody takes; what's left can still be found after something was freed.
 - `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp`: if a texture can't be created, `Execute` returns
   `false`, runs no pass and still records the final barriers.
 - `tests/src/renderer/frame_graph/frame_graph_misuse_release_tests.cpp`: with a mistake in a setup, in a body, and
@@ -1722,7 +1790,7 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
 7. In `frame_graph.cppm`, add a parameter to `Execute` and `RecordParallel`: `GpuProfiler<B> *profiler = nullptr`.
    Without one, nothing is timed, so the tests and benchmarks that don't measure passes need no profiler.
 8. In `RendererImpl`, declare the profiler after `mDevice`, so that it's destroyed first. Call `Initialize` in
-   `InitializeContext`, and `BeginSlot` in `Render`, right after `TrimUnused`. The GPU has finished with the slot by
+   `InitializeContext`, and `BeginSlot` in `Render`, right after `TransientPool::ResetFrame`. The GPU has finished with the slot by
    then, so reading never stalls. Add the time it returns to `GpuFrame`, and set the statistics' `Passes` to the
    profiler's.
 9. **`CpuFrame` must not span a skipped frame,** or a minimized window would leave one huge time. At the top of
@@ -1969,7 +2037,7 @@ bugs whose state this phase changes.
 | Checking the graph for mistakes | One comparison for each `Get`, about three for each `Read` and `Write`: less than 1 µs with 100 passes | Only to report a mistake | Small |
 | The two states of an import | About 15 ns per import | No, after warm-up | Not measured |
 | Attachments | About 20 ns per pass with three of them, one check per pass without | No, after warm-up | About 0.6 µs per pass with three |
-| Memory of its own only for large attachments | None. One driver query when an image is created | No | None |
+| VMA decides which image gets memory of its own | None. Creating a depth image takes 10 µs instead of 30 µs | GPU memory in blocks of 32 to 256 MB | None. 25 µs instead of 48 µs with validation |
 | Dropping the passes of a frame without memory, or with a mistake | Two checks. O(resources) in such a frame | No | None |
 | Timestamps | 2 per pass, one read and one reset per frame | No | None |
 | Pass and frame times | 2 clock reads per pass, O(passes) to store; O(1,000) per summary, only while somebody looks | 500 KB at startup | A summary is slow; it only runs when asked for |
@@ -2006,30 +2074,30 @@ barriers that name the pool's image and wait for its last user, and imports that
 - To measure a commit from before step 6, first change `pooled_transients_benchmarks.cpp` there to
   `MockParallelBackend`.
 
-Time in µs after each step. All columns were measured together on 2026-12-30, in turn, with `clang-benchmarks-release`
-on an i9-9900K. Each number is the lowest mean of nine runs on one core, or of six runs on all cores for the parallel
-row.
+Time in µs after each step, with `clang-benchmarks-release` on an i9-9900K. Each number is the lowest mean of nine runs
+on one core, or of six runs on all cores for the parallel row. Step 9 was measured on 2026-12-31, in turn with step 8,
+whose numbers came out within 3% of its column again. All other columns were measured together on 2026-12-30, in turn.
 
-| Row | Before | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 11, expected |
-|---|---|---|---|---|---|---|---|---|---|
-| Declare 41 passes into a warm graph | 2.33 | 2.33 | 2.34 | 2.35 | 2.35 | 2.53 | 2.52 | 2.56 | 2.58 |
-| Declare 41 passes into a fresh graph | 3.99 | 4.04 | 4.14 | 4.10 | 4.03 | 4.10 | 4.15 | 4.27 | 4.20 |
-| Declare + compile a full frame | 7.32 | 7.45 | 6.78 | 7.04 | 4.39 | 4.35 | 4.35 | 4.38 | 4.42 |
-| Compile 41 passes / 41 resources | 5.30 | 5.37 | 4.68 | 4.89 | 2.07 | 1.81 | 1.83 | 1.82 | 1.87 |
-| Compile 41 passes / 41 resources, with usages | 5.37 | 5.48 | 5.46 | 5.65 | 2.63 | 2.36 | 2.39 | 2.38 | 2.41 |
-| Compile a graph that is half dead | 5.57 | 5.78 | 5.02 | 5.06 | 1.81 | 1.52 | 1.52 | 1.54 | 1.55 |
-| Compile only, 60 passes | 9.13 | 9.44 | 8.09 | 8.42 | 3.09 | 2.71 | 2.74 | 2.74 | 2.79 |
-| Compile only, 80 passes | 14.65 | 15.37 | 12.93 | 13.29 | 4.18 | 3.78 | 3.84 | 3.85 | 3.93 |
-| Compile only, 100 passes | 21.41 | 21.88 | 18.39 | 19.31 | 5.31 | 4.75 | 4.88 | 4.85 | 4.89 |
-| Full frame cycle, 60 passes | 12.18 | 12.35 | 11.09 | 11.41 | 6.55 | 6.52 | 6.57 | 6.61 | 6.65 |
-| Full frame cycle, 80 passes | 18.62 | 19.23 | 16.85 | 17.26 | 8.98 | 8.87 | 8.94 | 8.97 | 9.02 |
-| Full frame cycle, 100 passes | 25.91 | 26.57 | 23.57 | 24.38 | 11.28 | 11.24 | 11.24 | 11.31 | 11.43 |
-| Execute 41 passes (serial, fused) | 0.62 | 0.94 | 0.73 | 0.76 | 0.74 | 0.46 | 0.46 | 0.49 | 0.53 |
-| Execute 41 passes, with usages | 0.63 | 1.24 | 1.24 | 1.25 | 1.25 | 0.93 | 0.93 | 0.96 | 0.98 |
-| Execute 40 passes that look up 3 resources each | – | – | – | – | – | 0.97 | 0.97 | 1.00 | 1.01 |
-| Record + Submit (serial) | 0.64 | 0.92 | 0.63 | 0.67 | 0.70 | – | – | – | – |
-| Record + Submit (parallel), from step 6 on RecordParallel | 15.72 | 17.02 | 15.36 | 16.22 | 15.76 | 7.13 | 7.63 | 7.37 | 7.42 |
-| Full frame, 32 pooled transients | 6.10 | 6.30 | 6.20 | 6.45 | 4.32 | 4.02 | 3.99 | 4.11 | 4.04 |
+| Row | Before | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 11, expected |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Declare 41 passes into a warm graph | 2.33 | 2.33 | 2.34 | 2.35 | 2.35 | 2.53 | 2.52 | 2.56 | 2.56 | 2.58 |
+| Declare 41 passes into a fresh graph | 3.99 | 4.04 | 4.14 | 4.10 | 4.03 | 4.10 | 4.15 | 4.27 | 4.27 | 4.20 |
+| Declare + compile a full frame | 7.32 | 7.45 | 6.78 | 7.04 | 4.39 | 4.35 | 4.35 | 4.38 | 4.35 | 4.42 |
+| Compile 41 passes / 41 resources | 5.30 | 5.37 | 4.68 | 4.89 | 2.07 | 1.81 | 1.83 | 1.82 | 1.82 | 1.87 |
+| Compile 41 passes / 41 resources, with usages | 5.37 | 5.48 | 5.46 | 5.65 | 2.63 | 2.36 | 2.39 | 2.38 | 2.38 | 2.41 |
+| Compile a graph that is half dead | 5.57 | 5.78 | 5.02 | 5.06 | 1.81 | 1.52 | 1.52 | 1.54 | 1.56 | 1.55 |
+| Compile only, 60 passes | 9.13 | 9.44 | 8.09 | 8.42 | 3.09 | 2.71 | 2.74 | 2.74 | 2.76 | 2.79 |
+| Compile only, 80 passes | 14.65 | 15.37 | 12.93 | 13.29 | 4.18 | 3.78 | 3.84 | 3.85 | 3.90 | 3.93 |
+| Compile only, 100 passes | 21.41 | 21.88 | 18.39 | 19.31 | 5.31 | 4.75 | 4.88 | 4.85 | 4.84 | 4.89 |
+| Full frame cycle, 60 passes | 12.18 | 12.35 | 11.09 | 11.41 | 6.55 | 6.52 | 6.57 | 6.61 | 6.56 | 6.65 |
+| Full frame cycle, 80 passes | 18.62 | 19.23 | 16.85 | 17.26 | 8.98 | 8.87 | 8.94 | 8.97 | 9.04 | 9.02 |
+| Full frame cycle, 100 passes | 25.91 | 26.57 | 23.57 | 24.38 | 11.28 | 11.24 | 11.24 | 11.31 | 11.35 | 11.43 |
+| Execute 41 passes (serial, fused) | 0.62 | 0.94 | 0.73 | 0.76 | 0.74 | 0.46 | 0.46 | 0.49 | 0.49 | 0.53 |
+| Execute 41 passes, with usages | 0.63 | 1.24 | 1.24 | 1.25 | 1.25 | 0.93 | 0.93 | 0.96 | 0.96 | 0.98 |
+| Execute 40 passes that look up 3 resources each | – | – | – | – | – | 0.97 | 0.97 | 1.00 | 1.00 | 1.01 |
+| Record + Submit (serial) | 0.64 | 0.92 | 0.63 | 0.67 | 0.70 | – | – | – | – | – |
+| Record + Submit (parallel), from step 6 on RecordParallel | 15.72 | 17.02 | 15.36 | 16.22 | 15.76 | 7.13 | 7.63 | 7.37 | 7.18 | 7.42 |
+| Full frame, 32 pooled transients | 6.10 | 6.30 | 6.20 | 6.45 | 4.32 | 4.02 | 3.99 | 4.11 | 4.08 | 4.04 |
 
 **Differences below 3% mean nothing,** or below 7% in the parallel row: steps 6 and 7 differ by that much, although
 step 7 changes almost nothing for these graphs. The mock command list does nothing with a barrier or a drawing call, so
@@ -2044,6 +2112,7 @@ the driver's part isn't in the numbers.
 | 6 | No release lists, access hooks or releasing. The checks for mistakes make declaring 8% slower. With 100 passes that look up 3 resources each, they cost about 0.7 µs per frame |
 | 7 | Nothing here, because these graphs import nothing. An import costs about 80 ns, 15 ns more than before |
 | 8 | One check per pass, less than 1 ns. A pass with three attachments costs about 20 ns more than one that declares the same writes by hand |
+| 9 | Nothing here. Whether every texture could be created is checked once per frame. The renderer's own triangle frame and GPU time aren't measured |
 | 11 | From a trial of steps 6 to 11, with earlier versions of steps 7 and 8. It has no profiler, so timing the passes isn't included |
 
 The costs of the checks, imports and attachments were measured separately, with rows that aren't in the repo.

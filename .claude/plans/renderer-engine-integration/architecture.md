@@ -114,7 +114,8 @@ RendererImpl<B>          the frame loop, the frame index, the swapchain, the han
   scene size.
 - Everything below it is a template over the backend and is checked by the `RendererBackend` concept.
 - A pass is a free function template, `AddDepthPass(FrameGraph<B> &, const SceneResources &, ...)`, in
-  `engine/renderer/passes/`. Adding a feature means adding a pass file and one call in `RendererImpl::buildGraph`.
+  `engine/renderer/passes/`. It returns the new handles of what it wrote, for the passes after it. Adding a feature means
+  adding a pass file and one call in `RendererImpl::buildGraph`.
 
 **Why a concept instead of virtual functions below `Renderer`.** Recording a draw is a direct call, handles are plain
 values with their size checked at compile time, and a missing backend function fails the build. The costs: every
@@ -135,7 +136,7 @@ and every template is instantiated explicitly in the backend's `*_renderer.cpp`.
 | 7 | Recreate the swapchain if the window changed | `RendererImpl::Render` | rare |
 | 8 | Wait until the GPU has finished this frame slot | `Queue::WaitValue` | the only place the CPU waits |
 | 9 | Acquire the window image. On failure, return `Skipped` | `Swapchain::Acquire` | |
-| 10 | Free objects this slot's old frame was using. Give up the graph's textures that no recent frame used | `DeletionQueue::BeginSlot`, `TransientPool::TrimUnused` | O(freed + textures in the pool) |
+| 10 | Free objects this slot's old frame was using. Give up the graph's textures that no recent frame used | `DeletionQueue::BeginSlot`, `TransientPool::ResetFrame` | O(freed), and O(textures in the pool) if the last frame left one unused |
 | 11 | Read last results of this slot: pass timings, picks, captures | `GpuProfiler`, readback buffers | never waits |
 | 12 | Copy changed objects into upload memory. Sort the see-through ones | `ParallelFor`, `UploadRing` | O(changed + see-through objects), no allocation |
 | 13 | Declare passes, compile the graph | `FrameGraph::Compile` | O(passes + accesses) |

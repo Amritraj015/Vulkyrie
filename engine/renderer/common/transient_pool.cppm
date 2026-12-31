@@ -116,22 +116,23 @@ export namespace Vulkyrie {
             return BufferAcquisition{ .Buffer = acquisition.Resource, .RequiresDiscard = acquisition.RequiresDiscard, .LastUsage = acquisition.LastUsage };
         }
 
+        /** @brief Starts a new frame, in which everything can be taken again. Frees what the last `kMaxUnusedFrames` frames didn't take.
+         *
+         * Call it after `DeletionQueue::BeginSlot`, so that what it frees waits for the frames that may still use it. */
         void ResetFrame() {
-            resetPool(mImages);
-            resetPool(mBuffers);
+            if (mFailed) {
+                waitForEverything(mImages);
+                waitForEverything(mBuffers);
+            }
 
             ++mFrameIndex;
+            mFailed = false;
+
+            freeUnused(mImages);
+            freeUnused(mBuffers);
 
             mStats.ImagesCreatedThisFrame = 0;
             mStats.BuffersCreatedThisFrame = 0;
-
-            mStats.ImageCount = static_cast<u32>(mImages.Entries.size());
-            mStats.BufferCount = static_cast<u32>(mBuffers.Entries.size());
-        }
-
-        void TrimUnused(u32 unusedFrameThreshold) {
-            trimPool(mImages, unusedFrameThreshold);
-            trimPool(mBuffers, unusedFrameThreshold);
 
             mStats.ImageCount = static_cast<u32>(mImages.Entries.size());
             mStats.BufferCount = static_cast<u32>(mBuffers.Entries.size());
@@ -141,8 +142,23 @@ export namespace Vulkyrie {
             return mStats;
         }
 
+        /** @brief Returns whether a resource couldn't be created since the last `ResetFrame`, or the frame was dropped. The frame then must
+         * not use what it took. */
+        [[nodiscard]] VE_INLINE bool Failed() const noexcept {
+            return mFailed;
+        }
+
+        /** @brief Says that nothing the frame recorded will run. The next user of what it took then waits for all earlier work. */
+        VE_INLINE void DropFrame() noexcept {
+            mFailed = true;
+        }
+
     private:
         static constexpr u32 END_OF_BUCKET = std::numeric_limits<u32>::max();
+
+        /** @brief For how many frames in a row a resource may go unused before it's freed. More than 0, because a pass may skip a few
+         * frames. While someone drags the window, every frame can leave a texture of another size behind. */
+        static constexpr u32 kMaxUnusedFrames = 8;
 
         template <typename TResource> struct Entry {
             TResource Resource{};
@@ -164,8 +180,6 @@ export namespace Vulkyrie {
              * vector per bucket: one array, no per-bucket allocation, and the walk stays in the entry array that
              * the interval test is reading anyway. */
             u32 NextInBucket = END_OF_BUCKET;
-
-            bool InUse = false;
         };
 
         /** @brief All entries of one resource kind. `BucketHeads` is indexed directly by registration index, so
@@ -173,6 +187,9 @@ export namespace Vulkyrie {
         template <typename TResource> struct Pool {
             std::vector<Entry<TResource>> Entries;
             std::vector<u32> BucketHeads;
+
+            /** @brief How many entries the current frame has taken, each counted once. If that's all of them, none can be too old. */
+            usize TakenCount = 0;
         };
 
         /** @brief One resource handed out, whether whatever it holds belongs to someone else, and its last usage. */
@@ -198,7 +215,7 @@ export namespace Vulkyrie {
                 const bool disjointThisFrame = request.Lifetime.DisjointFrom(e.Interval);
 
                 if (fromEarlierFrame || disjointThisFrame) {
-                    e.InUse = true;
+                    pool.TakenCount += fromEarlierFrame ? 1 : 0;
                     e.LastUsedFrame = mFrameIndex;
 
                     const ResourceUsage lastUsage = e.LastUsage;
@@ -218,12 +235,13 @@ export namespace Vulkyrie {
 
             if (!maybeResource.has_value()) {
                 VERROR("Could not create a transient resource: status code - {}", std::to_underlying(maybeResource.error()));
+                mFailed = true;
+
                 return Acquisition<TResource>{};
             }
 
             Entry<TResource> e{};
             e.Resource = *maybeResource;
-            e.InUse = true;
             e.LastUsedFrame = mFrameIndex;
             e.Interval = request.Lifetime;
             e.LastUsage = request.FinalUsage;
@@ -232,20 +250,29 @@ export namespace Vulkyrie {
 
             pool.Entries.push_back(e);
             pool.BucketHeads[registrationIndex] = static_cast<u32>(pool.Entries.size() - 1);
+            ++pool.TakenCount;
             ++createdCounter;
 
             // Brand new: nothing has ever been in it, so there is nothing to discard.
             return Acquisition<TResource>{ .Resource = e.Resource, .RequiresDiscard = false };
         }
 
-        template <typename TResource> void resetPool(Pool<TResource> &pool) {
+        /** @brief Makes the next user of everything that this frame took wait for all earlier work. A failed frame never used what it
+         * took, so `LastUsage` names work that didn't happen, and the real last use is lost.
+         * @param pool The images or the buffers. */
+        template <typename TResource> void waitForEverything(Pool<TResource> &pool) {
             for (auto &e : pool.Entries) {
-                e.InUse = false;
+                if (e.LastUsedFrame == mFrameIndex) {
+                    e.LastUsage = { .Stages = PipelineStage::AllCommands, .Access = AccessFlags::MemoryRead | AccessFlags::MemoryWrite };
+                }
             }
         }
 
-        template <typename TResource> void trimPool(Pool<TResource> &pool, u32 threshold) {
-            if (pool.Entries.empty()) {
+        /** @brief Frees everything that the last `kMaxUnusedFrames` frames didn't take. Only searches the pool if the frame before left
+         * something in it.
+         * @param pool The images or the buffers. */
+        template <typename TResource> void freeUnused(Pool<TResource> &pool) {
+            if (std::exchange(pool.TakenCount, 0) == pool.Entries.size()) {
                 return;
             }
 
@@ -253,9 +280,8 @@ export namespace Vulkyrie {
 
             for (u32 read = 0; read < pool.Entries.size(); ++read) {
                 const Entry<TResource> &e = pool.Entries[read];
-                const bool stale = !e.InUse && mFrameIndex >= e.LastUsedFrame && ((mFrameIndex - e.LastUsedFrame) > threshold);
 
-                if (stale) {
+                if (mFrameIndex - e.LastUsedFrame > kMaxUnusedFrames) {
                     mDeletionQueue.Push(e.Resource);
                     continue;
                 }
@@ -292,6 +318,9 @@ export namespace Vulkyrie {
         Pool<typename B::Buffer> mBuffers;
         Stats mStats{};
         u64 mFrameIndex = 0;
+
+        /** @brief What `Failed` returns. */
+        bool mFailed = false;
     };
 
 } // namespace Vulkyrie

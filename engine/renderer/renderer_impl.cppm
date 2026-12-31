@@ -11,6 +11,8 @@ import vulkyrie.renderer.renderer;
 import vulkyrie.rhi.backend_concepts;
 import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.frame_graph.frame_graph;
+import vulkyrie.renderer.frame_graph.frame_graph_types;
+import vulkyrie.renderer.frame_graph.resources.frame_graph_texture;
 import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
@@ -21,7 +23,9 @@ import vulkyrie.memory.allocators.arena_allocator;
 import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.common.frame_context;
 import vulkyrie.renderer.common.transient_pool;
+import vulkyrie.renderer.common.transient_registry;
 import vulkyrie.renderer.shaders.shader_library;
+import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.formats;
 import vulkyrie.rhi.rhi_types;
@@ -30,6 +34,9 @@ import vulkyrie.rhi.device_creation_info;
 import vulkyrie.rhi.captured_image;
 import vulkyrie.renderer.renderer_statistics;
 import vulkyrie.rhi.resource_types;
+
+// Private: nothing in this is exported.
+export import :internal.passes.triangle_pass;
 
 export namespace Vulkyrie {
 
@@ -56,11 +63,10 @@ export namespace Vulkyrie {
                 mDevice.WaitIdle();
 
                 mDevice.Context().DestroyImage(mColorImage);
-                mDevice.Context().DestroyImage(mDepthImage);
             }
         }
 
-        /** @brief Selects a GPU, loads the shaders, then creates the swapchain, the images to draw into and the triangle's pipeline.
+        /** @brief Selects a GPU, loads the shaders, then creates the swapchain or the image to draw into, and the triangle's pipeline.
          * @returns `Successful`, or the status code of the first step that failed. */
         [[nodiscard]] StatusCode InitializeContext() override {
             // Initialize the renderer device.
@@ -75,10 +81,9 @@ export namespace Vulkyrie {
             }
 
             if (mDeviceCreationInfo.Headless) {
-                // In headless mode, use the provided image extents for creating the color and depth images.
                 const Extent2D extents = mDeviceCreationInfo.FramebufferSize;
 
-                VE_RETURN_ON_FAILURE(createDepthImage(extents));
+                registerDepthTexture(extents);
                 VE_RETURN_ON_FAILURE(createColorImage(extents));
                 VE_RETURN_ON_FAILURE(createTrianglePipeline());
             } else {
@@ -90,14 +95,13 @@ export namespace Vulkyrie {
 
                 mSwapchain = std::move(*swapchain);
 
-                // In present mode, use the swapchain extents to create the depth image.
                 const Extent2D extents = mSwapchain->GetExtents();
 
                 // A hidden window has no size yet, so `Render` keeps trying until it does.
                 if (0 == extents.Width || 0 == extents.Height) {
                     mSwapchainDirty = true;
                 } else {
-                    VE_RETURN_ON_FAILURE(createDepthImage(extents));
+                    registerDepthTexture(extents);
                     VE_RETURN_ON_FAILURE(createTrianglePipeline());
                 }
             }
@@ -134,7 +138,9 @@ export namespace Vulkyrie {
         }
 
         /** @brief Draws one frame, and presents it if there is a window.
-         * @returns What happened to the frame. A skipped frame changes nothing. */
+         * @returns What happened to the frame. A skipped frame changes nothing, with one exception: if GPU memory ran out, or the frame graph
+         * has a mistake, the frame is submitted, presented and counted without its passes. What the window shows is then undefined until
+         * the next frame. */
         FrameResult Render() override {
             // If the device is lost, we can't do anything,
             // so let the application know immediately.
@@ -176,21 +182,20 @@ export namespace Vulkyrie {
             auto &frame = mFrames[slot];
             frame.BeginFrame(mStats.FrameIndex);
 
-            mFrameGraph.Compile();
-
-            mDevice.Pipelines().SetRecording(true);
-            mFrameGraph.Execute(frame);
+            [[maybe_unused]] FrameGraphHandle<FrameGraphTexture<B>> target =
+                mSwapchain.has_value() ? mFrameGraph.Import("Window", FrameGraphTexture<B>::Wrap(image.Image), kWindowState)
+                                       : mFrameGraph.Import("ColorImage", FrameGraphTexture<B>::Wrap(mColorImage), kHeadlessState);
 
             // TODO: This is temporary for testing purposes,
             // TODO: Will need to remove this once the renderer is more generic.
             if constexpr (GraphicsAPI::Vulkan == B::kType) {
-                RecordTriangle(!mDeviceCreationInfo.Headless,
-                               frame.AcquireCommandList(0, QueueType::Graphics),
-                               mTrianglePipeline,
-                               mDeviceCreationInfo.Headless ? mColorImage : image.Image,
-                               mDepthImage);
+                target = AddTrianglePass(mFrameGraph, target, mDepthTexture, mTrianglePipeline);
             }
 
+            mFrameGraph.Compile();
+
+            mDevice.Pipelines().SetRecording(true);
+            const bool drawn = mFrameGraph.Execute(frame);
             frame.EndFrame();
             mDevice.Pipelines().SetRecording(false);
 
@@ -206,7 +211,11 @@ export namespace Vulkyrie {
 
             ++mStats.FrameIndex;
 
-            return mDevice.DeviceLost() ? FrameResult::DeviceLost : FrameResult::Rendered;
+            if (mDevice.DeviceLost()) {
+                return FrameResult::DeviceLost;
+            }
+
+            return drawn ? FrameResult::Rendered : FrameResult::Skipped;
         }
 
         /** @brief Blocks until the GPU has finished all its work. */
@@ -238,6 +247,26 @@ export namespace Vulkyrie {
         }
 
     private:
+        // --------------------------------------------------------------------------------------------------------------------------------
+        // TODO: Temporary for testing.
+        /** @brief The window's image. `Initial` names a stage because the submit's wait for the window to release the image covers it; a
+         * barrier that starts at no stage wouldn't wait for that. */
+        static constexpr ImportState kWindowState{
+            .Initial = { .Stages = PipelineStage::ColorAttachmentOutput, .Access = AccessFlags::None, .Layout = ImageLayout::Undefined },
+            .Final = { .Stages = PipelineStage::None, .Access = AccessFlags::None, .Layout = ImageLayout::Present },
+        };
+
+        /** @brief The headless image, left ready to be copied. `Initial` names the stage of `Final`, so each frame waits for the last. */
+        static constexpr ImportState kHeadlessState{
+            .Initial = { .Stages = PipelineStage::Copy, .Access = AccessFlags::None, .Layout = ImageLayout::Undefined },
+            .Final = { .Stages = PipelineStage::Copy, .Access = AccessFlags::TransferRead, .Layout = ImageLayout::TransferSource },
+        };
+
+        /** @brief Describes the depth texture, which has the size of the image being drawn into. Invalid while the window has been
+         * hidden since startup. */
+        TransientTextureID mDepthTexture{};
+        // --------------------------------------------------------------------------------------------------------------------------------
+
         /** @brief What the renderer was created with. Its window, size and VSync setting create the swapchain. */
         DeviceCreationInfo mDeviceCreationInfo;
 
@@ -247,16 +276,13 @@ export namespace Vulkyrie {
         /** @brief Empty if headless. Declared after `mDevice`, so that it is destroyed first. */
         std::optional<typename B::Swapchain> mSwapchain;
 
-        /** @brief Always the size of the image being drawn into. Null while the window has been hidden since startup. */
-        typename B::Image mDepthImage{};
-
         /** @brief What a headless renderer draws into, every frame. Null with a window. */
         typename B::Image mColorImage{};
 
         /** @brief What `GetStatistics` returns. */
         RendererStatistics mStats;
 
-        /** @brief Rebuilt every frame. Has no passes yet. */
+        /** @brief Rebuilt every frame. */
         FrameGraph<B> mFrameGraph;
 
         /** @brief The command lists of each frame in flight, indexed by slot. */
@@ -287,29 +313,6 @@ export namespace Vulkyrie {
             return std::array<FrameContext<B>, sizeof...(TSlots)>{ FrameContext<B>{ context, static_cast<u32>(TSlots), info.WorkerCount, 0 }... };
         }
 
-        /** @brief Replaces the depth image. The GPU must be finished with the old one.
-         * @param extents The size in pixels.
-         * @returns `Successful`, or why it couldn't be created, which leaves no depth image. */
-        [[nodiscard]] StatusCode createDepthImage(Extent2D extents) {
-            mDevice.Context().DestroyImage(mDepthImage);
-            mDepthImage = {};
-
-            const auto image = mDevice.Context().CreateImage("DepthImage",
-                                                             TextureDescriptor{
-                                                                 .Extents = Extent3D{ extents, 1 },
-                                                                 .Format = Format::D32Float,
-                                                                 .Usage = TextureUsage::DepthStencil,
-                                                             });
-
-            if (!image.has_value()) {
-                return image.error();
-            }
-
-            mDepthImage = *image;
-
-            return StatusCode::Successful;
-        }
-
         /** @brief Replaces the color image. The GPU must be finished with the old one.
          * @param extents The size in pixels.
          * @returns `Successful`, or why it couldn't be created, which leaves no color image. */
@@ -333,7 +336,8 @@ export namespace Vulkyrie {
             return StatusCode::Successful;
         }
 
-        /** @brief Recreates the swapchain, the depth image and, for a new format, the triangle's pipeline, if the swapchain is dirty.
+        /** @brief Recreates the swapchain, the depth texture's description and, for a new format, the triangle's pipeline, if the
+         * swapchain is dirty.
          * @returns False if this frame can't be drawn, because the window is hidden or something failed. True otherwise, also if
          * headless. */
         [[nodiscard]] bool updateSwapchain() {
@@ -347,10 +351,7 @@ export namespace Vulkyrie {
                 return false;
             }
 
-            // Let's try to re-create the depth image as well.
-            if (StatusCode::Successful != createDepthImage(mSwapchain->GetExtents())) {
-                return false;
-            }
+            registerDepthTexture(mSwapchain->GetExtents());
 
             // The new images can have another format, which the pipeline must match.
             if (StatusCode::Successful != createTrianglePipeline()) {
@@ -400,6 +401,16 @@ export namespace Vulkyrie {
             }
 
             return StatusCode::Successful;
+        }
+
+        /** @brief Registers the depth texture's description. The frame graph creates the texture when a frame needs it.
+         * @param extents The size in pixels, which must not be empty. */
+        void registerDepthTexture(Extent2D extents) {
+            mDepthTexture = mDevice.GetTransientRegistry().Register(TextureDescriptor{
+                .Extents = Extent3D{ extents, 1 },
+                .Format = Format::D32Float,
+                .Usage = TextureUsage::DepthStencil,
+            });
         }
     };
 

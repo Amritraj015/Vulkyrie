@@ -4,6 +4,7 @@
 
 import std;
 import tests.core.temporary_directory;
+import tests.renderer.frame_graph.frame_graph_test_support;
 import tests.renderer.shaders.shader_test_support;
 import tests.support.mock_backend;
 import vulkyrie.core.graphics_api;
@@ -12,6 +13,7 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.renderer_impl;
+import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.formats;
 import vulkyrie.rhi.pipeline_types;
 import vulkyrie.rhi.resource_types;
@@ -19,6 +21,8 @@ import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::RendererTests;
+using Vulkyrie::FrameGraphTests::Discard;
+using Vulkyrie::FrameGraphTests::Transition;
 using Vulkyrie::Tests::TemporaryDirectory;
 
 namespace Vulkyrie::RendererTests {
@@ -27,26 +31,6 @@ namespace Vulkyrie::RendererTests {
     struct MockTriangleBackend final : MockBackend {
         static constexpr GraphicsAPI kType = GraphicsAPI::Vulkan;
     };
-
-    /** @brief What the renderer passed to `RecordTriangle` last. */
-    struct RecordedTriangle final {
-        static inline const MockCommandList *sList{ nullptr };
-        static inline bool sPresents{ false };
-        static inline u32 sPipeline{ 0 };
-        static inline u32 sColorImage{ 0 };
-        static inline u32 sDepthImage{ 0 };
-        static inline u32 sEndsWhileRecording{ 0 };
-    };
-
-    /** @brief Stands in for the Vulkan backend's function. The renderer finds it through the types of its arguments. */
-    void RecordTriangle(bool presents, MockCommandList &list, const MockPipeline &pipeline, const MockImage &colorImage, const MockImage &depthImage) {
-        RecordedTriangle::sList = &list;
-        RecordedTriangle::sPresents = presents;
-        RecordedTriangle::sPipeline = pipeline.Id;
-        RecordedTriangle::sColorImage = colorImage.Id;
-        RecordedTriangle::sDepthImage = depthImage.Id;
-        RecordedTriangle::sEndsWhileRecording = list.Ends;
-    }
 
 } // namespace Vulkyrie::RendererTests
 
@@ -94,6 +78,64 @@ namespace {
         return std::exchange(display.Events, {});
     }
 
+    /** @brief Returns the commands submitted so far, and forgets them. */
+    [[nodiscard]] Events commandsOf(MockDisplay &display) {
+        return std::exchange(display.Commands, {});
+    }
+
+    /** @brief What a frame with the triangle draws with. */
+    struct TriangleFrame final {
+        /** @brief The ids of the images. */
+        u32 Color{ 0 };
+        u32 Depth{ 0 };
+
+        /** @brief Whether the depth texture was created in this frame, so that nothing used it before. */
+        bool NewDepth{ false };
+
+        /** @brief Whether the color image is the window's. */
+        bool Presents{ true };
+    };
+
+    /** @brief Returns every command that a 640x480 frame with the triangle submits. Its pipeline is the third object that isn't an image,
+     * after the two shader modules. */
+    [[nodiscard]] Events triangleCommands(const TriangleFrame &frame) {
+        const PipelineStage depthTests = PipelineStage::EarlyFragmentTests | PipelineStage::LateFragmentTests;
+
+        return {
+            "Begin",
+            "Batch(2):" + Transition(frame.Color, ImageLayout::Undefined, ImageLayout::ColorAttachment) +
+                Discard(frame.Presents ? PipelineStage::ColorAttachmentOutput : PipelineStage::Copy) +
+                Transition(frame.Depth, ImageLayout::Undefined, ImageLayout::DepthStencilAttachment) + (frame.NewDepth ? "" : Discard(depthTests)),
+            std::format("BeginRendering(640x480): color {} depth {}", frame.Color, frame.Depth),
+            "SetViewport(0, 0, 640, 480)",
+            "SetScissor(0, 0, 640, 480)",
+            "BindPipeline(3)",
+            "Draw(3, 1, 0, 0)",
+            "EndRendering",
+            "Batch(1):" + Transition(frame.Color, ImageLayout::ColorAttachment, frame.Presents ? ImageLayout::Present : ImageLayout::TransferSource),
+            "End",
+        };
+    }
+
+    /** @brief Returns the command that bound the pipeline of the last submitted frame, and forgets all commands. */
+    [[nodiscard]] std::string lastPipelineBind(MockDisplay &display) {
+        const Events commands = commandsOf(display);
+        const auto bind = std::ranges::find_last_if(commands, [](const std::string &command) { return command.starts_with("BindPipeline("); });
+
+        return bind.empty() ? std::string{} : bind.front();
+    }
+
+    /** @brief Returns the arguments of every event with this name, in order. */
+    [[nodiscard]] std::vector<u64> argumentsOf(const MockDisplay &display, std::string_view name) {
+        std::vector<u64> arguments;
+
+        for (const std::string &event : display.Events) {
+            if (event.starts_with(name) && '(' == event[name.size()]) arguments.push_back(std::stoull(event.substr(name.size() + 1)));
+        }
+
+        return arguments;
+    }
+
 } // namespace
 
 TEST_CASE("RendererImpl - renders with any number of workers", "[renderer]") {
@@ -112,7 +154,7 @@ TEMPLATE_TEST_CASE("RendererImpl - waits for the slot's last frame, acquires, su
     MockDisplay display;
     RendererImpl<TestType> renderer{ windowedInfo(display) };
     REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
-    REQUIRE(eventsOf(display) == Events{ "CreateImage(1)" });
+    REQUIRE(display.Events.empty());
 
     for (u64 frame = 0; frame < 8; ++frame) {
         CAPTURE(frame);
@@ -141,14 +183,7 @@ TEST_CASE("RendererImpl - ends the frame's list before submitting it", "[rendere
         REQUIRE(renderer.Render() == FrameResult::Rendered);
 
         REQUIRE(display.SubmittedLists == std::vector<usize>(frame + 1, 1));
-        REQUIRE(display.Commands == std::vector<std::string>{ "Begin", "End" });
-        display.Commands.clear();
-
-        REQUIRE(RecordedTriangle::sList->Ends == RecordedTriangle::sEndsWhileRecording + 1);
-        REQUIRE(RecordedTriangle::sList->Begins == RecordedTriangle::sList->Ends);
-        REQUIRE(RecordedTriangle::sPresents);
-        REQUIRE(RecordedTriangle::sColorImage == frame % 3 + 1);
-        REQUIRE(RecordedTriangle::sDepthImage == 1);
+        REQUIRE(commandsOf(display) == triangleCommands({ .Color = frame % 3 + 1, .Depth = 1, .NewDepth = 0 == frame }));
     }
 }
 
@@ -168,20 +203,18 @@ TEST_CASE("RendererImpl - a skipped frame changes nothing, and the next one is d
     REQUIRE(renderer.GetStatistics().FrameIndex == 3);
     REQUIRE(eventsOf(display) == Events{ "Wait(2)", "Acquire(0)" });
 
-    // More skipped frames than slots, so each slot would be affected. Only the swapchain and the depth image are replaced.
-    for (u32 depthImage = 1; depthImage < 5; ++depthImage) {
-        CAPTURE(depthImage);
+    // More skipped frames than slots, so each slot would be affected. Only the swapchain is replaced.
+    for (u32 frame = 0; frame < 4; ++frame) {
+        CAPTURE(frame);
         REQUIRE(renderer.Render() == FrameResult::Skipped);
         REQUIRE(renderer.GetStatistics().FrameIndex == 3);
-        REQUIRE(
-            eventsOf(display) ==
-            Events{ "Recreate(640)", std::format("DestroyImage({})", depthImage), std::format("CreateImage({})", depthImage + 1), "Wait(2)", "Acquire(0)" });
+        REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "Wait(2)", "Acquire(0)" });
     }
 
     display.FailAcquire = false;
     REQUIRE(renderer.Render() == FrameResult::Rendered);
     REQUIRE(renderer.GetStatistics().FrameIndex == 4);
-    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "DestroyImage(5)", "CreateImage(6)", "Wait(2)", "Acquire(1)", "Submit(4)", "Present(1)" });
+    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "Wait(2)", "Acquire(1)", "Submit(4)", "Present(1)" });
 }
 
 TEST_CASE("RendererImpl - still draws and presents when the window only fits badly", "[renderer]") {
@@ -202,7 +235,7 @@ TEST_CASE("RendererImpl - still draws and presents when the window only fits bad
 
     // The next frame fixes the fit, and the one after that has nothing left to fix.
     REQUIRE(renderer.Render() == FrameResult::Rendered);
-    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "DestroyImage(1)", "CreateImage(2)", "Wait(0)", "Acquire(2)", "Submit(2)", "Present(2)" });
+    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "Wait(0)", "Acquire(2)", "Submit(2)", "Present(2)" });
     REQUIRE(renderer.Render() == FrameResult::Rendered);
     REQUIRE(eventsOf(display) == Events{ "Wait(1)", "Acquire(3)", "Submit(3)", "Present(3)" });
 }
@@ -224,8 +257,6 @@ TEST_CASE("RendererImpl - a resize or a VSync change does nothing until the next
         REQUIRE(renderer.Render() == FrameResult::Rendered);
         REQUIRE(display.Events.front() == "Recreate(300)");
         REQUIRE_FALSE(display.VSync);
-        REQUIRE(display.CreatedImages.back().Extents.Width == 300);
-        REQUIRE(display.CreatedImages.back().Extents.Height == 200);
     }
 
     SECTION("VSync turned on") {
@@ -254,19 +285,28 @@ TEST_CASE("RendererImpl - a resize or a VSync change does nothing until the next
 }
 
 TEST_CASE("RendererImpl - the depth image has the size the window system chose, not the window's", "[renderer]") {
+    const TemporaryDirectory shaders;
     MockDisplay display;
     display.ImposedSize = Extent2D{ 1280, 960 };
 
-    RendererImpl<MockBackend> renderer{ windowedInfo(display) };
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
     REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
-    REQUIRE(display.CreatedImages.back().Extents.Width == 1280);
-    REQUIRE(display.CreatedImages.back().Extents.Height == 960);
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(display.CreatedImages.size() == 1);
+    REQUIRE(display.CreatedImages.back().Extents == Extent3D{ 1280, 960, 1 });
 
     display.ImposedSize = Extent2D{ 200, 150 };
     renderer.OnFrameBufferResized(Extent2D{ 100, 75 });
     REQUIRE(renderer.Render() == FrameResult::Rendered);
-    REQUIRE(display.CreatedImages.back().Extents.Width == 200);
-    REQUIRE(display.CreatedImages.back().Extents.Height == 150);
+    REQUIRE(display.CreatedImages.size() == 2);
+    REQUIRE(display.CreatedImages.back().Extents == Extent3D{ 200, 150, 1 });
+
+    // And the window's own size, when the window system doesn't choose one.
+    display.ImposedSize = Extent2D{};
+    renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(display.CreatedImages.size() == 3);
+    REQUIRE(display.CreatedImages.back().Extents == Extent3D{ 300, 200, 1 });
 }
 
 TEST_CASE("RendererImpl - skips every frame while the window is hidden", "[renderer]") {
@@ -287,7 +327,7 @@ TEST_CASE("RendererImpl - skips every frame while the window is hidden", "[rende
 
     renderer.OnFrameBufferResized(Extent2D{ 640, 480 });
     REQUIRE(renderer.Render() == FrameResult::Rendered);
-    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "DestroyImage(1)", "CreateImage(2)", "Wait(0)", "Acquire(2)", "Submit(2)", "Present(2)" });
+    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "Wait(0)", "Acquire(2)", "Submit(2)", "Present(2)" });
 }
 
 TEST_CASE("RendererImpl - can start with a hidden window", "[renderer]") {
@@ -305,7 +345,7 @@ TEST_CASE("RendererImpl - can start with a hidden window", "[renderer]") {
 
     renderer.OnFrameBufferResized(Extent2D{ 640, 480 });
     REQUIRE(renderer.Render() == FrameResult::Rendered);
-    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "CreateImage(1)", "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" });
+    REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" });
 }
 
 TEST_CASE("RendererImpl - tries again on the next frame after recreating fails", "[renderer]") {
@@ -315,28 +355,68 @@ TEST_CASE("RendererImpl - tries again on the next frame after recreating fails",
     display.Events.clear();
     renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
 
-    SECTION("the swapchain") {
-        display.FailRecreate = true;
-        REQUIRE(renderer.Render() == FrameResult::Skipped);
-        REQUIRE(renderer.Render() == FrameResult::Skipped);
-        REQUIRE(eventsOf(display) == Events{ "Recreate(300)", "Recreate(300)" });
+    display.FailRecreate = true;
+    REQUIRE(renderer.Render() == FrameResult::Skipped);
+    REQUIRE(renderer.Render() == FrameResult::Skipped);
+    REQUIRE(eventsOf(display) == Events{ "Recreate(300)", "Recreate(300)" });
 
-        display.FailRecreate = false;
+    display.FailRecreate = false;
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(eventsOf(display) == Events{ "Recreate(300)", "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" });
+
+    REQUIRE_FALSE(renderer.DeviceLost());
+}
+
+TEST_CASE("RendererImpl - a frame without its depth image is still presented, and the next one tries again", "[renderer]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
+
+    // From the first frame on, or after a resize, which needs a depth image of another size.
+    const bool resized = GENERATE(true, false);
+    CAPTURE(resized);
+    display.FailCreateImage = !resized;
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    if (resized) {
+        display.ImposedSize = Extent2D{ 300, 200 };
+        renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
         REQUIRE(renderer.Render() == FrameResult::Rendered);
-        REQUIRE(eventsOf(display) == Events{ "Recreate(300)", "DestroyImage(1)", "CreateImage(2)", "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" });
+        display.ImposedSize = {};
+        renderer.OnFrameBufferResized(Extent2D{ 640, 480 });
     }
 
-    SECTION("the depth image") {
-        display.FailCreateImage = true;
-        REQUIRE(renderer.Render() == FrameResult::Skipped);
-        REQUIRE(renderer.Render() == FrameResult::Skipped);
-        REQUIRE(eventsOf(display) == Events{ "Recreate(300)", "DestroyImage(1)", "Recreate(300)" });
+    const u32 framesBefore = resized ? 1 : 0;
+    display.FailCreateImage = true;
+    (void)commandsOf(display);
+    (void)eventsOf(display);
 
-        display.FailCreateImage = false;
-        REQUIRE(renderer.Render() == FrameResult::Rendered);
-        REQUIRE(eventsOf(display) == Events{ "Recreate(300)", "CreateImage(2)", "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" });
+    // More frames than slots, so each slot is affected.
+    for (u32 frame = framesBefore; frame < framesBefore + 4; ++frame) {
+        CAPTURE(frame);
+        const u32 image = frame % 3 + 1;
+
+        REQUIRE(renderer.Render() == FrameResult::Skipped);
+        REQUIRE(renderer.GetStatistics().FrameIndex == frame + 1);
+
+        // The window's image must still become presentable.
+        REQUIRE(commandsOf(display) ==
+                Events{ "Begin",
+                        "Batch(1):" + Transition(image, ImageLayout::Undefined, ImageLayout::Present) + Discard(PipelineStage::ColorAttachmentOutput),
+                        "End" });
+
+        const Events events = eventsOf(display);
+        REQUIRE(events.size() >= 3);
+        REQUIRE(Events(events.end() - 3, events.end()) ==
+                Events{ std::format("Acquire({})", image), std::format("Submit({})", frame + 1), std::format("Present({})", image) });
+        REQUIRE_FALSE(std::ranges::any_of(events, [](const std::string &event) { return event.starts_with("CreateImage"); }));
     }
 
+    display.FailCreateImage = false;
+
+    const u32 frame = framesBefore + 4;
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(commandsOf(display) == triangleCommands({ .Color = frame % 3 + 1, .Depth = framesBefore + 1, .NewDepth = true }));
     REQUIRE_FALSE(renderer.DeviceLost());
 }
 
@@ -403,16 +483,14 @@ TEST_CASE("RendererImpl - without a window, draws every frame into its own image
     {
         RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(headlessInfo(display), shaders) };
         REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
-        REQUIRE(eventsOf(display) == Events{ "CreateImage(1)", "CreateImage(2)" });
+        REQUIRE(eventsOf(display) == Events{ "CreateImage(1)" });
 
         for (u32 frame = 0; frame < 4; ++frame) {
             CAPTURE(frame);
             REQUIRE(renderer.Render() == FrameResult::Rendered);
 
             REQUIRE(display.SubmittedLists == std::vector<usize>(frame + 1, 1));
-            REQUIRE_FALSE(RecordedTriangle::sPresents);
-            REQUIRE(RecordedTriangle::sDepthImage == 1);
-            REQUIRE(RecordedTriangle::sColorImage == 2);
+            REQUIRE(commandsOf(display) == triangleCommands({ .Color = 1, .Depth = 2, .NewDepth = 0 == frame, .Presents = false }));
         }
 
         display.Events.clear();
@@ -423,15 +501,18 @@ TEST_CASE("RendererImpl - without a window, draws every frame into its own image
 }
 
 TEST_CASE("RendererImpl - without a window, creates images of the configured size that can be drawn into and copied", "[renderer]") {
+    const TemporaryDirectory shaders;
     MockDisplay display;
-    RendererImpl<MockBackend> renderer{ headlessInfo(display) };
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(headlessInfo(display), shaders) };
     REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
 
     const Extent3D size{ 640, 480, 1 };
-    const TextureDescriptor depth{ .Extents = size, .Format = Format::D32Float, .Usage = TextureUsage::DepthStencil };
     const TextureDescriptor color{ .Extents = size, .Format = Format::BGRA8Unorm, .Usage = TextureUsage::RenderTarget | TextureUsage::CopySrc };
+    const TextureDescriptor depth{ .Extents = size, .Format = Format::D32Float, .Usage = TextureUsage::DepthStencil };
 
-    REQUIRE(display.CreatedImages == std::vector{ depth, color });
+    REQUIRE(display.CreatedImages == std::vector{ color });
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(display.CreatedImages == std::vector{ color, depth });
 }
 
 TEST_CASE("RendererImpl - without a window, reports a device lost by a submit", "[renderer]") {
@@ -449,10 +530,11 @@ TEST_CASE("RendererImpl - without a window, reports a device lost by a submit", 
 }
 
 TEST_CASE("RendererImpl - keeps exactly one depth image through any number of resizes", "[renderer]") {
+    const TemporaryDirectory shaders;
     MockDisplay display;
 
     {
-        RendererImpl<MockBackend> renderer{ windowedInfo(display) };
+        RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
         REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
         REQUIRE(renderer.Render() == FrameResult::Rendered);
 
@@ -460,53 +542,81 @@ TEST_CASE("RendererImpl - keeps exactly one depth image through any number of re
             renderer.OnFrameBufferResized(Extent2D{ size, size });
             REQUIRE(renderer.Render() == FrameResult::Rendered);
         }
-    }
 
-    const auto idsOf = [&display](std::string_view event) {
-        std::vector<std::string> ids;
+        REQUIRE(argumentsOf(display, "CreateImage") == std::vector<u64>{ 1, 2, 3, 4, 5, 6 });
+        REQUIRE(argumentsOf(display, "DestroyImage").empty());
 
-        for (const std::string &e : display.Events) {
-            if (e.starts_with(event)) ids.push_back(e.substr(event.size()));
+        // The old ones stay for a while in case the size comes back, and then until the GPU has finished with them.
+        for (u32 frame = 0; frame < 12; ++frame) {
+            REQUIRE(renderer.Render() == FrameResult::Rendered);
         }
 
-        return ids;
-    };
+        REQUIRE(argumentsOf(display, "CreateImage").size() == 6);
+        REQUIRE(argumentsOf(display, "DestroyImage") == std::vector<u64>{ 1, 2, 3, 4, 5 });
+    }
 
     // Each one is destroyed exactly once, the last with the renderer.
-    REQUIRE(idsOf("CreateImage") == std::vector<std::string>{ "(1)", "(2)", "(3)", "(4)", "(5)", "(6)" });
-    REQUIRE(idsOf("DestroyImage") == idsOf("CreateImage"));
+    REQUIRE(argumentsOf(display, "DestroyImage") == argumentsOf(display, "CreateImage"));
 }
 
-TEST_CASE("RendererImpl - doesn't start without a depth image", "[renderer]") {
+TEST_CASE("RendererImpl - destroys an old depth image only after waiting for the last frame that used it", "[renderer]") {
+    const TemporaryDirectory shaders;
     MockDisplay display;
-    display.FailCreateImage = true;
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
 
-    RendererImpl<MockBackend> renderer{ windowedInfo(display) };
+    // The third submit is the last that uses image 1.
+    for (u32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(renderer.Render() == FrameResult::Rendered);
+    }
+
+    renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
+
+    for (u32 frame = 0; frame < 15; ++frame) {
+        REQUIRE(renderer.Render() == FrameResult::Rendered);
+    }
+
+    const auto destroyed = std::ranges::find(display.Events, std::string("DestroyImage(1)"));
+    REQUIRE(destroyed != display.Events.end());
+    REQUIRE(std::ranges::contains(display.Events.begin(), destroyed, std::string("Wait(3)")));
+}
+
+TEST_CASE("RendererImpl - without a window, doesn't start without its color image", "[renderer]") {
+    MockDisplay display;
+    display.MaxImages = 0;
+
+    RendererImpl<MockBackend> renderer{ headlessInfo(display) };
     REQUIRE(renderer.InitializeContext() == StatusCode::FailedToCreateVulkanImage);
     REQUIRE(display.Events.empty());
 }
 
-TEST_CASE("RendererImpl - without a window, doesn't start if either image can't be created", "[renderer]") {
+TEST_CASE("RendererImpl - without a window, skips every frame that has no memory for the depth image", "[renderer]") {
+    const TemporaryDirectory shaders;
     MockDisplay display;
+    display.MaxImages = 1;
 
-    SECTION("the first") {
-        display.MaxImages = 0;
-        RendererImpl<MockBackend> renderer{ headlessInfo(display) };
-        REQUIRE(renderer.InitializeContext() == StatusCode::FailedToCreateVulkanImage);
-        REQUIRE(display.Events.empty());
-    }
+    {
+        RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(headlessInfo(display), shaders) };
+        REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+        REQUIRE(eventsOf(display) == Events{ "CreateImage(1)" });
 
-    SECTION("the second, which leaves the first to be destroyed with the renderer") {
-        display.MaxImages = 1;
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CAPTURE(frame);
+            REQUIRE(renderer.Render() == FrameResult::Skipped);
 
-        {
-            RendererImpl<MockBackend> renderer{ headlessInfo(display) };
-            REQUIRE(renderer.InitializeContext() == StatusCode::FailedToCreateVulkanImage);
-            REQUIRE(eventsOf(display) == Events{ "CreateImage(1)" });
+            // The image can still be copied.
+            REQUIRE(commandsOf(display) ==
+                    Events{ "Begin", "Batch(1):" + Transition(1, ImageLayout::Undefined, ImageLayout::TransferSource) + Discard(PipelineStage::Copy), "End" });
         }
 
-        REQUIRE(display.Events == Events{ "DestroyImage(1)" });
+        display.MaxImages = 2;
+        REQUIRE(renderer.Render() == FrameResult::Rendered);
+        REQUIRE(commandsOf(display) == triangleCommands({ .Color = 1, .Depth = 2, .NewDepth = true, .Presents = false }));
+        display.Events.clear();
     }
+
+    std::ranges::sort(display.Events);
+    REQUIRE(display.Events == Events{ "DestroyImage(1)", "DestroyImage(2)" });
 }
 
 TEST_CASE("RendererImpl - builds the triangle's pipeline once, for the images it draws into", "[renderer]") {
@@ -521,7 +631,7 @@ TEST_CASE("RendererImpl - builds the triangle's pipeline once, for the images it
     for (u32 width = 100; width < 104; ++width) {
         renderer.OnFrameBufferResized(Extent2D{ width, 200 });
         REQUIRE(renderer.Render() == FrameResult::Rendered);
-        REQUIRE(RecordedTriangle::sPipeline != 0);
+        REQUIRE(lastPipelineBind(display) == "BindPipeline(3)");
     }
 
     REQUIRE(display.CreatedPipelines.size() == 1);
@@ -584,7 +694,8 @@ TEST_CASE("RendererImpl - never draws with a pipeline for another format, and tr
     REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
     REQUIRE(renderer.Render() == FrameResult::Rendered);
 
-    const u32 firstPipeline = RecordedTriangle::sPipeline;
+    const std::string firstBind = lastPipelineBind(display);
+    REQUIRE(firstBind == "BindPipeline(3)");
     REQUIRE(display.CreatedPipelines.size() == 1);
 
     // As when the window moves to a display with other formats.
@@ -603,7 +714,10 @@ TEST_CASE("RendererImpl - never draws with a pipeline for another format, and tr
     REQUIRE(display.SubmittedLists.size() == 2);
     REQUIRE(display.CreatedPipelines.size() == 2);
     REQUIRE(display.CreatedPipelines.back().RenderTargetLayout.ColorFormats[0] == Format::RGBA8Unorm);
-    REQUIRE(RecordedTriangle::sPipeline != firstPipeline);
+
+    const std::string secondBind = lastPipelineBind(display);
+    REQUIRE_FALSE(secondBind.empty());
+    REQUIRE(secondBind != firstBind);
 }
 
 TEST_CASE("RendererImpl - a window that starts hidden gets its pipeline when it is shown", "[renderer]") {
@@ -621,5 +735,5 @@ TEST_CASE("RendererImpl - a window that starts hidden gets its pipeline when it 
     REQUIRE(renderer.Render() == FrameResult::Rendered);
     REQUIRE(display.CreatedPipelines.size() == 1);
     REQUIRE(display.CreatedPipelines.front().RenderTargetLayout.ColorFormats[0] == Format::BGRA8Unorm);
-    REQUIRE(RecordedTriangle::sPipeline != 0);
+    REQUIRE(lastPipelineBind(display) == "BindPipeline(3)");
 }

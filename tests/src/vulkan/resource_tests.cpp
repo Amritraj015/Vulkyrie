@@ -293,23 +293,51 @@ TEST_CASE("VulkanContext::CreateImage - creates every kind of image and frees it
 
 TEST_CASE("VulkanContext::DestroyImage - gives a depth image's memory back at once", "[gpu][vulkan][vulkanresources]") {
     ResourceTestDevice device;
-    const TextureDescriptor descriptor{ .Extents = Extent3D{ 256, 256, 1 }, .Format = Format::D32Float, .Usage = TextureUsage::DepthStencil };
+    // Large enough for memory of its own.
+    const TextureDescriptor descriptor{ .Extents = Extent3D{ 6144, 6144, 1 }, .Format = Format::D32Float, .Usage = TextureUsage::DepthStencil };
     const i64 before = MemoryTracker::CurrentBytes(MemoryTag::GpuVram);
 
     // As on every resize, so nothing may add up.
     for (u32 i = 0; i < 3; ++i) {
         const std::expected<VulkanImage, StatusCode> image = device.Context().CreateImage("TestImage", descriptor);
         REQUIRE(image.has_value());
-        REQUIRE(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) >= before + 256 * 256 * 4);
+        REQUIRE(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) >= before + 6144 * 6144 * 4);
 
         device.Context().DestroyImage(*image);
         REQUIRE(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) == before);
     }
 }
 
+TEST_CASE("VulkanContext::CreateImage - small images to draw into share memory", "[gpu][vulkan][vulkanresources]") {
+    ResourceTestDevice device;
+    const TextureUsage usage = GENERATE(TextureUsage::DepthStencil, TextureUsage::RenderTarget);
+    const TextureDescriptor descriptor{
+        .Extents = Extent3D{ 64, 64, 1 },
+        .Format = TextureUsage::DepthStencil == usage ? Format::D32Float : Format::RGBA8Unorm,
+        .Usage = usage,
+    };
+
+    const std::expected<VulkanImage, StatusCode> first = device.Context().CreateImage("TestImage", descriptor);
+    REQUIRE(first.has_value());
+    const i64 shared = MemoryTracker::CurrentBytes(MemoryTag::GpuVram);
+
+    // More images, and as many resizes, take nothing more from the GPU.
+    for (u32 i = 0; i < 8; ++i) {
+        const std::expected<VulkanImage, StatusCode> image = device.Context().CreateImage("TestImage", descriptor);
+        REQUIRE(image.has_value());
+        REQUIRE(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) == shared);
+
+        device.Context().DestroyImage(*image);
+        REQUIRE(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) == shared);
+    }
+
+    device.Context().DestroyImage(*first);
+}
+
 TEST_CASE("VulkanContext::CreateImage - frees the image when its view can't be created", "[gpu][vulkan][vulkanresources]") {
     ResourceTestDevice device;
-    const TextureDescriptor descriptor{ .Extents = Extent3D{ 256, 256, 1 }, .Format = Format::D32Float, .Usage = TextureUsage::DepthStencil };
+    // Large enough for memory of its own.
+    const TextureDescriptor descriptor{ .Extents = Extent3D{ 6144, 6144, 1 }, .Format = Format::D32Float, .Usage = TextureUsage::DepthStencil };
     const i64 before = MemoryTracker::CurrentBytes(MemoryTag::GpuVram);
 
     const PFN_vkCreateImageView driver = std::exchange(vkCreateImageView, &failingCreateImageView);

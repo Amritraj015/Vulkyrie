@@ -1,9 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
+import std;
 import tests.support.mock_backend;
 import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.renderer.common.transient_registry;
+import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.barrier_types;
@@ -144,38 +147,107 @@ TEST_CASE("TransientPool - a failed create returns nothing and is tried again", 
     REQUIRE_FALSE(buffer.RequiresDiscard);
 }
 
-TEST_CASE("TransientPool - TrimUnused ages out entries untouched for more than the threshold", "[transientpool]") {
+TEST_CASE("TransientPool - ResetFrame frees what eight frames in a row didn't take", "[transientpool]") {
     Fixture fixture;
 
-    [[maybe_unused]] const auto acquired = fixture.Pool.Acquire(fixture.SomeTexture, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 } });
-    REQUIRE(fixture.Pool.GetStats().ImageCount == 0); // stats are only refreshed by ResetFrame/TrimUnused
+    (void)fixture.Pool.Acquire(fixture.SomeTexture);
+    (void)fixture.Pool.Acquire(fixture.SomeBuffer);
+    REQUIRE(fixture.Pool.GetStats().ImageCount == 0); // Only `ResetFrame` updates the counts.
+
+    // The frames that follow take something else, or nothing at all.
+    const bool takesOther = GENERATE(true, false);
+    CAPTURE(takesOther);
+
+    for (u32 unusedFrames = 0; unusedFrames < 8; ++unusedFrames) {
+        CAPTURE(unusedFrames);
+        fixture.Pool.ResetFrame();
+        REQUIRE(fixture.Pool.GetStats().ImageCount == (takesOther && unusedFrames > 0 ? 2 : 1));
+        REQUIRE(fixture.Pool.GetStats().BufferCount == 1);
+
+        if (takesOther) {
+            (void)fixture.Pool.Acquire(fixture.OtherTexture);
+        }
+    }
+
+    REQUIRE(fixture.Deletion.PendingCount() == 0);
 
     fixture.Pool.ResetFrame();
-    REQUIRE(fixture.Pool.GetStats().ImageCount == 1);
+    REQUIRE(fixture.Pool.GetStats().ImageCount == (takesOther ? 1 : 0));
+    REQUIRE(fixture.Pool.GetStats().BufferCount == 0);
 
-    // Three more frames pass with nobody re-acquiring the entry.
-    fixture.Pool.ResetFrame();
-    fixture.Pool.ResetFrame();
-    fixture.Pool.ResetFrame();
+    // The GPU may still use them, so they only wait for their turn.
+    REQUIRE(fixture.Deletion.PendingCount() == 2);
+    REQUIRE(fixture.Context.DestroyedImages.empty());
 
-    fixture.Pool.TrimUnused(/*unusedFrameThreshold=*/2);
-
-    REQUIRE(fixture.Pool.GetStats().ImageCount == 0);
+    // Whoever needs one again gets a new one.
+    REQUIRE_FALSE(fixture.Pool.Acquire(fixture.SomeTexture).RequiresDiscard);
 }
 
-TEST_CASE("TransientPool - TrimUnused keeps an entry that is still being reacquired", "[transientpool]") {
+TEST_CASE("TransientPool - ResetFrame keeps what is still being taken", "[transientpool]") {
     Fixture fixture;
 
-    [[maybe_unused]] const auto acquired = fixture.Pool.Acquire(fixture.SomeTexture, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 } });
+    // Every frame, and only every eighth frame, which is the longest break that something survives.
+    for (u32 frame = 0; frame < 33; ++frame) {
+        CAPTURE(frame);
+        (void)fixture.Pool.Acquire(fixture.SomeTexture);
+        (void)fixture.Pool.Acquire(fixture.SomeBuffer);
 
-    for (int i = 0; i < 5; ++i) {
+        if (0 == frame % 8) {
+            (void)fixture.Pool.Acquire(fixture.OtherTexture);
+        }
+
         fixture.Pool.ResetFrame();
-        [[maybe_unused]] const auto reacquired = fixture.Pool.Acquire(fixture.SomeTexture, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 } });
-        fixture.Pool.TrimUnused(/*unusedFrameThreshold=*/2);
+        REQUIRE(fixture.Pool.GetStats().ImageCount == 2);
+        REQUIRE(fixture.Pool.GetStats().BufferCount == 1);
+    }
+
+    REQUIRE(fixture.Context.ImagesCreated() == 2);
+    REQUIRE(fixture.Context.BuffersCreated() == 1);
+    REQUIRE(fixture.Deletion.PendingCount() == 0);
+}
+
+TEST_CASE("TransientPool - Taking one resource several times in a frame doesn't hide an unused one", "[transientpool]") {
+    Fixture fixture;
+
+    (void)fixture.Pool.Acquire(fixture.SomeTexture, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 } });
+    (void)fixture.Pool.Acquire(fixture.OtherTexture, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 } });
+
+    // Two uses in each frame, as many as there are images, but both of the same image.
+    for (u32 frame = 0; frame < 9; ++frame) {
+        fixture.Pool.ResetFrame();
+        (void)fixture.Pool.Acquire(fixture.SomeTexture, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 } });
+        (void)fixture.Pool.Acquire(fixture.SomeTexture, TransientRequest{ .Lifetime = { .FirstUse = 2, .LastUse = 3 } });
     }
 
     REQUIRE(fixture.Pool.GetStats().ImageCount == 1);
-    REQUIRE(fixture.Context.ImagesCreated() == 1);
+    REQUIRE(fixture.Context.ImagesCreated() == 2);
+    REQUIRE(fixture.Deletion.PendingCount() == 1);
+}
+
+TEST_CASE("TransientPool - What is left can still be found after something was freed", "[transientpool]") {
+    Fixture fixture;
+    const TransientRequest overlapping{ .Lifetime = { .FirstUse = 0, .LastUse = 5 } };
+
+    // Three of one kind with one of another in the middle, which nobody takes again.
+    const u32 first = fixture.Pool.Acquire(fixture.SomeTexture, overlapping).Image.Id;
+    (void)fixture.Pool.Acquire(fixture.OtherTexture, overlapping);
+    const u32 second = fixture.Pool.Acquire(fixture.SomeTexture, overlapping).Image.Id;
+    const u32 third = fixture.Pool.Acquire(fixture.SomeTexture, overlapping).Image.Id;
+
+    for (u32 frame = 0; frame < 10; ++frame) {
+        CAPTURE(frame);
+        fixture.Pool.ResetFrame();
+
+        std::set<u32> taken;
+        for (u32 i = 0; i < 3; ++i) {
+            taken.insert(fixture.Pool.Acquire(fixture.SomeTexture, overlapping).Image.Id);
+        }
+
+        REQUIRE(taken == std::set<u32>{ first, second, third });
+    }
+
+    REQUIRE(fixture.Pool.GetStats().ImageCount == 3);
+    REQUIRE(fixture.Context.ImagesCreated() == 4);
 }
 
 TEST_CASE("TransientPool - Only a freshly created resource needs no discard", "[transientpool]") {
@@ -318,4 +390,87 @@ TEST_CASE("TransientPool - A user without a usage keeps the one before it", "[tr
             FILLED);
     REQUIRE(fixture.Context.ImagesCreated() == 1);
     REQUIRE(fixture.Context.BuffersCreated() == 1);
+}
+
+TEST_CASE("TransientPool - Failed lasts until the next frame", "[transientpool]") {
+    Fixture fixture;
+    REQUIRE_FALSE(fixture.Pool.Failed());
+
+    (void)fixture.Pool.Acquire(fixture.SomeTexture, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 } });
+    REQUIRE_FALSE(fixture.Pool.Failed());
+
+    fixture.Context.FailResourceCreates = true;
+
+    SECTION("an image") {
+        (void)fixture.Pool.Acquire(fixture.OtherTexture, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 } });
+    }
+
+    SECTION("a buffer") {
+        (void)fixture.Pool.Acquire(fixture.SomeBuffer, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 } });
+    }
+
+    REQUIRE(fixture.Pool.Failed());
+
+    // One that needs no new memory doesn't make up for it.
+    REQUIRE(fixture.Pool.Acquire(fixture.SomeTexture, TransientRequest{ .Lifetime = { .FirstUse = 2, .LastUse = 3 } }).Image.Valid());
+    REQUIRE(fixture.Pool.Failed());
+
+    fixture.Pool.ResetFrame();
+    REQUIRE_FALSE(fixture.Pool.Failed());
+}
+
+TEST_CASE("TransientPool - whoever reuses a resource from a failed frame waits for all earlier work", "[transientpool]") {
+    constexpr ResourceUsage EVERYTHING{ .Stages = PipelineStage::AllCommands, .Access = AccessFlags::MemoryRead | AccessFlags::MemoryWrite };
+
+    Fixture fixture;
+    const TransientRequest early{ .Lifetime = { .FirstUse = 0, .LastUse = 1 }, .FinalUsage = SAMPLED };
+    const TransientRequest late{ .Lifetime = { .FirstUse = 2, .LastUse = 3 }, .FinalUsage = DRAWN_FROM };
+
+    // Two images of one kind and a buffer, all used normally.
+    const TransientRequest overlapping{ .Lifetime = { .FirstUse = 0, .LastUse = 3 }, .FinalUsage = DRAWN_INTO };
+    const u32 taken = fixture.Pool.Acquire(fixture.SomeTexture, early).Image.Id;
+    const u32 spare = fixture.Pool.Acquire(fixture.SomeTexture, overlapping).Image.Id;
+    (void)fixture.Pool.Acquire(fixture.SomeBuffer, early);
+    fixture.Pool.ResetFrame();
+
+    // The next frame takes one of the images before the failure and the buffer after it.
+    const u32 first = fixture.Pool.Acquire(fixture.SomeTexture, overlapping).Image.Id;
+    REQUIRE((first == taken || first == spare));
+    fixture.Context.FailResourceCreates = true;
+    REQUIRE_FALSE(fixture.Pool.Acquire(fixture.OtherTexture, early).Image.Valid());
+    (void)fixture.Pool.Acquire(fixture.SomeBuffer, late);
+    fixture.Context.FailResourceCreates = false;
+    fixture.Pool.ResetFrame();
+
+    // The image that the failed frame didn't take keeps its real last use.
+    for (u32 i = 0; i < 2; ++i) {
+        const auto image = fixture.Pool.Acquire(fixture.SomeTexture, overlapping);
+        REQUIRE(image.RequiresDiscard);
+        REQUIRE(image.LastUsage == (image.Image.Id == first ? EVERYTHING : (image.Image.Id == taken ? SAMPLED : DRAWN_INTO)));
+    }
+
+    REQUIRE(fixture.Pool.Acquire(fixture.SomeBuffer, late).LastUsage == EVERYTHING);
+
+    // Once somebody has used them, everything is normal again.
+    fixture.Pool.ResetFrame();
+    REQUIRE(fixture.Pool.Acquire(fixture.SomeTexture, overlapping).LastUsage == DRAWN_INTO);
+    REQUIRE(fixture.Pool.Acquire(fixture.SomeBuffer, late).LastUsage == DRAWN_FROM);
+}
+
+TEST_CASE("TransientPool - A dropped frame counts as failed", "[transientpool]") {
+    constexpr ResourceUsage EVERYTHING{ .Stages = PipelineStage::AllCommands, .Access = AccessFlags::MemoryRead | AccessFlags::MemoryWrite };
+
+    Fixture fixture;
+    const TransientRequest request{ .Lifetime = { .FirstUse = 0, .LastUse = 1 }, .FinalUsage = SAMPLED };
+
+    (void)fixture.Pool.Acquire(fixture.SomeTexture, request);
+    fixture.Pool.DropFrame();
+    REQUIRE(fixture.Pool.Failed());
+
+    fixture.Pool.ResetFrame();
+    REQUIRE_FALSE(fixture.Pool.Failed());
+    REQUIRE(fixture.Pool.Acquire(fixture.SomeTexture, request).LastUsage == EVERYTHING);
+
+    fixture.Pool.ResetFrame();
+    REQUIRE(fixture.Pool.Acquire(fixture.SomeTexture, request).LastUsage == SAMPLED);
 }

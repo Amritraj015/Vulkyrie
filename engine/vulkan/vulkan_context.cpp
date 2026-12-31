@@ -346,11 +346,6 @@ namespace Vulkyrie {
         VmaAllocationCreateInfo allocationCreateInfo{};
         allocationCreateInfo.usage = VMA_MEMORY_USAGE_AUTO;
 
-        // Only for images that a resize recreates: a GPU may allow as few as 4,096 separate allocations.
-        if (HasFlag(descriptor.Usage, TextureUsage::RenderTarget | TextureUsage::DepthStencil)) {
-            allocationCreateInfo.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
-        }
-
         VE_VK_RETURN_UNEXPECTED_ON_FAILURE(
             vmaCreateImage(mVmaAllocator, &imageCreateInfo, &allocationCreateInfo, &image.ImageHandle, &image.ImageAllocation, nullptr),
             StatusCode::FailedToCreateVulkanImage);

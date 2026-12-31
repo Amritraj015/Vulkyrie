@@ -8,6 +8,7 @@ export module vulkyrie.vulkan.vulkan_renderer:internal.vulkan_command_list;
 
 import std;
 import vulkyrie.core.status_codes;
+import vulkyrie.core.types;
 import vulkyrie.rhi.barrier_types;
 import vulkyrie.core.types.handle;
 import vulkyrie.core.types.static_string;
@@ -61,6 +62,17 @@ namespace Vulkyrie {
         /** @brief Sets the only pixels that the next draws may change.
          * @param rect The area, whose left and top edges must not be negative. */
         void SetScissor(const ScissorRect &rect);
+
+        /** @brief Makes the next draws, or the next compute work, use a pipeline.
+         * @param pipeline The pipeline. For drawing, its formats must match the images of `BeginRendering`. */
+        void BindPipeline(const VulkanPipeline &pipeline);
+
+        /** @brief Draws with the bound pipeline. Only between `BeginRendering` and `EndRendering`.
+         * @param vertexCount How many vertices to draw, per instance.
+         * @param instanceCount How many instances to draw.
+         * @param firstVertex The number of the first vertex.
+         * @param firstInstance The number of the first instance. */
+        void Draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance);
 
         /** @brief Emits one pass's barriers as `vkCmdPipelineBarrier2`.
          * @param imageBarriers One per image, for the whole image. If `Before.Layout` is `Undefined`, its old contents are lost.

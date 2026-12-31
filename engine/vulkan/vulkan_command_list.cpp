@@ -172,6 +172,15 @@ namespace Vulkyrie {
         vkCmdSetScissor(mVkCommandBufferHandle, 0, 1, &scissor);
     }
 
+    void VulkanCommandList::BindPipeline(const VulkanPipeline &pipeline) {
+        vkCmdBindPipeline(
+            mVkCommandBufferHandle, pipeline.IsCompute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.PipelineHandle);
+    }
+
+    void VulkanCommandList::Draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) {
+        vkCmdDraw(mVkCommandBufferHandle, vertexCount, instanceCount, firstVertex, firstInstance);
+    }
+
     void VulkanCommandList::EmitBarriers(ImageBarriers imageBarriers, BufferBarriers bufferBarriers) {
         std::array<VkImageMemoryBarrier2, kMaxBarriersPerCall> images;
         std::array<VkBufferMemoryBarrier2, kMaxBarriersPerCall> buffers;
