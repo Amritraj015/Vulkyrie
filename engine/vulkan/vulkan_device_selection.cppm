@@ -91,4 +91,9 @@ namespace Vulkyrie {
     [[nodiscard]] std::expected<SelectedDevice, StatusCode>
     SelectPhysicalDevice(VkInstance instance, VkSurfaceKHR surface, const DeviceRequirements &requirements, std::string_view nameFilter);
 
+    /** @brief Returns whether a tool that reads labels in command lists is attached, such as RenderDoc or the validation layer.
+     * @param device The device.
+     * @returns True also if the driver can't tell. */
+    [[nodiscard]] bool HasLabelReader(VkPhysicalDevice device);
+
 } // namespace Vulkyrie

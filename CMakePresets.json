@@ -15,7 +15,16 @@
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-        "VE_LOG_LEVEL": "1"
+        "VE_LOG_LEVEL": "1",
+        "VE_PROFILING": "0"
+      }
+    },
+    {
+      "name": "base-release-profiling",
+      "hidden": true,
+      "inherits": "base-release",
+      "cacheVariables": {
+        "VE_PROFILING": "1"
       }
     },
     {
@@ -27,7 +36,8 @@
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-        "VE_LOG_LEVEL": "5"
+        "VE_LOG_LEVEL": "5",
+        "VE_PROFILING": "1"
       }
     },
     {
@@ -254,6 +264,131 @@
       "name": "msvc-benchmarks-release",
       "displayName": "(MSVC) - Benchmarks (Release)",
       "inherits": ["base-release", "toolchain-msvc", "target-benchmarks"]
+    },
+    {
+      "name": "all-release-profiling",
+      "displayName": "All Targets (Release, Profiling)",
+      "inherits": ["base-release-profiling", "target-all"]
+    },
+    {
+      "name": "examples-release-profiling",
+      "displayName": "Examples (Release, Profiling)",
+      "inherits": ["base-release-profiling", "target-examples"]
+    },
+    {
+      "name": "cli-release-profiling",
+      "displayName": "CLI (Release, Profiling)",
+      "inherits": ["base-release-profiling", "target-cli"]
+    },
+    {
+      "name": "tests-release-profiling",
+      "displayName": "Tests (Release, Profiling)",
+      "inherits": ["base-release-profiling", "target-tests"]
+    },
+    {
+      "name": "benchmarks-release-profiling",
+      "displayName": "Benchmarks (Release, Profiling)",
+      "inherits": ["base-release-profiling", "target-benchmarks"]
+    },
+    {
+      "name": "gcc-all-release-profiling",
+      "displayName": "(GCC) - All Targets (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-gcc", "target-all"]
+    },
+    {
+      "name": "gcc-examples-release-profiling",
+      "displayName": "(GCC) - Examples (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-gcc", "target-examples"]
+    },
+    {
+      "name": "gcc-cli-release-profiling",
+      "displayName": "(GCC) - CLI (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-gcc", "target-cli"]
+    },
+    {
+      "name": "gcc-tests-release-profiling",
+      "displayName": "(GCC) - Tests (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-gcc", "target-tests"]
+    },
+    {
+      "name": "gcc-benchmarks-release-profiling",
+      "displayName": "(GCC) - Benchmarks (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-gcc", "target-benchmarks"]
+    },
+    {
+      "name": "gcc-all-release-profiling-win",
+      "displayName": "(GCC) - All Targets (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-gcc-win", "target-all"]
+    },
+    {
+      "name": "gcc-examples-release-profiling-win",
+      "displayName": "(GCC) - Examples (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-gcc-win", "target-examples"]
+    },
+    {
+      "name": "gcc-cli-release-profiling-win",
+      "displayName": "(GCC) - CLI (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-gcc-win", "target-cli"]
+    },
+    {
+      "name": "gcc-tests-release-profiling-win",
+      "displayName": "(GCC) - Tests (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-gcc-win", "target-tests"]
+    },
+    {
+      "name": "gcc-benchmarks-release-profiling-win",
+      "displayName": "(GCC) - Benchmarks (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-gcc-win", "target-benchmarks"]
+    },
+    {
+      "name": "clang-all-release-profiling",
+      "displayName": "(Clang) - All Targets (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-clang", "target-all"]
+    },
+    {
+      "name": "clang-examples-release-profiling",
+      "displayName": "(Clang) - Examples (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-clang", "target-examples"]
+    },
+    {
+      "name": "clang-cli-release-profiling",
+      "displayName": "(Clang) - CLI (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-clang", "target-cli"]
+    },
+    {
+      "name": "clang-tests-release-profiling",
+      "displayName": "(Clang) - Tests (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-clang", "target-tests"]
+    },
+    {
+      "name": "clang-benchmarks-release-profiling",
+      "displayName": "(Clang) - Benchmarks (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-clang", "target-benchmarks"]
+    },
+    {
+      "name": "msvc-all-release-profiling",
+      "displayName": "(MSVC) - All Targets (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-msvc", "target-all"]
+    },
+    {
+      "name": "msvc-examples-release-profiling",
+      "displayName": "(MSVC) - Examples (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-msvc", "target-examples"]
+    },
+    {
+      "name": "msvc-cli-release-profiling",
+      "displayName": "(MSVC) - CLI (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-msvc", "target-cli"]
+    },
+    {
+      "name": "msvc-tests-release-profiling",
+      "displayName": "(MSVC) - Tests (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-msvc", "target-tests"]
+    },
+    {
+      "name": "msvc-benchmarks-release-profiling",
+      "displayName": "(MSVC) - Benchmarks (Release, Profiling)",
+      "inherits": ["base-release-profiling", "toolchain-msvc", "target-benchmarks"]
     },
     {
       "name": "all-debug",
@@ -628,6 +763,121 @@
     {
       "name": "msvc-benchmarks-release",
       "configurePreset": "msvc-benchmarks-release",
+      "inherits": "windows-build"
+    },
+    {
+      "name": "all-release-profiling",
+      "configurePreset": "all-release-profiling"
+    },
+    {
+      "name": "examples-release-profiling",
+      "configurePreset": "examples-release-profiling"
+    },
+    {
+      "name": "cli-release-profiling",
+      "configurePreset": "cli-release-profiling"
+    },
+    {
+      "name": "tests-release-profiling",
+      "configurePreset": "tests-release-profiling"
+    },
+    {
+      "name": "benchmarks-release-profiling",
+      "configurePreset": "benchmarks-release-profiling"
+    },
+    {
+      "name": "gcc-all-release-profiling",
+      "configurePreset": "gcc-all-release-profiling",
+      "inherits": "unix-build"
+    },
+    {
+      "name": "gcc-examples-release-profiling",
+      "configurePreset": "gcc-examples-release-profiling",
+      "inherits": "unix-build"
+    },
+    {
+      "name": "gcc-cli-release-profiling",
+      "configurePreset": "gcc-cli-release-profiling",
+      "inherits": "unix-build"
+    },
+    {
+      "name": "gcc-tests-release-profiling",
+      "configurePreset": "gcc-tests-release-profiling",
+      "inherits": "unix-build"
+    },
+    {
+      "name": "gcc-benchmarks-release-profiling",
+      "configurePreset": "gcc-benchmarks-release-profiling",
+      "inherits": "unix-build"
+    },
+    {
+      "name": "gcc-all-release-profiling-win",
+      "configurePreset": "gcc-all-release-profiling-win",
+      "inherits": "windows-build"
+    },
+    {
+      "name": "gcc-examples-release-profiling-win",
+      "configurePreset": "gcc-examples-release-profiling-win",
+      "inherits": "windows-build"
+    },
+    {
+      "name": "gcc-cli-release-profiling-win",
+      "configurePreset": "gcc-cli-release-profiling-win",
+      "inherits": "windows-build"
+    },
+    {
+      "name": "gcc-tests-release-profiling-win",
+      "configurePreset": "gcc-tests-release-profiling-win",
+      "inherits": "windows-build"
+    },
+    {
+      "name": "gcc-benchmarks-release-profiling-win",
+      "configurePreset": "gcc-benchmarks-release-profiling-win",
+      "inherits": "windows-build"
+    },
+    {
+      "name": "clang-all-release-profiling",
+      "configurePreset": "clang-all-release-profiling"
+    },
+    {
+      "name": "clang-examples-release-profiling",
+      "configurePreset": "clang-examples-release-profiling"
+    },
+    {
+      "name": "clang-cli-release-profiling",
+      "configurePreset": "clang-cli-release-profiling"
+    },
+    {
+      "name": "clang-tests-release-profiling",
+      "configurePreset": "clang-tests-release-profiling"
+    },
+    {
+      "name": "clang-benchmarks-release-profiling",
+      "configurePreset": "clang-benchmarks-release-profiling"
+    },
+    {
+      "name": "msvc-all-release-profiling",
+      "configurePreset": "msvc-all-release-profiling",
+      "inherits": "windows-build"
+    },
+    {
+      "name": "msvc-examples-release-profiling",
+      "configurePreset": "msvc-examples-release-profiling",
+      "inherits": "windows-build"
+    },
+    {
+      "name": "msvc-cli-release-profiling",
+      "configurePreset": "msvc-cli-release-profiling",
+      "inherits": "windows-build"
+    },
+    {
+      "name": "msvc-tests-release-profiling",
+      "configurePreset": "msvc-tests-release-profiling",
+      "inherits": "windows-build"
+    },
+    {
+      "name": "msvc-benchmarks-release-profiling",
+      "configurePreset": "msvc-benchmarks-release-profiling",
       "inherits": "windows-build"
     }
   ]

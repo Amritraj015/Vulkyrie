@@ -41,7 +41,7 @@ namespace {
      * @returns The accumulated result, which the caller must consume.
      */
     [[nodiscard]] u64 ParallelWorkload(u32 grainSize) {
-        std::atomic<u64> accumulator{ 0 };
+        alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> accumulator{ 0 };
 
         ParallelForRange(kItems, grainSize, [&accumulator](u32 /*chunkIndex*/, u32 begin, u32 end) {
             u64 local = 0;

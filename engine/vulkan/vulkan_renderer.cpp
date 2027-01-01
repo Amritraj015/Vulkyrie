@@ -10,6 +10,7 @@ import vulkyrie.rhi.backend_concepts;
 import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.common.frame_context;
+import vulkyrie.renderer.common.pass_timer;
 import vulkyrie.renderer.common.pipeline_cache;
 import vulkyrie.renderer.common.shader_module_cache;
 import vulkyrie.renderer.common.transient_pool;
@@ -39,6 +40,10 @@ namespace Vulkyrie {
     template class PipelineCache<VulkanBackend>;
     template class ShaderModuleCache<VulkanBackend>;
     template class RendererImpl<VulkanBackend>;
+
+#if VE_PROFILING
+    template class PassTimer<VulkanBackend>;
+#endif
 
     Scope<Renderer> CreateVulkanRenderer(const DeviceCreationInfo &info) {
         return CreateScope<RendererImpl<VulkanBackend>>(info);

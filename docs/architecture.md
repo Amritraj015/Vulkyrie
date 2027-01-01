@@ -1,9 +1,9 @@
 # Engine architecture
 
 How the engine is divided into libraries, the rules that keep that division sound, and where each kind of code goes.
-This document covers structure only. The job system and the frame graph describe their behavior in their own
-documents: [`jobs/job_system.md`](jobs/job_system.md) and
-[`renderer/frame_graph/frame_graph.md`](renderer/frame_graph/frame_graph.md).
+This document covers structure only. The job system, the frame graph and the profiler describe their behavior in their
+own documents: [`jobs/job_system.md`](jobs/job_system.md),
+[`renderer/frame_graph/frame_graph.md`](renderer/frame_graph/frame_graph.md) and [`core/profiler.md`](core/profiler.md).
 
 ## Libraries
 
@@ -149,8 +149,12 @@ graph BT
   Write `import glm;` and never include a glm header: a file that includes glm while importing a module that also
   does merges the two copies, which costs 15–30 s per file.
 - **The global definitions** are PUBLIC on `Vulkyrie::Core`, so every engine file and every consumer compiles with
-  the same set: `VE_EXPORTS`, `VE_DEBUG` (Debug builds) and `VE_LOG_LEVEL`, plus `/Zc:preprocessor /EHsc` on MSVC. They
-  must stay global: they change code in public modules, so all files have to agree on them.
+  the same set: `VE_EXPORTS`, `VE_DEBUG` (Debug builds), `VE_LOG_LEVEL` and `VE_PROFILING`, plus
+  `/Zc:preprocessor /EHsc` on MSVC. They must stay global: they change code in public modules, so all files have to agree
+  on them.
+- **A compiler option that every file needs goes on `glm_module`,** PUBLIC, and reaches the rest through core, as
+  `-fno-assume-sane-operators-new-delete` does on GCC. If only core had it, CMake would compile glm's module once more
+  for core, with the engine's warnings, which glm doesn't pass.
 
 ## The renderer seam
 
@@ -216,7 +220,7 @@ template over a backend trait struct, checked by the `RendererBackend` concept (
 2. `MemorySystem::Initialize` sets up memory reporting. Allocations are attributed to their tags before this, from
    static storage.
 3. `JobSystem::Initialize` starts the workers. It comes after the memory system so the job pools are tracked.
-4. `Engine::Run(arguments)` runs the app inside a profiling session.
+4. `Engine::Run(arguments)` runs the app.
 5. `JobSystem::Shutdown` joins the workers before the memory report, so no counter is read mid-flight.
 6. `MemorySystem::Shutdown` prints the per-subsystem memory report.
 

@@ -13,7 +13,7 @@ The sandbox can show the same overlay.
 |---|---|
 | Add | `engine/ui/` (`CMakeLists.txt`, `ui_context.{cppm,cpp}`, `ui_overlay.{cppm,cpp}`, `imgui_input.{cppm,cpp}`, private), `engine/ui.cppm`, `engine/renderer/ui_draw_data.cppm`, `engine/renderer/passes/ui_pass.cppm`, `engine/renderer/shaders/ui.slang`, `engine/renderer/renderer_types.cppm` and `engine/renderer/common/handle_pool.cppm` (described in [phase 6, step 1](06-renderer-api-and-meshes.md#1-handlepool)) |
 | Change | `engine/application/{engine,layer}.*`, `engine/platform/input/`, `editor/src/vulkyrie_layer_ui.*`, `editor/CMakeLists.txt`, `examples/sandbox/`, `vcpkg.json`, `engine/vulkyrie.cppm`, `docs/architecture.md` |
-| Delete | `examples/sandbox/src/frame_times_layer.cppm`: the overlay replaces phase 3's table |
+| Delete | `examples/sandbox/src/frame_times_layer.cppm`: the overlay replaces phase 3's table, and takes over its key F4, which saves a timeline |
 
 ## Steps
 
@@ -95,19 +95,25 @@ totals to `RendererStatistics`.
 
 ### 8. The overlay
 
-`UIOverlay::Draw(const RendererStatistics &)`: frame times, GPU time per pass, CPU time in record and compile, draws,
-pipeline binds, barriers, GPU memory, upload ring peak. F3 toggles it, and with it `Renderer::SetProfiling`, because
-times are measured only while somebody looks. It reads [the statistics](../api-design.md#statistics) only, so it works
-in any app.
+`UIOverlay::Draw(const RendererStatistics &)`: frame times, the CPU's and the GPU's time for every row of the profiler,
+draws, pipeline binds, barriers, GPU memory, upload ring peak. F3 toggles it, and with it `Profiler::SetEnabled`,
+because times are measured only while somebody looks. F4 starts a timeline, and saves it when pressed again. The overlay
+reads only [the statistics](../api-design.md#statistics) and [the profiler](../api-design.md#profiler), so it works in
+any app, and physics, animation and the game appear in it by themselves.
 
 - **Frame times:** a graph of the last 1,000 frames for the CPU and the GPU, with a line at the target. That's three
   seconds at 300 FPS; a shorter graph is gone before you can read it. It starts empty each time the overlay opens.
   Beside it, the time 99 of 100 frames stay under, and the worst. The line is at 3.33 ms in Release and 16.7 ms in
   Debug.
 - Show the FPS that the slowest 1 in 100 gives, not the average.
-- **Summarise the times four times a second, not every frame.** Each summary goes through 1,000 values, for the frame
-  and for every pass, which is slow in a Debug build. Nobody can read numbers that change 300 times a second anyway.
-- **The overlay costs time itself.** Its pass is in the list like any other. Close it for a speed check.
+- **Gather the times once in 150 frames.** `Profiler::Rows()` and the summaries go through the last 1,000 frames. For 100
+  rows that takes 0.37 ms, and 6 ms in Debug, and the frame that gathers is longer by that. If more than one frame in
+  100 did, the time that 99 of 100 frames stay under would show the gathering. 150 frames are half a second at 300 FPS,
+  and 2.5 seconds at 60. Nobody can read numbers that change much faster anyway.
+- **The overlay costs time itself.** Its pass is in the list like any other. Put a `VE_PROFILE_SCOPE` around the code
+  that gathers and draws, so that it has a row too. Close the overlay for a speed check.
+- **If `VE_PROFILING` is 0, as in a normal Release build, show only the statistics,** and let F4 do nothing. `Profiler`
+  doesn't exist then, so put everything that uses it into `#if VE_PROFILING`.
 
 ## Common mistakes
 

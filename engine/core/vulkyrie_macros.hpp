@@ -184,39 +184,29 @@
 // Profiling
 // -------------------------------------------------------------------------------------------------------------------
 
-#define VLKY_PROFILE 0
-#if VLKY_PROFILE
-// Resolve which function signature macro will be used. Note that this only
-// is resolved when the (pre)compiler starts, so the syntax highlighting
-// could mark the wrong one in your editor!
-#if defined(__GNUC__) || (defined(__MWERKS__) && (__MWERKS__ >= 0x3000)) || (defined(__ICC) && (__ICC >= 600)) || defined(__ghs__)
-#define VLKY_FUNC_SIG __PRETTY_FUNCTION__
-#elif defined(__DMC__) && (__DMC__ >= 0x810)
-#define VLKY_FUNC_SIG __PRETTY_FUNCTION__
-#elif (defined(__FUNCSIG__) || (_MSC_VER))
-#define VLKY_FUNC_SIG __FUNCSIG__
-#elif (defined(__INTEL_COMPILER) && (__INTEL_COMPILER >= 600)) || (defined(__IBMCPP__) && (__IBMCPP__ >= 500))
-#define VLKY_FUNC_SIG __FUNCTION__
-#elif defined(__BORLANDC__) && (__BORLANDC__ >= 0x550)
-#define VLKY_FUNC_SIG __FUNC__
-#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901)
-#define VLKY_FUNC_SIG __func__
-#elif defined(__cplusplus) && (__cplusplus >= 201103)
-#define VLKY_FUNC_SIG __func__
+// VE_PROFILING says whether the profiler is in the build. CMake sets it for every file: 1 in Debug presets, 0 in Release presets, and 1 in those
+// named release-profiling. If it's 1, `Profiler::SetEnabled` turns the profiler on and off. If it's 0, none of its code is there: these macros are
+// empty, and `Profiler` doesn't exist, so a line that uses it directly needs an #if around it.
+//
+// VE_PROFILE_SCOPE("Physics - Broadphase") measures the time from here to the end of the block, if the profiler is on.
+// VE_PROFILE_WAIT("Renderer - Wait for the GPU") does the same for a block that only waits. If the main thread does, the
+// profiler doesn't count that time as work.
+//
+// The name must be a string literal. Every scope with that name, on any thread, adds to the same row.
+//
+// VE_PROFILE_END_FRAME() ends a frame, and VE_PROFILE_SKIP_FRAME() one that wasn't drawn. `Engine` does that for every app.
+#if VE_PROFILING
+#define VE_PROFILE_CONCAT(a, b) a##b
+#define VE_PROFILE_LINE(line, ...) const ::Vulkyrie::ProfileScope VE_PROFILE_CONCAT(veProfileScope, line)(__VA_ARGS__)
+#define VE_PROFILE_SCOPE(name) VE_PROFILE_LINE(__LINE__, name)
+#define VE_PROFILE_WAIT(name) VE_PROFILE_LINE(__LINE__, name, true)
+#define VE_PROFILE_END_FRAME() ::Vulkyrie::Profiler::EndFrame()
+#define VE_PROFILE_SKIP_FRAME() ::Vulkyrie::Profiler::SkipFrame()
 #else
-#define VLKY_FUNC_SIG "VLKY_FUNC_SIG unknown!"
-#endif
-
-#define VLKY_PROFILE_BEGIN_SESSION(name, filepath) ::Vulkyrie::Profiler::GetSingleton().BeginSession(name, filepath)
-#define VLKY_PROFILE_END_SESSION() ::Vulkyrie::Profiler::GetSingleton().EndSession()
-#define VLKY_PROFILE_SCOPE_LINE(name, line) ::Vulkyrie::Timer timer##line(name)
-#define VLKY_PROFILE_SCOPE(name) VLKY_PROFILE_SCOPE_LINE(name, __LINE__)
-#define VLKY_PROFILE_FUNCTION() VLKY_PROFILE_SCOPE(VLKY_FUNC_SIG)
-#else
-#define VLKY_PROFILE_BEGIN_SESSION(name, filepath)
-#define VLKY_PROFILE_END_SESSION()
-#define VLKY_PROFILE_SCOPE(name)
-#define VLKY_PROFILE_FUNCTION()
+#define VE_PROFILE_SCOPE(name)
+#define VE_PROFILE_WAIT(name)
+#define VE_PROFILE_END_FRAME()
+#define VE_PROFILE_SKIP_FRAME()
 #endif
 
 // -------------------------------------------------------------------------------------------------------------------

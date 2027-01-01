@@ -40,8 +40,9 @@ build/<preset>/tests/tests "[physics]"       # by tag, or by name: "Test case na
 ```
 
 - **Presets** are `[<compiler>-]<target-set>-<config>`: compiler `clang-`, `gcc-`, `msvc-` or none (system default);
-  target set `all`, `examples`, `cli`, `tests` or `benchmarks`; config `debug` or `release`. Use **`clang-all-debug`**
-  unless told otherwise. Clang 23 and GCC 16 are verified; the MSVC and MinGW (`-win`) presets have never been built.
+  target set `all`, `examples`, `cli`, `tests` or `benchmarks`; config `debug`, `release` or `release-profiling`.
+  Only `release` leaves the profiler out (`VE_PROFILING` is 0). Use **`clang-all-debug`** unless told otherwise. Clang 23
+  and GCC 16 are verified; the MSVC and MinGW (`-win`) presets have never been built.
 - **Commands:** `/build`, `/test` and `/format-check` for one step, `/verify` before calling engine work done, and
   `/compare-benchmarks` when a change might affect speed.
 - **Warnings fail the build:** `-Wall -Wextra -Wconversion -Wsign-conversion -Wpedantic -Werror`.

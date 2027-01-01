@@ -222,7 +222,8 @@ namespace Vulkyrie {
             return mHasPresentFences;
         }
 
-        /** @brief Names a GPU object for tools such as RenderDoc and for validation messages, whether or not validation is on.
+        /** @brief Names a GPU object for tools such as RenderDoc and for validation messages. Does nothing if both
+         * `DeviceCreationInfo::EnableDebugNames` and validation are off.
          *
          * The driver allocates a copy of the name, so call it when creating the object, not every frame.
          * @param name The name to show, in UTF-8. Only its first 255 bytes are kept.

@@ -315,7 +315,7 @@ namespace Vulkyrie {
                 ImportState State{};
             };
 
-            /** @brief Appends a resource version node and links it to the previous version of the same entry. */
+            /** @brief Appends a resource version node, which becomes the entry's newest. */
             [[nodiscard]] FrameGraphResourceID createResourceNode(StaticString name, FrameGraphResourceEntryID entryID, FrameGraphPassID producer);
 
             /** @brief Records a read, merging into an existing access if the pass already reads the resource.
@@ -380,10 +380,6 @@ namespace Vulkyrie {
             /** @brief Every import of this frame. */
             std::vector<Import> mImports;
 
-            /** @brief For each ResourceNode version, the index of the ResourceNode holding the next version of the same entry,
-             * or an invalid id. Lets `Compile` derive write-after-read edges without a per-entry search. */
-            std::vector<FrameGraphResourceID> mNextVersion;
-
             /** @brief What each pass materializes, as the range `PassNode::mCreateBegin` names. */
             std::vector<FrameGraphResourceID> mCreates;
 
@@ -400,15 +396,6 @@ namespace Vulkyrie {
             /** @brief The surviving passes in the order they run, as indices into `mPassNodes`. */
             std::vector<u32> mExecutionOrder;
 
-            /** @brief Ordering: predecessors each pass is still waiting on. */
-            std::vector<u32> mInDegrees;
-
-            /** @brief Ordering: min-heap of passes whose predecessors have all been placed. */
-            std::vector<u32> mReadyPasses;
-
-            /** @brief Ordering: `(predecessor, successor)` pairs, sorted so `equal_range` finds a pass's successors. */
-            std::vector<std::pair<u32, u32>> mEdges;
-
             /** @brief Culling: resource versions found to have no consumers, whose producers are still to be walked. */
             std::vector<FrameGraphResourceID> mCullWorklist;
 
@@ -419,8 +406,8 @@ namespace Vulkyrie {
             /** @brief Barriers: the entries the current pass uses and everything it does with each, one element per entry. */
             std::vector<std::pair<u32, ResourceUsage>> mPassUsages;
 
-            /** @brief The newest version node of each entry, indexed by entry. Links versions as they are declared,
-             * and is what makes a stale handle a mismatch rather than a search. */
+            /** @brief The newest version node of each entry, indexed by entry. Makes a stale handle a mismatch rather than a search, and with
+             * that keeps the order of adding valid; see `buildExecutionOrder`. */
             std::vector<FrameGraphResourceID> mLatestVersionOfEntry;
 
             /** @brief Aliasing: the transients being packed, grouped by memory type then largest first. */

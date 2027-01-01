@@ -14,26 +14,37 @@ presets turn them on.
 cmake --preset clang-benchmarks-release
 cmake --build --preset clang-benchmarks-release
 
-build/clang-benchmarks-release/benchmarks/benchmarks              # everything (~30 s)
+build/clang-benchmarks-release/benchmarks/benchmarks              # everything (~70 s)
 build/clang-benchmarks-release/benchmarks/benchmarks "[jobs]"     # one subsystem
 build/clang-benchmarks-release/benchmarks/benchmarks "[scaling]"  # only the worker-count sweeps
+build/clang-benchmarks-release/benchmarks/benchmarks "[vulkan]"   # whole frames on the GPU, see below
 build/clang-benchmarks-release/benchmarks/benchmarks --list-tests
 build/clang-benchmarks-release/benchmarks/benchmarks "[framegraph-large]"  # opt-in, see below
 ```
 
 A few cases are tagged `[.]`, which is Catch2's *hidden* marker: they are skipped by a bare run and
 by a subsystem filter, and only run when their own tag is named explicitly. `[framegraph-large]` is
-one — it compiles graphs of 200 to 600 passes to show how the compile stages grow, and takes ~6 s,
-taking a full run to ~36 s. Reach for it when changing the frame graph's compile stages; leave it
-out when the question is just whether something regressed.
+one — it compiles graphs of 200 to 600 passes to show how the compile stages grow, and takes ~14 s.
+Reach for it when changing the frame graph's compile stages; leave it out when the question is just
+whether something regressed.
 
 Hide any new case the same way if it is slow and narrow rather than part of the routine picture, and
 note that what makes a run slow is mostly the *number* of `BENCHMARK` rows, not how fast each one
 is: Catch2 spends a fixed warm-up and clock-estimation budget per row, so a dozen rows measuring a
 20 µs operation still cost seconds.
 
+`[vulkan]` draws frames without a window. It prints the median, the time that 99 of 100 frames stay under,
+and the worst, for the CPU and for the GPU, because the engine's speed target is about the slow frames and
+not the average. It is skipped on a machine without a Vulkan driver.
+
+**To see what measuring costs, build `clang-benchmarks-release-profiling`,** because the other Release
+presets leave the profiler out. There, `[vulkan]` draws every frame with the profiler off and on in turn,
+and `[profiler]` measures the profiler itself.
+
 **Always measure a Release build.** A Debug number describes the unoptimized build, not the design,
 and the sweeps take minutes instead of seconds. `all-debug` builds this target only so it cannot rot.
+The exceptions are `[vulkan]` and `[profiler]`: the engine has a speed target for Debug builds too, and
+these show whether a change keeps it.
 
 Useful Catch2 flags: `--benchmark-samples N` (default 100 — lower it while iterating),
 `--benchmark-warmup-time MS`, and `--reporter xml` for machine-readable output. Engine log lines are
@@ -96,6 +107,10 @@ TEST_CASE("Broadphase insertion", "[physics]") {
 - **Compare against a baseline in the same file.** A number in isolation is noise; `687 us serial
   vs 63 us at 15 workers` is a result. The `[scaling]` cases always include a `synchronous` row.
 - **Keep setup out of the measured region** with `BENCHMARK_ADVANCED` + `Chronometer::measure`.
+- **Align a variable that several threads change:** `alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> sink{ 0 };`.
+  Otherwise the row also measures what lies next to it on the stack, and that depends on the length of the
+  program's path: `Run + Wait, 1024 empty jobs` took 191 to 259 µs for the same program. Even with it, rows that use
+  many threads differ by up to 8%, so give two programs paths of the same length before comparing them.
 - **Never measure an idempotent operation by repeating it.** Anything that latches —
   `FrameGraph::Compile` guarding on `_compiled`, a cache that fills on first use — does the work once
   and early-returns on every later call, so the mean reported is a predicted branch. This is silent:

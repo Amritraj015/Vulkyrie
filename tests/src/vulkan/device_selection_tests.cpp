@@ -8,10 +8,12 @@ module;
 module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
+import tests.vulkan.function_override;
 import vulkyrie.core.types;
 import vulkyrie.rhi.capabilities;
 
 using namespace Vulkyrie;
+using Vulkyrie::Tests::FunctionOverride;
 
 namespace {
 
@@ -39,6 +41,29 @@ namespace {
     constexpr VkQueueFlags kGraphics = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
     constexpr VkQueueFlags kCompute = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
     constexpr VkQueueFlags kTransfer = VK_QUEUE_TRANSFER_BIT;
+
+    /** @brief What the driver answers when it's asked for the tools that are attached: the purposes of each, or an error. */
+    struct FakeTools final {
+        static inline std::vector<VkToolPurposeFlags> sPurposes{};
+
+        /** @brief What the call that only counts returns, and the one that fills in the tools. */
+        static inline VkResult sCountResult{ VK_SUCCESS };
+        static inline VkResult sFillResult{ VK_SUCCESS };
+
+        static VKAPI_ATTR VkResult VKAPI_CALL Get(VkPhysicalDevice, u32 *count, VkPhysicalDeviceToolProperties *tools) {
+            if (nullptr == tools) {
+                *count = static_cast<u32>(sPurposes.size());
+                return sCountResult;
+            }
+
+            for (u32 i = 0; i < *count; ++i) {
+                // A driver may ignore a structure without its type.
+                if (VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TOOL_PROPERTIES == tools[i].sType && nullptr == tools[i].pNext) tools[i].purposes = sPurposes[i];
+            }
+
+            return sFillResult;
+        }
+    };
 
     // Written out rather than built from RequiredDeviceFeatures(), so a wrong row in that table fails a test.
     struct FeatureCase final {
@@ -72,6 +97,11 @@ namespace {
         FeatureCase{ "bufferDeviceAddress",
                      [](VulkanDeviceCapabilities &c) { c.Features.BufferDeviceAddress = false; },
                      [](const DeviceFeatureChain &c) { return c.Vulkan12.bufferDeviceAddress; } },
+#if VE_PROFILING
+        FeatureCase{ "hostQueryReset",
+                     [](VulkanDeviceCapabilities &c) { c.Features.HostQueryReset = false; },
+                     [](const DeviceFeatureChain &c) { return c.Vulkan12.hostQueryReset; } },
+#endif
         FeatureCase{ "timelineSemaphore",
                      [](VulkanDeviceCapabilities &c) { c.Features.TimelineSemaphore = false; },
                      [](const DeviceFeatureChain &c) { return c.Vulkan12.timelineSemaphore; } },
@@ -101,6 +131,7 @@ namespace {
         caps.Features.ImageCubeArray = true;
         caps.Features.ShaderDrawParameters = true;
         caps.Features.BufferDeviceAddress = true;
+        caps.Features.HostQueryReset = true;
         caps.Features.TimelineSemaphore = true;
         caps.Features.Synchronization2 = true;
         caps.Features.DynamicRendering = true;
@@ -409,4 +440,33 @@ TEST_CASE("ChooseDevice - a name filter doesn't excuse missing requirements", "[
     devices[1].Features.DynamicRendering = false;
 
     REQUIRE(ChooseDevice(devices, {}, "llvmpipe") == std::nullopt);
+}
+
+TEST_CASE("HasLabelReader - needs a tool that says it reads labels", "[vulkan][deviceselection][labels]") {
+    struct Case final {
+        std::vector<VkToolPurposeFlags> Purposes;
+        VkResult CountResult;
+        VkResult FillResult;
+        bool HasReader;
+    };
+
+    constexpr VkToolPurposeFlags kLabels = VK_TOOL_PURPOSE_DEBUG_MARKERS_BIT_EXT;
+    constexpr VkToolPurposeFlags kOthers = VK_TOOL_PURPOSE_VALIDATION_BIT | VK_TOOL_PURPOSE_PROFILING_BIT | VK_TOOL_PURPOSE_TRACING_BIT;
+
+    const Case expected = GENERATE_COPY(Case{ {}, VK_SUCCESS, VK_SUCCESS, false },
+                                        Case{ { kOthers }, VK_SUCCESS, VK_SUCCESS, false },
+                                        Case{ { kLabels }, VK_SUCCESS, VK_SUCCESS, true },
+                                        Case{ { kOthers, 0, kOthers | kLabels }, VK_SUCCESS, VK_SUCCESS, true },
+                                        // Nobody knows, so the labels stay.
+                                        Case{ {}, VK_ERROR_OUT_OF_HOST_MEMORY, VK_SUCCESS, true },
+                                        Case{ { kOthers }, VK_SUCCESS, VK_ERROR_OUT_OF_HOST_MEMORY, true },
+                                        Case{ { kOthers }, VK_SUCCESS, VK_INCOMPLETE, true });
+    CAPTURE(expected.Purposes, expected.CountResult, expected.FillResult);
+
+    FakeTools::sPurposes = expected.Purposes;
+    FakeTools::sCountResult = expected.CountResult;
+    FakeTools::sFillResult = expected.FillResult;
+    const FunctionOverride getTools(vkGetPhysicalDeviceToolProperties, &FakeTools::Get);
+
+    REQUIRE(HasLabelReader(VK_NULL_HANDLE) == expected.HasReader);
 }

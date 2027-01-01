@@ -1,5 +1,5 @@
 ---
-description: Full check before calling an engine change done - Clang and GCC debug, Clang release, all tests, both apps
+description: Full check before calling an engine change done - Clang and GCC debug, Clang release without and with the profiler, all tests, both apps
 argument-hint: [quick]
 ---
 
@@ -20,11 +20,12 @@ Run the builds one after another: each one already uses every core.
    tail -qn2 "$SCRATCH"/tests-[0-3].log
    ```
 
-2. **GCC debug and Clang release.** Reuse the dependencies vcpkg already built, and keep `compile_commands.json` pointing
-   at the Clang debug build. Then run the tests of each the same way:
+2. **GCC debug, and Clang release without and with the profiler.** `clang-all-release` leaves the profiler out, so it fails
+   if a line uses it without `#if VE_PROFILING`. Reuse the dependencies vcpkg already built, and keep
+   `compile_commands.json` pointing at the Clang debug build. Then run the tests of each the same way:
 
    ```bash
-   for preset in gcc-all-debug clang-all-release; do
+   for preset in gcc-all-debug clang-all-release clang-all-release-profiling; do
        cmake --preset $preset -B "$SCRATCH/$preset" \
            -DVCPKG_INSTALLED_DIR="$PWD/build/clang-all-debug/vcpkg_installed" -DVCPKG_MANIFEST_INSTALL=OFF \
            -DVULKYRIE_EXPORT_COMPILE_COMMANDS=OFF && cmake --build "$SCRATCH/$preset"

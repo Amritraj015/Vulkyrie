@@ -130,6 +130,23 @@ TEST_CASE("MakeDeviceCreationInfo - passes the GPU's name on", "[application]") 
     REQUIRE(MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).DeviceName == "llvmpipe");
 }
 
+TEST_CASE("MakeDeviceCreationInfo - passes the switch for debug names on", "[application]") {
+    const bool enabled = GENERATE(true, false);
+
+    ApplicationSettings settings = MakeSettings();
+    settings.GraphicsSettings.EnableDebugNames = enabled;
+
+    REQUIRE(MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).EnableDebugNames == enabled);
+}
+
+TEST_CASE("GraphicsSettings - debug names are on by default in Debug builds only", "[application]") {
+#if defined(VE_DEBUG)
+    REQUIRE(GraphicsSettings{}.EnableDebugNames);
+#else
+    REQUIRE_FALSE(GraphicsSettings{}.EnableDebugNames);
+#endif
+}
+
 TEST_CASE("MakeDeviceCreationInfo - keeps the application's own cache folder", "[application]") {
     ApplicationSettings settings = MakeSettings();
     settings.DirectorySettings.CacheDirectory = "somewhere/else";

@@ -45,7 +45,6 @@ namespace Vulkyrie::detail {
         mPassNames.reserve(config.ExpectedPasses);
         mResourceNodes.reserve(config.ExpectedResources);
         mResourceNames.reserve(config.ExpectedResources);
-        mNextVersion.reserve(config.ExpectedResources);
         mEntryStates.reserve(config.ExpectedResources);
         mImports.reserve(config.ExpectedResources);
         mLatestVersionOfEntry.reserve(config.ExpectedResources);
@@ -54,9 +53,6 @@ namespace Vulkyrie::detail {
         mWrites.reserve(config.ExpectedResources);
         mBarriers.reserve(static_cast<size_t>(config.ExpectedResources) * 2);
         mExecutionOrder.reserve(config.ExpectedPasses);
-        mInDegrees.reserve(config.ExpectedPasses);
-        mReadyPasses.reserve(config.ExpectedPasses);
-        mEdges.reserve(static_cast<size_t>(config.ExpectedPasses) * 4);
         mCullWorklist.reserve(config.ExpectedResources);
         mCurrentUsages.reserve(config.ExpectedResources);
         mPassUsages.reserve(config.ExpectedResources);
@@ -83,7 +79,6 @@ namespace Vulkyrie::detail {
         mPassNames.clear();
         mResourceNodes.clear();
         mResourceNames.clear();
-        mNextVersion.clear();
         mEntryStates.clear();
         mImports.clear();
         mLatestVersionOfEntry.clear();
@@ -92,9 +87,6 @@ namespace Vulkyrie::detail {
         mWrites.clear();
         mBarriers.clear();
         mExecutionOrder.clear();
-        mInDegrees.clear();
-        mReadyPasses.clear();
-        mEdges.clear();
         mCullWorklist.clear();
         mCurrentUsages.clear();
         mPassUsages.clear();
@@ -185,17 +177,9 @@ namespace Vulkyrie::detail {
 
         mResourceNames.push_back(name);
         mResourceNodes.push_back(ResourceNode{ resourceID, entryID, producer });
-        mNextVersion.push_back(FrameGraphResourceID{});
 
         if (mLatestVersionOfEntry.size() <= entryID.Get()) {
             mLatestVersionOfEntry.resize(entryID.Get() + 1, FrameGraphResourceID{});
-        }
-
-        // Link the previous version to this one so Compile can derive write-after-read edges in O(1) per read.
-        const FrameGraphResourceID previous = mLatestVersionOfEntry[entryID.Get()];
-
-        if (previous.IsValid()) {
-            mNextVersion[previous.Get()] = resourceID;
         }
 
         mLatestVersionOfEntry[entryID.Get()] = resourceID;
@@ -474,82 +458,13 @@ namespace Vulkyrie::detail {
     }
 
     void FrameGraphCore::buildExecutionOrder() {
-        mInDegrees.assign(mPassNodes.size(), 0);
-
-        const auto addEdge = [this](FrameGraphPassID predecessor, FrameGraphPassID successor) {
-            if (!predecessor.IsValid() || !successor.IsValid() || predecessor == successor) {
-                return;
+        // The order of adding needs no sort, because it fits every dependency. A pass can only read what an earlier one wrote, since it needs
+        // the handle that this pass got. And it can't read what an earlier one has overwritten, because `checkUsable` rejects the old handle.
+        for (PassNode &pass : mPassNodes) {
+            if (pass.ShouldExecute()) {
+                pass.mExecutionIndex = static_cast<u32>(mExecutionOrder.size());
+                mExecutionOrder.push_back(pass.mPassID.Get());
             }
-
-            if (!mPassNodes[predecessor.Get()].ShouldExecute() || !mPassNodes[successor.Get()].ShouldExecute()) {
-                return;
-            }
-
-            mEdges.emplace_back(predecessor.Get(), successor.Get());
-        };
-
-        for (const PassNode &pass : mPassNodes) {
-            if (!pass.ShouldExecute()) {
-                continue;
-            }
-
-            for (u32 i = 0; i < pass.mReadCount; ++i) {
-                const FrameGraphResourceID readID = mReads[pass.mReadBegin + i].Resource;
-
-                // Read-after-write: whoever produced this version must run first.
-                addEdge(mResourceNodes[readID.Get()].mProducer, pass.mPassID);
-
-                // Write-after-read: whoever produces the *next* version (writes to this resource) must
-                // run after this reader, or the reader would observe data that has already been overwritten.
-                const FrameGraphResourceID nextID = mNextVersion[readID.Get()];
-
-                if (nextID.IsValid()) {
-                    addEdge(pass.mPassID, mResourceNodes[nextID.Get()].mProducer);
-                }
-            }
-        }
-
-        std::ranges::sort(mEdges);
-
-        for (const auto &[predecessor, successor] : mEdges) {
-            ++mInDegrees[successor];
-        }
-
-        for (u32 passIndex = 0; passIndex < mPassNodes.size(); ++passIndex) {
-            if (mPassNodes[passIndex].ShouldExecute() && mInDegrees[passIndex] == 0) {
-                mReadyPasses.push_back(passIndex);
-            }
-        }
-
-        // A min-heap rather than a queue: among all valid topological orders this picks the one closest to
-        // declaration order, so a graph already declared in dependency order compiles to exactly that order.
-        const auto lowestFirst = std::greater<u32>{};
-        std::ranges::make_heap(mReadyPasses, lowestFirst);
-
-        while (!mReadyPasses.empty()) {
-            std::ranges::pop_heap(mReadyPasses, lowestFirst);
-            const u32 passIndex = mReadyPasses.back();
-            mReadyPasses.pop_back();
-
-            mPassNodes[passIndex].mExecutionIndex = static_cast<u32>(mExecutionOrder.size());
-            mExecutionOrder.push_back(passIndex);
-
-            const auto successors = std::ranges::equal_range(mEdges, passIndex, std::less<u32>{}, &std::pair<u32, u32>::first);
-
-            for (const auto &[predecessor, successor] : successors) {
-                if (--mInDegrees[successor] == 0) {
-                    mReadyPasses.push_back(successor);
-                    std::ranges::push_heap(mReadyPasses, lowestFirst);
-                }
-            }
-        }
-
-        const auto executableCount = static_cast<size_t>(std::ranges::count_if(mPassNodes, [](const PassNode &pass) { return pass.ShouldExecute(); }));
-
-        if (mExecutionOrder.size() != executableCount) {
-            // Not reachable through the Builder - handles only flow forward, so derived edges cannot form a cycle -
-            // but a future graph source could produce one.
-            ReportInvalid(std::format("{} of {} passes depend on each other in a cycle.", executableCount - mExecutionOrder.size(), executableCount));
         }
     }
 

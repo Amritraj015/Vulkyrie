@@ -113,6 +113,11 @@ namespace Vulkyrie {
             RequiredDeviceFeature{ "bufferDeviceAddress",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Features.BufferDeviceAddress; },
                                    [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.bufferDeviceAddress; } },
+#if VE_PROFILING
+            RequiredDeviceFeature{ "hostQueryReset",
+                                   [](const VulkanDeviceCapabilities &caps) { return caps.Features.HostQueryReset; },
+                                   [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.hostQueryReset; } },
+#endif
             RequiredDeviceFeature{ "timelineSemaphore",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Features.TimelineSemaphore; },
                                    [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.timelineSemaphore; } },
@@ -830,6 +835,25 @@ namespace Vulkyrie {
         VINFO("Selected physical device: {}", static_cast<const char *>(selected.Capabilities.Identity.DeviceName));
 
         return selected;
+    }
+
+    bool HasLabelReader(VkPhysicalDevice device) {
+        u32 count = 0;
+
+        if (VK_SUCCESS != vkGetPhysicalDeviceToolProperties(device, &count, nullptr)) {
+            return true;
+        }
+
+        VkPhysicalDeviceToolProperties empty{};
+        empty.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TOOL_PROPERTIES;
+        RendererVector<VkPhysicalDeviceToolProperties> tools(count, empty);
+
+        if (VK_SUCCESS != vkGetPhysicalDeviceToolProperties(device, &count, tools.data())) {
+            return true;
+        }
+
+        return std::ranges::any_of(tools,
+                                   [](const VkPhysicalDeviceToolProperties &tool) { return 0 != (tool.purposes & VK_TOOL_PURPOSE_DEBUG_MARKERS_BIT_EXT); });
     }
 
 } // namespace Vulkyrie

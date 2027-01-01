@@ -7,6 +7,7 @@
 
 import std;
 import vulkyrie;
+import tests.support.profiler_session;
 import tests.support.test_options;
 import tests.vulkan.function_override;
 import tests.vulkan.gpu_test_support;
@@ -387,6 +388,101 @@ TEST_CASE("Engine - everything works in the application's constructor", "[applic
     REQUIRE(dimensions == Extent2D{ 64, 64 });
     REQUIRE(time >= 0.0F);
 }
+
+#if VE_PROFILING
+
+using Vulkyrie::Tests::FindRow;
+using Vulkyrie::Tests::ProfilerSession;
+
+namespace {
+
+    /** @brief Says that the window has changed, so the engine skips the frame. */
+    VKAPI_ATTR VkResult VKAPI_CALL outOfDateAcquire(VkDevice, VkSwapchainKHR, u64, VkSemaphore, VkFence, u32 *) {
+        return VK_ERROR_OUT_OF_DATE_KHR;
+    }
+
+} // namespace
+
+TEST_CASE("Engine - an application can turn measuring on in its constructor, and a layer can turn it off", "[application][engine][gpu][profiler]") {
+    // Off again at the end, also if the test fails.
+    const ProfilerSession session;
+    Profiler::SetEnabled(false);
+
+    u32 measured = 0;
+    u32 measuredAfterStopping = 0;
+    std::vector<std::string_view> missing;
+
+    const StatusCode status = runEngine([&] {
+        Profiler::SetEnabled(true);
+
+        return makeApplication([&](u32 update, Timestep) {
+            VE_PROFILE_SCOPE("Test - Update");
+
+            if (4 == update) {
+                measured = Profiler::Frame().Total.Count();
+
+                for (const std::string_view name : { "Engine - Events", "Engine - Layers", "Renderer", "Test - Update" }) {
+                    // Once per frame, in every frame that was drawn.
+                    const ProfileRow *row = FindRow(name);
+                    if (nullptr == row || 1 != row->Calls || measured != row->Cpu.Count()) missing.push_back(name);
+                }
+
+                Profiler::SetEnabled(false);
+            } else if (8 == update) {
+                measuredAfterStopping = Profiler::Frame().Total.Count();
+                Engine::GetSingleton().Stop();
+            }
+        });
+    });
+
+    REQUIRE(StatusCode::Successful == status);
+
+    // Not an exact number, because a hidden window may skip frames.
+    REQUIRE(measured > 0);
+    REQUIRE(measured == measuredAfterStopping);
+    REQUIRE(missing == std::vector<std::string_view>{});
+}
+
+TEST_CASE("Engine - no frame's time includes a skipped frame, or the wait after it", "[application][engine][gpu][profiler]") {
+    const ProfilerSession session;
+    const TimeHistory &times = Profiler::Frame().Total;
+    std::optional<FunctionOverride<PFN_vkAcquireNextImageKHR>> skip;
+    std::chrono::steady_clock::time_point start{};
+    u32 count = 0;
+    bool wasSkippedCounted = false;
+    std::vector<f32> excess;
+
+    // Skips the frames with even numbers.
+    const StatusCode status = runEngine([&] {
+        return makeApplication([&](u32 update, Timestep) {
+            const auto now = std::chrono::steady_clock::now();
+
+            if (1 == update % 2) {
+                wasSkippedCounted |= times.Count() != count;
+                start = now;
+                skip.reset();
+                return;
+            }
+
+            // Not in every round, because a hidden window may skip more frames.
+            if (times.Count() > count) excess.push_back(times.Latest() - std::chrono::duration<f32, std::milli>(now - start).count());
+
+            count = times.Count();
+            skip.emplace(vkAcquireNextImageKHR, &outOfDateAcquire);
+
+            if (20 == update) Engine::GetSingleton().Stop();
+        });
+    });
+
+    REQUIRE(StatusCode::Successful == status);
+    REQUIRE_FALSE(wasSkippedCounted);
+    REQUIRE_FALSE(excess.empty());
+
+    // The wait takes 10 ms. Only the best round counts, because other programs can slow any of them down.
+    REQUIRE(std::ranges::min(excess) < 5.0F);
+}
+
+#endif
 
 TEST_CASE("Engine - an application that stops in its constructor gets no frame", "[application][engine][gpu]") {
     const StatusCode result = GENERATE(StatusCode::Successful, StatusCode::InvalidApplication);

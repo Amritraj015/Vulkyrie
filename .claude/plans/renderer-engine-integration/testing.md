@@ -208,14 +208,21 @@ The roof is there because nothing is hidden from it. It's the worst case, and pa
 
 ### How to measure
 
-1. Release build. Validation, pass labels, overlay and VSync off. Nothing else running on the GPU.
+1. Release build with the profiler, from a preset that ends in `release-profiling`. Validation, pass labels, overlay and
+   VSync off. Nothing else running on the GPU.
 2. `scene_benchmarks` runs without a window at 1920×1080, then at 2560×1440. It takes the time of each frame on the CPU
    and on the GPU, and prints the average, the time 99 of 100 frames stay under, and the worst, for the whole frame and
    for each pass.
 3. **The camera moves by frame number, not by time,** so every run draws the same 3,000 pictures.
-4. Leave out the first 200 frames: buffers grow and clocks rise. Then call `Renderer::SetProfiling(true)`, and collect
-   each frame's `Latest()` times, because the statistics keep only the last 1,000. Measuring costs about 0.2 µs per pass
-   on the CPU and 0.6 µs on the GPU.
+4. Leave out the first 200 frames: buffers grow and clocks rise. Then call `Profiler::SetEnabled(true)`. Without a main
+   loop, `scene_benchmarks` has to call `Profiler::EndFrame()` itself after each frame. In a build without
+   the profiler it can't measure anything, so leave the benchmark out there, with `#if VE_PROFILING`.
+   - The profiler keeps the last 1,000 frames. So copy all rows after every 1,000, and call `Profiler::SkipFrame()`
+     after that, so that no frame's time includes the copying.
+   - Measuring costs about 1 µs per frame, and for each pass 0.05 µs on the CPU and 0.04 µs on the GPU. If several
+     threads record, the RX 6900 XT's driver adds up to 18 µs on the GPU.
+   - A part of the engine that gets a limit below needs a `VE_PROFILE_SCOPE` of its own: `MoveInstances`,
+     `World::Update` and `World::Extract`. `Render` has one, "Renderer".
 5. **Fix the GPU's clock when comparing two versions.** Otherwise the driver lowers it whenever there's little to do,
    and a faster version can look slower. On Linux, write `profile_standard` to
    `/sys/class/drm/card*/device/power_dpm_force_performance_level` ([kernel documentation](https://docs.kernel.org/gpu/amdgpu/thermal.html)), and `auto`

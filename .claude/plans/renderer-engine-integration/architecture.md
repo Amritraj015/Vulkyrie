@@ -105,10 +105,10 @@ scene, and both must share the same GPU meshes or Play would upload everything a
 
 ```
 RendererImpl<B>          the frame loop, the frame index, the swapchain, the handle tables
-  FrameGraph<B>          order, barriers, transient textures, pass timing
+  FrameGraph<B>          culling, barriers, transient textures
   Passes                 choose objects → depth → lights → lighting → tonemap → UI, each a function that adds passes
   InstanceTable          every object of every scene: a CPU copy, and a list of what changed
-  Device<B>              shader, pipeline and transient caches; deletion queue; uploads; bindless table
+  Device<B>              shader, pipeline and transient caches; deletion queue; uploads; bindless table; pass timing
     B::Context           creates and destroys GPU objects. Nothing else.
 ```
 
@@ -141,7 +141,7 @@ and every template is instantiated explicitly in the backend's `*_renderer.cpp`.
 | 8 | Wait until the GPU has finished this frame slot | `Queue::WaitValue` | the only place the CPU waits for the GPU |
 | 9 | Acquire the window image. On failure, return `Skipped` | `Swapchain::Acquire` | with VSync, waits until an image is free |
 | 10 | Free objects this slot's old frame was using. Give up the graph's textures that no recent frame used | `DeletionQueue::BeginSlot`, `TransientPool::ResetFrame` | O(freed), and O(textures in the pool) if the last frame left one unused |
-| 11 | Read last results of this slot: pass timings while somebody measures, picks, captures | `GpuProfiler`, readback buffers | never waits |
+| 11 | Read last results of this slot: the GPU's times while somebody measures, picks, captures | `PassTimer`, readback buffers | never waits |
 | 12 | Copy changed objects into upload memory. Sort the see-through ones | `ParallelFor`, `UploadRing` | O(changed + see-through objects), no allocation |
 | 13 | Declare passes, compile the graph | `FrameGraph::Compile` | O(passes + accesses) |
 | 14 | Record | `FrameGraph::Execute`, or `RecordParallel` if phase 10 finds it faster | O(passes + pipelines), never O(objects) |
@@ -337,7 +337,11 @@ Release build can still give a RenderDoc capture with names in it ([phase 3, ste
 - **Validation turns names and labels on too,** whatever the switch says. Its messages come through the same extension,
   and they show the names. To turn names and labels off, turn off both.
 - **The extension works without the validation layer.** If the machine doesn't have it, the engine starts without it.
-- **Cost:** a name is one small allocation when the object is created. A label is one per pass, every frame.
+- **Labels also need a tool that reads them.** A label costs one small allocation per pass in every frame, and usually
+  nobody is there to see it. So the engine asks Vulkan at the start which tools are attached, and leaves the labels out
+  if none reads them. RenderDoc and the validation layer name themselves there. A tool that doesn't shows pass names only
+  with validation on.
+- **A name costs** one small allocation when the object is created.
 
 ## Conventions
 

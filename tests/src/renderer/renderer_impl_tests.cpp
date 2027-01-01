@@ -1,3 +1,5 @@
+#include "vulkyrie_macros.hpp"
+
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -7,10 +9,15 @@ import tests.core.temporary_directory;
 import tests.renderer.frame_graph.frame_graph_test_support;
 import tests.renderer.shaders.shader_test_support;
 import tests.support.mock_backend;
+import tests.support.profiler_session;
+import vulkyrie.core.debug.profile_times;
+import vulkyrie.core.debug.profiler;
 import vulkyrie.core.graphics_api;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
+import vulkyrie.memory.memory_tag;
+import vulkyrie.memory.memory_tracker;
 import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.renderer_impl;
 import vulkyrie.rhi.barrier_types;
@@ -29,6 +36,14 @@ namespace Vulkyrie::RendererTests {
 
     /** @brief `MockBackend`, but the renderer draws the triangle on it. */
     struct MockTriangleBackend final : MockBackend {
+        static constexpr GraphicsAPI kType = GraphicsAPI::Vulkan;
+    };
+
+    /** @brief The same, but its command list writes nothing down. */
+    struct MockSilentTriangleBackend final : MockBackend {
+        using CommandList = MockSilentCommandList;
+        using CommandPool = MockCommandPool<MockSilentCommandList>;
+
         static constexpr GraphicsAPI kType = GraphicsAPI::Vulkan;
     };
 
@@ -94,6 +109,9 @@ namespace {
 
         /** @brief Whether the color image is the window's. */
         bool Presents{ true };
+
+        /** @brief Whether the frame is measured. */
+        bool IsMeasured{ false };
     };
 
     /** @brief Returns every command that a 640x480 frame with the triangle submits. Its pipeline is the third object that isn't an image,
@@ -101,8 +119,10 @@ namespace {
     [[nodiscard]] Events triangleCommands(const TriangleFrame &frame) {
         const PipelineStage depthTests = PipelineStage::EarlyFragmentTests | PipelineStage::LateFragmentTests;
 
-        return {
+        Events commands{
             "Begin",
+            "WriteTimestamp(0)",
+            "BeginLabel(Triangle)",
             "Batch(2):" + Transition(frame.Color, ImageLayout::Undefined, ImageLayout::ColorAttachment) +
                 Discard(frame.Presents ? PipelineStage::ColorAttachmentOutput : PipelineStage::Copy) +
                 Transition(frame.Depth, ImageLayout::Undefined, ImageLayout::DepthStencilAttachment) + (frame.NewDepth ? "" : Discard(depthTests)),
@@ -112,9 +132,17 @@ namespace {
             "BindPipeline(3)",
             "Draw(3, 1, 0, 0)",
             "EndRendering",
+            "EndLabel",
+            "WriteTimestamp(1)",
             "Batch(1):" + Transition(frame.Color, ImageLayout::ColorAttachment, frame.Presents ? ImageLayout::Present : ImageLayout::TransferSource),
             "End",
         };
+
+        if (!frame.IsMeasured) {
+            std::erase_if(commands, [](const std::string &command) { return command.starts_with("WriteTimestamp"); });
+        }
+
+        return commands;
     }
 
     /** @brief Returns the command that bound the pipeline of the last submitted frame, and forgets all commands. */
@@ -123,6 +151,20 @@ namespace {
         const auto bind = std::ranges::find_last_if(commands, [](const std::string &command) { return command.starts_with("BindPipeline("); });
 
         return bind.empty() ? std::string{} : bind.front();
+    }
+
+    /** @brief Renders a frame and tells the profiler about it, as `Engine` does.
+     * @returns What `Render` returned. */
+    FrameResult renderMeasured(Renderer &renderer) {
+        const FrameResult result = renderer.Render();
+
+        if (FrameResult::Rendered == result) {
+            VE_PROFILE_END_FRAME();
+        } else {
+            VE_PROFILE_SKIP_FRAME();
+        }
+
+        return result;
     }
 
     /** @brief Returns the arguments of every event with this name, in order. */
@@ -618,6 +660,306 @@ TEST_CASE("RendererImpl - without a window, skips every frame that has no memory
 
     std::ranges::sort(display.Events);
     REQUIRE(display.Events == Events{ "DestroyImage(1)", "DestroyImage(2)" });
+}
+
+#if VE_PROFILING
+
+using Vulkyrie::Tests::FindRow;
+using Vulkyrie::Tests::GetRow;
+using Vulkyrie::Tests::ProfilerSession;
+
+TEST_CASE("RendererImpl - measures nothing until the profiler is turned on", "[renderer][profiler]") {
+    // Forgets what other tests measured.
+    Profiler::SetEnabled(true);
+    Profiler::SetEnabled(false);
+
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    display.TimestampMs = { 1.0F, 2.0F };
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    for (u32 frame = 0; frame < 6; ++frame) {
+        REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+        REQUIRE(commandsOf(display) == triangleCommands({ .Color = frame % 3 + 1, .Depth = 1, .NewDepth = 0 == frame }));
+    }
+
+    REQUIRE(Profiler::Rows().empty());
+    REQUIRE(Profiler::Frame().Total.Count() == 0);
+    REQUIRE(Profiler::Frame().Cpu.Count() == 0);
+    REQUIRE(Profiler::Frame().Gpu.Count() == 0);
+
+    // Not even an unused pool.
+    REQUIRE(display.CreatedTimestampPools.empty());
+    REQUIRE(display.TimestampReads == 0);
+    REQUIRE(display.TimestampResets.empty());
+}
+
+TEST_CASE("RendererImpl - reports the GPU's times of a frame when its slot comes round again", "[renderer][profiler]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    const ProfilerSession session;
+    const FrameTimes &times = Profiler::Frame();
+    const u32 slots = MockTriangleBackend::kFramesInFlight;
+
+    for (u32 frame = 0; frame < slots; ++frame) {
+        REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+        REQUIRE(commandsOf(display) == triangleCommands({ .Color = frame + 1, .Depth = 1, .NewDepth = 0 == frame, .IsMeasured = true }));
+        REQUIRE(times.Gpu.Count() == 0);
+    }
+
+    for (u32 frame = 0; frame < 3; ++frame) {
+        CAPTURE(frame);
+        const f32 gpuMs = 1.5F + static_cast<f32>(frame);
+        display.TimestampMs = { 10.0F, 10.0F + gpuMs };
+        REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+
+        REQUIRE(times.Gpu.Count() == frame + 1);
+        REQUIRE(times.Gpu.Latest() == gpuMs);
+
+        const ProfileRow &triangle = GetRow("Triangle");
+        REQUIRE(triangle.Gpu.Count() == frame + 1);
+        REQUIRE(triangle.Gpu.Latest() == gpuMs);
+
+        // The CPU's times don't have to wait. Only the first frame is missing, which started before the profiler was turned on.
+        REQUIRE(triangle.Cpu.Count() == slots + frame);
+        REQUIRE(triangle.Cpu.Latest() > 0.0F);
+        REQUIRE(triangle.Calls == 1);
+    }
+
+    // One per slot, for the start of one list and the end of one pass.
+    REQUIRE(display.CreatedTimestampPools == std::vector<u32>(slots, 2));
+}
+
+TEST_CASE("RendererImpl - keeps its times when measuring stops, and forgets them when it starts again", "[renderer][profiler]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    display.TimestampMs = { 1.0F, 2.0F };
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    const FrameTimes &times = Profiler::Frame();
+    const auto renderFrames = [&renderer](u32 count) {
+        for (u32 frame = 0; frame < count; ++frame) {
+            REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+        }
+    };
+
+    const ProfilerSession session;
+    renderFrames(6);
+    REQUIRE(times.Total.Count() == 5);
+    REQUIRE(times.Gpu.Count() == 4);
+
+    Profiler::SetEnabled(false);
+    const u32 reads = display.TimestampReads;
+    renderFrames(6);
+    REQUIRE(times.Total.Count() == 5);
+    REQUIRE(times.Cpu.Count() == 5);
+    REQUIRE(times.Gpu.Count() == 4);
+    REQUIRE(GetRow("Triangle").Gpu.Count() == 4);
+
+    // The last two measured frames are thrown away without being read, but their pools are emptied for the next time.
+    REQUIRE(display.TimestampReads == reads);
+    REQUIRE(display.TimestampResets == std::vector<u32>(6, 2));
+
+    Profiler::SetEnabled(true);
+    REQUIRE(times.Total.Count() == 0);
+    REQUIRE(times.Cpu.Count() == 0);
+    REQUIRE(times.Gpu.Count() == 0);
+    REQUIRE(Profiler::Rows().empty());
+
+    // The time without measuring isn't a frame.
+    renderFrames(1);
+    REQUIRE(times.Total.Count() == 0);
+    renderFrames(3);
+    REQUIRE(times.Total.Count() == 3);
+    REQUIRE(times.Gpu.Count() == 2);
+    REQUIRE(GetRow("Triangle").Gpu.Count() == 2);
+    REQUIRE(display.CreatedTimestampPools.size() == MockTriangleBackend::kFramesInFlight);
+}
+
+TEST_CASE("RendererImpl - a frame that runs no pass reports no pass times", "[renderer][profiler]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    display.FailCreateImage = true;
+    display.TimestampMs = { 1.0F, 2.0F };
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    const ProfilerSession session;
+
+    for (u32 frame = 0; frame < 5; ++frame) {
+        REQUIRE(renderMeasured(renderer) == FrameResult::Skipped);
+    }
+
+    REQUIRE(Profiler::Frame().Total.Count() == 0);
+    REQUIRE(Profiler::Frame().Gpu.Count() == 0);
+    REQUIRE(Profiler::Rows().empty());
+    REQUIRE(display.TimestampReads == 0);
+}
+
+TEST_CASE("RendererImpl - no frame's time includes a skipped one", "[renderer][profiler]") {
+    using std::chrono::milliseconds;
+
+    MockDisplay display;
+    RendererImpl<MockBackend> renderer{ windowedInfo(display) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    const ProfilerSession session;
+    const TimeHistory &times = Profiler::Frame().Total;
+    REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+    REQUIRE(times.Count() == 0);
+    REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+    REQUIRE(times.Count() == 1);
+
+    // Skipped at the swapchain, then before it, as while the window is hidden.
+    display.FailAcquire = true;
+    display.ImageWait = milliseconds{ 50 };
+    REQUIRE(renderMeasured(renderer) == FrameResult::Skipped);
+    renderer.OnFrameBufferResized(Extent2D{ 0, 0 });
+    REQUIRE(renderMeasured(renderer) == FrameResult::Skipped);
+    REQUIRE(times.Count() == 1);
+
+    renderer.OnFrameBufferResized(Extent2D{ 640, 480 });
+    display.FailAcquire = false;
+    display.ImageWait = {};
+
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+    const std::chrono::duration<f32, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+
+    // Without the 50 ms, however slow the machine is.
+    REQUIRE(times.Count() == 2);
+    REQUIRE(times.Latest() < elapsed.count() + 25.0F);
+
+    REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+    REQUIRE(times.Count() == 3);
+    REQUIRE(Profiler::Frame().Cpu.Count() == 3);
+}
+
+TEST_CASE("RendererImpl - the CPU's time leaves out waiting for the GPU and for the window's image", "[renderer][profiler]") {
+    using std::chrono::milliseconds;
+
+    MockDisplay display;
+    RendererImpl<MockBackend> renderer{ windowedInfo(display) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    const ProfilerSession session;
+    REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+
+    display.GpuWait = GENERATE(milliseconds{ 0 }, milliseconds{ 20 });
+    display.ImageWait = GENERATE(milliseconds{ 0 }, milliseconds{ 20 });
+    const f32 waited = static_cast<f32>((display.GpuWait + display.ImageWait).count());
+
+    // The application's own work between two frames does count.
+    std::this_thread::sleep_for(milliseconds{ 10 });
+    REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+
+    // Sleeping may take longer than asked for, but never less. The margin is for rounding.
+    constexpr f32 margin = 0.01F;
+    const FrameTimes &times = Profiler::Frame();
+    REQUIRE(times.Total.Count() == 1);
+    REQUIRE(times.Cpu.Count() == 1);
+    REQUIRE(times.Total.Latest() - times.Cpu.Latest() >= waited - margin);
+    REQUIRE(times.Cpu.Latest() >= 10.0F - margin);
+
+    // The rows tell the two apart.
+    REQUIRE(GetRow("Renderer - Wait for the GPU").Cpu.Latest() >= static_cast<f32>(display.GpuWait.count()) - margin);
+    REQUIRE(GetRow("Renderer - Wait for the window").Cpu.Latest() >= static_cast<f32>(display.ImageWait.count()) - margin);
+}
+
+TEST_CASE("RendererImpl - without GPU times, still reports the CPU's", "[renderer][profiler]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    const ProfilerSession session;
+
+    for (u32 frame = 0; frame < 5; ++frame) {
+        REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+    }
+
+    REQUIRE(Profiler::Frame().Total.Count() == 4);
+    REQUIRE(Profiler::Frame().Gpu.Count() == 0);
+    REQUIRE(GetRow("Triangle").Gpu.Count() == 0);
+    REQUIRE(GetRow("Triangle").Cpu.Count() == 4);
+}
+
+TEST_CASE("RendererImpl - each of its steps has a row, and runs once per frame", "[renderer][profiler]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    const bool headless = GENERATE(false, true);
+    CAPTURE(headless);
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(headless ? headlessInfo(display) : windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    const ProfilerSession session;
+
+    for (u32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
+    }
+
+    for (const std::string_view name : { "Renderer", "Renderer - Wait for the GPU", "Renderer - Submit", "Frame graph - Compile", "Frame graph - Record" }) {
+        CAPTURE(name);
+        REQUIRE(GetRow(name).Calls == 1);
+        REQUIRE(GetRow(name).Cpu.Count() == 2);
+        REQUIRE(GetRow(name).Cpu.Latest() <= GetRow("Renderer").Cpu.Latest());
+    }
+
+    for (const std::string_view name : { "Renderer - Wait for the window", "Renderer - Present" }) {
+        CAPTURE(name);
+        REQUIRE((nullptr != FindRow(name)) == !headless);
+    }
+}
+
+#endif
+
+TEST_CASE("RendererImpl - a frame allocates nothing after the first few", "[renderer][alloc]") {
+#if VE_PROFILING
+    const bool measured = GENERATE(false, true);
+    CAPTURE(measured);
+#endif
+
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    display.TimestampMs = { 1.0F, 2.0F };
+    RendererImpl<MockSilentTriangleBackend> renderer{ withTriangleShaders(headlessInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+#if VE_PROFILING
+    std::optional<ProfilerSession> session;
+    if (measured) session.emplace();
+#endif
+
+    // Returns how many were drawn. A check in here would allocate itself, if Catch2 also shows those that pass.
+    const auto renderFrames = [&](u32 count) {
+        return std::ranges::count_if(std::views::iota(0U, count), [&](u32) { return FrameResult::Rendered == renderMeasured(renderer); });
+    };
+
+    REQUIRE(renderFrames(10) == 10);
+
+    // The display writes down what the frames do. That isn't the renderer's memory, so make room for it first.
+    display.Events.reserve(display.Events.size() + 1000);
+    display.SubmittedLists.reserve(display.SubmittedLists.size() + 1000);
+    display.TimestampResets.reserve(display.TimestampResets.size() + 1000);
+    const auto allocated = [] {
+        const auto bytes = [](u32 tag) { return MemoryTracker::TotalAllocated(static_cast<MemoryTag>(tag)); };
+
+        return std::ranges::fold_left(std::views::iota(0U, MemoryTagCount) | std::views::transform(bytes), i64{ 0 }, std::plus{});
+    };
+    const i64 before = allocated();
+    const auto rendered = renderFrames(100);
+    const i64 after = allocated();
+    REQUIRE(rendered == 100);
+    REQUIRE(after == before);
+
+#if VE_PROFILING
+    if (measured) REQUIRE(Profiler::Frame().Gpu.Count() == 108);
+#endif
 }
 
 TEST_CASE("RendererImpl - builds the triangle's pipeline once, for the images it draws into", "[renderer]") {

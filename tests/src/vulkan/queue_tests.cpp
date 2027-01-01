@@ -43,6 +43,7 @@ namespace {
             DeviceCreationInfo info = MakeTestDeviceInfo();
             info.Headless = true;
             info.ValidationSettings.Enabled = enableValidation;
+            info.EnableDebugNames = true;
             mContext.emplace(info);
 
             const StatusCode status = mContext->Initialize();

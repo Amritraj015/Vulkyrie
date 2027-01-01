@@ -5,7 +5,6 @@ import vulkyrie.application.application;
 import vulkyrie.jobs.job_system;
 import vulkyrie.core.logger;
 import vulkyrie.core.status_codes;
-import vulkyrie.core.debug.profiler;
 import vulkyrie.memory.memory_system;
 import vulkyrie.core.types;
 
@@ -28,9 +27,7 @@ int main(i32 argc, char **argv) {
     // the shutdown report is emitted.
     VE_TERMINATE_ON_FAILURE(Vulkyrie::JobSystem::Initialize());
 
-    VLKY_PROFILE_BEGIN_SESSION("Game Loop", "profile_game_loop.json");
     const Vulkyrie::StatusCode statusCode = Vulkyrie::Engine::Run(std::span{ argv, static_cast<usize>(argc) });
-    VLKY_PROFILE_END_SESSION();
 
     // Join every worker before the memory report so no counter is read mid-flight.
     Vulkyrie::JobSystem::Shutdown();

@@ -110,8 +110,9 @@ namespace Vulkyrie {
             std::vector<Scope<JobQueue>> Queues;
             std::vector<std::jthread> Workers;
 
-            /** @brief Bump cursor for job-slot claims (wraps via `JobIndexMask`). */
-            std::atomic<u64> NextJobSlot{ 0 };
+            /** @brief Bump cursor for job-slot claims (wraps via `JobIndexMask`). Aligned, because every job changes the counters from here on,
+             * while searching workers keep reading the members above. To two cache lines, because processors load them in pairs. */
+            alignas(2 * VE_CACHE_LINE_SIZE) std::atomic<u64> NextJobSlot{ 0 };
 
             /** @brief Bump cursor for never-yet-used edges; recycled edges come from the free list. */
             std::atomic<u64> NextEdge{ 0 };
@@ -120,8 +121,8 @@ namespace Vulkyrie {
             std::atomic<u64> EdgeFreeListHead{ PackEdgeHead(0, INVALID_JOB_EDGE) };
 
             /** @brief Eventcount for idle workers: bumped (and notified) on every push, so a
-             * value-checked `atomic::wait` can never miss a wakeup. */
-            std::atomic<u32> WorkSignal{ 0 };
+             * value-checked `atomic::wait` can never miss a wakeup. Aligned, to keep it apart from the counters above. */
+            alignas(2 * VE_CACHE_LINE_SIZE) std::atomic<u32> WorkSignal{ 0 };
         };
 
         /** @brief The live state; atomic so the lazy-bootstrap check is race-free on any thread. */
@@ -400,7 +401,7 @@ namespace Vulkyrie {
                 // The submitting thread's memory tag follows the work onto this thread, so worker-
                 // side allocations attribute to the right subsystem instead of Untagged.
                 MemoryScope memoryScope(job.Tag);
-                VLKY_PROFILE_SCOPE("Job");
+                VE_PROFILE_SCOPE("Job");
                 job.Invoke(job.Payload);
             }
 
@@ -677,7 +678,7 @@ namespace Vulkyrie {
 
         CreateState(config, workerCount, false);
 
-#if defined(VE_DEBUG)
+#if VE_LOG_LEVEL >= VULKYRIE_INFO_LEVEL_LOG
         const JobSystemState &state = *gState.load(std::memory_order_acquire);
         VINFO("Job system initialized: {} worker thread(s) + main, {} job slots, {} dependency edges.", workerCount, state.MaxJobs, state.MaxEdges);
 #endif

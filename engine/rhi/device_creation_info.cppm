@@ -44,6 +44,11 @@ export namespace Vulkyrie {
         /** @brief Whether the graphics API checks the renderer's calls, and what it checks. */
         Vulkyrie::ValidationSettings ValidationSettings{};
 
+        /** @brief Whether the driver receives the names of GPU objects and passes, for tools such as RenderDoc. It always does while
+         * validation is on. The names of passes cost time in every frame, so they are left out unless the renderer finds such a tool when it
+         * starts. */
+        bool EnableDebugNames{ false };
+
         /** @brief The most buffers that can exist at once. */
         u32 MaxBuffers{ 65536 };
 

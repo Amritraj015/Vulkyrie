@@ -61,6 +61,7 @@ namespace Vulkyrie {
             .WorkerCount = workerCount,
             .EnableVSync = settings.GraphicsSettings.EnableVSync,
             .ValidationSettings = settings.GraphicsSettings.ValidationSettings,
+            .EnableDebugNames = settings.GraphicsSettings.EnableDebugNames,
         };
     }
 

@@ -16,6 +16,10 @@ option(VULKYRIE_BUILD_TESTS "Build Vulkyrie tests" ON)
 option(VULKYRIE_BUILD_BENCHMARKS "Build Vulkyrie benchmarks" OFF)
 option(VULKYRIE_EXPORT_COMPILE_COMMANDS "Export compile_commands.json" ON)
 option(VULKYRIE_UNOPTIMIZED_SHADERS "Compile shaders without optimization, to step through them" OFF)
+option(VE_PROFILING "Build the profiler into the engine" ON)
+
+# As in the presets: everything in Debug, otherwise only errors.
+set(VE_LOG_LEVEL "$<IF:$<CONFIG:Debug>,5,1>" CACHE STRING "Most detailed log messages to build in: 1 errors, 2 warnings, 3 info, 4 debug, 5 trace")
 
 # -------------------------------------
 # Export compile commands

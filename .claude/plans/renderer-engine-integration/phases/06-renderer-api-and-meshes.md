@@ -12,6 +12,9 @@ This phase builds the interface everything after it depends on. [api-design.md](
 signatures. **Change that file first if the code wants a different shape.** [How an object reaches the
 screen](../architecture.md#how-an-object-reaches-the-screen) shows the whole path, and why it's built this way.
 
+**Decide first how an app reaches the renderer.** [Nothing returns
+it](../api-design.md#engine-application-and-layers), because an app could then call `Render`.
+
 **This is the largest phase.** Steps 1–6 are storage, 7–8 get objects to the GPU, 9–12 draw them. The sandbox shows
 something again after step 12.
 

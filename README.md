@@ -27,12 +27,12 @@ Make sure you have the following installed:
   - **GCC**
   - **MSVC**
   - **Clang**
-- **Ninja** build system (required for CMake presets) ([Can be downloaded from here](https://github.com/ninja-build/ninja/wiki/Pre-built-Ninja-packages))
+- **Ninja** build system, because the engine consists of C++ modules, which [CMake can only build](https://cmake.org/cmake/help/v4.5/manual/cmake-cxxmodules.7.html#generator-support) with Ninja or Visual Studio ([Can be downloaded from here](https://github.com/ninja-build/ninja/wiki/Pre-built-Ninja-packages))
 - **vcpkg** with the `VCPKG_ROOT` environment variable set, since the presets use `$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`
 
 On Windows with **MSVC**, run CMake from an **x64 Developer PowerShell** or **x64 Developer Command Prompt** so `cl.exe`, the Windows SDK, and the STL headers are available to the preset.
 
-If you prefer not to use Ninja, you can build without presets as described [here](#building-without-presets).
+Without Ninja, you need Visual Studio, and have to build without presets as described [here](#building-without-presets).
 
 ### Build Options
 
@@ -45,6 +45,8 @@ The project supports several CMake options to control what gets built:
 - `VULKYRIE_BUILD_BENCHMARKS` - Build benchmarks (default: OFF; the `all-*` and `benchmarks-*` presets turn it on)
 - `VULKYRIE_EXPORT_COMPILE_COMMANDS` - Export compile_commands.json (default: ON)
 - `VULKYRIE_UNOPTIMIZED_SHADERS` - Compile shaders without optimisation, to step through them (default: OFF)
+- `VE_LOG_LEVEL` - Most detailed log messages to build in: 1 errors, 2 warnings, 3 info, 4 debug, 5 trace (default: 5 in Debug, otherwise 1)
+- `VE_PROFILING` - Build [the profiler](docs/core/profiler.md) into the engine (default: ON; the Release presets turn it off)
 
 ### Building with CMake Presets (Recommended)
 
@@ -56,6 +58,8 @@ General usage:
 cmake --preset <preset-name>
 cmake --build --preset <preset-name>
 ```
+
+Debug presets have [the profiler](docs/core/profiler.md), and Release presets leave all of it out. To measure a Release build, write `release-profiling` instead of `release` in the name of any preset below, as in `clang-all-release-profiling` or `gcc-all-release-profiling-win`.
 
 #### System Default Compiler
 
@@ -95,12 +99,16 @@ cmake --build --preset msvc-all-debug
 
 ### Building without Presets
 
-If you prefer not to use presets (does not require Ninja):
+If you prefer not to use presets:
 
 ```bash
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_MANIFEST_FEATURES=tests
+cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_MANIFEST_FEATURES=tests
 cmake --build build
 ```
+
+For a Release build, write `Release` instead of `Debug`, and add `-DVE_PROFILING=OFF` to leave out the profiler. Always name a build type: without one, you get neither Debug's checks nor Release's speed.
+
+To build with Visual Studio, leave out `-G Ninja` and `-DCMAKE_BUILD_TYPE=Debug`, and name the build type in the second command: `cmake --build build --config Debug`.
 
 `VCPKG_MANIFEST_FEATURES=tests` installs Catch2, which the tests and benchmarks need. The presets set it for you.
 
@@ -128,6 +136,14 @@ To run on another GPU, or on Mesa's software driver, give part of its name:
 ./sandbox --device=llvmpipe
 ```
 
+To see the names of GPU objects and passes in a tool such as RenderDoc, in a Release build:
+
+```bash
+./sandbox --debug-names=on
+```
+
+They are on in Debug builds, and always on while validation is. Passes only have names if the tool was there when the app started and tells Vulkan that it reads labels, as RenderDoc does.
+
 Every app takes these arguments, and stops at any that it doesn't know. To add your own, take them from the `CommandLineArgs` that
 `DescribeApplication` receives.
 
@@ -142,6 +158,9 @@ build/<preset-name>/editor/editor
 ```bash
 build/<preset-name>/examples/sandbox/sandbox
 ```
+
+In [a build with the profiler](docs/core/profiler.md#which-builds-have-it), it shows where the time of a frame goes. Press F3 to start measuring, and again to print how long each part took, on the CPU and on the GPU.
+Press F4 to start recording a timeline, and again to save it as `profile.json` in the working directory; open that in [ui.perfetto.dev](https://ui.perfetto.dev). [docs/core/profiler.md](docs/core/profiler.md) explains both, and how to measure code of your own.
 
 ### Asteroids Application
 

@@ -15,6 +15,7 @@ import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.rendering_types;
 import vulkyrie.rhi.rhi_types;
 import vulkyrie.rhi.viewport_types;
+import :internal.vulkan_timestamp_pool;
 import :internal.vulkan_types;
 
 namespace Vulkyrie {
@@ -73,6 +74,21 @@ namespace Vulkyrie {
          * @param firstVertex The number of the first vertex.
          * @param firstInstance The number of the first instance. */
         void Draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance);
+
+#if VE_PROFILING
+        /** @brief Stores the time at which the GPU has finished every command before this one. Does nothing if the pool has no times.
+         * @param pool Where to store it. Must have been reset since this entry was last written.
+         * @param index Which entry to write. */
+        void WriteTimestamp(const VulkanTimestampPool &pool, u32 index);
+#endif
+
+        /** @brief Groups the commands until `EndLabel` under a name, for tools such as RenderDoc. Does nothing if no tool that reads labels was
+         * attached when the renderer started, or if both `DeviceCreationInfo::EnableDebugNames` and validation are off.
+         * @param name The name to show. */
+        void BeginLabel(StaticString name);
+
+        /** @brief Ends the last label that began in this list. */
+        void EndLabel();
 
         /** @brief Emits one pass's barriers as `vkCmdPipelineBarrier2`.
          * @param imageBarriers One per image, for the whole image. If `Before.Layout` is `Undefined`, its old contents are lost.

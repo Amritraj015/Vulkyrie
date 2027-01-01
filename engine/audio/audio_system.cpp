@@ -17,7 +17,6 @@ import vulkyrie.memory.memory_scope;
 import vulkyrie.memory.memory_tag;
 import vulkyrie.audio.audio_clip;
 import vulkyrie.audio.audio_source;
-import vulkyrie.core.debug.profiler;
 
 namespace Vulkyrie {
 

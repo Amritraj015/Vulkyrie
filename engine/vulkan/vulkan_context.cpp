@@ -571,7 +571,7 @@ namespace Vulkyrie {
     }
 
     StatusCode VulkanContext::SetDebugName(std::string_view name, VkObjectType objectType, u64 objectHandle) {
-        // Null when the debug utils extension isn't available. Names are only for tools, so that isn't a failure.
+        // Null when the debug utils extension is off or missing. Names are only for tools, so that isn't a failure.
         if (nullptr == vkSetDebugUtilsObjectNameEXT) {
             return StatusCode::Successful;
         }
@@ -696,12 +696,13 @@ namespace Vulkyrie {
             VE_RETURN_ON_FAILURE(validateRequiredInstanceExtensions(availableExtensions, instanceExtensions));
         }
 
-        // Carries object names in every build, and validation messages when validation is on.
-        const bool hasDebugUtils = hasExtension(availableExtensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        // Carries the names of objects and passes, and the validation messages. Without it, the functions for names are null.
+        const bool wantsDebugUtils = mDeviceCreationInfo.EnableDebugNames || mDeviceCreationInfo.ValidationSettings.Enabled;
+        const bool hasDebugUtils = wantsDebugUtils && hasExtension(availableExtensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
         if (hasDebugUtils) {
             instanceExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-        } else {
+        } else if (wantsDebugUtils) {
             VWARN("Vulkan extension {} isn't available, so GPU objects have no names and validation messages aren't shown.", VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         }
 
@@ -895,6 +896,12 @@ namespace Vulkyrie {
         // Load device level function pointers.
         // NOTE: volkLoadDevice is recommended for applications that only use 1 vkDevice: https://github.com/zeux/volk#optimizing-device-calls
         volkLoadDevice(mVkDevice);
+
+        // The driver copies every label, in every frame. Without the functions for them, the command lists leave them out.
+        if (!HasLabelReader(mVkPhysicalDevice)) {
+            vkCmdBeginDebugUtilsLabelEXT = nullptr;
+            vkCmdEndDebugUtilsLabelEXT = nullptr;
+        }
 
         VE_RETURN_ON_FAILURE(mGraphicsQueue.Initialize(this));
         VE_RETURN_ON_FAILURE(mComputeQueue.Initialize(this));

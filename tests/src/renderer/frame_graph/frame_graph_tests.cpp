@@ -654,9 +654,8 @@ TEST_CASE("FrameGraph - Independent chains keep declaration order", "[framegraph
         PassProbe Probe;
     };
 
-    // Two independent chains, declared interleaved. Nothing orders A against B, so the sort is free to group each
-    // chain; the min-heap tie-break deliberately keeps declaration order instead, which is the least surprising
-    // choice and keeps a frame's pass order stable between builds.
+    // Two independent chains, declared interleaved. Nothing orders A against B, so each chain could also be grouped.
+    // The graph keeps declaration order instead, which is the least surprising choice.
     graph.AddPass<ProduceData>(
         "A1",
         [&](FrameGraph<Backend>::Builder &builder, ProduceData &data) {
@@ -733,8 +732,7 @@ TEST_CASE("FrameGraph - Write-after-read orders a reader before the next writer"
 
     // Imported resources are the only way to express a dependency on something no pass has produced yet, since
     // their handle exists before any pass is declared. Reading the imported version and then writing it is a
-    // write-after-read hazard: the sort must keep the reader first, which it derives from the version chain
-    // rather than from declaration order.
+    // write-after-read hazard: the reader must stay first.
     const MockTextureHandle backbuffer = graph.Import("Backbuffer", MockTexture{}, {});
 
     graph.AddPass<PresentData>(
@@ -824,30 +822,19 @@ TEST_CASE("FrameGraph - Compiled order satisfies every derived dependency", "[fr
 
     graph.Compile();
 
-    // Every pass must appear after the producer of everything it reads. Checked structurally rather than against
-    // a fixed sequence, so the assertion still means something if the tie-break policy ever changes.
-    std::vector<u32> position(graph.GetPassCount(), 0);
-
-    for (u32 index = 0; index < graph.GetExecutionOrder().size(); ++index) {
-        position[graph.GetExecutionOrder()[index]] = index;
-    }
+    std::vector<std::string> executionOrder;
 
     for (const u32 passIndex : graph.GetExecutionOrder()) {
-        const PassNode &pass = graph.GetPassNode(FrameGraphPassID{ passIndex });
-
-        for (u32 resourceIndex = 0; resourceIndex < graph.GetResourceVersionCount(); ++resourceIndex) {
-            const ResourceNode &node = graph.GetResourceNode(FrameGraphResourceID{ resourceIndex });
-
-            if (!node.GetProducer().IsValid() || node.GetProducer() == pass.GetPassID()) {
-                continue;
-            }
-
-            // Only meaningful for producers that survived culling.
-            if (graph.GetPassNode(node.GetProducer()).ShouldExecute()) {
-                REQUIRE(position[node.GetProducer().Get()] <= position[passIndex] + graph.GetExecutionOrder().size());
-            }
-        }
+        executionOrder.emplace_back(graph.GetPassName(FrameGraphPassID{ passIndex }).View());
     }
+
+    // Every pass must run after the producer of everything it reads. Each dependency is checked on its own, because Left and Right
+    // don't depend on each other.
+    REQUIRE(RunsBefore(executionOrder, "Source", "Left"));
+    REQUIRE(RunsBefore(executionOrder, "Source", "Right"));
+    REQUIRE(RunsBefore(executionOrder, "Left", "Merge"));
+    REQUIRE(RunsBefore(executionOrder, "Right", "Merge"));
+    REQUIRE(Ran(executionOrder, "Merge"));
 
     REQUIRE(graph.GetExecutionOrder().size() == 4);
     REQUIRE(graph.GetPassName(FrameGraphPassID{ 0 }) == "Source");
@@ -2304,8 +2291,12 @@ TEST_CASE("FrameGraph - Reset returns the graph to empty and keeps capacity", "[
 
 TEST_CASE("FrameGraph - Steady state is allocation-free", "[framegraph][reset][alloc]") {
     // A POD-descriptor backend and reference-capturing lambdas, so every byte the graph allocates comes from the
-    // graph itself and not from a descriptor's std::string or a fat capture.
-    GraphFixture fixture{ FrameGraphConfig{ .ExpectedPasses = 32, .ExpectedResources = 64, .InitialArenaBytes = 32 * 1024 } };
+    // graph itself and not from a descriptor's std::string or a fat capture. This backend's command list writes nothing down.
+    using Backend = RendererTests::MockParallelBackend;
+    using MockPodTexture = MockPodTextureFor<Backend>;
+    using MockPodHandle = FrameGraphHandle<MockPodTexture>;
+
+    GraphFixtureFor<Backend> fixture{ FrameGraphConfig{ .ExpectedPasses = 32, .ExpectedResources = 64, .InitialArenaBytes = 32 * 1024 } };
     FrameGraph<Backend> &graph = fixture.Graph;
     i32 executed = 0;
 

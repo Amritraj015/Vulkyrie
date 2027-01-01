@@ -146,9 +146,9 @@ namespace Vulkyrie {
         f32 minPenetrationDepth = std::numeric_limits<f32>::max();
         size_t minFaceIndex = 0;
         bool isMinPenetrationFaceNormal = false;
-        glm::vec3 separatingAxisCapsuleSpace;
-        glm::vec3 separatingPolyhedronEdgeVertexOne;
-        glm::vec3 separatingPolyhedronEdgeVertexTwo;
+        glm::vec3 separatingAxisCapsuleSpace(0.0f);
+        glm::vec3 separatingPolyhedronEdgeVertexOne(0.0f);
+        glm::vec3 separatingPolyhedronEdgeVertexTwo(0.0f);
 
         // Test every face normal as a candidate separating axis.
         // A non-positive penetration depth means this face normal separates the shapes — early out immediately.
@@ -295,11 +295,11 @@ namespace Vulkyrie {
             bool isMinPenetrationFaceNormalPolyhedronOne = false;
             size_t minSeparatingEdgeOneIndex = 0;
             size_t minSeparatingEdgeTwoIndex = 0;
-            glm::vec3 separatingEdgeOneVertexOne;
-            glm::vec3 separatingEdgeOneVertexTwo;
-            glm::vec3 separatingEdgeTwoVertexOne;
-            glm::vec3 separatingEdgeTwoVertexTwo;
-            glm::vec3 minEdgeVsEdgeSeparatingAxisInPolyhedronTwoSpace;
+            glm::vec3 separatingEdgeOneVertexOne(0.0f);
+            glm::vec3 separatingEdgeOneVertexTwo(0.0f);
+            glm::vec3 separatingEdgeTwoVertexOne(0.0f);
+            glm::vec3 separatingEdgeTwoVertexTwo(0.0f);
+            glm::vec3 minEdgeVsEdgeSeparatingAxisInPolyhedronTwoSpace(0.0f);
 
             const bool isShapeOneTriangle = polyhedronOne->GetName() == CollisionShapeName::Triangle;
 
@@ -501,7 +501,7 @@ namespace Vulkyrie {
             isMinPenetrationFaceNormal = false;
 
             // Test all the face normals of the polyhedron 1 for separating axis
-            size_t faceIndex1;
+            size_t faceIndex1 = 0;
             f32 penetrationDepth1 = testFacesDirectionPolyhedronVsPolyhedron(*polyhedronOne, *polyhedronTwo, polyhedronOneToTwo, faceIndex1);
 
             if (penetrationDepth1 <= 0.0f) {
@@ -514,7 +514,7 @@ namespace Vulkyrie {
             }
 
             // Test all the face normals of the polyhedron 2 for separating axis
-            size_t faceIndex2;
+            size_t faceIndex2 = 0;
             f32 penetrationDepth2 = testFacesDirectionPolyhedronVsPolyhedron(*polyhedronTwo, *polyhedronOne, polyhedronTwoToOne, faceIndex2);
 
             if (penetrationDepth2 <= 0.0f) {

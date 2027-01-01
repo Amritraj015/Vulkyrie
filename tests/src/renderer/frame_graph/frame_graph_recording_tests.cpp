@@ -5,6 +5,7 @@ import std;
 import vulkyrie;
 import tests.renderer.frame_graph.frame_graph_test_support;
 import tests.support.mock_backend;
+import tests.support.profiler_session;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::FrameGraphTests;
@@ -71,7 +72,8 @@ namespace {
             return lists;
         }
 
-        Device<RecordingBackend> Dev{ DeviceCreationInfo{} };
+        RendererTests::MockDisplay Display;
+        Device<RecordingBackend> Dev{ DeviceCreationInfo{ .WindowHandle = { nullptr, &Display } } };
         FrameContext<RecordingBackend> Frame;
         FrameGraph<RecordingBackend> Graph{ Dev };
         std::vector<std::atomic<u32>> Runs;
@@ -95,14 +97,20 @@ TEST_CASE("FrameGraph - Execute records each pass right after its barriers", "[f
     const Commands commands = ExecuteChain(3);
 
     REQUIRE(commands == Commands{
+                            "BeginLabel(Pass)",
                             "Batch(1):" + Transition(0, ImageLayout::Undefined, ImageLayout::ColorAttachment),
                             "Pass 0",
+                            "EndLabel",
+                            "BeginLabel(Pass)",
                             "Batch(2):" + Transition(0, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
                                 Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment),
                             "Pass 1",
+                            "EndLabel",
+                            "BeginLabel(Pass)",
                             "Batch(2):" + Transition(1, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
                                 Transition(2, ImageLayout::Undefined, ImageLayout::ColorAttachment),
                             "Pass 2",
+                            "EndLabel",
                         });
 }
 
@@ -133,6 +141,97 @@ TEST_CASE("FrameGraph - RecordParallel records what Execute records, split into 
         REQUIRE(std::ranges::all_of(fixture.Runs, [](const std::atomic<u32> &runs) { return 1 == runs; }));
     }
 }
+
+#if VE_PROFILING
+
+using Vulkyrie::Tests::FindRow;
+using Vulkyrie::Tests::GetRow;
+using Vulkyrie::Tests::ProfilerSession;
+
+TEST_CASE("FrameGraph - Each pass is timed with its barriers, from the end of the one before it", "[framegraph][record][profiler]") {
+    const u32 groupCount = GENERATE(1U, 3U, 16U);
+    constexpr u32 passCount = 6;
+    CAPTURE(groupCount);
+
+    const ProfilerSession session;
+    Profiler::EndFrame();
+
+    Fixture fixture{ groupCount };
+    fixture.AddChain(passCount);
+    REQUIRE(fixture.Graph.RecordParallel(fixture.Frame));
+
+    const std::vector<Commands> lists = fixture.EndFrame();
+    REQUIRE(lists.size() == std::min(groupCount, passCount));
+
+    u32 pass = 0;
+    u32 timestamp = 0;
+
+    for (const Commands &list : lists) {
+        REQUIRE(1 == list.size() % 5);
+
+        // When the list starts, which for all but the first is later than the end of the pass before it.
+        CHECK(list.front() == std::format("WriteTimestamp({})", timestamp++));
+        fixture.Display.TimestampMs.push_back(static_cast<f32>(pass));
+
+        for (usize i = 1; i < list.size(); i += 5) {
+            CAPTURE(pass);
+            CHECK(list[i] == "BeginLabel(Pass)");
+            CHECK(list[i + 1].starts_with("Batch("));
+            CHECK(list[i + 2] == std::format("Pass {}", pass++));
+            CHECK(list[i + 3] == "EndLabel");
+            CHECK(list[i + 4] == std::format("WriteTimestamp({})", timestamp++));
+
+            // 1 ms per pass.
+            fixture.Display.TimestampMs.push_back(static_cast<f32>(pass));
+        }
+    }
+
+    REQUIRE(pass == passCount);
+    fixture.Dev.GetPassTimer().BeginSlot(0);
+    Profiler::EndFrame();
+
+    // Every pass has the same name, so they share one row.
+    REQUIRE(Profiler::Frame().Gpu.Count() == 1);
+    REQUIRE(Profiler::Frame().Gpu.Latest() == static_cast<f32>(passCount));
+    REQUIRE(GetRow("Pass").Gpu.Latest() == static_cast<f32>(passCount));
+    REQUIRE(GetRow("Pass").Calls == passCount);
+    REQUIRE(GetRow("Pass").Cpu.Count() == 1);
+}
+
+TEST_CASE("FrameGraph - Passes that never reach the GPU aren't timed", "[framegraph][record][profiler]") {
+    std::optional<ProfilerSession> session;
+    Fixture fixture{ 4 };
+    fixture.Display.TimestampMs.assign(64, 1.0F);
+
+    SECTION("because the profiler is off, which also creates nothing") {
+        // Forgets what other tests measured.
+        session.emplace();
+        session.reset();
+        fixture.AddChain(6);
+        REQUIRE(fixture.Graph.RecordParallel(fixture.Frame));
+
+        const Commands commands = fixture.EndFrame() | std::views::join | std::ranges::to<Commands>();
+        REQUIRE(std::ranges::count(commands, std::string("EndLabel")) == 6);
+        REQUIRE_FALSE(std::ranges::any_of(commands, [](const std::string &command) { return command.starts_with("WriteTimestamp"); }));
+    }
+
+    SECTION("because the graph has none") {
+        session.emplace();
+        Profiler::EndFrame();
+        fixture.AddChain(0);
+        REQUIRE(fixture.Graph.RecordParallel(fixture.Frame));
+        REQUIRE(fixture.EndFrame().empty());
+    }
+
+    fixture.Dev.GetPassTimer().BeginSlot(0);
+    Profiler::EndFrame();
+    REQUIRE(Profiler::Frame().Gpu.Count() == 0);
+    REQUIRE(nullptr == FindRow("Pass"));
+    REQUIRE(fixture.Display.CreatedTimestampPools.empty());
+    REQUIRE(fixture.Display.TimestampReads == 0);
+}
+
+#endif
 
 TEST_CASE("FrameGraph - A compiled graph can be recorded more than once", "[framegraph][record]") {
     Fixture fixture{ 4 };

@@ -7,6 +7,7 @@ export module vulkyrie.renderer.common.device;
 import std;
 import vulkyrie.rhi.backend_concepts;
 import vulkyrie.renderer.common.deletion_queue;
+import vulkyrie.renderer.common.pass_timer;
 import vulkyrie.renderer.common.pipeline_cache;
 import vulkyrie.renderer.common.shader_module_cache;
 import vulkyrie.renderer.common.transient_pool;
@@ -88,6 +89,13 @@ export namespace Vulkyrie {
             return *pTransients;
         }
 
+#if VE_PROFILING
+        /** @brief Returns what measures how long each pass takes. */
+        [[nodiscard]] VE_INLINE PassTimer<B> &GetPassTimer() noexcept {
+            return mPassTimer;
+        }
+#endif
+
         /** @brief Returns the registry that turns a descriptor into an id.
          *
          * Register at setup, then declare transients by id: the id is what the frame graph, the aliasing plan and
@@ -134,6 +142,11 @@ export namespace Vulkyrie {
 
         /** @brief The backend's context. */
         Scope<typename B::Context> pContext;
+
+#if VE_PROFILING
+        /** @brief What `GetPassTimer` returns. */
+        PassTimer<B> mPassTimer{ *pContext };
+#endif
 
         /** @brief What `GetDeletionQueue` returns. */
         Scope<DeletionQueue<B>> pDeletionQueue;

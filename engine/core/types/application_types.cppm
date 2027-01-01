@@ -103,6 +103,15 @@ export namespace Vulkyrie {
         /** @brief Only GPUs whose name contains this are used, ignoring case. Empty allows every GPU.
          * Running an app with `--device=<part of the name>` overrides it. */
         std::string DeviceName{};
+
+        /** @brief Whether tools such as RenderDoc show GPU objects and passes by name: on in Debug builds, off in Release.
+         * Always on while validation is on, because its messages use the names.
+         * Running an app with `--debug-names=on` or `--debug-names=off` overrides it. */
+#if defined(VE_DEBUG)
+        bool EnableDebugNames{ true };
+#else
+        bool EnableDebugNames{ false };
+#endif
     };
 
     struct AudioSettings {

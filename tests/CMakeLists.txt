@@ -67,7 +67,7 @@ add_custom_command(
 vulkyrie_copy_shaders(tests)
 
 # Lets the tests that need this folder find it, whatever folder they are started from.
-set_source_files_properties(src/platform/platform_tests.cpp src/renderer/shaders/shader_library_tests.cpp src/vulkan/headless_tests.cpp PROPERTIES
+set_source_files_properties(src/platform/platform_tests.cpp src/renderer/shaders/shader_library_tests.cpp src/vulkan/headless_renderer.cppm PROPERTIES
     COMPILE_DEFINITIONS "VULKYRIE_TESTS_DIRECTORY=\"$<TARGET_FILE_DIR:tests>\""
 )
 

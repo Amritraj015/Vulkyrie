@@ -16,6 +16,7 @@ export import :internal.vulkan_instance_layers;
 export import :internal.vulkan_pipeline_builder;
 export import :internal.vulkan_queue;
 export import :internal.vulkan_swapchain;
+export import :internal.vulkan_timestamp_pool;
 export import :internal.vulkan_types;
 export import :internal.vulkan_utilities;
 

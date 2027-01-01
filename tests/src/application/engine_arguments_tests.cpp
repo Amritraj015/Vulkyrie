@@ -43,6 +43,22 @@ TEST_CASE("ApplyEngineArguments - turns validation on and off, whatever the appl
     REQUIRE(StatusCode::Successful == commandLineArgs.CheckAllTaken());
 }
 
+TEST_CASE("ApplyEngineArguments - turns debug names on and off, and only them", "[application][commandline]") {
+    const auto [argument, expected] = GENERATE(std::pair{ "--debug-names=on", true }, std::pair{ "--debug-names=off", false });
+
+    ApplicationSettings settings{};
+    settings.GraphicsSettings.EnableDebugNames = GENERATE(true, false);
+    settings.GraphicsSettings.ValidationSettings.Enabled = GENERATE(true, false);
+
+    const std::array<const char *, 2> arguments{ "./sandbox", argument };
+    CommandLineArgs commandLineArgs(arguments);
+    const ApplicationSettings applied = ApplyEngineArguments(settings, commandLineArgs);
+
+    REQUIRE(applied.GraphicsSettings.EnableDebugNames == expected);
+    REQUIRE(applied.GraphicsSettings.ValidationSettings.Enabled == settings.GraphicsSettings.ValidationSettings.Enabled);
+    REQUIRE(StatusCode::Successful == commandLineArgs.CheckAllTaken());
+}
+
 TEST_CASE("ApplyEngineArguments - chooses the GPU by part of its name", "[application][commandline]") {
     ApplicationSettings settings{};
     settings.GraphicsSettings.DeviceName = "radeon";
@@ -61,7 +77,7 @@ TEST_CASE("ApplyEngineArguments - leaves the application's own arguments and wro
     settings.GraphicsSettings.ValidationSettings.Enabled = GENERATE(true, false);
     settings.GraphicsSettings.DeviceName = "radeon";
 
-    const char *argument = GENERATE("--level=town", "--validation=1", "--validation", "--device=", "--device");
+    const char *argument = GENERATE("--level=town", "--validation=1", "--validation", "--debug-names=1", "--device=", "--device");
     CAPTURE(argument);
 
     const std::array<const char *, 2> arguments{ "./sandbox", argument };

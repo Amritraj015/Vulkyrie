@@ -181,6 +181,31 @@ namespace Vulkyrie {
         vkCmdDraw(mVkCommandBufferHandle, vertexCount, instanceCount, firstVertex, firstInstance);
     }
 
+#if VE_PROFILING
+    void VulkanCommandList::WriteTimestamp(const VulkanTimestampPool &pool, u32 index) {
+        if (VK_NULL_HANDLE != pool.Handle()) {
+            vkCmdWriteTimestamp2(mVkCommandBufferHandle, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool.Handle(), index);
+        }
+    }
+#endif
+
+    void VulkanCommandList::BeginLabel(StaticString name) {
+        if (nullptr == vkCmdBeginDebugUtilsLabelEXT) {
+            return;
+        }
+
+        const VkDebugUtilsLabelEXT label{ .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT, .pNext = VK_NULL_HANDLE, .pLabelName = name.Data(), .color = {} };
+
+        vkCmdBeginDebugUtilsLabelEXT(mVkCommandBufferHandle, &label);
+    }
+
+    void VulkanCommandList::EndLabel() {
+        // Tests the function that begins a label, as `BeginLabel` does: a list that ends a label it never began is invalid.
+        if (nullptr != vkCmdBeginDebugUtilsLabelEXT) {
+            vkCmdEndDebugUtilsLabelEXT(mVkCommandBufferHandle);
+        }
+    }
+
     void VulkanCommandList::EmitBarriers(ImageBarriers imageBarriers, BufferBarriers bufferBarriers) {
         std::array<VkImageMemoryBarrier2, kMaxBarriersPerCall> images;
         std::array<VkBufferMemoryBarrier2, kMaxBarriersPerCall> buffers;

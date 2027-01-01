@@ -134,7 +134,6 @@ public:
 
     virtual void OnFrameBufferResized(Extent2D extents) noexcept = 0;
     virtual void SetVSync(bool enable) noexcept = 0;
-    virtual void SetProfiling(bool enable) noexcept = 0;   // off at first. True forgets all earlier times
     virtual void SetGeometryPath(GeometryPath path) = 0;   // phase 13
 
     // Meshes, textures, materials, scenes, viewports: see the sections below.
@@ -153,10 +152,31 @@ and the handle keeps showing the fallback.
 
 ### Statistics
 
-`engine/renderer/renderer_statistics.cppm`. [Phase 3](phases/03-frame-graph-on-vulkan.md#10-time-and-label-every-pass)
-adds these. Later phases add memory use and object counts.
+`engine/renderer/renderer_statistics.cppm`: what the last frame consisted of. [Phase
+3](phases/03-frame-graph-on-vulkan.md#11-count-the-work) fills it in. Later phases add memory use and object counts. How
+long a frame took is in [`Profiler`](#profiler).
 
 ```cpp
+struct RendererStatistics {
+    u64 FrameIndex = 0;                  // how many frames were submitted
+
+    // The last frame.
+    u64 TransientBytes = 0;
+    u32 PassesDeclared = 0, PassesCulled = 0, BarrierBatches = 0, DrawCalls = 0, PipelineBinds = 0;
+};
+```
+
+### Profiler
+
+`engine/core/debug/profiler.cppm` and `profile_times.cppm`. It isn't part of the renderer: one table holds the times of
+the whole engine and of the app, on the CPU and on the GPU. [Phase
+3](phases/03-frame-graph-on-vulkan.md#10-time-and-label-every-pass) adds it, and
+[`profiler.md`](../../../docs/core/profiler.md) says how to use it.
+
+```cpp
+VE_PROFILE_SCOPE("Physics - Broadphase");    // measures from here to the end of the block. Any thread
+VE_PROFILE_WAIT("Physics - Wait for jobs");  // the same for a block that only waits, which doesn't count as work
+
 struct TimeSummary final { f32 Average = 0.0f; f32 Percentile99 = 0.0f; f32 Worst = 0.0f; };   // milliseconds
 
 /** @brief The last 1,000 times of one thing, in milliseconds. */
@@ -168,31 +188,39 @@ public:
     [[nodiscard]] TimeSummary Summarize() const;
 };
 
-struct PassTimes final { StaticString Name; TimeHistory Gpu; TimeHistory Cpu; };
+struct ProfileRow final { StaticString Name; TimeHistory Cpu; TimeHistory Gpu; u32 Calls = 0; };   // Calls in the last frame
 
-struct RendererStatistics {
-    u64 FrameIndex = 0;                  // how many frames were submitted
+struct FrameTimes final {
+    TimeHistory Total;                       // from the end of one frame to the end of the next
+    TimeHistory Cpu;                         // the same, without waiting for the GPU or for the window's next image
+    TimeHistory Gpu;                         // from the start of the first pass to the end of the last
+};
 
-    // Measured only after SetProfiling(true).
-    TimeHistory Frame;                   // from one Render to the next
-    TimeHistory CpuFrame;                // the same, without waiting for the GPU or for the window's next image
-    TimeHistory GpuFrame;                // from the start of the first pass to the end of the last
-    std::span<const PassTimes> Passes;   // in the order they first ran. Valid until the next Render or SetProfiling
+class Profiler final {
+public:
+    static void SetEnabled(bool enable);                        // off at first. True forgets all earlier times
+    [[nodiscard]] static bool Enabled() noexcept;
+    [[nodiscard]] static std::span<const ProfileRow> Rows();    // in the order they first ran. Valid until the frame ends
+    [[nodiscard]] static const FrameTimes &Frame() noexcept;
+    static void BeginTrace();                                   // starts a timeline of every scope
+    static bool EndTrace(const std::filesystem::path &file);    // saves it. False if it couldn't be saved
 
-    // The last frame.
-    u64 TransientBytes = 0;
-    u32 PassesDeclared = 0, PassesCulled = 0, BarrierBatches = 0, DrawCalls = 0, PipelineBinds = 0;
-    f32 GraphCompileMs = 0.0f, CpuRecordMs = 0.0f;
+    // `Engine` ends each frame with one of these, through `VE_PROFILE_END_FRAME()` or `VE_PROFILE_SKIP_FRAME()`, outside
+    // of every scope. A program without a main loop does it itself.
+    static void EndFrame();
+    static void SkipFrame();                                    // drops what was measured since the last one
 };
 ```
 
-- **Nothing is measured until `SetProfiling(true)`,** so a frame costs nothing extra while nobody looks. After
-  `SetProfiling(false)`, the times so far can still be read.
-- **Call `Summarize` a few times a second, not every frame.** It goes through all 1,000 values, which is slow in a Debug
-  build.
-- The times of passes, and `GpuFrame`, arrive two frames late, when the GPU has finished. The two times of a pass are
-  from the same frame.
-- `Gpu` and `GpuFrame` stay empty on a GPU that can't write timestamps.
+- **Nothing is measured until `SetEnabled(true)`,** so a frame costs nothing extra while nobody looks. After
+  `SetEnabled(false)`, the times so far can still be read.
+- **A Release build has no profiler,** because its presets set `VE_PROFILING` to 0. The macros are empty then, and none of
+  these classes exists, so code that uses them directly needs `#if VE_PROFILING` around it. To measure in Release, use a
+  preset that ends in `release-profiling`.
+- **Call `Rows` and `Summarize` at most [once in 150 frames](phases/05-ui-layer.md#8-the-overlay).** They go through the
+  last 1,000 frames, which takes 0.37 ms for 100 rows, and 6 ms in Debug.
+- The GPU's times arrive two frames late, when it has finished. They count for the frame that ends then.
+- `Gpu` stays empty on a GPU that can't write timestamps.
 
 ### `SharedBlob`: handing over data without copying it
 
@@ -685,7 +713,6 @@ public:
     [[nodiscard]] static StatusCode Run(std::span<const char *const> arguments);   // the whole program; called by main
     [[nodiscard]] static Engine &GetSingleton();
     void Stop(StatusCode result = StatusCode::Successful);       // Run returns it, and main makes it the exit code
-    [[nodiscard]] Renderer &GetRenderer();           // from phase 3
     [[nodiscard]] AssetServer &GetAssets();
     [[nodiscard]] RenderAssetCache &GetRenderAssets();
     [[nodiscard]] UIContext &GetUI();
@@ -713,6 +740,10 @@ web page with a link that starts the game.
 The application and its layers reach the engine through `Engine::GetSingleton()`, from their constructors to their
 destructors. **Engine libraries must not call it;** they get what they need through their constructors. A layer that adds or removes other layers gets
 the application through its own constructor.
+
+**Nothing returns the `Renderer`,** because an app could then call `Render` or `Initialize`. Phase 6 has to decide first
+how an app reaches the functions that are meant for it: those for meshes, textures, materials, scenes and viewports,
+`SetVSync` and `GetStatistics`.
 
 ## Job priorities
 
@@ -743,7 +774,7 @@ as they do now, and a `ParallelFor` inside a background job is background work t
 
 **Types.** `Context`, `Queue`, `CommandList`, `CommandPool`, `Swapchain`, `DescriptorHeap`, `TimestampPool`, and the
 trivially copyable `Image`, `Buffer`, `Sampler`, `Pipeline`, `ShaderModule`, `SemaphoreSubmit`. An `Image` has
-`Extents`, its size.
+`Extents`, its size. Only the profiler uses `TimestampPool` and `WriteTimestamp`, so a build without it has neither.
 
 **Constants.**
 
@@ -829,9 +860,8 @@ CommandCounts Counts() const;                       // draws, pipeline binds and
 
 // TimestampPool: one per frame slot, only while measuring
 static TimestampPool Create(Context *, QueueType, u32 capacity);   // never fails, but the pool may never have any times
-void Reset();                                       // only when the GPU has finished with it
-bool Read(u32 count);                               // never waits. False if there are no times
-f32  Elapsed(u32 from, u32 to) const;               // milliseconds between two times that Read fetched
+bool Read(std::span<f32> milliseconds);             // the first ones, since time 0. Never waits. False if one is missing
+void Reset(u32 count);                              // forgets the first ones. Only when the GPU has finished with them
 ```
 
 `GpuPointer` is an opaque 8-byte value. On Vulkan it's an address; on Direct3D 12 it's a table index and an offset. Only

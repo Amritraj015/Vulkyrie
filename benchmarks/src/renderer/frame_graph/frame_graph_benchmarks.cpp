@@ -461,7 +461,7 @@ TEST_CASE("Frame graph execution", "[framegraph]") {
         // a speed-up. It is the number to beat once passes record real command buffers.
         BenchDevice device;
         FrameGraph<Backend> graph{ device.Dev, FrameGraphConfig{ .ExpectedPasses = 64, .ExpectedResources = 128, .InitialArenaBytes = 64 * 1024 } };
-        std::atomic<u64> sink{ 0 };
+        alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> sink{ 0 };
 
         std::vector<BenchTextureHandle> outputs;
         outputs.reserve(PASS_COUNT);

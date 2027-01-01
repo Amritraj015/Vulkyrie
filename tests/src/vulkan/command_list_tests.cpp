@@ -2,6 +2,7 @@ module;
 
 #include <volk.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 // Part of this module, so that it can use its private code.
 module vulkyrie.vulkan.vulkan_renderer;
@@ -78,6 +79,18 @@ namespace {
 
     VKAPI_ATTR void VKAPI_CALL recordDraw(VkCommandBuffer, u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) {
         sDraws.push_back({ vertexCount, instanceCount, firstVertex, firstInstance });
+    }
+
+    std::vector<std::string> sLabels;
+
+    VKAPI_ATTR void VKAPI_CALL recordBeginLabel(VkCommandBuffer, const VkDebugUtilsLabelEXT *label) {
+        CHECK(label->sType == VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT);
+        CHECK(label->pNext == nullptr);
+        sLabels.emplace_back(label->pLabelName);
+    }
+
+    VKAPI_ATTR void VKAPI_CALL recordEndLabel(VkCommandBuffer) {
+        sLabels.emplace_back("End");
     }
 
     /** @brief One call to `vkCmdPipelineBarrier2`, with copies of its arrays: the real ones are gone when it returns. */
@@ -445,4 +458,32 @@ TEST_CASE("VulkanCommandList::EmitBarriers - a buffer barrier covers the whole b
     CHECK(barrier.buffer == reinterpret_cast<VkBuffer>(u64{ 9 }));
     CHECK(barrier.offset == 0);
     CHECK(barrier.size == VK_WHOLE_SIZE);
+}
+
+TEST_CASE("VulkanCommandList - passes labels on when the driver takes them", "[vulkan][commandlist]") {
+    sLabels.clear();
+    const FunctionOverride begin(vkCmdBeginDebugUtilsLabelEXT, &recordBeginLabel);
+    const FunctionOverride end(vkCmdEndDebugUtilsLabelEXT, &recordEndLabel);
+
+    VulkanCommandList list;
+    list.BeginLabel("Shadows");
+    list.BeginLabel("Cascade");
+    list.EndLabel();
+    list.EndLabel();
+
+    REQUIRE(sLabels == std::vector<std::string>{ "Shadows", "Cascade", "End", "End" });
+}
+
+TEST_CASE("VulkanCommandList - leaves labels out when the driver can't begin one", "[vulkan][commandlist]") {
+    sLabels.clear();
+    const FunctionOverride begin(vkCmdBeginDebugUtilsLabelEXT, PFN_vkCmdBeginDebugUtilsLabelEXT{ nullptr });
+
+    // An end without a begin is invalid, even if the driver has the function for it.
+    const FunctionOverride end(vkCmdEndDebugUtilsLabelEXT, GENERATE(as<PFN_vkCmdEndDebugUtilsLabelEXT>{}, nullptr, &recordEndLabel));
+
+    VulkanCommandList list;
+    list.BeginLabel("Shadows");
+    list.EndLabel();
+
+    REQUIRE(sLabels.empty());
 }

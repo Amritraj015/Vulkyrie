@@ -11,22 +11,21 @@ each pass you write down two things:
 1. **What it needs and what it produces.** "I read the depth buffer, I write the HDR target."
 2. **The GPU work it records.** The actual draw calls.
 
-You do *not* write down what order the passes run in, which render targets are allowed to share
-memory, when a texture can be thrown away, or where the synchronisation goes. The graph works all of
-that out for you, from your declarations, every frame.
+The passes run in the order in which you add them. You do *not* write down which of them can be left
+out, which render targets are allowed to share memory, when a texture can be thrown away, or where the
+synchronization goes. The graph works all of that out for you, from your declarations, every frame.
 
 ```mermaid
 flowchart LR
     subgraph You["You write this"]
         direction TB
-        Y1["A list of passes"]
+        Y1["A list of passes,<br/>in the order they run"]
         Y2["What each pass reads"]
         Y3["What each pass writes"]
     end
 
     subgraph Derived["The graph figures out this"]
         direction TB
-        G1["The order passes run in"]
         G2["Which passes nobody needs<br/>(they get skipped)"]
         G3["When each texture is acquired<br/>and handed back"]
         G4["Which textures can share<br/>the same GPU memory"]
@@ -37,14 +36,15 @@ flowchart LR
 ```
 
 If you have used a build system like `make`, this will feel familiar. You declare which files a rule
-reads and writes; the build system derives the order, skips work nothing needs, and never asks you to
-maintain a dependency list by hand. A frame graph does the same job for rendering passes.
+reads and writes; the build system skips work nothing needs, and never asks you to maintain a dependency
+list by hand. A frame graph does the same job for rendering passes, except that it keeps your order
+instead of choosing one.
 
 ### Why bother
 
 | Doing it by hand                                                                            | With the frame graph                                                     |
 | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| You call passes in a fixed order and hope it is still right after someone adds a pass.      | Order is derived from the data. Add a pass anywhere; the order follows.  |
+| You call passes in a fixed order and hope it is still right after someone adds a pass.      | A pass can't come before the one whose output it needs, and the graph reports one that comes after its input was overwritten. |
 | Turning off a debug feature means remembering to also skip the three passes that fed it.    | Work nothing consumes is detected and skipped automatically.             |
 | Every render target is allocated for the whole frame, so peak GPU memory is the sum of all. | Targets whose lifetimes do not overlap share the same bytes.             |
 | You hand-place barriers, and a missing one is a corruption bug you find three weeks later.  | Transitions are derived from what each pass declared.                    |
@@ -212,7 +212,7 @@ flowchart TB
 | **Runs if the pass is culled?** | Yes — culling has not happened yet | No |
 | **What it is for** | Declaring reads, writes and creates | Recording GPU commands |
 | **Can it touch a real texture?** | No, nothing exists yet | Yes, via `ctx.Resources.Get` |
-| **Runs in declaration order?** | Yes, always | No — in the *compiled* order |
+| **Runs in declaration order?** | Yes, always | Yes, without the culled passes. `RecordParallel` records several at the same time, but the GPU still gets them in this order |
 | **May it capture?** | Yes — it runs immediately and is never stored | **No** — it must be a plain function pointer |
 
 Anything the execute function needs must be stored in the pass data struct by the setup function. The
@@ -290,13 +290,12 @@ flowchart LR
 
 Two useful things follow from this, and they are the whole reason it works this way:
 
-1. **Order comes for free.** P1 must run after P0, because it consumes what P0 produced. Nothing else
-   in the system puts those two passes in order.
+1. **A pass can't come before what it needs.** P1 needs the handle that P0 got, so it can only be added
+   after P0.
 2. **Stale handles become detectable.** The graph tracks which node is an entry's current version, so
    once P1 has written it the `v1` handle no longer refers to the current version of Depth. Using it
-   afterwards trips an assertion in Debug builds — which is
-   telling you that two passes were declared writing the same resource with no defined order between
-   them.
+   afterwards is reported as a mistake: the pass wants contents that P1 has overwritten. Give it the
+   handle that P1's `Write` returned, or add it before P1.
 
 So always assign the returned handle back over the old one:
 
@@ -306,9 +305,8 @@ builder.Write(depth, DEPTH_ATTACHMENT);           // wrong: `depth` is now stale
 ```
 
 Dropping the returned handle does not undo the write — the new version still exists inside the graph.
-It just leaves you holding a handle to the *old* one. A later pass that reads it trips the stale-handle
-assertion in Debug, and in a Release build it silently orders itself against the wrong producer, so it
-may run before the write it was supposed to see.
+It just leaves you holding a handle to the *old* one. If a later pass uses it, a Debug build stops there,
+and a Release build logs the mistake and draws the frame without any pass.
 
 ## The frame loop
 
@@ -336,7 +334,7 @@ the next:
 flowchart TB
     A["<b>1. Count who uses what</b><br/>how many passes consume each resource"]
     B["<b>2. Cull</b><br/>drop passes whose output nobody needs"]
-    C["<b>3. Order</b><br/>sort the survivors so producers run before consumers"]
+    C["<b>3. Order</b><br/>number the survivors in the order you added them"]
     D["<b>4. Lifetimes</b><br/>first and last use of every resource"]
     E["<b>5. Memory plan</b><br/>pack resources with non-overlapping lifetimes together"]
     F["<b>6. Barriers</b><br/>work out every transition, batched per pass"]
@@ -486,47 +484,7 @@ The two greyed-out passes will never have their execute function called, and `St
 
 ### Step 3 — Decide the execution order
 
-Now the graph puts the surviving passes in an order where every producer runs before its consumers.
-
-It builds the ordering constraints from the reads, in two directions:
-
-| Constraint | Meaning | Example here |
-| --- | --- | --- |
-| **Read-after-write** | Whoever produced this version must run first. | Lighting reads `ShadowMap`, `Albedo` and `Depth`, so Shadow and GBuffer must both run before Lighting. |
-| **Write-after-read** | Whoever produces the *next* version must run after this reader, or the reader would see data that has already been overwritten. | None in this frame, but this is what protects a pass reading `Depth v1` from a later pass overwriting it into `v2`. |
-
-That gives these edges:
-
-```mermaid
-flowchart LR
-    P0["P0 Shadow"] --> P2["P2 Lighting"]
-    P1["P1 GBuffer"] --> P2
-    P2 --> P5["P5 Bloom"]
-    P2 --> P6["P6 Tonemap"]
-    P5 --> P6
-```
-
-The graph then repeatedly takes a pass with no unsatisfied dependencies left, appends it to the
-order, and removes its edges. Passes that are ready are kept in a **min-heap keyed on declaration
-index**, so when several passes are ready at once the earliest-declared one goes first:
-
-```
- ready set        picked      execution order so far
- ────────────────────────────────────────────────────────
- {P0, P1}         P0          [Shadow]
- {P1}             P1          [Shadow, GBuffer]
- {P2}             P2          [Shadow, GBuffer, Lighting]
- {P5}             P5          [Shadow, GBuffer, Lighting, Bloom]
- {P6}             P6          [Shadow, GBuffer, Lighting, Bloom, Tonemap]
-```
-
-The min-heap is not a performance trick — it is a readability one. Many orders would be valid here;
-picking the one closest to the order you declared means a frame written top-to-bottom compiles to
-exactly the order you wrote, so a debug dump looks like your code instead of an arbitrary
-permutation.
-
-From here on, passes are identified by their **execution position** (0…4), not by the `P0`…`P6`
-declaration ids. The two are different numbers and mixing them up is a real source of confusion:
+The passes that are left run in the order you added them:
 
 ```
    execution position    0        1        2        3        4
@@ -534,9 +492,18 @@ declaration ids. The two are different numbers and mixing them up is a real sour
    declaration id        P0       P1       P2       P5       P6
 ```
 
-If the constraints ever contained a cycle, the graph logs an error and appends the unorderable passes
-in declaration order rather than silently dropping them. You cannot build a cycle through the
-`Builder` — handles only ever flow forwards — but the check is there anyway.
+That needs no sorting, because this order already fits every dependency:
+
+| Dependency | Why the order of adding fits it |
+| --- | --- |
+| **Read after write:** whoever produces a version must run before its readers. | A pass needs a handle to read anything, and gets it from the pass that produced it. So the producer was added first. |
+| **Write after read:** whoever overwrites a version must run after its readers, or they would see the new contents. | Once a pass has written a resource, the old handle is reported as a mistake. So every reader of the old version was added first. |
+
+It follows that the dependencies can't form a cycle either, so nothing looks for one.
+
+From here on, passes are identified by their **execution position** (0…4), not by the `P0`…`P6`
+declaration ids. The two are different numbers, because the culled passes have only the second one, and
+mixing them up is a real source of confusion.
 
 ### Step 4 — Work out resource lifetimes
 
@@ -751,11 +718,11 @@ All of these are valid once `Compile()` has returned:
 | --- | --- |
 | A pass never runs. | Nothing reads its output, and it is not marked `MarkSideEffect()`. Check `ToDot()` — culled passes are greyed out. |
 | A whole chain of passes vanished. | The pass at the *end* of the chain got culled, and the cascade took the rest with it. Fix the last one. |
-| A pass runs in the wrong order. | It has no declared dependency forcing it later. Declaration order is not execution order; only reads and writes create ordering. |
+| A pass runs in the wrong order. | It was added in the wrong place. Passes run in the order in which you add them. |
 | A later pass reads stale data. | A `Write` handle was dropped instead of being assigned back, so later passes are reading the version before the write. |
 | A texture contains garbage on its first use. | Its bytes were aliased from another resource and the backend is not honouring `AliasingTransition` as a discard. |
 | A resource is released while still in use. | The pass using it never declared the read, so the lifetime ended earlier than reality. |
-| An assertion fires about a stale handle. | Two passes were declared writing the same resource with no ordering between them. |
+| An assertion fires about a stale handle. | The pass wants contents that an earlier pass has overwritten. Give it the handle that the earlier pass's `Write` returned, or add it before that pass. |
 
 ## Running the compiled frame
 
@@ -1208,8 +1175,8 @@ through the cache.
 
 One implementation detail that surprises readers of the code: a **rename registers a read**. When a
 pass writes a resource it did not create, `writeImpl` first registers a read of the current version
-(with an empty usage) and then a write of the newly created version. That read is what produces the
-ordering edge.
+(with an empty usage) and then a write of the newly created version. That read is what keeps the pass
+that produced the current version from being culled.
 
 ### Where the memory comes from
 
@@ -1258,7 +1225,7 @@ capture can inflate behind their back.
   `(begin, count)` bookkeeping.
 - **Don't use a handle after writing it.** It refers to a superseded version. Asserted in Debug.
 - **Don't read a resource in the same pass that creates it.** Asserted — creating already implies
-  producing it, and reading it back would make the pass its own predecessor.
+  producing it, and there is nothing in it yet.
 - **Don't try to capture anything in an execute lambda.** It is a compile error with a message
   saying why. Route it through the pass data struct.
 - **Don't mutate shared state from a pass body under `RecordParallel`.** Bodies run concurrently.

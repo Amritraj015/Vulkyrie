@@ -27,7 +27,7 @@ namespace {
 } // namespace
 
 TEST_CASE("Job dispatch overhead", "[jobs]") {
-    std::atomic<u64> sink{ 0 };
+    alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> sink{ 0 };
 
     // Submit-to-completion latency for a single job: the round trip a caller pays when it cannot
     // batch. Includes the wait-assist path, since the calling thread often runs the job itself.
@@ -60,7 +60,7 @@ TEST_CASE("Job dispatch overhead", "[jobs]") {
 }
 
 TEST_CASE("Dependency graph shapes", "[jobs]") {
-    std::atomic<u64> sink{ 0 };
+    alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> sink{ 0 };
 
     // Fan-in: kFanWidth edges onto one join job. Against the equivalent row above, the difference
     // is what AddDependency costs — an edge allocation plus the release cascade at completion.
@@ -115,7 +115,7 @@ TEST_CASE("Job throughput scales with worker count", "[jobs][scaling]") {
     // The headline measurement: one fixed workload, run against pools from synchronous up to one
     // worker per core. Ideal scaling halves the time at each doubling; where the curve flattens is
     // where per-job overhead starts to dominate the per-job work.
-    std::atomic<u64> sink{ 0 };
+    alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> sink{ 0 };
 
     for (const u32 workers : Bench::ScalingWorkerCounts()) {
         const Bench::JobSystemScope scope(workers);

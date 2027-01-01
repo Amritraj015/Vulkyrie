@@ -102,12 +102,13 @@ namespace Vulkyrie {
         const DeviceCreationInfo info =
             MakeDeviceCreationInfo(settings, WindowHandle{ mPlatform->GetWindowHandle(), nullptr }, frameBufferSize, JobSystem::WorkerCount());
 
-        VINFO("Application          | {} ({})", settings.GeneralSettings.Name, settings.GeneralSettings.Version.ToString());
-        VINFO("Engine               | {} (v{})", kEngineName.Data(), kEngineVersionString.Data());
-        VINFO("Window Dimensions    | {} x {}", mPlatform->GetWindowSize().Width, mPlatform->GetWindowSize().Height);
-        VINFO("Framebuffer Size     | {} x {}", frameBufferSize.Width, frameBufferSize.Height);
-        VINFO("Enable V-Sync        | {}", settings.GraphicsSettings.EnableVSync);
-        VINFO("Enable Validation    | {}", info.ValidationSettings.Enabled);
+        VINFO("Application           | {} ({})", settings.GeneralSettings.Name, settings.GeneralSettings.Version.ToString());
+        VINFO("Engine                | {} (v{})", kEngineName.Data(), kEngineVersionString.Data());
+        VINFO("Window Dimensions     | {} x {}", mPlatform->GetWindowSize().Width, mPlatform->GetWindowSize().Height);
+        VINFO("Framebuffer Size      | {} x {}", frameBufferSize.Width, frameBufferSize.Height);
+        VINFO("Enable V-Sync         | {}", settings.GraphicsSettings.EnableVSync);
+        VINFO("Enable Validation     | {}", info.ValidationSettings.Enabled);
+        VINFO("Enable Debug Names    | {}", info.EnableDebugNames || info.ValidationSettings.Enabled);
 
         mRenderer = CreateRenderer(settings.GraphicsSettings.API, info);
 
@@ -120,24 +121,18 @@ namespace Vulkyrie {
         auto lastFrameTime = std::chrono::steady_clock::now();
 
         while (mRunning) {
-            VLKY_PROFILE_SCOPE("MainApplicationLoop");
-
             {
-                VLKY_PROFILE_SCOPE("ApplicationPollEvents");
+                VE_PROFILE_SCOPE("Engine - Events");
 
                 // Handle the events of the window.
                 mPlatform->PollEvents();
             }
 
             {
-                VLKY_PROFILE_SCOPE("ApplicationLayerProcessQueuedOperations");
+                VE_PROFILE_SCOPE("Engine - Layers");
 
                 // Process any pending layer operations.
                 mApplication->mLayers.ProcessQueuedOperations();
-            }
-
-            {
-                VLKY_PROFILE_SCOPE("ApplicationLayerUpdate");
 
                 // Calculate the time since the last frame.
                 const auto time = std::chrono::steady_clock::now();
@@ -150,21 +145,20 @@ namespace Vulkyrie {
                 }
             }
 
-            {
-                VLKY_PROFILE_SCOPE("ApplicationRender");
-
-                // Try and render a frame.
-                switch (mRenderer->Render()) {
-                    case FrameResult::Rendered:
-                        break;
-                    case FrameResult::Skipped:
-                        mPlatform->WaitForEvents(0.01f);
-                        break;
-                    case FrameResult::DeviceLost:
-                        VFATAL("The GPU stopped responding, terminating the application.");
-                        Stop(StatusCode::GraphicsDeviceLost);
-                        break;
-                }
+            // Try and render a frame.
+            switch (mRenderer->Render()) {
+                case FrameResult::Rendered:
+                    VE_PROFILE_END_FRAME();
+                    break;
+                case FrameResult::Skipped:
+                    mPlatform->WaitForEvents(0.01f);
+                    // After waiting, or the next frame would include it.
+                    VE_PROFILE_SKIP_FRAME();
+                    break;
+                case FrameResult::DeviceLost:
+                    VFATAL("The GPU stopped responding, terminating the application.");
+                    Stop(StatusCode::GraphicsDeviceLost);
+                    break;
             }
         }
     }

@@ -143,7 +143,8 @@ namespace Vulkyrie {
                                                          u32 vc,
                                                          u32 ic,
                                                          u32 fv,
-                                                         u32 fi) {
+                                                         u32 fi,
+                                                         StaticString ln) {
             { cl.Begin() } -> std::same_as<void>;                // Opens the list for recording. If it was used before, its pool must have been reset since.
             { cl.End() } -> std::same_as<void>;                  // Closes the list. Only closed lists can be submitted.
             { cl.EmitBarriers(ibs, bbs) } -> std::same_as<void>; // Called at most once per pass, with every barrier the pass needs.
@@ -153,6 +154,8 @@ namespace Vulkyrie {
             { cl.SetScissor(sr) } -> std::same_as<void>;         // The same.
             { cl.BindPipeline(p) } -> std::same_as<void>;        // The next draws use it. Its formats must match the images of `BeginRendering`.
             { cl.Draw(vc, ic, fv, fi) } -> std::same_as<void>;   // Vertex and instance count, first vertex and instance. Only while rendering.
+            { cl.BeginLabel(ln) } -> std::same_as<void>;         // Groups the commands until `EndLabel` under a name, for tools such as RenderDoc.
+            { cl.EndLabel() } -> std::same_as<void>;             // Ends the last label that began in the same list.
         };
 
         /** @brief What a queue must do. Only the thread that created it may submit. */
@@ -251,6 +254,27 @@ namespace Vulkyrie {
             { c.Valid() } -> std::same_as<bool>;
         };
 
+#if VE_PROFILING
+        /** @brief What the profiler needs to know how long the GPU takes: `TimestampPool`, for times that the GPU writes and the CPU reads, and a
+         * command that writes one. A default-constructed pool never has any times. */
+        template <typename B>
+        concept RendererBackendTimestampOps =
+            std::default_initializable<typename B::TimestampPool> && std::movable<typename B::TimestampPool> &&
+            requires(typename B::TimestampPool &pool, typename B::Context &context, QueueType queueType, u32 count, std::span<f32> milliseconds) {
+                /** Room for `count` times of this queue's lists. If the GPU can't write them, the pool never has any. */
+                { B::TimestampPool::Create(&context, queueType, count) } -> std::same_as<typename B::TimestampPool>;
+
+                /** Fills the span with the first times, each as the milliseconds since time 0. Never waits. False if one is missing. */
+                { pool.Read(milliseconds) } -> std::same_as<bool>;
+
+                /** Forgets the first `count` times, so they can be written again. The GPU must be finished with them. */
+                { pool.Reset(count) } -> std::same_as<void>;
+            } && requires(typename B::CommandList &list, const typename B::TimestampPool &pool, u32 index) {
+                /** Stores when the GPU has finished everything before it in the list. Not if the pool has no times. */
+                { list.WriteTimestamp(pool, index) } -> std::same_as<void>;
+            };
+#endif
+
     } // namespace detail
 } // namespace Vulkyrie
 
@@ -261,6 +285,9 @@ export namespace Vulkyrie {
      * Change it together with `VulkanBackend` and the mocks in `tests/support/mock_backend.cppm`. */
     template <typename B>
     concept RendererBackend = detail::RendererBackendTypes<B> && detail::RendererBackendHandlesArePOD<B> && detail::RendererBackendConstants<B> &&
+#if VE_PROFILING
+                              detail::RendererBackendTimestampOps<B> &&
+#endif
                               detail::RendererBackendContextOps<B> && detail::RendererBackendCommandListOps<B> && detail::RendererBackendQueueOps<B> &&
                               detail::RendererBackendCommandPoolOps<B> && detail::RendererBackendSwapchainOps<B> && detail::RendererBackendImageOps<B> &&
                               detail::RendererBackendBufferOps<B> && detail::RendererBackendSamplerOps<B> && detail::RendererBackendPipelineOps<B> &&

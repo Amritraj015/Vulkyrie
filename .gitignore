@@ -52,6 +52,9 @@ compile_commands.json
 # Ignore local notes.
 NOTES.md
 
+# Timelines that the sandbox saves in the folder it runs in.
+profile.json
+
 # vcpkg
 vcpkg_installed/
 

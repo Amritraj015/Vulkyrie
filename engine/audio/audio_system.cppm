@@ -10,7 +10,6 @@ import std;
 import glm;
 import vulkyrie.audio.audio_clip;
 import vulkyrie.audio.audio_source;
-import vulkyrie.core.debug.profiler;
 
 export namespace Vulkyrie {
 

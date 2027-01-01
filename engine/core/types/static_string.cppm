@@ -26,12 +26,15 @@ export namespace Vulkyrie {
          * @tparam N Array extent, deduced; the trailing NUL is not counted in the size.
          * @param literal The character array to reference. */
         template <size_t N>
-        consteval StaticString(const char (&literal)[N]) noexcept // NOLINT(google-explicit-constructor)
+        consteval StaticString(const char (&literal)[N]) // NOLINT(google-explicit-constructor)
             : _data{ literal }
             , _size{ N - 1 } {
+            if ('\0' != literal[N - 1]) {
+                throw "A static string must be created from a string literal.";
+            }
         }
 
-        /** @brief Returns a pointer to the characters. Not guaranteed to be NUL-terminated. */
+        /** @brief Returns a pointer to the characters, which end with a NUL. */
         [[nodiscard]] VE_INLINE constexpr const char *Data() const noexcept {
             return _data;
         }

@@ -5,6 +5,7 @@ export module vulkyrie.renderer;
 export import vulkyrie.renderer.common.deletion_queue;
 export import vulkyrie.renderer.common.device;
 export import vulkyrie.renderer.common.frame_context;
+export import vulkyrie.renderer.common.pass_timer;
 export import vulkyrie.renderer.common.pipeline_cache;
 export import vulkyrie.renderer.common.resource_lifetime;
 export import vulkyrie.renderer.common.shader_module_cache;

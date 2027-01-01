@@ -4,6 +4,7 @@ import vulkyrie.core.graphics_api;
 import vulkyrie.core.types.static_string;
 import :internal.vulkan_context;
 import :internal.vulkan_command_pool;
+import :internal.vulkan_timestamp_pool;
 import :internal.vulkan_types;
 import vulkyrie.core.types;
 
@@ -17,6 +18,9 @@ namespace Vulkyrie {
         using CommandList = VulkanCommandList;
         using CommandPool = VulkanCommandPool;
         using Swapchain = VulkanSwapchain;
+#if VE_PROFILING
+        using TimestampPool = VulkanTimestampPool;
+#endif
 
         // Handles to GPU objects.
         using Image = VulkanImage;

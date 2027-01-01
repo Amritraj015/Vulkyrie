@@ -5,6 +5,7 @@ module;
 export module benchmarks.support.benchmark_support;
 
 import std;
+import vulkyrie.jobs.job;
 import vulkyrie.jobs.job_system;
 import vulkyrie.core.types;
 
@@ -17,6 +18,10 @@ export namespace Vulkyrie::Bench {
     /** @brief Worker count meaning "run the workload on the calling thread with no worker pool" —
      * the serial baseline every scaling number is measured against. Passed to `JobSystemScope`. */
     inline constexpr u32 SYNCHRONOUS = 0;
+
+    /** @brief Alignment for a variable that several threads change. Without it, a row also measures what lies next to the variable on the stack,
+     * and that depends on the length of the program's path. Two cache lines, because processors load them in pairs. */
+    inline constexpr std::size_t SHARED_ALIGNMENT = 2 * VE_CACHE_LINE_SIZE;
 
     /** @brief Per-item workload sizes, in rounds of `BusyWork`. Named rather than spelled out at
      * each call site so numbers from different subsystems are comparable; the serial baseline in

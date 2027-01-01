@@ -4,7 +4,8 @@
 is timed.
 
 **You'll see:** the same triangle, drawn by a frame graph pass. RenderDoc shows named passes. In the sandbox, F3 starts
-measuring, and pressing it again prints how long each pass took, on the CPU and on the GPU.
+measuring, and pressing it again prints how long each pass and every other part of the frame took, on the CPU and on the
+GPU. F4 does the same for a timeline, which it saves as a file.
 
 **Needs first:** phase 2.
 
@@ -26,16 +27,17 @@ suite once, after step 12.
 
 | Action | Files |
 |---|---|
-| Add, public | `engine/rhi/rendering_types.cppm` (`vulkyrie.rhi.rendering_types`), `engine/renderer/common/gpu_profiler.cppm` (`vulkyrie.renderer.common.gpu_profiler`), `engine/renderer/renderer_statistics.cpp`. List the first module in `engine/rhi.cppm` and the second in `engine/renderer.cppm` |
-| Add, private | `engine/renderer/passes/triangle_pass.cppm` (`vulkyrie.renderer.renderer_impl:internal.passes.triangle_pass`), `engine/vulkan/vulkan_timestamp_pool.{cppm,cpp}` (`vulkyrie.vulkan.vulkan_renderer:internal.vulkan_timestamp_pool`) |
+| Add, public | `engine/rhi/rendering_types.cppm` (`vulkyrie.rhi.rendering_types`), `engine/core/debug/profile_times.{cppm,cpp}` (`vulkyrie.core.debug.profile_times`), `engine/renderer/common/pass_timer.cppm` (`vulkyrie.renderer.common.pass_timer`). List them in `engine/rhi.cppm`, `engine/core.cppm` and `engine/renderer.cppm` |
+| Add, private | `engine/renderer/passes/triangle_pass.cppm` (`vulkyrie.renderer.renderer_impl:internal.passes.triangle_pass`), `engine/core/debug/{profiler_core,profile_trace}.{cppm,cpp}` (`vulkyrie.core.debug.profiler:internal.profiler_core` and `:internal.profile_trace`), `engine/vulkan/vulkan_timestamp_pool.{cppm,cpp}` (`vulkyrie.vulkan.vulkan_renderer:internal.vulkan_timestamp_pool`) |
 | Add, sandbox | `examples/sandbox/src/frame_times_layer.cppm` (`sandbox.frame_times_layer`) |
 | Change, renderer | `engine/renderer/frame_graph/*` and `resources/*`, `engine/renderer/{renderer,renderer_impl,renderer_statistics}.cppm`, `engine/renderer/common/{device,frame_context,resource_lifetime,transient_pool}.cppm` |
 | Change, RHI | `engine/rhi/{backend_concepts,barrier_types,device_creation_info,rhi_types,viewport_types}.cppm` |
-| Change, Vulkan | `engine/vulkan/vulkan_{backend,command_list,context,queue,renderer}.*`, `engine/vulkan/{vulkan_utilities.cppm,vulkan_device_selection.cpp}` |
-| Change, application | `engine/application/{engine.cppm,engine.cpp,device_creation_info.cppm,engine_arguments.cppm}`, `examples/sandbox/src/sandbox_application.cppm` |
-| Change, core | `engine/core/types/{application_types,static_string}.cppm` |
-| Change, tests | `tests/support/mock_backend.cppm`, `tests/src/vulkan/headless_renderer.cppm` (new, `tests.vulkan.headless_renderer`), `tests/CMakeLists.txt`, `benchmarks/CMakeLists.txt`, and the test and benchmark files that each step names |
-| Change, documents | `docs/renderer/frame_graph/frame_graph.md`, `docs/architecture.md`, `README.md`, `.claude/rules/{renderer,testing}.md`, and in this plan's folder `{known-bugs,portability}.md` |
+| Change, Vulkan | `engine/vulkan/vulkan_{backend,command_list,context,device_selection,queue,renderer}.*`, `engine/vulkan/vulkan_utilities.cppm` |
+| Change, application | `engine/application/{engine.cpp,device_creation_info.cppm,engine_arguments.cppm}`, `engine/main/main.cpp`, `examples/sandbox/src/sandbox_application.cppm` |
+| Change, core and jobs | `engine/core/debug/profiler.{cppm,cpp}`, `engine/core/types/{application_types,static_string}.cppm`, `engine/core/vulkyrie_macros.hpp`, `engine/jobs/job_system.cpp` |
+| Change, build | `CMakePresets.json`, `CMakeLists.txt`, `cmake/VulkyrieLibrary.cmake`, `engine/{core,jobs,memory,renderer,vulkan}/CMakeLists.txt`, `tests/CMakeLists.txt`, `benchmarks/CMakeLists.txt` |
+| Change, tests | `tests/support/mock_backend.cppm`, `tests/support/profiler_session.cppm` (new, `tests.support.profiler_session`), `tests/src/vulkan/headless_renderer.cppm` (new, `tests.vulkan.headless_renderer`), and the test and benchmark files that each step names |
+| Change, documents | `docs/core/profiler.md` (new), `docs/renderer/frame_graph/frame_graph.md`, `docs/architecture.md`, `README.md`, `CLAUDE.md`, `benchmarks/README.md`, `.claude/rules/{renderer,testing}.md`, `.claude/commands/{verify,compare-benchmarks}.md`, and in this plan's folder `{known-bugs,portability}.md` |
 
 ## Steps
 
@@ -141,7 +143,7 @@ row there, because the engine counts by itself and calls no graphics API. Over t
 | 2 | `EmitBarriers(std::span<const ImageBarrier<Image>>, std::span<const BufferBarrier<Buffer>>)`, instead of today's |
 | 8 | `BeginRendering`, `EndRendering`, `SetViewport`, `SetScissor`; `Extents` on an image, an `Extent3D` as `VulkanImage` has already |
 | 9 | `BindPipeline`, `Draw` |
-| 10 | The type `TimestampPool` with `Create`, `Reset`, `Read`, `Elapsed`; `WriteTimestamp`, `BeginLabel`, `EndLabel` |
+| 10 | The type `TimestampPool` with `Create`, `Read`, `Reset`; `WriteTimestamp`, `BeginLabel`, `EndLabel` |
 | 11 | `Counts` |
 
 - `MockCommandList` also writes every call, in order, into a list of strings, `Commands`: `Begin` first, then for
@@ -646,7 +648,6 @@ once on one compiled graph, because the benchmarks record the same graph again a
     | `Import` | Called after `Compile` | An empty handle |
     | `record` | The graph isn't compiled | `false` |
     | `emitBarriers` | A resource needs a barrier, but its type has no `AppendBarrier` and the backend has explicit barriers | `false`, from `Execute` |
-    | `buildExecutionOrder` | Passes depend on each other in a cycle. No graph can have one today | `false`, from `Execute` |
 
     - `appendBarrier` in `resource_entry.cppm` returns whether the barrier was added or isn't needed.
     - `passCreatesResource` first compares the resource's producer with the pass. Usually they differ, and then it
@@ -735,11 +736,10 @@ module `vulkyrie.renderer.frame_graph.frame_graph`, because the core is private:
 is inside `#if !defined(VE_DEBUG)`, like `tests/src/jobs/job_misuse_release_tests.cpp`, because a Debug build stops at
 the first mistake:
 
-- Every mistake in the table of item 13, except the cycle and the missing `AppendBarrier`, with `Execute` and with
-  `RecordParallel`. The frame records nothing, also not what the caller recorded before the graph. No pass runs if the
-  mistake was made while declaring. The log names the mistake once for three wrong frames in a row, and again after a
-  correct frame in between. The correct frame is recorded as always. To read the log, switch the logger to its file and
-  back.
+- Every mistake in the table of item 13, except the missing `AppendBarrier`, with `Execute` and with `RecordParallel`.
+  The frame records nothing, also not what the caller recorded before the graph. No pass runs if the mistake was made
+  while declaring. The log names the mistake once for three wrong frames in a row, and again after a correct frame in
+  between. The correct frame is recorded as always. To read the log, switch the logger to its file and back.
 - The missing `AppendBarrier` needs `MockAliasingBackend`, which has explicit barriers, and only `Execute`.
 - 40 passes make a mistake at the same time in `RecordParallel`: one line in the log.
 
@@ -1522,9 +1522,9 @@ Three problems appear as soon as the graph owns textures, and this step solves t
 | # | What |
 |---|---|
 | 1 | Return if the device is lost. Recreate the swapchain if it's dirty. Wait for the slot. Acquire |
-| 2 | `DeletionQueue::BeginSlot` |
+| 2 | `DeletionQueue::BeginSlot`. From step 10 on, then `PassTimer::BeginSlot`, which reads the GPU times of the slot's last frame and resets its timestamps |
 | 3 | `TransientPool::ResetFrame`, which also frees what 8 frames in a row didn't take |
-| 4 | `FrameGraph::Reset`. From step 10 on, then read the times of the slot's last frame, and reset its timestamps |
+| 4 | `FrameGraph::Reset` |
 | 5 | `FrameContext::BeginFrame` |
 | 6 | Import the image, add the triangle pass, `Compile` |
 | 7 | `Execute`, `EndFrame` |
@@ -1660,64 +1660,50 @@ the depth texture use `MockTriangleBackend`, because `MockBackend` has no triang
 
 ### 10. Time and label every pass
 
-**Why this step is needed:** [the target](../README.md#the-speed-target) is that 99 of 100 frames take 3.33 ms or less,
-on the CPU and on the GPU, and that no frame takes more than 6.7 ms. Every later phase adds passes to that frame.
-Without a time for each pass, nobody can say which one makes a frame slow, or whether a change helped. Phase 10 also
-needs these times to decide whether recording in parallel is faster.
+**Status: done**, 2026-12-31.
 
+**Why this step is needed:** [the target](../README.md#the-speed-target) is that 99 of 100 frames take 3.33 ms or less,
+on the CPU and on the GPU, and that no frame takes more than 6.7 ms. Every later phase adds work to that frame: passes
+here, physics and animation elsewhere. Without a time for each part, nobody can say which one makes a frame slow, or
+whether a change helped. Phase 10 also needs these times to decide whether recording in parallel is faster.
+
+- **One profiler serves the whole engine.** It's in `core`, which every library links. Physics, animation and the game
+  measure with the same line of code as the renderer, and all times are in one table.
+  [`profiler.md`](../../../../docs/core/profiler.md) says how to use it.
+- **Measuring must cost almost nothing, in Debug too.** The target also holds while somebody looks, and a slow profiler
+  mostly shows itself.
 - **The GPU has to measure its own time.** It works later than the CPU, so a clock on the CPU only shows how long
   recording took. The GPU writes timestamps while it works, and the CPU reads them two frames later, when that frame is
   finished, so nobody waits.
-- **Times are measured only while somebody looks.** Measuring is off until `Renderer::SetProfiling(true)`. While it's
+- **Times are measured only while somebody looks.** Measuring is off until `Profiler::SetEnabled(true)`. While it's
   off, no timestamp is written, no clock is read and no timestamp pool exists. In return, a slow frame from before
   somebody turned it on isn't recorded.
 - **Passes need names in tools.** A RenderDoc capture shows hundreds of commands, and without labels nothing says which
   pass they belong to.
 - **Names and labels need a switch,** because labels cost time in every frame.
 
-`recordGroup` records a pass in this order. The timestamps go around the barriers too, because waiting for them is part
-of what a pass costs:
+`recordGroup` records its passes in this order:
 
 ```
-BeginLabel → timestamp → barriers → BeginRendering → body → EndRendering → timestamp → EndLabel
+timestamp → BeginLabel → barriers → BeginRendering → body → EndRendering → EndLabel → timestamp → BeginLabel → …
 ```
 
-**What to do, for the timestamps:**
+- **A pass writes one timestamp, when it ends,** because that is also when the next one starts. Only a list needs one
+  more, at its start: phase 10 splits a frame into two submits, and the time between them belongs to no pass.
+- **The barriers count too,** because waiting for them is part of what a pass costs.
+- **Never write a timestamp between a pass's barriers and its body.** With 100 passes, it makes the GPU 15 µs slower (RX
+  6900 XT).
 
-1. Add the type `TimestampPool` to the backend concept. It holds a fixed number of times that the GPU writes. It can be
-   default-constructed and moved, because the profiler replaces a pool that is too small:
+**If a build sets `VE_PROFILING` to 0, no code of the profiler may be in it,** not even an empty class or a call to one.
+In each new file, put everything after the imports into `#if VE_PROFILING`. Do the same with every line elsewhere that
+uses `Profiler`, `PassTimer`, `TimestampPool` or `hostQueryReset`, in the engine, the sandbox, the tests and the
+benchmarks. Only the mock backends may keep their timestamps, because no app contains them. A `module` line can't be in
+an `#if`, so the modules stay, but they're empty. The macros of item 5 need no `#if`, because they are empty then.
+Labels and names have a switch of their own.
 
-   ```cpp
-   static TimestampPool Create(Context *, QueueType, u32 capacity);   // never fails, but the pool may never have a time
-   void Reset();                                        // the GPU must be finished with it
-   [[nodiscard]] bool Read(u32 count);                  // fetches `count` times. Never waits. False if one is missing
-   [[nodiscard]] f32 Elapsed(u32 from, u32 to) const;   // milliseconds between two of the times that `Read` fetched
+**What to do, for the profiler** in `engine/core/debug/`:
 
-   void CommandList::WriteTimestamp(const TimestampPool &, u32 index);
-   ```
-
-2. Write `VulkanTimestampPool` in `vulkan_timestamp_pool.{cppm,cpp}`. List it in `vulkan_renderer.cppm`, and name it in
-   `VulkanBackend`:
-   - `Create` resets the new pool, because reading a time that was never reset is invalid.
-   - **A queue can have 0 valid bits, which means no timestamps.** Two of the RX 6900 XT's five queue families do,
-     though not the one that draws. `Create` then logs a warning and returns a pool without a query pool. It does the
-     same, with an error in the log, if the driver can't create one: missing times are no reason to stop drawing. On
-     such a pool `WriteTimestamp` and `Reset` do nothing, and `Read` returns `false`.
-   - `Reset` calls `vkResetQueryPool`, so the CPU does it, and no command list has to.
-   - `Read` doesn't pass `VK_QUERY_RESULT_WAIT_BIT`. It returns `false` for `VK_NOT_READY`, for every error, and for a
-     count of 0, which Vulkan forbids. If the GPU is lost, the next submit finds out.
-   - `Elapsed` calls a pure function, `TimestampsToMilliseconds`, that a test can reach. It subtracts, masks to
-     `TimestampValidBits`, and multiplies by `TimestampPeriodNs`. The mask also handles [the counter starting
-     over](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdWriteTimestamp2.html).
-3. `VulkanCommandList::WriteTimestamp` uses `VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT`: the time at which everything before
-   it has finished. [Direct3D 12 has only that kind](https://learn.microsoft.com/en-us/windows/win32/direct3d12/timing),
-   so the function takes no stage.
-4. Add `hostQueryReset` to `kRequiredDeviceFeatures`; `vkResetQueryPool` needs it. Every Vulkan 1.2 device has it, so no
-   GPU is turned away.
-
-**For the numbers:**
-
-5. In `renderer_statistics.{cppm,cpp}`, add the types below. In `RendererStatistics`, they replace `GpuFrameMs`:
+1. Add the public module `profile_times.{cppm,cpp}`, and list it in `engine/core.cppm`:
 
    ```cpp
    struct TimeSummary final { f32 Average{ 0.0f }; f32 Percentile99{ 0.0f }; f32 Worst{ 0.0f }; };   // milliseconds
@@ -1734,104 +1720,195 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
        [[nodiscard]] TimeSummary Summarize() const;       // reads all of them
    };
 
-   struct PassTimes final { StaticString Name; TimeHistory Gpu; TimeHistory Cpu; };
-
-   // In RendererStatistics:
-   TimeHistory Frame;                    // from one `Render` to the next
-   TimeHistory CpuFrame;                 // the part of `Frame` that the CPU worked and didn't wait
-   TimeHistory GpuFrame;                 // from the start of the first pass to the end of the last
-   std::span<const PassTimes> Passes;    // in the order they first ran. Valid until the next `Render` or `SetProfiling`
+   struct ProfileRow final { StaticString Name; TimeHistory Cpu; TimeHistory Gpu; u32 Calls{ 0 }; };   // Calls in the last frame
+   struct FrameTimes final { TimeHistory Total; TimeHistory Cpu; TimeHistory Gpu; };
+   struct GpuTime final { u32 Row{ 0 }; f32 Milliseconds{ 0.0f }; };
    ```
 
-   - **`CpuFrame` leaves out the waiting.** With VSync on at 60 Hz, a frame of the triangle takes 16.6 ms, and the CPU
-     works for 0.09 ms of it. A single number for both would say that the CPU misses the target.
+   - **`FrameTimes::Cpu` leaves out the waiting.** With VSync on at 60 Hz, a frame of the triangle takes 16.6 ms, and
+     the CPU works for 0.09 ms of it. A single number for both would say that the CPU misses the target.
    - **Don't smooth the times.** At 300 FPS, a frame of 10 ms every half second adds only about 0.04 ms to the average,
      so nobody would see it there. The target forbids it, because no frame may take more than 6.7 ms. That's why there
      are three numbers over the last 1,000 frames: the average, the time that 99 of 100 frames stay under
      (`Percentile99`), and the worst.
-   - `Summarize` copies the times to the stack and takes number `(99 * count + 99) / 100` from the smallest, with
-     `std::ranges::nth_element`. It allocates nothing, but it's slow in a Debug build, so call it only when somebody
-     looks.
-   - Correct the comments in `renderer.cppm` and `renderer_statistics.cppm` that say only `FrameIndex` is filled in.
-
-**For the profiler:**
-
-6. Create `engine/renderer/common/gpu_profiler.cppm`, and export it from `engine/renderer.cppm`. In
-   `vulkan_renderer.cpp`, add its `template class` line for `VulkanBackend`:
+   - `Percentile99` is number `(99 * count + 99) / 100` from the smallest. `Summarize` finds it with
+     `std::ranges::partial_sort_copy`, which keeps only the slowest 1 in 100 on the stack. It allocates nothing, but for
+     100 rows it takes 0.17 ms, so call it only when somebody looks.
+2. Add the private partition `profiler_core.{cppm,cpp}` with the class `ProfilerCore`. It does everything except reading
+   the clock, so that tests can choose every time:
+   - **A name becomes the number of a row.** `RowOf` finds it by the address of its text, in a hash table that needs no
+     lock. Only a text at a new address is compared with the others, under a lock. Compare it with the other's `View()`,
+     because `==` between two `StaticString`s is ambiguous. There is room for 1,022 names. Every further one shares the
+     row "Other names", and the log says so once.
+   - **Each thread adds to a table of its own,** `ThreadTimes`, so measuring never waits for another thread. Align it to
+     128 bytes, so that no two threads write to the same cache line. One line has 64, but processors load them in pairs.
+     The table has one number per row: the ticks, and in the lowest 20 bits the calls, so that one addition counts both. A thread takes a
+     table when it first measures something, and gives it back when it ends. There are 256.
+   - **`EndFrame` reads the tables, and subtracts what it read there before.** Nothing is set back to 0, because the
+     thread may be adding to it at that moment. Each table also counts its changes, so that one without news costs a
+     single read.
+   - **The times of one frame are side by side in memory,** in a block for each of the last 1,000 frames, so that
+     `EndFrame` writes to one place. `Rows` puts them together by name. That takes 0.2 ms for 100 names, and only
+     happens when somebody looks.
+   - Rows are in the order they first ran. Calls with the same name are added up, over all threads. A row gets 0 for a
+     frame that it didn't run in.
+3. Add the private partition `profile_trace.{cppm,cpp}` with the class `ProfileTrace`. While a timeline is recorded, it
+   keeps the thread, the start and the end of every scope, up to a million per thread. `End` writes them as JSON in the
+   format that [ui.perfetto.dev](https://ui.perfetto.dev) and `chrome://tracing` open. Reserve the room for a million at
+   once, because growing step by step copies the scopes, which takes long enough to show up in the timeline. Align what
+   belongs to one thread as in `ThreadTimes`. Otherwise a scope on 16 threads costs 165 ns instead of 37.
+4. In `profiler.{cppm,cpp}`, write the class `Profiler`. It replaces the class of that name and `Timer`, which write to
+   a file under a lock whenever a scope ends. All of it is static, so that no library has to be handed an object before
+   it can measure:
 
    ```cpp
-   template <RendererBackend B> class GpuProfiler final {
+   class Profiler final {
    public:
-       explicit GpuProfiler(typename B::Context &context);
+       static void SetEnabled(bool enable);                       // true forgets all earlier times
+       [[nodiscard]] static bool Enabled() noexcept;              // any thread
+       static void EndFrame();                                    // adds everything since the last one to the rows
+       static void SkipFrame();                                   // drops it
+       [[nodiscard]] static std::span<const ProfileRow> Rows();   // valid until the next EndFrame or SetEnabled
+       [[nodiscard]] static const FrameTimes &Frame() noexcept;
+       static void BeginTrace();                                  // starts a timeline
+       static bool EndTrace(const std::filesystem::path &file);   // saves it
 
-       void SetEnabled(bool enable) noexcept;     // `true` also forgets all earlier times
-       [[nodiscard]] bool Enabled() const noexcept;
-
-       // After the slot's wait: stores the times of its last frame, then empties the slot. Returns that frame's GPU time, if known.
-       [[nodiscard]] std::optional<f32> BeginSlot(u32 slot);
-
-       void SetPassCount(u32 count);              // the calling thread, before recording. Does nothing while off
-       void BeginPass(typename B::CommandList &, u32 index, StaticString name);   // any thread. `index` is the place in the order
-       void EndPass(typename B::CommandList &, u32 index);
-       [[nodiscard]] std::span<const PassTimes> Passes() const noexcept;
+       // For code that measures many things in a row, such as the frame graph.
+       [[nodiscard]] static u64 Now() noexcept;                                     // ticks. Any thread
+       [[nodiscard]] static u32 RowOf(StaticString name, bool isWait = false);      // any thread
+       static u64 AddTime(u32 row, u64 start) noexcept;                             // any thread. Returns the end
+       static void AddGpuFrame(u64 recordedAt, std::span<const GpuTime> times, f32 milliseconds);
    };
    ```
 
-   - Pass `i` in the execution order uses timestamps `2i` and `2i + 1`, so two groups never share one. Each pass has two
-     because phase 10 splits a frame into two submits, and the time between them belongs to no pass.
-   - Each slot keeps its timestamp pool, its number of passes, and each pass's name and CPU time. A pass writes only its
-     own entry, so groups share nothing. The CPU time covers the barriers and the body.
-   - **`BeginPass` and `EndPass` do nothing if `index` isn't below the slot's number of passes.** That number is 0 while
-     measuring is off, so this one comparison is all that a pass costs then.
-   - `SetPassCount` makes room, so there's no limit on the number of passes: if the slot has fewer entries than the
-     frame has passes, it gets `std::bit_ceil(count)` entries and a new pool with twice as many timestamps. The old pool
-     can be destroyed at once, because the GPU has finished with the slot.
-   - `BeginSlot` stores a frame's GPU and CPU times together, so they line up. Without timestamps, it stores only the
-     CPU times. If measuring was turned off since, it stores nothing, but it still resets the pool.
-   - **`BeginSlot` sets the slot's number of passes back to 0.** Otherwise a frame that runs no pass, as in step 9,
-     would report the passes of an older one. `record` also calls `SetPassCount(0)` before it records only the final
-     barriers, because the timestamps of passes that it threw away are never written.
-   - Passes with the same name in one frame share a row, summed. A known pass that didn't run gets 0. To find a row,
-     start after the last one found: passes usually run in the same order, so that's one comparison each. Names are
-     compared by their text: compare one with the other's `View()`, because `==` between two `StaticString`s is
-     ambiguous.
-7. In `device.cppm`, let `Device` own the profiler, beside the transient pool, and return it from `Profiler()`. The
-   frame graph already has the device, so `Execute` and `RecordParallel` need no new parameter.
-8. In `frame_graph.cppm`, `record` calls `SetPassCount` with the length of the execution order before `ParallelFor`, and
-   `SetPassCount(0)` after `DropFrame`. `recordGroup` adds the label and the two timestamps.
-9. Add `virtual void SetProfiling(bool enable) noexcept = 0;` to `Renderer`. In `RendererImpl`, it calls `SetEnabled`,
-   forgets when the last frame started, and on `true` empties `Frame`, `CpuFrame`, `GpuFrame` and `Passes`.
-10. In `Render`, call `BeginSlot` right after `mFrameGraph.Reset()`. The GPU has finished with the slot by then, so
-    reading never stalls. Add the time it returns to `GpuFrame`, and set the statistics' `Passes` to the profiler's.
-11. Measure `Frame` and `CpuFrame` in `Render`, and read the clock only while measuring is on:
-    - **`Frame` must not span a skipped frame,** or a minimized window would leave one huge time. At the top of
-      `Render`, take the last frame's start with `std::exchange(mFrameStart, std::nullopt)`. Set it again only when a
-      frame was rendered. Every early return is then covered.
-    - `CpuFrame` is that time without `mFrameWait`, which goes from before `WaitValue` to after `Acquire`. `WaitValue`
-      waits for the GPU, and `Acquire` for the window's next image. `Present` counts as work, because it didn't wait
-      with VSync on (RX 6900 XT, Linux).
-12. Add `Engine::GetRenderer()`, so that an app can turn measuring on and read the statistics. An application and its
-    layers can call it from their constructors on.
-13. Create `examples/sandbox/src/frame_times_layer.cppm` (`sandbox.frame_times_layer`). In `sandbox_application.cppm`,
-    push the layer in the constructor. Pressing F3 starts measuring. Pressing it again prints a table to the
-    terminal and stops: one row per pass, one for the frame, one for the frame with waiting, and a dash for a time that
-    isn't known. Ignore a `KeyPressedEvent` with `IsRepeat`, or holding the key turns measuring on and off again and
-    again. Use `std::println` and not `VINFO`: Release builds compile that out, and Release is where times matter. Phase
-    5's overlay replaces the table, on the same key.
+   - **`Now` reads the CPU's own counter,** with `__rdtsc`. That takes 5 ns, and `steady_clock` takes 13.
+     How long a tick is, is measured against `steady_clock`, from the start of the program to `SetEnabled(true)`.
+     On other processors than x86-64, it's `steady_clock` itself.
+   - After `SetEnabled(true)`, the first frame is the one that starts with the next `EndFrame`, so no frame is measured
+     from its middle. `SetEnabled(false)` keeps the times.
+   - `AddGpuFrame` adds to the frame that `EndFrame` ends next, which is two frames younger than the one that the GPU
+     measured. The other way would keep frames open until their times arrive. It ignores a frame that was recorded before
+     `SetEnabled(true)`.
+   - `ProfileScope` measures from its constructor to its destructor, if the profiler was on when it was created.
+   - The flag is an `std::atomic<u32>`: GCC's library inlines the read of a number in Debug, but not that of a `bool`.
+5. In `vulkyrie_macros.hpp`, replace the `VLKY_PROFILE_*` macros with four others. All of them are empty if
+   `VE_PROFILING` is 0:
+   - `VE_PROFILE_SCOPE(name)` creates a `ProfileScope`, and so does `VE_PROFILE_WAIT(name)`, for a block that only waits.
+   - `VE_PROFILE_END_FRAME()` calls `Profiler::EndFrame()`, and `VE_PROFILE_SKIP_FRAME()` calls `Profiler::SkipFrame()`.
+
+   Remove the session from `main.cpp`, and the import of the profiler from there and from `engine/audio/`, which don't
+   use it.
+
+   **The build sets `VE_PROFILING`, not a header,** so that every file gets the same value, also one that doesn't include
+   that header. Add it as a CMake option, on by default, and pass it on in `engine/core/CMakeLists.txt`, beside
+   `VE_LOG_LEVEL`, as `VE_PROFILING=$<BOOL:${VE_PROFILING}>`. That turns CMake's `ON` into a 1; `#if ON` would be 0. In
+   `CMakePresets.json`, set it to 1 in `base-debug` and to 0 in `base-release`. Times matter most in Release, so give
+   every Release preset a second one with the profiler, named `release-profiling` instead of `release`. Add Clang's to
+   `/verify`, which then builds Release without and with the profiler.
+6. In the main loop in `engine.cpp`, write `VE_PROFILE_END_FRAME();` after a frame that was drawn. After one that was
+   skipped, write `VE_PROFILE_SKIP_FRAME();`, and only after `WaitForEvents`. **No frame's time may include a skipped
+   one,** or a minimized window would leave one huge time.
+7. Measure "Engine - Events" and "Engine - Layers" there, and "Job" in `ExecutePackedJob` (`job_system.cpp`).
+
+**For the GPU's times:**
+
+8. Add the type `TimestampPool` to the backend concept. It holds a fixed number of times that the GPU writes. It can be
+   default-constructed and moved, because `PassTimer` replaces a pool that is too small. Check all of it in one concept,
+   `RendererBackendTimestampOps`, so that a single `#if` leaves it out:
+
+   ```cpp
+   static TimestampPool Create(Context *, QueueType, u32 capacity);   // never fails, but the pool may never have a time
+   [[nodiscard]] bool Read(std::span<f32> milliseconds);              // the first ones, since time 0. Never waits. False if one is missing
+   void Reset(u32 count);                                             // forgets the first ones. The GPU must be finished with them
+
+   void CommandList::WriteTimestamp(const TimestampPool &, u32 index);
+   ```
+
+   `Read` and `Reset` are told how many, because the driver takes time for each one, and a pool has more than the frame
+   uses.
+9. Write `VulkanTimestampPool` in `vulkan_timestamp_pool.{cppm,cpp}`. List it in `vulkan_renderer.cppm`, and name it in
+   `VulkanBackend`:
+   - `Create` resets the new pool, because writing or reading a time that was never reset is invalid.
+   - **A queue can have 0 valid bits, which means no timestamps.** Two of the RX 6900 XT's five queue families do,
+     though not the one that draws. `Create` then logs a warning and returns a pool without a query pool. It does the
+     same, with an error in the log, if the driver can't create one: missing times are no reason to stop drawing. On
+     such a pool `WriteTimestamp` and `Reset` do nothing, and `Read` returns `false`.
+   - `Reset` calls `vkResetQueryPool`, so the CPU does it, and no command list has to.
+   - `Read` doesn't pass `VK_QUERY_RESULT_WAIT_BIT`. It returns `false` for `VK_NOT_READY`, for every error, and for a
+     count of 0, which Vulkan forbids. If the GPU is lost, the next submit finds out.
+   - `Read` converts with a pure function, `TimestampsToMilliseconds`, that a test can reach. It subtracts, masks to
+     `TimestampValidBits`, and multiplies by `TimestampPeriodNs`. The mask also handles [the counter starting
+     over](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdWriteTimestamp2.html).
+10. `VulkanCommandList::WriteTimestamp` uses `VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT`: the time at which everything before
+    it has finished. [Direct3D 12 has only that kind](https://learn.microsoft.com/en-us/windows/win32/direct3d12/timing),
+    so the function takes no stage.
+11. Add `hostQueryReset` to `kRequiredDeviceFeatures`; `vkResetQueryPool` needs it. Every Vulkan 1.2 device has it, so no
+    GPU is turned away.
+12. Create `engine/renderer/common/pass_timer.cppm`, and export it from `engine/renderer.cppm`. In
+    `vulkan_renderer.cpp`, add its `template class` line for `VulkanBackend`:
+
+    ```cpp
+    template <RendererBackend B> class PassTimer final {
+    public:
+        /** @brief Measures the passes of one command list, in order. */
+        class List final { public: void EndPass(); };
+
+        explicit PassTimer(typename B::Context &context);
+
+        void BeginSlot(u32 slot);     // after the slot's wait: passes on the times of its last frame, then empties it
+        void BeginFrame(u32 passCount, u32 listCount, const std::invocable<u32> auto &nameOf);   // before recording. Nothing while off
+        void DropFrame() noexcept;    // what was recorded will never reach the GPU
+        [[nodiscard]] List BeginList(typename B::CommandList &, u32 list, u32 firstPass);        // any thread, each for its own list
+    };
+    ```
+
+    - List `l`, whose first pass is `f`, writes timestamp `f + l` when it starts. Each pass writes the next one. So two
+      lists never share a timestamp, and the threads share nothing.
+    - **While measuring is off, `EndPass` only compares a pointer with null.** That's all that a pass costs then.
+    - `BeginFrame` makes room, so there's no limit on the number of passes: if the slot has fewer entries than the
+      frame needs, it gets `std::bit_ceil(passes + lists)` of them, and a new pool of that size. The old pool can be
+      destroyed at once, because the GPU has finished with the slot.
+    - `BeginFrame` also looks up the rows of all passes, on the calling thread. The threads that record would add new
+      names in any order.
+    - `BeginSlot` resets the pool also if measuring was turned off since, but then reads nothing.
+    - **`BeginSlot` sets the slot's number of passes back to 0.** Otherwise a frame that runs no pass, as in step 9,
+      would report the passes of an older one. `DropFrame` does the same for a frame whose passes were thrown away,
+      because their timestamps are never written.
+13. In `device.cppm`, let `Device` own the timer, beside the transient pool, and return it from `GetPassTimer()`. The
+    frame graph already has the device, so `Execute` and `RecordParallel` need no new parameter.
+14. In `frame_graph.cppm`, `record` calls `BeginFrame` before `ParallelFor`, and `DropFrame` after the pool's.
+    `recordGroup` begins the list, ends each pass, and adds the labels. Measure "Frame graph - Compile" and "Frame graph
+    - Record".
+15. In `Render`, call `BeginSlot` right after that of the deletion queue. The GPU has finished with the slot by then, so
+    reading never stalls.
+16. Measure "Renderer", and inside it "Renderer - Submit" and "Renderer - Present". Use `VE_PROFILE_WAIT` for "Renderer -
+    Wait for the GPU" around `WaitValue`, and for "Renderer - Wait for the window" around `Acquire`, which waits for the
+    window's next image. `Present` counts as work, because it didn't wait with VSync on (RX 6900 XT, Linux).
+17. In `renderer_statistics.cppm`, delete `GpuFrameMs`, `GraphCompileMs` and `CpuRecordMs`. The profiler has all three.
+    Correct the comments there and in `renderer.cppm`, which promise what the last frame cost.
+18. Create `examples/sandbox/src/frame_times_layer.cppm` (`sandbox.frame_times_layer`). In `sandbox_application.cppm`,
+    push the layer in the constructor:
+    - F3 starts measuring. Pressing it again prints a table to the terminal and stops: one row per name, one for the
+      frame, one for the frame with waiting, and a dash for a time that isn't known. Phase 5's overlay replaces the
+      table, on the same key.
+    - F4 starts a timeline. Pressing it again saves it as `profile.json` in the working directory. If F3 is measuring
+      too, F4 must neither forget its times nor stop it.
+    - Ignore a `KeyPressedEvent` with `IsRepeat`, or holding the key turns measuring on and off again and again.
+    - Use `std::println` and not `VINFO`: Release builds compile that out, and Release is where times matter.
 
 **For the labels and names:**
 
-14. Add `BeginLabel(name)` and `EndLabel()` to the command list. They call `vkCmdBeginDebugUtilsLabelEXT` and
+19. Add `BeginLabel(name)` and `EndLabel()` to the command list. They call `vkCmdBeginDebugUtilsLabelEXT` and
     `vkCmdEndDebugUtilsLabelEXT`. Begin and end a label in the same list, because step 6 records passes into several.
     The label goes around the pass's barriers too, so a capture shows which pass a barrier belongs to.
-15. **Both must test `vkCmdBeginDebugUtilsLabelEXT` for null, and do nothing if it is.** If they tested different
+20. **Both must test `vkCmdBeginDebugUtilsLabelEXT` for null, and do nothing if it is.** If they tested different
     pointers, a list could end a label that it never began, which is invalid.
-16. In `static_string.cppm`, make the constructor reject an array that doesn't end in a null character, at compile time.
+21. In `static_string.cppm`, make the constructor reject an array that doesn't end in a null character, at compile time.
     Vulkan reads a name until it finds one, and `StaticString` doesn't promise one today: an array without it compiles,
     and the driver would read past its end. Correct the comment on `Data()`, which says that there may be none.
-17. Add one switch for labels and object names to `GraphicsSettings`. Labels need it because they run in every frame: on
+22. Add one switch for labels and object names to `GraphicsSettings`. Labels need it because they run in every frame: on
     the RX 6900 XT, [Mesa's
-    driver](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.2/src/vulkan/runtime/vk_debug_utils.c) allocates a
+    driver](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.3/src/vulkan/runtime/vk_debug_utils.c) allocates a
     copy of the text at each begin, 9 bytes for "Triangle", and frees it at the matching end. Object names are cheap,
     one such copy when the object is created. But only tools and validation messages show them, so a Release build
     doesn't need them either.
@@ -1847,7 +1924,7 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
     #endif
     ```
 
-18. Pass it on the way the validation switch is passed on. `DeviceCreationInfo` gets `bool EnableDebugNames`, off by
+23. Pass it on the way the validation switch is passed on. `DeviceCreationInfo` gets `bool EnableDebugNames`, off by
     default, and `MakeDeviceCreationInfo` copies it. In `ApplyEngineArguments`
     (`engine/application/engine_arguments.cppm`), add the argument beside `--validation`:
 
@@ -1859,14 +1936,26 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
 
     The argument is for profiling: `--debug-names=on` gives a Release build named objects and passes in a RenderDoc
     capture. `engine.cpp` logs the switch beside "Enable Validation": on if either switch is.
-19. In `VulkanContext::createInstance`, ask for `VK_EXT_debug_utils` only if `EnableDebugNames` or validation is on, and
+24. In `VulkanContext::createInstance`, ask for `VK_EXT_debug_utils` only if `EnableDebugNames` or validation is on, and
     the extension is available. Validation needs it because its messages come through the same extension. Log the "isn't
     available" warning only if it was wanted, or a Debug build with both switches off would say that the extension is
     missing when nothing asked for it. The Release presets compile warnings out, so they never show it.
     **Check the switch nowhere else:** without the extension, `vkGetInstanceProcAddr` [returns null for its
     functions](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetInstanceProcAddr.html), so our pointers to
     them are null. `SetDebugName` already returns early on that, and `BeginLabel` and `EndLabel` do the same.
-20. Correct the comments in `createInstance` and on `SetDebugName`. They say that names are on in every build and don't
+25. **Leave the labels out if nobody reads them.** The switch is on in Debug builds, where the two calls take 0.5 µs per
+    pass, and usually no tool is attached. After `volkLoadDevice`, ask
+    `vkGetPhysicalDeviceToolProperties` (`HasLabelReader` in `vulkan_device_selection.cpp`) whether an attached tool has
+    `VK_TOOL_PURPOSE_DEBUG_MARKERS_BIT_EXT`. If none has, set the two label functions to null. If Vulkan can't say, keep
+    them. Three tools that have it are
+    [RenderDoc](https://github.com/baldurk/renderdoc/blob/v1.x/renderdoc/driver/vulkan/wrappers/vk_get_funcs.cpp), [the
+    validation
+    layer](https://github.com/KhronosGroup/Vulkan-ValidationLayers/blob/main/layers/chassis/chassis_manual.cpp) and
+    [Radeon GPU Profiler in Mesa's
+    driver](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.3/src/amd/vulkan/radv_physical_device.c#L3578). A
+    tool that doesn't name itself to Vulkan shows no names of passes, unless validation is on. Object names don't depend
+    on this.
+26. Correct the comments in `createInstance` and on `SetDebugName`. They say that names are on in every build and don't
     depend on validation. Document `--debug-names` in `README.md`, beside `--device`.
 
 - **With validation on, names and labels are on even if the switch is off.** To measure or test without them, turn off
@@ -1874,11 +1963,27 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
 - Every `Create*` still takes a name in every build. The switch only decides whether the driver receives it.
 - Timestamps don't depend on the switch. GPU times are reported with labels off too.
 
+**For the speed of the frame itself:**
+
+27. **Delete the sort in `buildExecutionOrder`.** Passes run in the order in which they were added, without the culled
+    ones. That order fits every dependency. A pass can only read what an earlier pass wrote, because it needs that
+    pass's handle. And it can't read what an earlier pass has overwritten, because `checkUsable` rejects the old handle.
+    So the dependencies can't form a cycle either, and the check for one goes too, with `mNextVersion`, `mInDegrees`,
+    `mReadyPasses` and `mEdges`. Correct the comments that call the order topological.
+28. **In `JobSystemState`, start `NextJobSlot` and `WorkSignal` on two cache lines of their own,** with
+    `alignas(2 * VE_CACHE_LINE_SIZE)`. Every new job changes the counters from there on, while each worker that looks for
+    work reads the members above them. Without this, it depends on where the state lies in memory whether they share a
+    cache line. In one of three cases they did, and 256 empty jobs then took 105 µs instead of 68. A frame of 100 passes
+    isn't measurably faster.
+
 **Change these tests and mocks:**
 
 - `tests/support/mock_backend.cppm`: add `MockTimestampPool`. It returns the times that a test puts into `MockDisplay`,
   and none without a display. `MockDisplay` also counts pools, reads and resets, and says how long `WaitValue` and
   `Acquire` wait. `MockCommandList` writes timestamps and labels into `Commands`; `MockSilentCommandList` does nothing.
+- `tests/support/profiler_session.cppm` (new, `tests.support.profiler_session`): `ProfilerSession` turns the profiler on,
+  and off again at the end of the scope, because the whole program shares one. `FindRow(name)` returns a row, or null if
+  there is none. `GetRow(name)` fails the test instead. The benchmarks need the first two as well.
 - `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp`: expect each pass's label.
 - `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp`: expect the label in the three tests that compare a
   whole list, which are about attachments, a pass without them, and a texture that can't be created. The test that
@@ -1889,6 +1994,8 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
 - "Steady state is allocation-free" in `tests/src/renderer/frame_graph/frame_graph_tests.cpp`: use
   `MockParallelBackend`, because `MockBackend`'s list writes every label down as text, which allocates. The assertions
   stay. Its resource type then has to be step 6's `MockPodTextureFor<MockParallelBackend>`.
+- In the same file, correct the comments of the two tests about the order of passes, which explain it with the sort.
+  Their assertions stay.
 - `tests/src/vulkan/device_selection_tests.cpp`: add the `hostQueryReset` row, and set `HostQueryReset` in
   `SuitableDevice()`.
 - `tests/src/vulkan/queue_tests.cpp`: "names objects whether or not validation is on" needs `EnableDebugNames` on where
@@ -1903,38 +2010,62 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
 
 - `tests/src/core/static_string_tests.cpp` (new): a string literal is accepted, and an array without a null character at
   its end isn't.
-- `tests/src/renderer/common/gpu_profiler_tests.cpp` (new): nothing is written, read or created while it's off; rows are
-  in first-run order; no two passes share a timestamp; equal names are summed, on the CPU and on the GPU; a missing pass
-  gets 0; a frame without passes doesn't repeat an older one; slots stay apart; more passes than there is room for; no
-  timestamps; the frame's GPU time; turning it on again forgets the times, and turning it off keeps them.
-- `tests/src/renderer/renderer_statistics_tests.cpp` (new): average, 99 of 100 and worst for hand-made lists of 1, 99,
-  100 and 1,000 times, with one slow frame among them; an empty list; more than 1,000 times.
-- `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp`: each pass is timed inside its label, around its
-  barriers and its body, for 1, 3 and 16 groups; nothing is timed while measuring is off, or in a graph without passes.
+- `tests/src/core/debug/profile_times_tests.cpp` (new): average, 99 of 100 and worst for hand-made lists, with one slow
+  frame among them; an empty list; more than 1,000 times; for lists of every length up to 1,000, the same result as
+  sorting all of them.
+- `tests/src/core/debug/profiler_core_tests.cpp` (new), with times that the test chooses: names at different addresses,
+  parts of names, more names than there is room for, the same new names on several threads at once; sums over calls and
+  threads; 0 for a row that didn't run; the order of the rows; the first frame after turning on; waits; skipped frames;
+  GPU times, also from before turning on; more than 1,000 frames while new names appear; a million calls in a frame;
+  more threads than there are tables; a thread that ends right after measuring; frames that end while other threads
+  measure.
+- `tests/src/core/debug/profile_trace_tests.cpp` (new): the file's text, for scopes inside each other, names that JSON
+  has to escape, thread names, and scopes from before the start or after the end; more than a million scopes; threads
+  that write while timelines begin and end.
+- `tests/src/core/debug/profiler_tests.cpp` (new), with the real clock: nothing is measured while it's off; a scope
+  measures its block; the milliseconds are real ones; jobs; waits; skipped frames; turning it on and off, also inside a
+  scope; no allocation once every name has run; a saved timeline, and one that can't be saved. If `VE_PROFILING` is 0,
+  the file has one other test instead: the four macros are empty, and the engine has no `Profiler`, `ProfileScope`,
+  `ProfileRow`, `TimeHistory` or `PassTimer`.
+- `tests/src/renderer/common/pass_timer_tests.cpp` (new): nothing is written, read or created while it's off; each
+  pass's time, from the end of the one before it; the time between two lists belongs to no pass; rows in the order of
+  the passes; equal names are summed; a missing pass gets 0; a frame without passes doesn't repeat an older one; slots
+  stay apart; more passes than there is room for; no timestamps; a frame from before measuring stopped or started again;
+  several threads at once.
+- `tests/src/renderer/frame_graph/frame_graph_core_tests.cpp`: for random graphs with thousands of passes, the order of
+  adding fits every dependency, and every pass that isn't culled runs once.
+- `tests/src/renderer/frame_graph/frame_graph_recording_tests.cpp`: each pass is timed around its barriers, its label and
+  its body, for 1, 3 and 16 groups; nothing is timed while measuring is off, or in a graph without passes.
 - `tests/src/renderer/frame_graph/frame_graph_misuse_release_tests.cpp`: a frame with a mistake reports no times,
   whether the mistake is found before or while the passes run.
-- `tests/src/renderer/renderer_impl_tests.cpp`: nothing is measured until `SetProfiling(true)`; a frame's times appear
-  when its slot comes round again; they stay after `SetProfiling(false)`, and are gone after the next
-  `SetProfiling(true)`; no time spans a skipped frame; `CpuFrame` leaves out both waits; a frame without passes reports
-  no pass times; without GPU times, the CPU's are still there; a frame allocates nothing after warm-up, with measuring
-  on and off, on a backend of the test's own that draws the triangle into `MockSilentCommandList`.
+- `tests/src/renderer/renderer_impl_tests.cpp`: nothing is measured until the profiler is on; a frame's GPU times appear
+  when its slot comes round again; all times stay when it's turned off, and are gone when it's turned on again; no time
+  includes a skipped frame; `FrameTimes::Cpu` leaves out both waits; a frame without passes reports no pass times;
+  without GPU times, the CPU's are still there; each step of `Render` has its row and runs once per frame; a frame
+  allocates nothing after warm-up, with measuring on and off, on a backend of the test's own that draws the triangle
+  into `MockSilentCommandList`. Check those frames only after counting the memory: if Catch2's output also shows the
+  checks that pass, each one allocates.
 - `tests/src/vulkan/command_list_tests.cpp`, without a GPU: labels reach the driver, and none does if the driver can't
   begin one.
+- `tests/src/vulkan/device_selection_tests.cpp`: `HasLabelReader` with no tool, with one that reads labels, with one
+  that doesn't, and if Vulkan can't say.
 - `tests/src/application/device_creation_info_tests.cpp`: `EnableDebugNames` is passed on; it's on by default in Debug
   only.
 - `tests/src/application/engine_arguments_tests.cpp`: `--debug-names` overrides the setting, and nothing else.
-- `tests/src/application/engine_tests.cpp`, `[gpu]`: `GetRenderer` works in the application's constructor, and a layer can
-  turn measuring on.
+- `tests/src/application/engine_tests.cpp`, `[gpu]`: the application can turn measuring on in its constructor, and a layer
+  can turn it off; each of the engine's scopes ran once per frame; no frame's time includes a skipped frame, or the wait
+  after it.
 - `tests/src/vulkan/timestamp_pool_tests.cpp` (new): valid bits, the counter starting over, the period; a queue without
-  timestamps; a count of 0; every timestamp waits for all earlier work; `VK_NOT_READY` and errors only mean that there
-  are no times; moving a pool; a pool that can't be created. `[gpu]`: after a few headless frames, the triangle has a
-  GPU time above 0, with labels on and off, and no pool is created before measuring starts. The renderer still draws,
-  and measures the CPU, if the driver can't create a pool.
+  timestamps; a count of 0; only as many are reset as asked for; every timestamp waits for all earlier work;
+  `VK_NOT_READY` and errors only mean that there are no times; moving a pool; a pool that can't be created. `[gpu]`:
+  after a few headless frames, the triangle has a GPU time above 0, with labels on and off, and no pool is created
+  before measuring starts. The renderer still draws, and measures the CPU, if the driver can't create a pool.
 - `tests/src/vulkan/pass_label_tests.cpp` `[gpu]` (new): intercept the two label functions, as `NameRecorder` in
-  `tests/src/vulkan/name_recorder.cppm` does for names. With the switch on, or validation on, every begin has its end in
-  the same list, with the pass's name. With both off, the naming function and the two label functions are null,
-  `SetDebugName` still returns `Successful`, and a frame renders without crashing. The same holds on a driver without
-  the extension, which the test imitates by setting the three pointers to null. There are no validation errors.
+  `tests/src/vulkan/name_recorder.cppm` does for names. With validation on, every begin has its end in the same list,
+  with the pass's name. With only the switch on, that depends on whether a tool is attached. With both off, the naming
+  function and the two label functions are null, `SetDebugName` still returns `Successful`, and a frame renders without
+  crashing. The same holds on a driver without the extension, which the test imitates by setting the three pointers to
+  null. There are no validation errors.
 - `tests/src/vulkan/frame_graph_tests.cpp` `[gpu]` (new), with its own `Device`, frames and graph:
   - For 10 frames with validation on, which checks synchronization by default: one pass clears a texture, the next
     copies it to another, and a third draws over the copy with `LoadOp::Load`. There are no errors. The copy calls
@@ -1952,6 +2083,25 @@ BeginLabel → timestamp → barriers → BeginRendering → body → EndRenderi
   - With names and validation off, 100 headless frames after 10 allocate only what the driver takes inside
     `vkQueueSubmit2`. The driver does allocate there: 192 bytes per submit on the RX 6900 XT. Measure that with a
     `FunctionOverride`, and require 0 for everything else.
+
+Put every test that uses the profiler into an `#if`, because it doesn't compile if `VE_PROFILING` is 0. "A frame
+allocates nothing after warm-up" still runs then, with measuring off.
+
+**Write these benchmarks,** and run them from `clang-benchmarks-release-profiling` and from `clang-benchmarks-debug`:
+
+- `benchmarks/src/vulkan/renderer_benchmarks.cpp` (`[vulkan]`, new): without a window, on a real GPU, how long the CPU
+  and the GPU take for the triangle, and for 10 and 100 passes that each have to wait for the one before. Every row runs
+  with the profiler off and on, in turn, so the difference is what measuring costs. It joins the Vulkan library's
+  module, because the backend is private. The GPU's time comes from two timestamps of its own, so that it's also known
+  while the profiler is off. It prints the median, 99 of 100 and the worst, because Catch2's `BENCHMARK` only knows the
+  average of one time. If `VE_PROFILING` is 0, leave out the rows with the profiler on, and all of the next file.
+- `benchmarks/src/core/profiler_benchmarks.cpp` (`[profiler]`, new): a scope while the profiler is off, while it's on
+  and while it records a timeline, on one thread and on all at once; the end of a frame with few and many names, on one
+  thread and on all; looking at the times.
+- **Align the counters that several threads change** in `job_system_benchmarks.cpp`, `parallel_for_benchmarks.cpp` and
+  `frame_graph_benchmarks.cpp`, with a new constant `Bench::SHARED_ALIGNMENT` of 128 bytes. Otherwise a row also
+  measures what lies next to the counter on the stack, and that depends on the length of the program's path: for the
+  same program, 1,024 empty jobs took 191 to 259 µs.
 
 ### 11. Count the work
 
@@ -1983,8 +2133,6 @@ They describe the last frame that was submitted, and there's no history: a count
    | `PassesCulled` | That, minus the length of the execution order |
    | `DrawCalls`, `PipelineBinds`, `BarrierBatches` | What `EndFrame` returns |
    | `TransientBytes` | `Bytes` of the pool's `GetStats()` |
-   | `GraphCompileMs` | The time that `Compile` takes, from `std::chrono::steady_clock` |
-   | `CpuRecordMs` | The time that `Execute` and `EndFrame` take |
 
    **Read the two pass counts between `Compile` and `Execute`.** A frame that runs out of memory empties the execution
    order, and all of its passes would count as culled.
@@ -2002,7 +2150,8 @@ zeros, because counting would be work that a benchmark measures.
   clears it.
 - `tests/src/renderer/renderer_impl_tests.cpp`: every field above, also after a resize and in a frame without memory.
 
-**Then run the benchmarks** in Release, and compare them with the step's column in [the table](#benchmarks).
+**Then run the benchmarks** in Release, in turn with step 10, and add a column to [the table](#benchmarks). In a trial,
+counting made `Execute` 0.04 µs slower for 41 passes. In all other rows, the difference was too small to measure.
 
 ### 12. Update the documents
 
@@ -2019,7 +2168,7 @@ bugs whose state this phase changes.
    |---|---|
    | "The vocabulary", `ResourceUsage` | Both say that the graph never interprets a usage. Say that it checks two things: whether the access writes, because then it can't skip the barrier, and whether an import's `Initial` layout is `Undefined`, because `LoadOp::Load` then has nothing to keep |
    | "Quick start" | Use a registered description and attachments, instead of a filled-in `TextureDescriptor` and `BindRenderTarget`. Take the size from `Image().Extents` |
-   | Setup and execute, "Why pass bodies cannot capture", "Running the compiled frame" | Describe `Execute`, `RecordParallel`, groups, and what happens if a texture can't be created. A pass may only get resources that it declared, through the handle that its own `Create`, `Read` or `Write` returned. Say what a mistake does in Debug and in Release, and what the checks don't find: step 6 has both lists. Say that every pass gets a label with its name, and when labels are on, and that `Renderer::SetProfiling` times every pass. Remove `Record` and `Submit` |
+   | Setup and execute, "Why pass bodies cannot capture", "Running the compiled frame" | Describe `Execute`, `RecordParallel`, groups, and what happens if a texture can't be created. A pass may only get resources that it declared, through the handle that its own `Create`, `Read` or `Write` returned. Say what a mistake does in Debug and in Release, and what the checks don't find: step 6 has both lists. Say that every pass gets a label with its name, and when labels are on, and that the profiler times every pass while it's on, with a link to [`profiler.md`](../../../../docs/core/profiler.md). Remove `Record` and `Submit` |
    | "Declaring what a pass touches" and the `Builder` table | Add `AddColorAttachment` and `SetDepthAttachment`. The order of the calls is the order of the shader's outputs, and the graph decides whether an image is kept. A second layout for one resource is a mistake; it doesn't replace the first. `Read` returns the pass's own handle and not the same one, and the examples must keep it |
    | Lifetimes step, barriers step, "The aliasing discard", troubleshooting table | Remove the release lists and `ResourceAccess::OrderingOnly`: the read that a write adds has an empty usage, and that is why it plans no barrier. Say when a barrier is skipped, that each resource gets one barrier per pass, and that takeovers need `kHasMemoryAliasing`. Write `Undefined` instead of `AliasingTransition` |
    | "Handles", troubleshooting table | A handle is two `u32`s, not one: the version, and the number of the pass that declared it. A stale handle is reported in Release too. Add the messages that the log can show |
@@ -2035,10 +2184,14 @@ bugs whose state this phase changes.
 3. In `docs/architecture.md`, add the new modules, `passes/` and the partitions.
 4. In `.claude/rules/renderer.md`, correct "What works today". It says that the graph has no passes, and names
    `RecordTriangle`.
-5. In [`known-bugs.md`](../known-bugs.md), update the status of bug 10, of bug 11, whose last test comes with step 10,
+5. In `.claude/rules/testing.md`, correct "Only measure Release builds": the `[vulkan]` and `[profiler]` benchmarks are
+   also for Debug builds, because those have [a speed target](../README.md#the-speed-target) too.
+6. In `CLAUDE.md`, add `VE_PROFILE_SCOPE`, `VE_PROFILE_WAIT`, `VE_PROFILE_END_FRAME` and `VE_PROFILE_SKIP_FRAME` to the
+   table of macros, and [`profiler.md`](../../../../docs/core/profiler.md) to "Where to look".
+7. In [`known-bugs.md`](../known-bugs.md), update the status of bug 10, of bug 11, whose last test comes with step 10,
    and of bug 2, whose last test comes with step 9.
-6. Write the numbers of [the benchmarks](#benchmarks) into this document.
-7. Do [step 6 of how to work through a phase](../README.md#how-to-work-through-a-phase).
+8. Write the numbers of [the benchmarks](#benchmarks) into this document.
+9. Do [step 6 of how to work through a phase](../README.md#how-to-work-through-a-phase).
 
 ## Common mistakes
 
@@ -2053,6 +2206,8 @@ bugs whose state this phase changes.
 | Using a texture in a pass body that the pass didn't declare | Another texture may already be using its image, so the graph is invalid |
 | `(void)builder.Read(handle)`, then using `handle` in the body | The graph is invalid: that handle belongs to another pass. Keep the one that `Read` returns |
 | Reading timestamps before the slot's wait | The times are missing if the GPU isn't finished. The reset after it then hits timestamps that the GPU still writes, which is invalid |
+| A timestamp between a pass's barriers and its body | The GPU gets slower, by 15 µs per frame with 100 passes (RX 6900 XT) |
+| `VE_PROFILE_END_FRAME()` inside a scope | The time of that scope counts for the next frame |
 | Checking the memory plan in a test on `MockBackend` | It has no plan, so the test compares 0 with 0 and always passes |
 | Reading `PassesCulled` after `Execute` | A frame that ran out of memory reports every pass as culled |
 | A condition with braces in `VASSERT_EXPR`, such as `std::span{ x }` | The macro puts the condition's text into the format string, so it throws "format error" and the message is lost. Use `VASSERT` |
@@ -2075,11 +2230,13 @@ bugs whose state this phase changes.
 | Attachments | About 20 ns per pass with three of them, one check per pass without | No, after warm-up | About 0.6 µs per pass with three |
 | VMA decides which image gets memory of its own | None. Creating a depth image takes 10 µs instead of 30 µs | GPU memory in blocks of 32 to 256 MB | None. 25 µs instead of 48 µs with validation |
 | Dropping the passes of a frame without memory, or with a mistake | Two checks. O(resources) in such a frame | No | None |
-| Pass and frame times, off | Two comparisons per pass and a few per frame. Too little to measure | No | None |
-| Pass and frame times, on | 0.2 µs per pass on the CPU and 0.6 µs on the GPU (RX 6900 XT) | Only for a pass that never ran before, 8 KB, or for more passes than any frame before | 0.4 µs per pass. A summary is slow; it only runs when asked for |
+| The order of the passes | One step per pass, without a sort. It saves 3 µs with 100 passes | No | None |
+| Times, off | One comparison per pass, and 0.2 ns per scope | No | 6 ns per scope |
+| Times, on | About 1 µs per frame, and for each pass 0.05 µs on the CPU and 0.04 µs on the GPU (RX 6900 XT). If several threads record, 18 µs more on the GPU, because the driver lets it wait at the end of each list with a timestamp | Only for a name that never ran before, or for more passes than any frame before | About 3 µs per frame, and 0.2 µs per pass. With validation on, 3 µs per pass |
+| Looking at the times | 0.37 ms for 100 rows, so only when somebody looks | Yes | 6 ms |
 | Counting | One addition per command, one sum per list | No | None |
-| Labels, on | 0.15 µs per pass in Release (RX 6900 XT) | **Yes**, in the driver: one copy of the text per pass | 1 µs per pass. With validation on, the two calls alone take 2.2 µs |
-| Labels, off | 2 branches per pass | No | None |
+| Labels, if a tool reads them | 0.2 µs per pass in Release (RX 6900 XT) | **Yes**, in the driver: one copy of the text per pass | Up to 1 µs per pass. With validation on, the two calls alone take 2.2 µs |
+| Labels, without such a tool or off | 2 branches per pass | No | None |
 | Object names, off | None. One branch when an object is created | No | Not applicable: names are on in Debug by default |
 
 ## Tests
@@ -2107,39 +2264,41 @@ barriers that name the pool's image and wait for its last user, and imports that
   "with usages" rows. The other rows declare none, so they plan no barriers from step 3 on.
 - After each step that changes the graph, run the frame graph benchmarks in Release, in turn with the step before, and
   add a column. `Compile` shouldn't get slower by more than a few percent.
+- From step 10 on, also run the `[vulkan]` ones, in Release and in Debug. Only they include the driver's part. They show
+  what measuring costs only if the build has the profiler, as `clang-benchmarks-release-profiling` does.
 - To measure a commit from before step 6, first change `pooled_transients_benchmarks.cpp` there to
   `MockParallelBackend`.
 
 Time in µs after each step, with `clang-benchmarks-release` on an i9-9900K. Each number is the lowest mean of nine runs
 on one core, or of six runs on all cores for the parallel row. Step 9 was measured on 2026-12-31, in turn with step 8,
-whose numbers came out within 3% of its column again. The numbers for step 10 are from a trial of it on the same day,
-with measuring off and in turn with step 9, whose numbers came out up to 4% below its column. All other columns were
-measured together on 2026-12-30, in turn.
+whose numbers came out within 3% of its column again. Step 10 was measured on the same day, with the profiler in the
+build but off, and in turn with step 9, whose numbers came out up to 7% below its column. All other columns were measured
+together on 2026-12-30, in turn.
 
-| Row | Before | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10, expected | 11, expected |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Declare 41 passes into a warm graph | 2.33 | 2.33 | 2.34 | 2.35 | 2.35 | 2.53 | 2.52 | 2.56 | 2.56 | 2.29 | 2.58 |
-| Declare 41 passes into a fresh graph | 3.99 | 4.04 | 4.14 | 4.10 | 4.03 | 4.10 | 4.15 | 4.27 | 4.27 | 3.90 | 4.20 |
-| Declare + compile a full frame | 7.32 | 7.45 | 6.78 | 7.04 | 4.39 | 4.35 | 4.35 | 4.38 | 4.35 | 4.13 | 4.42 |
-| Compile 41 passes / 41 resources | 5.30 | 5.37 | 4.68 | 4.89 | 2.07 | 1.81 | 1.83 | 1.82 | 1.82 | 1.79 | 1.87 |
-| Compile 41 passes / 41 resources, with usages | 5.37 | 5.48 | 5.46 | 5.65 | 2.63 | 2.36 | 2.39 | 2.38 | 2.38 | 2.33 | 2.41 |
-| Compile a graph that is half dead | 5.57 | 5.78 | 5.02 | 5.06 | 1.81 | 1.52 | 1.52 | 1.54 | 1.56 | 1.53 | 1.55 |
-| Compile only, 60 passes | 9.13 | 9.44 | 8.09 | 8.42 | 3.09 | 2.71 | 2.74 | 2.74 | 2.76 | 2.70 | 2.79 |
-| Compile only, 80 passes | 14.65 | 15.37 | 12.93 | 13.29 | 4.18 | 3.78 | 3.84 | 3.85 | 3.90 | 3.70 | 3.93 |
-| Compile only, 100 passes | 21.41 | 21.88 | 18.39 | 19.31 | 5.31 | 4.75 | 4.88 | 4.85 | 4.84 | 4.67 | 4.89 |
-| Full frame cycle, 60 passes | 12.18 | 12.35 | 11.09 | 11.41 | 6.55 | 6.52 | 6.57 | 6.61 | 6.56 | 6.20 | 6.65 |
-| Full frame cycle, 80 passes | 18.62 | 19.23 | 16.85 | 17.26 | 8.98 | 8.87 | 8.94 | 8.97 | 9.04 | 8.54 | 9.02 |
-| Full frame cycle, 100 passes | 25.91 | 26.57 | 23.57 | 24.38 | 11.28 | 11.24 | 11.24 | 11.31 | 11.35 | 10.76 | 11.43 |
-| Execute 41 passes (serial, fused) | 0.62 | 0.94 | 0.73 | 0.76 | 0.74 | 0.46 | 0.46 | 0.49 | 0.49 | 0.48 | 0.53 |
-| Execute 41 passes, with usages | 0.63 | 1.24 | 1.24 | 1.25 | 1.25 | 0.93 | 0.93 | 0.96 | 0.96 | 0.94 | 0.98 |
-| Execute 40 passes that look up 3 resources each | – | – | – | – | – | 0.97 | 0.97 | 1.00 | 1.00 | 0.97 | 1.01 |
-| Record + Submit (serial) | 0.64 | 0.92 | 0.63 | 0.67 | 0.70 | – | – | – | – | – | – |
-| Record + Submit (parallel), from step 6 on RecordParallel | 15.72 | 17.02 | 15.36 | 16.22 | 15.76 | 7.13 | 7.63 | 7.37 | 7.18 | 7.66 | 7.42 |
-| Full frame, 32 pooled transients | 6.10 | 6.30 | 6.20 | 6.45 | 4.32 | 4.02 | 3.99 | 4.11 | 4.08 | 3.84 | 4.04 |
+| Row | Before | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Declare 41 passes into a warm graph | 2.33 | 2.33 | 2.34 | 2.35 | 2.35 | 2.53 | 2.52 | 2.56 | 2.56 | 2.39 |
+| Declare 41 passes into a fresh graph | 3.99 | 4.04 | 4.14 | 4.10 | 4.03 | 4.10 | 4.15 | 4.27 | 4.27 | 3.93 |
+| Declare + compile a full frame | 7.32 | 7.45 | 6.78 | 7.04 | 4.39 | 4.35 | 4.35 | 4.38 | 4.35 | 2.96 |
+| Compile 41 passes / 41 resources | 5.30 | 5.37 | 4.68 | 4.89 | 2.07 | 1.81 | 1.83 | 1.82 | 1.82 | 0.66 |
+| Compile 41 passes / 41 resources, with usages | 5.37 | 5.48 | 5.46 | 5.65 | 2.63 | 2.36 | 2.39 | 2.38 | 2.38 | 1.16 |
+| Compile a graph that is half dead | 5.57 | 5.78 | 5.02 | 5.06 | 1.81 | 1.52 | 1.52 | 1.54 | 1.56 | 0.78 |
+| Compile only, 60 passes | 9.13 | 9.44 | 8.09 | 8.42 | 3.09 | 2.71 | 2.74 | 2.74 | 2.76 | 0.95 |
+| Compile only, 80 passes | 14.65 | 15.37 | 12.93 | 13.29 | 4.18 | 3.78 | 3.84 | 3.85 | 3.90 | 1.24 |
+| Compile only, 100 passes | 21.41 | 21.88 | 18.39 | 19.31 | 5.31 | 4.75 | 4.88 | 4.85 | 4.84 | 1.57 |
+| Full frame cycle, 60 passes | 12.18 | 12.35 | 11.09 | 11.41 | 6.55 | 6.52 | 6.57 | 6.61 | 6.56 | 4.50 |
+| Full frame cycle, 80 passes | 18.62 | 19.23 | 16.85 | 17.26 | 8.98 | 8.87 | 8.94 | 8.97 | 9.04 | 6.10 |
+| Full frame cycle, 100 passes | 25.91 | 26.57 | 23.57 | 24.38 | 11.28 | 11.24 | 11.24 | 11.31 | 11.35 | 7.61 |
+| Execute 41 passes (serial, fused) | 0.62 | 0.94 | 0.73 | 0.76 | 0.74 | 0.46 | 0.46 | 0.49 | 0.49 | 0.48 |
+| Execute 41 passes, with usages | 0.63 | 1.24 | 1.24 | 1.25 | 1.25 | 0.93 | 0.93 | 0.96 | 0.96 | 0.93 |
+| Execute 40 passes that look up 3 resources each | – | – | – | – | – | 0.97 | 0.97 | 1.00 | 1.00 | 0.98 |
+| Record + Submit (serial) | 0.64 | 0.92 | 0.63 | 0.67 | 0.70 | – | – | – | – | – |
+| Record + Submit (parallel), from step 6 on RecordParallel | 15.72 | 17.02 | 15.36 | 16.22 | 15.76 | 7.13 | 7.63 | 7.37 | 7.18 | 5.71 |
+| Full frame, 32 pooled transients | 6.10 | 6.30 | 6.20 | 6.45 | 4.32 | 4.02 | 3.99 | 4.11 | 4.08 | 3.14 |
 
-**Differences below 3% mean nothing,** or below 7% in the parallel row: steps 6 and 7 differ by that much, although
-step 7 changes almost nothing for these graphs. The mock command list does nothing with a barrier or a drawing call, so
-the driver's part isn't in the numbers.
+**Differences below 7% mean nothing:** two measurements of step 10 differ by up to 6%, and steps 6 and 7 by 7% in the
+parallel row, although step 7 changes almost nothing for these graphs. The mock command list does nothing with a barrier
+or a drawing call, so the driver's part isn't in the numbers.
 
 | Step | Why the numbers changed |
 |---|---|
@@ -2150,9 +2309,29 @@ the driver's part isn't in the numbers.
 | 6 | No release lists, access hooks or releasing. The checks for mistakes make declaring 8% slower. With 100 passes that look up 3 resources each, they cost about 0.7 µs per frame |
 | 7 | Nothing here, because these graphs import nothing. An import costs about 80 ns, 15 ns more than before |
 | 8 | One check per pass, less than 1 ns. A pass with three attachments costs about 20 ns more than one that declares the same writes by hand |
-| 9 | Nothing here. Whether every texture could be created is checked once per frame. The renderer's own triangle frame and GPU time aren't measured |
-| 10 | Nothing here. Declaring passes came out up to 7% faster than step 9 measured beside it. Why isn't known: its code didn't change. With 100 passes that each clear a texture on the RX 6900 XT, measuring adds 18 µs on the CPU and 58 µs on the GPU to a frame |
-| 11 | From a trial of steps 6 to 11, with earlier versions of steps 7 and 8, and without step 10 |
+| 9 | Nothing here. Whether every texture could be created is checked once per frame |
+| 10 | Without the sort, `Compile` takes a third to a half of the time: 1.6 µs instead of 4.8 µs for 100 passes. `Execute` asks for each pass whether to measure it, which takes less than 1 ns. The parallel row is faster only because its benchmark's counter got cache lines of its own: with the same benchmark, step 9 takes 5.79 µs |
+
+**Whole frames on a real GPU,** from `[vulkan]`: the median in µs with the profiler off → on, without a window. Measured
+on 2026-12-31 on an i9-9900K and an RX 6900 XT, as the lowest of three runs.
+
+| Frame | CPU, Release | CPU, Debug | GPU, Release |
+|---|---|---|---|
+| `Render`, the triangle | 21.7 → 22.8 | 37.1 → 40.9 | – |
+| 10 passes, one thread | 12.7 → 14.0 | 33.5 → 38.4 | 12.9 → 13.9 |
+| 100 passes, one thread | 72.0 → 78.3 | 202.9 → 223.3 | 103.6 → 107.5 |
+| 100 passes, several threads | 34.4 → 40.1 | 143.8 → 167.5 | 105.4 → 123.5 |
+| `Render`, with validation | 84.2 → 91.7 | 152.4 → 166.9 | – |
+| 10 passes, one thread, with validation | 220.8 → 243.0 | 406.6 → 446.6 | 20.5 → 22.1 |
+| 100 passes, one thread, with validation | 2,025 → 2,271 | 3,813 → 4,130 | 164.2 → 170.2 |
+| 100 passes, several threads, with validation | 1,871 → 1,922 | 3,030 → 3,248 | 166.6 → 196.1 |
+
+- Each pass draws one triangle into a texture of 256 × 256, over what the pass before it left there, so it has to wait
+  for that one.
+- **Validation takes most of the time of a Debug frame,** because it checks every call to Vulkan. To judge speed in
+  Debug, turn it off with `--validation=off`.
+- With validation on, the GPU looks slower because its clock stays lower: the CPU gives it less to do. The driver mostly
+  reports 0.2 GHz then, and 2.5 GHz otherwise.
 
 The costs of the checks, imports and attachments were measured separately, with rows that aren't in the repo.
 
@@ -2162,7 +2341,12 @@ The costs of the checks, imports and attachments were measured separately, with 
 - [ ] Synchronization validation, including at submit, reports nothing. A test shows that it works: it breaks barriers
       in three ways, one at a time, and one of them is the wait for the frame before
 - [ ] `frame_graph_resource_tests.cpp` and `pooled_transients_benchmarks.cpp` are in their builds, and the tests pass
-- [ ] Pressing F3 twice in the sandbox prints each pass's CPU and GPU time, also in a Release build
+- [ ] Pressing F3 twice in the sandbox prints each pass's CPU and GPU time, in a Debug and in a `release-profiling` build.
+      Pressing F4 twice saves a timeline that [ui.perfetto.dev](https://ui.perfetto.dev) opens
+- [ ] In `[vulkan]` with validation off, the profiler adds less than 10 µs to a frame of 100 passes on the CPU in a
+      `release-profiling` build, and less than 30 µs in Debug
+- [ ] In a Release build without the profiler, all tests pass, and `nm -C` finds no `Profile`, `PassTimer` or
+      `TimestampPool` in the sandbox
 - [ ] A RenderDoc capture shows the object and pass names in a Debug build, and in a Release build with
       `--debug-names=on`
 - [ ] With neither switch on, the engine doesn't ask for `VK_EXT_debug_utils`, and a Debug build logs no warning about
@@ -2176,9 +2360,10 @@ The costs of the checks, imports and attachments were measured separately, with 
 - [ ] The benchmark numbers of the last step are in this document, and no row is slower without a reason
 
 **What the trials of steps 5 to 11 didn't check,** so check it here: a RenderDoc capture, any GPU other than the RX 6900
-XT, Windows with MSVC or MinGW, and step 12. F3 was sent from code, not pressed on a keyboard. Steps 5 to 10 passed all
-tests with Clang and GCC in Debug, and with Clang in Release. Step 11 did too, but on top of earlier versions of steps
-7, 8 and 10, and without clang-tidy.
+XT, Windows with MSVC or MinGW, and step 12. F3 and F4 were sent from code, not pressed on a keyboard, and the timeline
+that F4 saves was checked as JSON, but not opened in Perfetto. Steps 5 to 10 passed all tests with Clang and GCC in
+Debug, and with Clang in Release. Step 11 did too, but on top of earlier versions of steps 7, 8 and 10, and without
+clang-tidy.
 
 **Suggestion for the end of this phase:** set up automated builds. The repo has no `.github/workflows`, and from here on
 the `[gpu]` tests can run on the software driver, on any machine.

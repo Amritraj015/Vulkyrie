@@ -95,6 +95,8 @@ export namespace Vulkyrie::RendererTests {
         DepthAttachment<MockImage> Depth{};
     };
 
+    class MockTimestampPool;
+
     class MockCommandList final {
     public:
         void Begin() {
@@ -171,6 +173,18 @@ export namespace Vulkyrie::RendererTests {
 
         void Draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) {
             Commands.push_back(std::format("Draw({}, {}, {}, {})", vertexCount, instanceCount, firstVertex, firstInstance));
+        }
+
+        void WriteTimestamp(const MockTimestampPool &, u32 index) {
+            Commands.push_back(std::format("WriteTimestamp({})", index));
+        }
+
+        void BeginLabel(StaticString name) {
+            Commands.push_back(std::format("BeginLabel({})", name));
+        }
+
+        void EndLabel() {
+            Commands.emplace_back("EndLabel");
         }
 
         /** @brief Every call since the last `Begin`, in order, starting with that `Begin`. */
@@ -251,6 +265,24 @@ export namespace Vulkyrie::RendererTests {
         /** @brief The VSync setting of the swapchain. */
         bool VSync = false;
 
+        /** @brief How long `MockQueue::WaitValue` waits, as if the GPU was still busy. */
+        std::chrono::milliseconds GpuWait{ 0 };
+
+        /** @brief How long `MockSwapchain::Acquire` waits, as if the display was still showing every image. */
+        std::chrono::milliseconds ImageWait{ 0 };
+
+        /** @brief The times that every `MockTimestampPool` reads, in milliseconds. Reading more than there are fails. */
+        std::vector<f32> TimestampMs;
+
+        /** @brief The capacity of each `MockTimestampPool` that was created, in order. */
+        std::vector<u32> CreatedTimestampPools;
+
+        /** @brief How many times a `MockTimestampPool` was read. */
+        u32 TimestampReads = 0;
+
+        /** @brief How many times each reset of a `MockTimestampPool` made it forget, in order. */
+        std::vector<u32> TimestampResets;
+
         /** @brief Adds an event, which may lose the device.
          * @param name What happened.
          * @param argument The value or id it happened to. */
@@ -295,10 +327,11 @@ export namespace Vulkyrie::RendererTests {
             return mLastValue;
         }
 
-        /** @brief Returns at once.
+        /** @brief Waits for `MockDisplay::GpuWait`, or returns at once without a display.
          * @param value Only recorded. */
         void WaitValue(u64 value) const {
             if (nullptr != pDisplay) {
+                std::this_thread::sleep_for(pDisplay->GpuWait);
                 pDisplay->Record("Wait", value);
             }
         }
@@ -687,6 +720,7 @@ export namespace Vulkyrie::RendererTests {
             const u32 id = fails ? 0 : mNextImage + 1;
 
             if (nullptr != pDisplay) {
+                std::this_thread::sleep_for(pDisplay->ImageWait);
                 pDisplay->Record("Acquire", id);
             }
 
@@ -807,12 +841,64 @@ export namespace Vulkyrie::RendererTests {
         usize mNextFree = 0;
     };
 
+    /** @brief Returns the times in `MockDisplay::TimestampMs`, as milliseconds since the first of them. Without a display it never has any, like
+     * a queue without timestamps. */
+    class MockTimestampPool final {
+    public:
+        /** @brief Creates a pool.
+         * @param context Its display has the times.
+         * @param capacity How many times it holds. */
+        [[nodiscard]] static MockTimestampPool Create(MockContext *context, QueueType, u32 capacity) {
+            MockTimestampPool pool;
+            pool.pDisplay = context->Display();
+            pool.mCapacity = capacity;
+
+            if (nullptr != pool.pDisplay) {
+                pool.pDisplay->CreatedTimestampPools.push_back(capacity);
+            }
+
+            return pool;
+        }
+
+        void Reset(u32 count) {
+            if (nullptr != pDisplay) {
+                pDisplay->TimestampResets.push_back(count);
+            }
+        }
+
+        [[nodiscard]] bool Read(std::span<f32> milliseconds) {
+            if (nullptr == pDisplay) {
+                return false;
+            }
+
+            ++pDisplay->TimestampReads;
+
+            if (milliseconds.empty() || milliseconds.size() > pDisplay->TimestampMs.size() || milliseconds.size() > mCapacity) {
+                return false;
+            }
+
+            for (usize i = 0; i < milliseconds.size(); ++i) {
+                milliseconds[i] = pDisplay->TimestampMs[i] - pDisplay->TimestampMs[0];
+            }
+
+            return true;
+        }
+
+    private:
+        /** @brief Has the times, and counts what is done to them. May be null. */
+        MockDisplay *pDisplay = nullptr;
+
+        /** @brief How many times the pool holds. */
+        usize mCapacity = 0;
+    };
+
     struct MockBackend {
         using Context = MockContext;
         using Queue = MockQueue;
         using CommandList = MockCommandList;
         using CommandPool = MockCommandPool<MockCommandList>;
         using Swapchain = MockSwapchain;
+        using TimestampPool = MockTimestampPool;
 
         using Image = MockImage;
         using Buffer = MockBuffer;
@@ -844,6 +930,7 @@ export namespace Vulkyrie::RendererTests {
         using CommandList = MockCommandList;
         using CommandPool = MockCommandPool<MockCommandList>;
         using Swapchain = MockSwapchain;
+        using TimestampPool = MockTimestampPool;
 
         using Image = MockImage;
         using Buffer = MockBuffer;
@@ -894,6 +981,15 @@ export namespace Vulkyrie::RendererTests {
 
         VE_INLINE void Draw(u32, u32, u32, u32) {
         }
+
+        VE_INLINE void WriteTimestamp(const MockTimestampPool &, u32) {
+        }
+
+        VE_INLINE void BeginLabel(StaticString) {
+        }
+
+        VE_INLINE void EndLabel() {
+        }
     };
 
     /** @brief A backend that records in parallel and whose command list does nothing.
@@ -908,6 +1004,7 @@ export namespace Vulkyrie::RendererTests {
         using CommandList = MockSilentCommandList;
         using CommandPool = MockCommandPool<MockSilentCommandList>;
         using Swapchain = MockSwapchain;
+        using TimestampPool = MockTimestampPool;
 
         using Image = MockImage;
         using Buffer = MockBuffer;

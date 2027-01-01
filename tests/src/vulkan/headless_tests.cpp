@@ -1,7 +1,5 @@
 module;
 
-#include "vulkyrie_macros.hpp"
-
 #include <volk.h>
 #include <GLFW/glfw3.h>
 #include <catch2/catch_test_macros.hpp>
@@ -14,11 +12,10 @@ import std;
 import tests.support.golden_image;
 import tests.vulkan.function_override;
 import tests.vulkan.gpu_test_support;
+import tests.vulkan.headless_renderer;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
-import vulkyrie.memory.memory_tag;
-import vulkyrie.memory.memory_tracker;
 import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.renderer_impl;
 import vulkyrie.rhi.capabilities;
@@ -27,88 +24,17 @@ import vulkyrie.rhi.captured_image;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
+using Vulkyrie::Tests::HeadlessRenderer;
 using Vulkyrie::Tests::MakeTestDeviceInfo;
 using Vulkyrie::Tests::RequireGoldenImage;
 using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
 
-    /** @brief Every message from the validation layer, from the end of the renderer's startup until its instance is destroyed. */
-    struct Messages final {
-        static inline std::vector<std::string> sTexts{};
-        static inline VkDebugUtilsMessengerEXT sMessenger{ VK_NULL_HANDLE };
-        static inline PFN_vkDestroyInstance sDestroyInstance{ nullptr };
-    };
-
-    VKAPI_ATTR VkBool32 VKAPI_CALL collectMessage(VkDebugUtilsMessageSeverityFlagBitsEXT,
-                                                  VkDebugUtilsMessageTypeFlagsEXT,
-                                                  const VkDebugUtilsMessengerCallbackDataEXT *data,
-                                                  void *) {
-        Messages::sTexts.emplace_back(data->pMessage);
-
-        return VK_FALSE;
+    /** @brief Copies the last frame to the CPU. */
+    [[nodiscard]] std::expected<CapturedImage, StatusCode> capture(HeadlessRenderer &renderer) {
+        return static_cast<RendererImpl<VulkanBackend> &>(renderer.Get()).ReadbackColorImage();
     }
-
-    /** @brief Stops collecting at the last possible moment, so that messages about objects that were never destroyed count too. */
-    VKAPI_ATTR void VKAPI_CALL destroyMessengerThenInstance(VkInstance instance, const VkAllocationCallbacks *allocator) {
-        vkDestroyDebugUtilsMessengerEXT(instance, Messages::sMessenger, nullptr);
-        Messages::sDestroyInstance(instance, allocator);
-    }
-
-    /** @brief A renderer without a window. Skips the test on a machine that can't have one.
-     *
-     * When it's destroyed, it checks that the validation layer had nothing to say and that all GPU memory was given back. */
-    class HeadlessRenderer final {
-    public:
-        explicit HeadlessRenderer(Extent2D size) {
-            DeviceCreationInfo info = MakeTestDeviceInfo();
-            info.FramebufferSize = size;
-            info.Headless = true;
-            info.ValidationSettings.Enabled = true;
-            info.Directories.Shaders = std::filesystem::path{ VULKYRIE_TESTS_DIRECTORY } / "assets" / "shaders";
-            mRenderer = CreateVulkanRenderer(info);
-
-            const StatusCode status = mRenderer->InitializeContext();
-            SkipWithoutGpu(status);
-            REQUIRE(StatusCode::Successful == status);
-
-            Messages::sTexts.clear();
-            Messages::sDestroyInstance = vkDestroyInstance;
-
-            VkDebugUtilsMessengerCreateInfoEXT messengerInfo{};
-            messengerInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
-            messengerInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
-            messengerInfo.messageType =
-                VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
-            messengerInfo.pfnUserCallback = &collectMessage;
-            REQUIRE(VK_SUCCESS == vkCreateDebugUtilsMessengerEXT(volkGetLoadedInstance(), &messengerInfo, nullptr, &Messages::sMessenger));
-        }
-
-        VE_DELETE_MOVE_AND_COPY(HeadlessRenderer);
-
-        ~HeadlessRenderer() {
-            {
-                const FunctionOverride destroyInstance(vkDestroyInstance, &destroyMessengerThenInstance);
-                mRenderer.reset();
-            }
-
-            CHECK(Messages::sTexts == std::vector<std::string>{});
-            CHECK(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) == mGpuBytesBefore);
-        }
-
-        [[nodiscard]] Renderer &Get() {
-            return *mRenderer;
-        }
-
-        /** @brief Copies the last frame to the CPU. */
-        [[nodiscard]] std::expected<CapturedImage, StatusCode> Capture() {
-            return static_cast<RendererImpl<VulkanBackend> &>(*mRenderer).ReadbackColorImage();
-        }
-
-    private:
-        i64 mGpuBytesBefore{ MemoryTracker::CurrentBytes(MemoryTag::GpuVram) };
-        Scope<Renderer> mRenderer;
-    };
 
     /** @brief Works out what `triangle.slang` draws at one pixel, without the GPU.
      *
@@ -201,7 +127,7 @@ TEST_CASE("Headless renderer - draws the triangle, and every pixel can be read b
             REQUIRE(renderer.Get().Render() == FrameResult::Rendered);
         }
 
-        const std::expected<CapturedImage, StatusCode> image = renderer.Capture();
+        const std::expected<CapturedImage, StatusCode> image = capture(renderer);
         REQUIRE(image.has_value());
         requireTriangle(*image, size);
     }
@@ -214,7 +140,7 @@ TEST_CASE("Headless renderer - the triangle matches its golden image", "[gpu][vu
     HeadlessRenderer renderer(Extent2D{ 256, 192 });
     REQUIRE(renderer.Get().Render() == FrameResult::Rendered);
 
-    const std::expected<CapturedImage, StatusCode> image = renderer.Capture();
+    const std::expected<CapturedImage, StatusCode> image = capture(renderer);
     REQUIRE(image.has_value());
     RequireGoldenImage("triangle", *image, renderer.Get().QueryCapabilities().Identity.DeviceType);
 }
@@ -223,8 +149,8 @@ TEST_CASE("Headless renderer - reading a frame twice gives the same picture", "[
     HeadlessRenderer renderer(Extent2D{ 64, 48 });
     REQUIRE(renderer.Get().Render() == FrameResult::Rendered);
 
-    const std::expected<CapturedImage, StatusCode> first = renderer.Capture();
-    const std::expected<CapturedImage, StatusCode> second = renderer.Capture();
+    const std::expected<CapturedImage, StatusCode> first = capture(renderer);
+    const std::expected<CapturedImage, StatusCode> second = capture(renderer);
     REQUIRE(first.has_value());
     REQUIRE(second.has_value());
     REQUIRE(first->Pixels == second->Pixels);
@@ -238,7 +164,7 @@ TEST_CASE("Headless renderer - keeps its size, whatever a window would do", "[gp
     renderer.Get().SetVSync(true);
     REQUIRE(renderer.Get().Render() == FrameResult::Rendered);
 
-    const std::expected<CapturedImage, StatusCode> image = renderer.Capture();
+    const std::expected<CapturedImage, StatusCode> image = capture(renderer);
     REQUIRE(image.has_value());
     requireTriangle(*image, size);
 }
@@ -271,25 +197,25 @@ TEST_CASE("Headless renderer - reports why a frame can't be read back, and leaks
     SECTION("no command pool, which the next try can survive") {
         {
             const FunctionOverride create(vkCreateCommandPool, &failingCreateCommandPool);
-            const std::expected<CapturedImage, StatusCode> image = renderer.Capture();
+            const std::expected<CapturedImage, StatusCode> image = capture(renderer);
             REQUIRE_FALSE(image.has_value());
             REQUIRE(image.error() == StatusCode::FailedToCreateCommandPool);
         }
 
         REQUIRE_FALSE(renderer.Get().DeviceLost());
-        REQUIRE(renderer.Capture().has_value());
+        REQUIRE(capture(renderer).has_value());
     }
 
     SECTION("no command list") {
         const FunctionOverride allocate(vkAllocateCommandBuffers, &failingAllocateCommandBuffers);
-        const std::expected<CapturedImage, StatusCode> image = renderer.Capture();
+        const std::expected<CapturedImage, StatusCode> image = capture(renderer);
         REQUIRE_FALSE(image.has_value());
         REQUIRE(image.error() == StatusCode::FailedToAllocateCommandBuffer);
     }
 
     SECTION("a failed submit") {
         const FunctionOverride submit(vkQueueSubmit2, &failingSubmit);
-        const std::expected<CapturedImage, StatusCode> image = renderer.Capture();
+        const std::expected<CapturedImage, StatusCode> image = capture(renderer);
         REQUIRE_FALSE(image.has_value());
         REQUIRE(image.error() == StatusCode::FailedToReadbackVulkanImage);
         REQUIRE(renderer.Get().DeviceLost());

@@ -4,7 +4,7 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie {
 
-    /** @brief The frame count and what the last frame cost. Only `FrameIndex` is filled in so far. */
+    /** @brief The frame count and what the last frame consisted of. Only `FrameIndex` is filled in so far. How long it took is in `Profiler`. */
     struct RendererStatistics {
         /** @brief How many frames were submitted. A skipped frame counts only if it was submitted without its passes; see
          * `Renderer::Render`. */
@@ -27,15 +27,6 @@ export namespace Vulkyrie {
 
         /** @brief How many times a pipeline was bound. */
         u32 PipelineBinds{ 0 };
-
-        /** @brief CPU time spent recording commands, in milliseconds. */
-        f32 CpuRecordMs{ 0.0f };
-
-        /** @brief CPU time spent compiling the frame graph, in milliseconds. */
-        f32 GraphCompileMs{ 0.0f };
-
-        /** @brief GPU time of the whole frame, in milliseconds. */
-        f32 GpuFrameMs{ 0.0f };
 
         /** @brief Whether the frame graph reused the plan of an earlier frame. */
         bool PlanCacheHit{ false };

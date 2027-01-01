@@ -114,6 +114,10 @@ Switch the renderer from `Execute` to `RecordParallel`, which phase 3 made corre
 the draws, so the CPU records about 20 passes with a few dozen calls. Starting jobs may cost more than it saves. If so,
 leave it off and write that here.
 
+**Compare the GPU's time with the profiler off.** While it's on, each list holds timestamps, and the RX 6900 XT's driver
+then lets the GPU wait at the end of each list: 18 µs per frame with 16 lists. The `[vulkan]` benchmarks show how to take
+the time of a whole frame without the profiler.
+
 ### 7. Measure, and spend the budget
 
 Run [the speed check](../testing.md#speed-checks) and fill this in:

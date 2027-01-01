@@ -340,6 +340,10 @@ any thread. It owns:
 - **The edge pool** — `JobEdge[MaxEdges]`.
 - **One `JobQueue` per participating thread** — index 0 is the main thread's, 1..N are workers'.
 - **The worker `std::jthread`s themselves.**
+- **The counters that every new job changes:** the cursors for claiming slots and edges, the edge pool's free list, and
+  `WorkSignal`. They have cache lines of their own, because a write takes a cache line away from every other core, and
+  each worker that searches for work keeps reading the members above. They start at a multiple of two lines, because
+  processors load them in pairs.
 
 ```mermaid
 flowchart TB

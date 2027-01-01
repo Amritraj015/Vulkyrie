@@ -12,6 +12,7 @@ import vulkyrie;
 import tests.core.temporary_directory;
 import tests.renderer.frame_graph.frame_graph_test_support;
 import tests.support.mock_backend;
+import tests.support.profiler_session;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::FrameGraphTests;
@@ -169,7 +170,7 @@ namespace {
             const auto [recorded, commands] = Finish();
             REQUIRE(recorded);
             REQUIRE(2 == Runs);
-            REQUIRE(std::ranges::contains(commands, "Got a texture"));
+            REQUIRE(std::ranges::contains(commands, std::string{ "Got a texture" }));
         }
 
         /** @brief Runs a frame with a mistake, and checks that nothing of it is left. */
@@ -188,7 +189,8 @@ namespace {
         }
 
         bool InParallel = false;
-        Device<RecordingBackend> Dev{ DeviceCreationInfo{} };
+        RendererTests::MockDisplay Display;
+        Device<RecordingBackend> Dev{ DeviceCreationInfo{ .WindowHandle = { nullptr, &Display } } };
         FrameContext<RecordingBackend> Frame{ Dev.Context(), 0, 4, 0 };
         ::Graph Graph{ Dev };
 
@@ -421,6 +423,51 @@ TEST_CASE("Release: a frame graph with a mistake records nothing, and says why o
     }
 }
 
+#if VE_PROFILING
+
+using Vulkyrie::Tests::GetRow;
+using Vulkyrie::Tests::ProfilerSession;
+
+TEST_CASE("Release: a frame with a mistake reports no times", "[framegraph][invalid][profiler]") {
+    // Found before anything is recorded, or only once the passes run and have written their timestamps into lists that are thrown away.
+    const bool isInPassBody = GENERATE(false, true);
+    const Mistake &mistake = *std::ranges::find(MISTAKES, isInPassBody, &Mistake::IsInPassBody);
+    CAPTURE(mistake.Name);
+
+    Fixture fixture;
+    fixture.InParallel = GENERATE(false, true);
+    // Two passes, and up to two lists.
+    fixture.Display.TimestampMs = { 0.0F, 1.0F, 3.0F, 3.0F };
+    const LogCapture log;
+
+    PassTimer<RecordingBackend> &timer = fixture.Dev.GetPassTimer();
+    const ProfilerSession session;
+    Profiler::EndFrame();
+
+    fixture.RunValidFrame();
+    timer.BeginSlot(0);
+    Profiler::EndFrame();
+    REQUIRE(Profiler::Frame().Gpu.Count() == 1);
+    REQUIRE(Profiler::Frame().Gpu.Latest() == 3.0F);
+
+    // As `Engine` does for a frame that wasn't drawn.
+    fixture.RunWrongFrame(mistake);
+    timer.BeginSlot(0);
+    Profiler::SkipFrame();
+    REQUIRE(Profiler::Frame().Gpu.Count() == 1);
+    REQUIRE(fixture.Display.TimestampReads == 1);
+    REQUIRE(GetRow("Source").Cpu.Count() == 1);
+
+    fixture.RunValidFrame();
+    timer.BeginSlot(0);
+    Profiler::EndFrame();
+    REQUIRE(Profiler::Frame().Gpu.Count() == 2);
+    REQUIRE(Profiler::Frame().Gpu.Latest() == 3.0F);
+    REQUIRE(GetRow("Source").Cpu.Count() == 2);
+}
+
+#endif
+
 TEST_CASE("Release: many passes can make a mistake at the same time", "[framegraph][invalid]") {
     Fixture fixture;
     fixture.InParallel = true;
@@ -486,7 +533,7 @@ TEST_CASE("Release: an invalid frame still leaves the window's image ready to pr
     using Target = FrameGraphTexture<Backend>;
 
     struct PassData {
-        FrameGraphHandle<Target> Target;
+        FrameGraphHandle<FrameGraphTexture<Backend>> Target;
     };
 
     enum class Kind : u8 { None, InSetup, InBody, BeforeCompile };
@@ -539,9 +586,11 @@ TEST_CASE("Release: an invalid frame still leaves the window's image ready to pr
     // What a frame records whose depth texture gets the image of the frame before.
     const auto validFrame = [](PipelineStage depthWaitsFor) {
         return std::vector<std::string>{ "Begin",
+                                         "BeginLabel(Draw)",
                                          "Batch(2):" + Transition(77, ImageLayout::Undefined, ImageLayout::ColorAttachment) +
                                              Discard(PipelineStage::ColorAttachmentOutput) +
                                              Transition(1, ImageLayout::Undefined, ImageLayout::ShaderReadOnly) + Discard(depthWaitsFor),
+                                         "EndLabel",
                                          "Batch(1):" + Transition(77, ImageLayout::ColorAttachment, ImageLayout::Present),
                                          "End" };
     };

@@ -13,6 +13,7 @@ import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.frame_graph.frame_graph;
 import vulkyrie.renderer.frame_graph.frame_graph_types;
 import vulkyrie.renderer.frame_graph.resources.frame_graph_texture;
+import vulkyrie.core.debug.profiler;
 import vulkyrie.core.logger;
 import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
@@ -22,6 +23,7 @@ import vulkyrie.core.types.application_types;
 import vulkyrie.memory.allocators.arena_allocator;
 import vulkyrie.renderer.common.deletion_queue;
 import vulkyrie.renderer.common.frame_context;
+import vulkyrie.renderer.common.pass_timer;
 import vulkyrie.renderer.common.transient_pool;
 import vulkyrie.renderer.common.transient_registry;
 import vulkyrie.renderer.shaders.shader_library;
@@ -142,6 +144,8 @@ export namespace Vulkyrie {
          * has a mistake, the frame is submitted, presented and counted without its passes. What the window shows is then undefined until
          * the next frame. */
         FrameResult Render() override {
+            VE_PROFILE_SCOPE("Renderer");
+
             // If the device is lost, we can't do anything,
             // so let the application know immediately.
             if (mDevice.DeviceLost()) {
@@ -156,7 +160,11 @@ export namespace Vulkyrie {
 
             const u32 slot = mStats.FrameIndex % B::kFramesInFlight;
             auto &queue = mDevice.GraphicsQueue();
-            queue.WaitValue(mSlotTarget[slot]);
+
+            {
+                VE_PROFILE_WAIT("Renderer - Wait for the GPU");
+                queue.WaitValue(mSlotTarget[slot]);
+            }
 
             // Try and acquire the swapchain image:
             // stays empty if headless,
@@ -164,7 +172,10 @@ export namespace Vulkyrie {
             typename B::Swapchain::AcquiredImage image{};
 
             if (mSwapchain.has_value()) {
-                image = mSwapchain->Acquire();
+                {
+                    VE_PROFILE_WAIT("Renderer - Wait for the window");
+                    image = mSwapchain->Acquire();
+                }
 
                 // This must be done before anything below,
                 // so that a skipped frame changes nothing.
@@ -176,6 +187,9 @@ export namespace Vulkyrie {
             }
 
             mDevice.GetDeletionQueue().BeginSlot(slot);
+#if VE_PROFILING
+            mDevice.GetPassTimer().BeginSlot(slot);
+#endif
             mDevice.Transients().ResetFrame();
             mFrameGraph.Reset();
 
@@ -201,10 +215,16 @@ export namespace Vulkyrie {
 
             const std::array waits{ image.AcquireWait() };
             const std::array signals{ image.PresentSignal() };
-            mSlotTarget[slot] = queue.Submit(frame.Lists(QueueType::Graphics), waits, signals);
+
+            {
+                VE_PROFILE_SCOPE("Renderer - Submit");
+                mSlotTarget[slot] = queue.Submit(frame.Lists(QueueType::Graphics), waits, signals);
+            }
 
             // After a failed submit, nothing signals the semaphore that presenting waits for, so it could wait forever.
             if (mSwapchain.has_value() && !mDevice.DeviceLost()) {
+                VE_PROFILE_SCOPE("Renderer - Present");
+
                 if (!mSwapchain->Present(image) || image.SubOptimal) {
                     mSwapchainDirty = true;
                 }
@@ -229,7 +249,7 @@ export namespace Vulkyrie {
             return mDevice.DeviceLost();
         }
 
-        /** @brief Returns the frame count and what the last frame cost. */
+        /** @brief Returns the frame count and what the last frame consisted of. */
         [[nodiscard]] VE_INLINE const RendererStatistics &GetStatistics() const noexcept override {
             return mStats;
         }

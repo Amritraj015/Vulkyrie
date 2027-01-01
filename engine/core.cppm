@@ -3,6 +3,7 @@
 export module vulkyrie.core;
 
 export import vulkyrie.core.constants;
+export import vulkyrie.core.debug.profile_times;
 export import vulkyrie.core.debug.profiler;
 export import vulkyrie.core.graphics_api;
 export import vulkyrie.core.logger;

@@ -2,7 +2,6 @@ export module vulkyrie.audio.audio_source;
 
 import glm;
 import vulkyrie.core.types;
-import vulkyrie.core.debug.profiler;
 
 export namespace Vulkyrie {
 

@@ -12,7 +12,9 @@ benchmark).
    mkdir -p "$SCRATCH/base" && git archive <base-ref> | tar -x -C "$SCRATCH/base"
    ```
 
-2. **Build both in Release,** one after the other, reusing the dependencies vcpkg already built:
+2. **Build both in Release,** one after the other, reusing the dependencies vcpkg already built. To compare
+   `[profiler]`, or `[vulkan]` with the profiler on, use `clang-benchmarks-release-profiling` instead, because this preset
+   leaves the profiler out:
 
    ```bash
    installed="$PWD/build/clang-all-debug/vcpkg_installed"

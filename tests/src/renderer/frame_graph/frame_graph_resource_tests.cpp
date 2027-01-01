@@ -668,10 +668,10 @@ TEST_CASE("FrameGraph - Without memory for a texture, no pass runs and only the 
     // The first texture was handed out in the failed frames, so nobody knows its real last use anymore. The second one is new.
     const auto [drawn, commands] = record(false);
     REQUIRE(drawn);
-    REQUIRE(commands.at(2) == "Batch(3):" + Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(PipelineStage::AllCommands) +
+    REQUIRE(commands.at(3) == "Batch(3):" + Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(PipelineStage::AllCommands) +
                                   Transition(3, ImageLayout::Undefined, ImageLayout::ColorAttachment) +
                                   Transition(7, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(PipelineStage::ColorAttachmentOutput));
-    REQUIRE(commands.at(3) == "Body");
+    REQUIRE(commands.at(4) == "Body");
 }
 
 TEST_CASE("FrameGraphBuffer - Sizing is exact and reaches the aliasing report", "[framegraph][resources]") {
@@ -754,6 +754,7 @@ TEST_CASE("FrameGraph - Attachments are drawn into between their barriers and th
 
     REQUIRE(list.Commands == Commands{
                                  "Begin",
+                                 "BeginLabel(Draw)",
                                  "Batch(2):" + Transition(7, ImageLayout::Undefined, ImageLayout::ColorAttachment) +
                                      Discard(PipelineStage::ColorAttachmentOutput) + Transition(1, ImageLayout::Undefined, ImageLayout::DepthStencilAttachment),
                                  "BeginRendering(1920x1080): color 7 depth 1",
@@ -761,12 +762,15 @@ TEST_CASE("FrameGraph - Attachments are drawn into between their barriers and th
                                  "SetScissor(0, 0, 1920, 1080)",
                                  "Body",
                                  "EndRendering",
+                                 "EndLabel",
+                                 "BeginLabel(Blend)",
                                  "Batch(1):" + Transition(7, ImageLayout::ColorAttachment, ImageLayout::ColorAttachment),
                                  "BeginRendering(1920x1080): color 7",
                                  "SetViewport(0, 0, 1920, 1080)",
                                  "SetScissor(0, 0, 1920, 1080)",
                                  "Body",
                                  "EndRendering",
+                                 "EndLabel",
                                  "Batch(1):" + Transition(7, ImageLayout::ColorAttachment, ImageLayout::Present),
                              });
 
@@ -983,7 +987,7 @@ TEST_CASE("FrameGraph - Every pass draws into its own attachments, however they 
 
         for (const auto *list : frame.Lists(QueueType::Graphics)) {
             std::ranges::copy_if(list->Commands, std::back_inserter(recorded), [](const std::string &command) {
-                return "Begin" != command && "End" != command && !command.starts_with("Batch");
+                return "Begin" != command && "End" != command && !command.starts_with("Batch") && !command.contains("Label");
             });
         }
 
@@ -1007,12 +1011,14 @@ TEST_CASE("FrameGraph - A pass can draw only depth", "[framegraph][attachments][
 
     REQUIRE(fixture.Frame.AcquireCommandList(0, QueueType::Graphics).Commands ==
             Commands{ "Begin",
+                      "BeginLabel(Shadow)",
                       "Batch(1):" + Transition(1, ImageLayout::Undefined, ImageLayout::DepthStencilAttachment),
                       "BeginRendering(1920x1080): depth 1",
                       "SetViewport(0, 0, 1920, 1080)",
                       "SetScissor(0, 0, 1920, 1080)",
                       "Body",
-                      "EndRendering" });
+                      "EndRendering",
+                      "EndLabel" });
 }
 
 TEST_CASE("FrameGraph - A pass without attachments draws into nothing", "[framegraph][attachments][resources]") {
@@ -1033,7 +1039,7 @@ TEST_CASE("FrameGraph - A pass without attachments draws into nothing", "[frameg
     REQUIRE(fixture.Graph.Execute(fixture.Frame));
 
     REQUIRE(fixture.Frame.AcquireCommandList(0, QueueType::Graphics).Commands ==
-            Commands{ "Begin", "Batch(1):" + Transition(1, ImageLayout::Undefined, ImageLayout::General), "Body" });
+            Commands{ "Begin", "BeginLabel(Compute)", "Batch(1):" + Transition(1, ImageLayout::Undefined, ImageLayout::General), "Body", "EndLabel" });
 }
 
 TEST_CASE("FrameGraph - An import that arrives with contents can keep them", "[framegraph][attachments][resources][import]") {

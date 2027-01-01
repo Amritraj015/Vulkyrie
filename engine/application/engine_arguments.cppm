@@ -20,6 +20,10 @@ namespace Vulkyrie {
             settings.GraphicsSettings.DeviceName = *device;
         }
 
+        if (const std::optional<bool> debugNames = commandLineArgs.TakeSwitch("--debug-names"); debugNames.has_value()) {
+            settings.GraphicsSettings.EnableDebugNames = *debugNames;
+        }
+
         return settings;
     }
 

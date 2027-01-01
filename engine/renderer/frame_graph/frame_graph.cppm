@@ -7,6 +7,7 @@ module;
 export module vulkyrie.renderer.frame_graph.frame_graph;
 
 import std;
+import vulkyrie.core.debug.profiler;
 import vulkyrie.core.logger;
 import vulkyrie.jobs.parallel_for;
 import vulkyrie.core.types.static_string;
@@ -20,6 +21,7 @@ import vulkyrie.core.types.handle;
 import vulkyrie.rhi.backend_concepts;
 import vulkyrie.renderer.common.device;
 import vulkyrie.renderer.common.frame_context;
+import vulkyrie.renderer.common.pass_timer;
 import vulkyrie.renderer.common.pipeline_cache;
 import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.memory_types;
@@ -42,8 +44,8 @@ export namespace Vulkyrie {
     /** @brief A directed acyclic graph of rendering passes and their resource dependencies.
      *
      * `AddPass` declares passes and the resources they touch; `Compile` culls everything that cannot affect the
-     * frame, orders the survivors topologically, and works out resource lifetimes and barriers; `Execute` or
-     * `RecordParallel` records them into command lists. `Reset` returns the graph to empty while keeping every buffer
+     * frame, and works out resource lifetimes and barriers; `Execute` or `RecordParallel` records the survivors into
+     * command lists, in the order they were added. `Reset` returns the graph to empty while keeping every buffer
      * and the frame arena, so a graph rebuilt each frame stops allocating entirely once it reaches steady state.
      *
      * This is the backend-typed half. Everything that works purely in ids - culling, ordering, lifetimes, the
@@ -344,9 +346,8 @@ export namespace Vulkyrie {
             return FrameGraphHandle<T>{ declared.Handle };
         }
 
-        /** @brief Culls, orders and analyses the graph: reference counting, dead-pass removal, a topological sort
-         * with cycle detection, resource lifetimes, the transient aliasing plan if the backend shares memory, and
-         * the barriers of each pass. Call once per frame; `Reset` starts the next one. */
+        /** @brief Culls and analyzes the graph: reference counting, dead-pass removal, resource lifetimes, the transient aliasing plan if
+         * the backend shares memory, and the barriers of each pass. Call once per frame; `Reset` starts the next one. */
         void Compile() {
             VE_MEMORY_SCOPE(MemoryTag::Rendering);
 
@@ -354,6 +355,8 @@ export namespace Vulkyrie {
             if (mCore.IsCompiled()) {
                 return;
             }
+
+            VE_PROFILE_SCOPE("Frame graph - Compile");
 
             mCore.Compile();
         }
@@ -534,7 +537,7 @@ export namespace Vulkyrie {
         };
 
         /** @brief A pass's typed half, in a side array indexed by pass id. Kept out of `PassNode` so the topology
-         * walks - culling, the topological sort, lifetimes - do not drag it through cache for data they never read. */
+         * walks - culling, lifetimes, barriers - do not drag it through cache for data they never read. */
         struct TypedPass final {
         public:
             /** @brief Range into `mColorAttachments`. */
@@ -601,6 +604,7 @@ export namespace Vulkyrie {
          * @returns False if the passes were dropped. */
         [[nodiscard]] bool record(FrameContext<B> &frame, u32 groupCount) {
             VE_MEMORY_SCOPE(MemoryTag::Rendering);
+            VE_PROFILE_SCOPE("Frame graph - Record");
 
             if (!mCore.IsCompiled()) [[unlikely]] {
                 mCore.ReportInvalid("It was recorded before compiling.");
@@ -612,6 +616,13 @@ export namespace Vulkyrie {
 
             // A pass of an invalid graph may hold an empty handle, so none of them may run.
             if (!mCore.IsInvalid() && acquireTransients(frame)) [[likely]] {
+#if VE_PROFILING
+                const std::span<const u32> order = mCore.GetExecutionOrder();
+
+                mDevice.GetPassTimer().BeginFrame(
+                    static_cast<u32>(order.size()), groupCount, [this, order](u32 index) { return mCore.GetPassName(FrameGraphPassID{ order[index] }); });
+#endif
+
                 ParallelFor(groupCount, 1, [this, &frame, groupCount](u32 group) { recordGroup(frame, group, groupCount); });
 
                 // A pass may have used a resource that it didn't declare. The barriers then don't fit what was recorded.
@@ -620,6 +631,9 @@ export namespace Vulkyrie {
                 }
 
                 mDevice.Transients().DropFrame();
+#if VE_PROFILING
+                mDevice.GetPassTimer().DropFrame();
+#endif
             }
 
             // Only the final barriers are left to record, into a list without any commands from an invalid graph.
@@ -670,7 +684,15 @@ export namespace Vulkyrie {
             FrameGraphResources<B> resources{ mCore, mEntries };
             FrameGraphPassContext<B> passContext{ .Device = mDevice, .Resources = resources, .Commands = commands };
 
-            for (const u32 passIndex : order.subspan(begin, end - begin)) {
+#if VE_PROFILING
+            typename PassTimer<B>::List times = mDevice.GetPassTimer().BeginList(commands, group, static_cast<u32>(begin));
+#endif
+
+            for (usize i = begin; i < end; ++i) {
+                const u32 passIndex = order[i];
+
+                // Around the barriers too, like the times: waiting for them is part of what the pass costs.
+                commands.BeginLabel(mCore.GetPassName(FrameGraphPassID{ passIndex }));
                 emitBarriers(mCore.GetBarriers(passIndex), mBarrierBatches[group], commands);
 
                 resources.mPassNumber = mCore.GetPassNumber(passIndex);
@@ -687,6 +709,11 @@ export namespace Vulkyrie {
                 if (draws) {
                     commands.EndRendering();
                 }
+
+                commands.EndLabel();
+#if VE_PROFILING
+                times.EndPass();
+#endif
             }
 
             emitBarriers(finalBarriers, mBarrierBatches[group], commands);
