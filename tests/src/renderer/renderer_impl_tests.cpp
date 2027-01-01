@@ -20,9 +20,11 @@ import vulkyrie.memory.memory_tag;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.renderer_impl;
+import vulkyrie.renderer.renderer_statistics;
 import vulkyrie.rhi.barrier_types;
 import vulkyrie.rhi.formats;
 import vulkyrie.rhi.pipeline_types;
+import vulkyrie.rhi.rendering_types;
 import vulkyrie.rhi.resource_types;
 import vulkyrie.rhi.device_creation_info;
 
@@ -460,6 +462,77 @@ TEST_CASE("RendererImpl - a frame without its depth image is still presented, an
     REQUIRE(renderer.Render() == FrameResult::Rendered);
     REQUIRE(commandsOf(display) == triangleCommands({ .Color = frame % 3 + 1, .Depth = framesBefore + 1, .NewDepth = true }));
     REQUIRE_FALSE(renderer.DeviceLost());
+}
+
+TEST_CASE("RendererImpl - the statistics say what the last submitted frame consisted of", "[renderer]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    const RendererStatistics &statistics = renderer.GetStatistics();
+    constexpr u64 depthBytes = 640 * 480 * 4;
+    constexpr u64 resizedDepthBytes = 100 * 50 * 4;
+    const auto requireTriangle = [&statistics](u64 transientBytes) {
+        REQUIRE(statistics.Graph.PassesDeclared == 1);
+        REQUIRE(statistics.Graph.PassesCulled == 0);
+        REQUIRE(statistics.Commands == CommandCounts{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 1 });
+        REQUIRE(statistics.TransientBytes == transientBytes);
+    };
+
+    REQUIRE(statistics.Graph.PassesDeclared == 0);
+    REQUIRE(statistics.Graph.PassesCulled == 0);
+    REQUIRE(statistics.Commands == CommandCounts{});
+    REQUIRE(statistics.TransientBytes == 0);
+
+    // More frames than slots: no frame adds to the one before it.
+    for (u32 frame = 0; frame < 5; ++frame) {
+        CAPTURE(frame);
+        REQUIRE(renderer.Render() == FrameResult::Rendered);
+        requireTriangle(depthBytes);
+    }
+
+    display.FailAcquire = true;
+    REQUIRE(renderer.Render() == FrameResult::Skipped);
+    requireTriangle(depthBytes);
+    display.FailAcquire = false;
+
+    // The old depth image stays for eight more frames, in case its size comes back.
+    renderer.OnFrameBufferResized(Extent2D{ 100, 50 });
+
+    for (u32 frame = 0; frame < 8; ++frame) {
+        CAPTURE(frame);
+        REQUIRE(renderer.Render() == FrameResult::Rendered);
+        requireTriangle(depthBytes + resizedDepthBytes);
+    }
+
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    requireTriangle(resizedDepthBytes);
+}
+
+TEST_CASE("RendererImpl - the statistics of a frame without memory have its passes, but nothing that they would have recorded", "[renderer]") {
+    const TemporaryDirectory shaders;
+    MockDisplay display;
+    display.FailCreateImage = true;
+    RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
+    REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
+
+    const RendererStatistics &statistics = renderer.GetStatistics();
+    REQUIRE(renderer.Render() == FrameResult::Skipped);
+    REQUIRE(statistics.FrameIndex == 1);
+    REQUIRE(statistics.Graph.PassesDeclared == 1);
+    REQUIRE(statistics.Graph.PassesCulled == 0);
+    REQUIRE(statistics.TransientBytes == 0);
+
+    // The barrier that makes the window's image presentable.
+    REQUIRE(statistics.Commands == CommandCounts{ .BarrierBatches = 1 });
+
+    display.FailCreateImage = false;
+    REQUIRE(renderer.Render() == FrameResult::Rendered);
+    REQUIRE(statistics.Graph.PassesDeclared == 1);
+    REQUIRE(statistics.Graph.PassesCulled == 0);
+    REQUIRE(statistics.TransientBytes == 640 * 480 * 4);
+    REQUIRE(statistics.Commands == CommandCounts{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 1 });
 }
 
 TEST_CASE("RendererImpl - reports a device lost while recreating", "[renderer]") {

@@ -31,11 +31,16 @@ export namespace Vulkyrie {
      * @tparam B The renderer backend the resources come from. */
     template <RendererBackend B> class TransientPool final {
     public:
+        /** @brief What the pool holds, and what it created since the last `ResetFrame`. */
         struct Stats {
-            u32 ImageCount = 0;
-            u32 BufferCount = 0;
-            u32 ImagesCreatedThisFrame = 0;
-            u32 BuffersCreatedThisFrame = 0;
+            /** @brief The GPU memory of everything in the pool, also of what this frame doesn't use. Unlike `ImageCount` and `BufferCount`, it
+             * changes as soon as something is created. */
+            u64 Bytes{ 0 };
+
+            u32 ImageCount{ 0 };
+            u32 BufferCount{ 0 };
+            u32 ImagesCreatedThisFrame{ 0 };
+            u32 BuffersCreatedThisFrame{ 0 };
         };
 
         /** @brief One image handed out, and whether its contents belong to something else.
@@ -97,7 +102,7 @@ export namespace Vulkyrie {
          * lifetimes are served by one image. */
         [[nodiscard]] ImageAcquisition Acquire(TransientTextureID id, const TransientRequest &request = {}) {
             const auto acquisition = acquireFrom(
-                mImages, id.Get(), request, [&] { return mContext.CreateImage("TransientImage", mRegistry.Descriptor(id)); }, mStats.ImagesCreatedThisFrame);
+                mImages, id, request, [&] { return mContext.CreateImage("TransientImage", mRegistry.Descriptor(id)); }, mStats.ImagesCreatedThisFrame);
 
             return ImageAcquisition{ .Image = acquisition.Resource, .RequiresDiscard = acquisition.RequiresDiscard, .LastUsage = acquisition.LastUsage };
         }
@@ -107,11 +112,7 @@ export namespace Vulkyrie {
          * @param request When the buffer is needed and how it's left. */
         [[nodiscard]] BufferAcquisition Acquire(TransientBufferID id, const TransientRequest &request = {}) {
             const auto acquisition = acquireFrom(
-                mBuffers,
-                id.Get(),
-                request,
-                [&] { return mContext.CreateBuffer("TransientBuffer", mRegistry.Descriptor(id)); },
-                mStats.BuffersCreatedThisFrame);
+                mBuffers, id, request, [&] { return mContext.CreateBuffer("TransientBuffer", mRegistry.Descriptor(id)); }, mStats.BuffersCreatedThisFrame);
 
             return BufferAcquisition{ .Buffer = acquisition.Resource, .RequiresDiscard = acquisition.RequiresDiscard, .LastUsage = acquisition.LastUsage };
         }
@@ -138,7 +139,8 @@ export namespace Vulkyrie {
             mStats.BufferCount = static_cast<u32>(mBuffers.Entries.size());
         }
 
-        [[nodiscard]] VE_INLINE const Stats &GetStats() const noexcept {
+        /** @brief Returns what the pool holds and what it created. */
+        [[nodiscard]] VE_INLINE const Stats &GetStatistics() const noexcept {
             return mStats;
         }
 
@@ -154,7 +156,7 @@ export namespace Vulkyrie {
         }
 
     private:
-        static constexpr u32 END_OF_BUCKET = std::numeric_limits<u32>::max();
+        static constexpr u32 kEndOfBucket = std::numeric_limits<u32>::max();
 
         /** @brief For how many frames in a row a resource may go unused before it's freed. More than 0, because a pass may skip a few
          * frames. While someone drags the window, every frame can leave a texture of another size behind. */
@@ -162,24 +164,26 @@ export namespace Vulkyrie {
 
         template <typename TResource> struct Entry {
             TResource Resource{};
-            u64 LastUsedFrame = 0;
+
+            /** @brief What the entry's last user does with it, for the next user to wait for. Counts in every later frame,
+             * unlike `Interval`. */
+            ResourceUsage LastUsage{};
+
+            u64 LastUsedFrame{ 0 };
+            u64 Bytes{ 0 };
 
             /** @brief The execution-order interval this entry was last handed out for. Only meaningful when
              * `LastUsedFrame == mFrameIndex`; an entry from an earlier frame carries no interval that this
              * frame's requests could conflict with. */
             ResourceLifetime Interval{};
 
-            /** @brief What the entry's last user does with it, for the next user to wait for. Counts in every later frame,
-             * unlike `Interval`. */
-            ResourceUsage LastUsage{};
-
             /** @brief Which registered descriptor this entry belongs to. Kept so trimming can rebuild the chains. */
-            u32 RegistrationIndex = 0;
+            u32 RegistrationIndex{ 0 };
 
-            /** @brief Next entry for the same registration, or `END_OF_BUCKET`. An intrusive chain rather than a
+            /** @brief Next entry for the same registration, or `kEndOfBucket`. An intrusive chain rather than a
              * vector per bucket: one array, no per-bucket allocation, and the walk stays in the entry array that
              * the interval test is reading anyway. */
-            u32 NextInBucket = END_OF_BUCKET;
+            u32 NextInBucket{ kEndOfBucket };
         };
 
         /** @brief All entries of one resource kind. `BucketHeads` is indexed directly by registration index, so
@@ -199,16 +203,17 @@ export namespace Vulkyrie {
             ResourceUsage LastUsage{};
         };
 
-        template <typename TResource, typename CreateFn>
-        Acquisition<TResource>
-        acquireFrom(Pool<TResource> &pool, u32 registrationIndex, const TransientRequest &request, CreateFn &&create, u32 &createdCounter) {
+        template <typename TResource, typename TID, typename CreateFn>
+        Acquisition<TResource> acquireFrom(Pool<TResource> &pool, TID id, const TransientRequest &request, CreateFn &&create, u32 &createdCounter) {
             VASSERT(request.Lifetime.Valid(), "TransientPool::Acquire: the lifetime's LastUse must be >= its FirstUse.");
 
+            const u32 registrationIndex = id.Get();
+
             if (pool.BucketHeads.size() <= registrationIndex) {
-                pool.BucketHeads.resize(static_cast<size_t>(registrationIndex) + 1, END_OF_BUCKET);
+                pool.BucketHeads.resize(static_cast<size_t>(registrationIndex) + 1, kEndOfBucket);
             }
 
-            for (u32 index = pool.BucketHeads[registrationIndex]; index != END_OF_BUCKET; index = pool.Entries[index].NextInBucket) {
+            for (u32 index = pool.BucketHeads[registrationIndex]; index != kEndOfBucket; index = pool.Entries[index].NextInBucket) {
                 Entry<TResource> &e = pool.Entries[index];
 
                 const bool fromEarlierFrame = e.LastUsedFrame != mFrameIndex;
@@ -241,6 +246,7 @@ export namespace Vulkyrie {
             }
 
             Entry<TResource> e{};
+            e.Bytes = mRegistry.Requirements(id).Size;
             e.Resource = *maybeResource;
             e.LastUsedFrame = mFrameIndex;
             e.Interval = request.Lifetime;
@@ -252,6 +258,8 @@ export namespace Vulkyrie {
             pool.BucketHeads[registrationIndex] = static_cast<u32>(pool.Entries.size() - 1);
             ++pool.TakenCount;
             ++createdCounter;
+
+            mStats.Bytes += e.Bytes;
 
             // Brand new: nothing has ever been in it, so there is nothing to discard.
             return Acquisition<TResource>{ .Resource = e.Resource, .RequiresDiscard = false };
@@ -283,6 +291,7 @@ export namespace Vulkyrie {
 
                 if (mFrameIndex - e.LastUsedFrame > kMaxUnusedFrames) {
                     mDeletionQueue.Push(e.Resource);
+                    mStats.Bytes -= e.Bytes;
                     continue;
                 }
 
@@ -301,7 +310,7 @@ export namespace Vulkyrie {
 
             // Compaction moved entries, so every chain is stale. Rebuilt back to front so each bucket ends up in
             // ascending index order, which keeps acquisition deterministic.
-            std::ranges::fill(pool.BucketHeads, END_OF_BUCKET);
+            std::ranges::fill(pool.BucketHeads, kEndOfBucket);
 
             for (u32 i = static_cast<u32>(pool.Entries.size()); i > 0; --i) {
                 Entry<TResource> &e = pool.Entries[i - 1];
@@ -317,10 +326,10 @@ export namespace Vulkyrie {
         Pool<typename B::Image> mImages;
         Pool<typename B::Buffer> mBuffers;
         Stats mStats{};
-        u64 mFrameIndex = 0;
+        u64 mFrameIndex{ 0 };
 
         /** @brief What `Failed` returns. */
-        bool mFailed = false;
+        bool mFailed{ false };
     };
 
 } // namespace Vulkyrie

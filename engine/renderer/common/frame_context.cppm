@@ -13,6 +13,7 @@ import vulkyrie.rhi.backend_concepts;
 import vulkyrie.core.types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.rhi_types;
+import vulkyrie.rhi.rendering_types;
 
 export namespace Vulkyrie {
 
@@ -148,6 +149,19 @@ export namespace Vulkyrie {
          * @param queueType Which queue the lists are for. */
         [[nodiscard]] VE_INLINE std::span<const typename B::CommandList *const> Lists(QueueType queueType) const {
             return mUsedLists[static_cast<usize>(queueType)];
+        }
+
+        /** @brief Returns how much the frame recorded, over all of its command lists. All zeros until `EndFrame`. */
+        [[nodiscard]] CommandCounts GetStatistics() const noexcept {
+            CommandCounts counts{};
+
+            for (const auto &usedList : mUsedLists) {
+                for (const typename B::CommandList *cl : usedList) {
+                    counts += cl->Counts();
+                }
+            }
+
+            return counts;
         }
 
     private:

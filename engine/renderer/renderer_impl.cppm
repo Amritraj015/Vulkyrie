@@ -213,6 +213,10 @@ export namespace Vulkyrie {
             frame.EndFrame();
             mDevice.Pipelines().SetRecording(false);
 
+            mStats.Graph = mFrameGraph.GetStatistics();
+            mStats.Commands = frame.GetStatistics();
+            mStats.TransientBytes = mDevice.Transients().GetStatistics().Bytes;
+
             const std::array waits{ image.AcquireWait() };
             const std::array signals{ image.PresentSignal() };
 

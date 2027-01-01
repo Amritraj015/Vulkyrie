@@ -568,6 +568,54 @@ TEST_CASE("FrameGraph - All passes culled except side effects", "[framegraph][cu
     REQUIRE(executed == 1);
 }
 
+TEST_CASE("FrameGraph - GetStatistics says how many passes were compiled, and how many of them were culled", "[framegraph][cull]") {
+    GraphFixture fixture;
+    FrameGraph<Backend> &graph = fixture.Graph;
+
+    struct PassData {
+        MockTextureHandle Texture;
+    };
+
+    const auto declare = [&graph](u32 unusedPasses) {
+        for (u32 i = 0; i < unusedPasses; ++i) {
+            graph.AddPass<PassData>(
+                "Unused",
+                [](FrameGraph<Backend>::Builder &builder, PassData &data) {
+                    data.Texture = builder.Create<MockTexture>("UnusedTexture", MockTextureDescriptor{ 64, 64, "RGBA8" });
+                },
+                [](const PassData &, FrameGraphPassContext<Backend> &) {});
+        }
+
+        graph.AddPass<PassData>(
+            "Kept",
+            [](FrameGraph<Backend>::Builder &builder, PassData &) { builder.MarkSideEffect(); },
+            [](const PassData &, FrameGraphPassContext<Backend> &) {});
+    };
+    const auto requireStatistics = [&graph](u32 declared, u32 culled) {
+        REQUIRE(graph.GetStatistics().PassesDeclared == declared);
+        REQUIRE(graph.GetStatistics().PassesCulled == culled);
+    };
+
+    requireStatistics(0, 0);
+
+    // Only `Compile` counts.
+    declare(3);
+    requireStatistics(0, 0);
+
+    graph.Compile();
+    requireStatistics(4, 3);
+
+    REQUIRE(graph.Execute(fixture.Frame));
+    requireStatistics(4, 3);
+
+    graph.Reset();
+    requireStatistics(0, 0);
+
+    declare(0);
+    graph.Compile();
+    requireStatistics(1, 0);
+}
+
 // ===========================================================================================
 // Ordering
 // ===========================================================================================

@@ -1,5 +1,7 @@
 module;
 
+#include "vulkyrie_macros.hpp"
+
 export module vulkyrie.rhi.rendering_types;
 
 import std;
@@ -79,5 +81,34 @@ export namespace Vulkyrie {
         /** @brief The depth attachment, if the pass has one. */
         DepthAttachment<TImage> Depth{};
     };
+
+    /** @brief How much was recorded into a command list, or into all lists of a frame. */
+    struct CommandCounts final {
+        /** @brief How many draw commands were recorded. */
+        u32 DrawCalls{ 0 };
+
+        /** @brief How many times barriers were recorded. One batch can hold many. */
+        u32 BarrierBatches{ 0 };
+
+        /** @brief How many times a pipeline was bound. */
+        u32 PipelineBinds{ 0 };
+
+        /** @brief Adds the counts of another list.
+         * @param other The counts to add.
+         * @returns The sum. */
+        constexpr VE_INLINE CommandCounts &operator+=(const CommandCounts &other) noexcept {
+            DrawCalls += other.DrawCalls;
+            BarrierBatches += other.BarrierBatches;
+            PipelineBinds += other.PipelineBinds;
+
+            return *this;
+        }
+
+        /** @brief Returns whether every count is equal. */
+        friend constexpr bool operator==(const CommandCounts &, const CommandCounts &) = default;
+    };
+
+    // The following is needed to avoid a crash on GCC 16.
+    static_assert(CommandCounts{} == CommandCounts{});
 
 } // namespace Vulkyrie

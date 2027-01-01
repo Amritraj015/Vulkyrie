@@ -22,8 +22,8 @@ export namespace Vulkyrie {
 
     /** @brief Identifies the entry backing a resource, shared by all its versions.
      *
-     * Spelled as the RHI's `BarrierResourceID` because that is exactly what it is used for outside the graph: it is
-     * the id a `ResourceBarrier` carries, and the only thing a backend can correlate a barrier back to. */
+     * The same type as the RHI's `BarrierResourceID`, because it is the id that a `ResourceBarrier` carries. A resource type's
+     * `AppendBarrier` replaces it with the real image or buffer before a backend sees the barrier. */
     using FrameGraphResourceEntryID = BarrierResourceID;
 
     static_assert(sizeof(FrameGraphPassID) == sizeof(u32), "FrameGraphPassID size must be equal to sizeof(u32).");
@@ -171,6 +171,15 @@ export namespace Vulkyrie {
         [[nodiscard]] VE_INLINE u64 SavedBytes() const {
             return UnaliasedBytes - AliasedBytes;
         }
+    };
+
+    /** @brief How many passes one compiled graph has. */
+    struct FrameGraphStatistics final {
+        /** @brief How many passes were added. */
+        u32 PassesDeclared{ 0 };
+
+        /** @brief How many of them were left out, because nothing used their results. */
+        u32 PassesCulled{ 0 };
     };
 
 } // namespace Vulkyrie

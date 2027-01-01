@@ -146,6 +146,9 @@ TEST_CASE("FrameGraphCore - Passes run in the order they were added, and every d
             ++(positions[pass].has_value() ? survivorCount : culledCount);
         }
 
+        REQUIRE(core.GetStatistics().PassesDeclared == positions.size());
+        REQUIRE(core.GetStatistics().PassesCulled == std::ranges::count_if(positions, [](const auto &position) { return !position.has_value(); }));
+
         for (const ModelVersion &version : versions) {
             for (const u32 reader : version.Readers) {
                 if (!positions[reader].has_value()) {

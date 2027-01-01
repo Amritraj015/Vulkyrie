@@ -2105,55 +2105,267 @@ allocates nothing after warm-up" still runs then, with measuring off.
 
 ### 11. Count the work
 
+**Status: done**, 2027-01-01.
+
 **Why this step is needed:** step 10 shows that a frame was slow, but not why. The number of draws, pipeline changes and
 barriers, the passes that were left out, and the memory that the graph takes give the reason. `RendererStatistics` has
 fields for these already, but they are always 0, so they look like results and aren't. Phase 5's overlay shows them, and
-phase 6 adds its own.
+phase 6 adds its own. Until phase 5, only tests read them.
 
 They describe the last frame that was submitted, and there's no history: a count only changes when the scene does.
+**Counting isn't part of the profiler,** so it needs no `#if`: the overlay also shows the counts in a Release build
+without the profiler.
 
 **What to do:**
 
-1. Add `CommandCounts` to `rendering_types.cppm`: `BarrierBatches`, `DrawCalls`, `PipelineBinds`, and `operator+=`.
-2. Let `VulkanCommandList` count into one. `Begin` clears it, and `Counts()` returns it. Add `Counts()` to the concept.
-   `EmitBarriers` returns at once if it gets no barriers, so an empty call isn't counted. More than 64 barriers still
-   count as one batch, because the number shows how often passes wait, not how many calls the driver gets.
-3. `FrameContext::EndFrame` returns the sum over the lists that this frame used. The others still hold an older frame's
-   counts. Don't make it `[[nodiscard]]`, because its tests ignore it.
-4. Add `Bytes` to `TransientPool::Stats`: the memory of everything the pool holds, also what no pass uses right now,
-   because the GPU's memory is taken either way. Take the size from the registry's requirements, add it on create, and
-   subtract it on trim.
-5. In `RendererStatistics`, rename `TransientBytesPeak` to `TransientBytes`. Delete `PlanCacheHit`, because the graph
-   keeps no plans.
-6. Fill them in `Render`:
+1. In `engine/rhi/rendering_types.cppm`, add `CommandStatistics` after `RenderingInfo`. It can't be in
+   `renderer_statistics.cppm`, because the concept in item 2 names it, and `engine/rhi` can't import the renderer's
+   library. Only the tests compare two of them. `VE_INLINE` needs `vulkyrie_macros.hpp`.
 
-   | Field | Value |
-   |---|---|
-   | `PassesDeclared` | `FrameGraph::GetPassCount()` |
-   | `PassesCulled` | That, minus the length of the execution order |
-   | `DrawCalls`, `PipelineBinds`, `BarrierBatches` | What `EndFrame` returns |
-   | `TransientBytes` | `Bytes` of the pool's `GetStats()` |
+   ```cpp
+   /** @brief How much was recorded into a command list, or into all lists of a frame. */
+   struct CommandStatistics final {
+       /** @brief How many draw commands were recorded. */
+       u32 DrawCalls{ 0 };
 
-   **Read the two pass counts between `Compile` and `Execute`.** A frame that runs out of memory empties the execution
-   order, and all of its passes would count as culled.
+       /** @brief How many times barriers were recorded. One batch can hold many. */
+       u32 BarrierBatches{ 0 };
 
-**Change the mocks** in `tests/support/mock_backend.cppm`: `MockCommandList` counts too. `MockSilentCommandList` returns
-zeros, because counting would be work that a benchmark measures.
+       /** @brief How many times a pipeline was bound. */
+       u32 PipelineBinds{ 0 };
+
+       /** @brief Adds the numbers of another list.
+        * @param other The numbers to add.
+        * @returns The sum. */
+       constexpr VE_INLINE CommandStatistics &operator+=(const CommandStatistics &other) noexcept {
+           DrawCalls += other.DrawCalls;
+           BarrierBatches += other.BarrierBatches;
+           PipelineBinds += other.PipelineBinds;
+
+           return *this;
+       }
+
+       /** @brief Returns whether every count is equal. */
+       friend constexpr bool operator==(const CommandStatistics &, const CommandStatistics &) = default;
+   };
+
+   // Uses the defaulted `operator==` here, so the module defines it: GCC 16 crashes when a plain file that imports this
+   // module is the first to compare two of these.
+   static_assert(CommandStatistics{} == CommandStatistics{});
+   ```
+
+2. In `engine/rhi/backend_concepts.cppm`, require `Statistics()` from every command list. `RendererBackendCommandListOps`
+   gets the parameter `const typename B::CommandList &ccl` after `cl`, and this line at its end:
+
+   ```cpp
+   { ccl.Statistics() } -> std::same_as<CommandStatistics>; // How much was recorded since the last `Begin`.
+   ```
+
+3. In `vulkan_command_list.cppm`, give `VulkanCommandList` the private member `CommandStatistics mStatistics{};` and this
+   public function:
+
+   ```cpp
+   /** @brief Returns how much was recorded since the last `Begin`. */
+   [[nodiscard]] VE_INLINE CommandStatistics Statistics() const noexcept {
+       return mStatistics;
+   }
+   ```
+
+   In `vulkan_command_list.cpp`, put these lines first in the function that each comment names:
+
+   ```cpp
+   // Begin
+   mStatistics = {};
+
+   // BindPipeline
+   ++mStatistics.PipelineBinds;
+
+   // Draw
+   ++mStatistics.DrawCalls;
+
+   // EmitBarriers
+   if (imageBarriers.empty() && bufferBarriers.empty()) {
+       return;
+   }
+
+   ++mStatistics.BarrierBatches;
+   ```
+
+   So an `EmitBarriers` without barriers isn't counted. More than 64 barriers still count as one batch, because the
+   number shows how often passes wait, not how many calls the driver gets. Say both in the comment on `EmitBarriers`,
+   and say in the one on `Begin` that it sets the counts to 0.
+4. In `frame_context.cppm`, import `vulkyrie.rhi.rendering_types`, and add `GetStatistics` after `Lists`:
+
+   ```cpp
+   /** @brief Returns how much the frame recorded, over all of its command lists. All zeros until `EndFrame`. */
+   [[nodiscard]] CommandStatistics GetStatistics() const noexcept {
+       CommandStatistics statistics{};
+
+       for (const auto &usedList : mUsedLists) {
+           for (const typename B::CommandList *cl : usedList) {
+               statistics += cl->Statistics();
+           }
+       }
+
+       return statistics;
+   }
+   ```
+
+   It adds up only the lists that this frame used, because the others still hold an older frame's counts. Don't let
+   `EndFrame` return the sum: every caller except `Render` would ignore it.
+5. In `transient_pool.cppm`, count the memory of everything the pool holds, also of what no pass uses right now, because
+   the GPU's memory is taken either way:
+   - Rename `GetStats` to `GetStatistics`, and give `Stats` one more field:
+
+     ```cpp
+     /** @brief The GPU memory of everything in the pool, also of what this frame doesn't use. Unlike `ImageCount` and `BufferCount`, it
+      * changes as soon as something is created. */
+     u64 Bytes{ 0 };
+     ```
+
+   - `Entry` gets one too, `u64 Bytes{ 0 };`, so that freeing an entry doesn't have to look its size up again.
+   - `acquireFrom` needs the id itself, because the registry finds the size by it. Pass `id` instead of `id.Get()` in
+     both `Acquire` functions, and take the number inside:
+
+     ```cpp
+     template <typename TResource, typename TID, typename CreateFn>
+     Acquisition<TResource> acquireFrom(Pool<TResource> &pool, TID id, const TransientRequest &request, CreateFn &&create, u32 &createdCounter) {
+         VASSERT(request.Lifetime.Valid(), "TransientPool::Acquire: the lifetime's LastUse must be >= its FirstUse.");
+
+         const u32 registrationIndex = id.Get();
+     ```
+
+   - Further down in `acquireFrom`, where it fills in a new entry, add `e.Bytes = mRegistry.Requirements(id).Size;`, and
+     after `++createdCounter;` add `mStats.Bytes += e.Bytes;`. Only something new needs its size, so reusing an image
+     costs nothing more, and a failed create has already returned by then.
+   - In `freeUnused`, add `mStats.Bytes -= e.Bytes;` after `mDeletionQueue.Push(e.Resource);`.
+   - **Don't put the size into `VulkanImage` and `VulkanBuffer`.** Every barrier and every graph texture holds a copy
+     of its image, so all of them would grow for a number that only creating and freeing need.
+6. Let the frame graph count its own passes. In `frame_graph_types.cppm`, add a struct after
+   `FrameGraphAliasingReport`. It can't be inside `FrameGraph`, which is a template: `RendererStatistics` would have to
+   name a backend to use it.
+
+   ```cpp
+   /** @brief How many passes one compiled graph has. */
+   struct FrameGraphStatistics final {
+       /** @brief How many passes were added. */
+       u32 PassesDeclared{ 0 };
+
+       /** @brief How many of them were left out, because nothing used their results. */
+       u32 PassesCulled{ 0 };
+   };
+   ```
+
+   - `FrameGraphCore` gets the private member `FrameGraphStatistics mStats{};`. `Compile` fills it in after
+     `buildExecutionOrder();`, and `Reset` clears it with `mStats = {};`:
+
+     ```cpp
+     const u32 passCount = static_cast<u32>(mPassNodes.size());
+     mStats.PassesDeclared = passCount;
+     mStats.PassesCulled = passCount - static_cast<u32>(GetExecutionOrder().size());
+     ```
+
+   - **Count in `Compile`, not in the function that returns the numbers.** A frame that runs out of memory empties the
+     execution order in `Execute`, and all of its passes would count as culled.
+   - `FrameGraphCore` returns `mStats` from `GetStatistics`, and `FrameGraph` passes it on:
+
+     ```cpp
+     /** @brief Returns how many passes the graph has. All zeros until `Compile`, and then the same until `Reset`. */
+     [[nodiscard]] VE_INLINE FrameGraphStatistics GetStatistics() const {
+         return mCore.GetStatistics();
+     }
+     ```
+
+   - Keep `GetPassCount` in both classes. One test adds a pass after `Compile` and checks that the graph didn't take it,
+     which numbers from `Compile` can't show.
+7. In `renderer_statistics.cppm`, import `vulkyrie.rhi.rendering_types` and
+   `vulkyrie.renderer.frame_graph.frame_graph_types`. One `FrameGraphStatistics` replaces the two pass counts, and one
+   `CommandStatistics` the other three. Rename `TransientBytesPeak` to `TransientBytes`, and delete `PlanCacheHit`, because
+   the graph keeps no plans:
+
+   ```cpp
+   /** @brief The frame count and what the last of these frames consisted of. How long it took is in `Profiler`. */
+   struct RendererStatistics final {
+       /** @brief How many frames were submitted. A skipped frame counts only if it was submitted without its passes; see
+        * `Renderer::Render`. */
+       u64 FrameIndex{ 0 };
+
+       /** @brief How many passes the frame graph had. */
+       FrameGraphStatistics Graph{};
+
+       /** @brief The GPU memory of the images and buffers that the frame graph created itself, also of those that the frame didn't use. */
+       u64 TransientBytes{ 0 };
+
+       /** @brief How much was recorded, over all command lists. */
+       CommandStatistics Commands{};
+   };
+   ```
+
+   **Take only `Bytes` from the pool's `Stats`.** `ImageCount` and `BufferCount` are a frame behind, because only
+   `ResetFrame` updates them, and the two "created" counts are 0 in almost every frame. `RendererStatistics` and the
+   pool's `Stats` stay in the renderer's library, because no backend sees them.
+8. In `Render` (`renderer_impl.cppm`), fill them in after `EndFrame`. Until then, the frame's counts are zeros, and the
+   graph's images are only created in `Execute`.
+
+   ```cpp
+   frame.EndFrame();
+   mDevice.Pipelines().SetRecording(false);
+
+   mStats.Graph = mFrameGraph.GetStatistics();
+   mStats.Commands = frame.GetStatistics();
+   mStats.TransientBytes = mDevice.Transients().GetStatistics().Bytes;
+   ```
+
+9. In `renderer.cppm`, correct the comment on `GetStatistics`, which says that only `FrameIndex` is filled in: "Returns
+   the frame count and what the last of these frames consisted of. All zeros before the first."
+
+**Change the mocks** in `tests/support/mock_backend.cppm`:
+
+- `MockCommandList::Counts` counts the lines of `Commands` that start with `Draw(`, `Batch(` and `BindPipeline(`. It
+  needs no counters of its own, so it can't disagree with what the tests read there.
+- `MockSilentCommandList::Counts` is `VE_INLINE` and returns zeros, because counting would be work that a benchmark
+  measures.
+
+**Change these tests:** `GetStats` is `GetStatistics` now, in `tests/src/renderer/common/transient_pool_tests.cpp`,
+`tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp` and `tests/src/vulkan/frame_graph_tests.cpp`.
 
 **Write these tests:**
 
-- `tests/src/renderer/common/frame_context_tests.cpp`: `EndFrame` adds up the frame's lists, starts at 0 each frame, and
-  leaves out lists that the frame didn't use.
-- `tests/src/renderer/common/transient_pool_tests.cpp`: `Bytes` counts what the pool holds, not what it lends, and
-  nothing for a failed create.
-- `tests/src/vulkan/command_list_tests.cpp`, without a GPU: `Counts` for no barriers and for more than 64; `Begin`
-  clears it.
-- `tests/src/renderer/renderer_impl_tests.cpp`: every field above, also after a resize and in a frame without memory.
+- `tests/src/renderer/common/frame_context_tests.cpp`, on `RecordingBackend`: `GetStatistics` adds up the lists of
+  several groups and queues. It's all zeros until `EndFrame` and again after `BeginFrame`, and it leaves out lists that
+  still hold an older frame's counts.
+- `tests/src/renderer/common/transient_pool_tests.cpp`: `Bytes` is 0 for an empty pool and after a failed create. It
+  grows by everything that is created, and not when a second pass gets the same image. What nobody takes counts for
+  eight more frames, until the pool frees it. Give these textures a format: the ones in the file's `Fixture` have none,
+  so they take no memory.
+- `tests/src/renderer/frame_graph/frame_graph_tests.cpp`: the graph's numbers are zeros until `Compile`, include the
+  culled passes, stay the same in `Execute`, and start over after `Reset`.
+- `tests/src/renderer/frame_graph/frame_graph_core_tests.cpp`: in the random graphs, they match the passes that run.
+- `tests/src/renderer/frame_graph/frame_graph_resource_tests.cpp`: a pass that can't run because memory ran out isn't
+  culled.
+- `tests/src/vulkan/command_list_tests.cpp`, without a GPU: a draw of 1,000 instances counts once; binding a compute
+  pipeline counts too; no barriers count nothing; 65 image barriers with 129 buffer barriers take three calls to the
+  driver, and count once; `Begin` sets everything to 0.
+- `tests/src/renderer/renderer_impl_tests.cpp`:
+  - Every field is 0 before the first frame. Five frames in a row have the same numbers, and a skipped one changes
+    nothing. After a resize, the old depth image still counts for eight frames.
+  - A frame without memory has one pass and none culled, 0 bytes, no draw, and one batch: the barrier that makes the
+    window's image ready to present.
+- `tests/src/vulkan/headless_tests.cpp` `[gpu]`, in the test that draws the triangle: 1 pass and none culled, 1 draw,
+  1 pipeline bind, 2 batches, and at least 4 bytes for each pixel, which is the depth image.
 
-**Then run the benchmarks** in Release, in turn with step 10, and add a column to [the table](#benchmarks). In a trial,
-counting made `Execute` 0.04 µs slower for 41 passes. In all other rows, the difference was too small to measure.
+`PassesCulled` is always 0 in the renderer's own tests, because it has one pass, and nothing leaves that out. Only the
+frame graph's tests have culled ones.
+
+**Benchmarks:** the trial's [numbers](#benchmarks) show almost no cost. It ran an earlier version of this code, in which
+`Render` counted the passes and not `Compile`, which is the same work. If yours differs in more than that, run
+`[vulkan]` again, in Release and in Debug, in turn with step 10. The frame graph benchmarks can't show what counting
+commands costs, because their command list counts nothing. Look at "100 passes, several threads" first: every thread
+now writes to its own list, and threads slow each other down if two of these lists share a cache line.
 
 ### 12. Update the documents
+
+**Status: done**, 2027-01-01.
 
 **Why this step is needed:** `frame_graph.md` is what everyone reads before working on the graph. It explains functions
 that step 6 deletes (`Record`, `Submit`, `Reset(frame)`), a barrier flag that step 2 deleted (`AliasingTransition`), and
@@ -2162,26 +2374,24 @@ bugs whose state this phase changes.
 
 **What to do:**
 
-1. Change [`frame_graph.md`](../../../../docs/renderer/frame_graph/frame_graph.md):
+1. Write [`frame_graph.md`](../../../../docs/renderer/frame_graph/frame_graph.md) again, for a person who has never used
+   the frame graph. Use whole, simple sentences, and explain every term when it first appears. Leave out the details of
+   single functions, because their comments already describe them. The document has to explain the following:
 
-   | Section | What to write |
-   |---|---|
-   | "The vocabulary", `ResourceUsage` | Both say that the graph never interprets a usage. Say that it checks two things: whether the access writes, because then it can't skip the barrier, and whether an import's `Initial` layout is `Undefined`, because `LoadOp::Load` then has nothing to keep |
-   | "Quick start" | Use a registered description and attachments, instead of a filled-in `TextureDescriptor` and `BindRenderTarget`. Take the size from `Image().Extents` |
-   | Setup and execute, "Why pass bodies cannot capture", "Running the compiled frame" | Describe `Execute`, `RecordParallel`, groups, and what happens if a texture can't be created. A pass may only get resources that it declared, through the handle that its own `Create`, `Read` or `Write` returned. Say what a mistake does in Debug and in Release, and what the checks don't find: step 6 has both lists. Say that every pass gets a label with its name, and when labels are on, and that the profiler times every pass while it's on, with a link to [`profiler.md`](../../../../docs/core/profiler.md). Remove `Record` and `Submit` |
-   | "Declaring what a pass touches" and the `Builder` table | Add `AddColorAttachment` and `SetDepthAttachment`. The order of the calls is the order of the shader's outputs, and the graph decides whether an image is kept. A second layout for one resource is a mistake; it doesn't replace the first. `Read` returns the pass's own handle and not the same one, and the examples must keep it |
-   | Lifetimes step, barriers step, "The aliasing discard", troubleshooting table | Remove the release lists and `ResourceAccess::OrderingOnly`: the read that a write adds has an empty usage, and that is why it plans no barrier. Say when a barrier is skipped, that each resource gets one barrier per pass, and that takeovers need `kHasMemoryAliasing`. Write `Undefined` instead of `AliasingTransition` |
-   | "Handles", troubleshooting table | A handle is two `u32`s, not one: the version, and the number of the pass that declared it. A stale handle is reported in Release too. Add the messages that the log can show |
-   | `FrameGraph<B>` table, contexts, `ResourceBarrier` | Give `Import` its state, and `Execute` and `RecordParallel` their return values. Add `BarrierBatch`, `ImageBarrier` and `BufferBarrier`. Say that each group of passes has its own command list, not each worker. Remove `WorkerIndex`: a pass that needs memory per thread calls `JobSystem::CurrentWorkerIndex()`. Correct the third rule for `RecordParallel` in the same way, and remove the second, about access hooks. Below the table, `Acquire` is the only function that no pass can reach. Remove `Reset(frame)` from the table and the text below it |
-   | Lifetimes, the two kinds of aliasing, the report | Explain `FinalUsage` and `LastUsage`. Write `GetTransientRegistry()`, not `GetRegistry()`. Add `BlockCount` to the report. The pool's buckets go by registered id, not by the descriptor's hash. Say that only a backend with `kHasMemoryAliasing` has a plan, and that the report is all zeros on the others. "Plan the shared memory" and "The two kinds of aliasing" say that every backend computes it |
-   | "Adding your own resource type" | Remove `Release`, `HasPreRead` and `HasPreWrite`, with the text about them. Add `AppendBarrier`, and what happens without it. `Execute` and `RecordParallel` acquire everything up front, not `Record`. There is one backend with `template class` lines, not two with a `static_assert` |
-   | "Under the hood" | Update the diagram's "Execute / Record / Submit loops". Remove the release ranges from `Compile`, the release lists from the memory table, and "whether it is currently live" from `ResourceEntry`. Call the three arrays `mCreates`, `mReads` and `mWrites`. The core gets each resource's size when it's declared, not a list of all sizes before `Compile` |
-   | "Rules of thumb" | Write `Undefined` instead of `AliasingTransition`. Remove `Reset(frame)` from both lists, and the release ranges from the last point |
-   | "Known limitations" | Leave queue scheduling and byte offsets. Shorten the point about pass bodies: they can bind and draw, but the command list has no copies until phase 4 and starts no compute work until phase 6 |
+   - It shows how to write a pass, with one complete example. It explains when the setup function and the execute
+     function run, why the execute function can't capture variables, and why a pass has to use the handle that it got
+     back.
+   - It shows how a pass draws into images. It explains the order of the color attachments and the three load options.
+   - It shows how to import an image, and how to choose its `Initial` and `Final` state.
+   - It shows one whole frame, and says that the frame has to be submitted even if `Execute` returns `false`.
+   - It follows one example frame through the six steps of `Compile`. It says that Vulkan doesn't use the memory plan yet.
+   - It explains the difference between `Execute` and `RecordParallel`, and what an execute function must not do.
+   - It says what a mistake does in a Debug and in a Release build, and how to find the mistakes that cause no message.
+   - It shows how to add a new type of resource, and lists what doesn't work yet.
 
-2. Search it for `Record`, `Submit`, `Reset(`, `release`, `hook`, `WorkerIndex`, `OrderingOnly`, `AliasingTransition`,
-   `worker` and `interprets`. Nothing may describe what's gone.
-3. In `docs/architecture.md`, add the new modules, `passes/` and the partitions.
+2. Search the document for `Record(`, `Submit(`, `release`, `hook`, `WorkerIndex`, `OrderingOnly`, `AliasingTransition`
+   and `interprets`. Nothing may describe what's gone. Then compile every example in it.
+3. In `docs/architecture.md`, add the new modules and the folder `passes/`.
 4. In `.claude/rules/renderer.md`, correct "What works today". It says that the graph has no passes, and names
    `RecordTriangle`.
 5. In `.claude/rules/testing.md`, correct "Only measure Release builds": the `[vulkan]` and `[profiler]` benchmarks are
@@ -2209,7 +2419,7 @@ bugs whose state this phase changes.
 | A timestamp between a pass's barriers and its body | The GPU gets slower, by 15 µs per frame with 100 passes (RX 6900 XT) |
 | `VE_PROFILE_END_FRAME()` inside a scope | The time of that scope counts for the next frame |
 | Checking the memory plan in a test on `MockBackend` | It has no plan, so the test compares 0 with 0 and always passes |
-| Reading `PassesCulled` after `Execute` | A frame that ran out of memory reports every pass as culled |
+| Counting the culled passes with `GetExecutionOrder()` after `Execute` | A frame that ran out of memory has an empty order, so all of its passes look culled. `GetStatistics()` counts them in `Compile` |
 | A condition with braces in `VASSERT_EXPR`, such as `std::span{ x }` | The macro puts the condition's text into the format string, so it throws "format error" and the message is lost. Use `VASSERT` |
 | Copying or emitting barriers inside a rendering scope | Invalid. Make it a separate pass |
 | Testing different things in `BeginLabel` and `EndLabel` | A label ends that never began. Invalid |
@@ -2234,7 +2444,7 @@ bugs whose state this phase changes.
 | Times, off | One comparison per pass, and 0.2 ns per scope | No | 6 ns per scope |
 | Times, on | About 1 µs per frame, and for each pass 0.05 µs on the CPU and 0.04 µs on the GPU (RX 6900 XT). If several threads record, 18 µs more on the GPU, because the driver lets it wait at the end of each list with a timestamp | Only for a name that never ran before, or for more passes than any frame before | About 3 µs per frame, and 0.2 µs per pass. With validation on, 3 µs per pass |
 | Looking at the times | 0.37 ms for 100 rows, so only when somebody looks | Yes | 6 ms |
-| Counting | One addition per command, one sum per list | No | None |
+| Counting | One addition per command, and three per list. Too little to measure | No | About 0.4 µs per frame |
 | Labels, if a tool reads them | 0.2 µs per pass in Release (RX 6900 XT) | **Yes**, in the driver: one copy of the text per pass | Up to 1 µs per pass. With validation on, the two calls alone take 2.2 µs |
 | Labels, without such a tool or off | 2 branches per pass | No | None |
 | Object names, off | None. One branch when an object is created | No | Not applicable: names are on in Debug by default |
@@ -2272,29 +2482,30 @@ barriers that name the pool's image and wait for its last user, and imports that
 Time in µs after each step, with `clang-benchmarks-release` on an i9-9900K. Each number is the lowest mean of nine runs
 on one core, or of six runs on all cores for the parallel row. Step 9 was measured on 2026-12-31, in turn with step 8,
 whose numbers came out within 3% of its column again. Step 10 was measured on the same day, with the profiler in the
-build but off, and in turn with step 9, whose numbers came out up to 7% below its column. All other columns were measured
-together on 2026-12-30, in turn.
+build but off, and in turn with step 9, whose numbers came out up to 7% below its column. Step 11 was measured on
+2027-01-01 in the same way, in turn with step 10, whose numbers came out up to 5% above its column. All other columns
+were measured together on 2026-12-30, in turn.
 
-| Row | Before | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Declare 41 passes into a warm graph | 2.33 | 2.33 | 2.34 | 2.35 | 2.35 | 2.53 | 2.52 | 2.56 | 2.56 | 2.39 |
-| Declare 41 passes into a fresh graph | 3.99 | 4.04 | 4.14 | 4.10 | 4.03 | 4.10 | 4.15 | 4.27 | 4.27 | 3.93 |
-| Declare + compile a full frame | 7.32 | 7.45 | 6.78 | 7.04 | 4.39 | 4.35 | 4.35 | 4.38 | 4.35 | 2.96 |
-| Compile 41 passes / 41 resources | 5.30 | 5.37 | 4.68 | 4.89 | 2.07 | 1.81 | 1.83 | 1.82 | 1.82 | 0.66 |
-| Compile 41 passes / 41 resources, with usages | 5.37 | 5.48 | 5.46 | 5.65 | 2.63 | 2.36 | 2.39 | 2.38 | 2.38 | 1.16 |
-| Compile a graph that is half dead | 5.57 | 5.78 | 5.02 | 5.06 | 1.81 | 1.52 | 1.52 | 1.54 | 1.56 | 0.78 |
-| Compile only, 60 passes | 9.13 | 9.44 | 8.09 | 8.42 | 3.09 | 2.71 | 2.74 | 2.74 | 2.76 | 0.95 |
-| Compile only, 80 passes | 14.65 | 15.37 | 12.93 | 13.29 | 4.18 | 3.78 | 3.84 | 3.85 | 3.90 | 1.24 |
-| Compile only, 100 passes | 21.41 | 21.88 | 18.39 | 19.31 | 5.31 | 4.75 | 4.88 | 4.85 | 4.84 | 1.57 |
-| Full frame cycle, 60 passes | 12.18 | 12.35 | 11.09 | 11.41 | 6.55 | 6.52 | 6.57 | 6.61 | 6.56 | 4.50 |
-| Full frame cycle, 80 passes | 18.62 | 19.23 | 16.85 | 17.26 | 8.98 | 8.87 | 8.94 | 8.97 | 9.04 | 6.10 |
-| Full frame cycle, 100 passes | 25.91 | 26.57 | 23.57 | 24.38 | 11.28 | 11.24 | 11.24 | 11.31 | 11.35 | 7.61 |
-| Execute 41 passes (serial, fused) | 0.62 | 0.94 | 0.73 | 0.76 | 0.74 | 0.46 | 0.46 | 0.49 | 0.49 | 0.48 |
-| Execute 41 passes, with usages | 0.63 | 1.24 | 1.24 | 1.25 | 1.25 | 0.93 | 0.93 | 0.96 | 0.96 | 0.93 |
-| Execute 40 passes that look up 3 resources each | – | – | – | – | – | 0.97 | 0.97 | 1.00 | 1.00 | 0.98 |
-| Record + Submit (serial) | 0.64 | 0.92 | 0.63 | 0.67 | 0.70 | – | – | – | – | – |
-| Record + Submit (parallel), from step 6 on RecordParallel | 15.72 | 17.02 | 15.36 | 16.22 | 15.76 | 7.13 | 7.63 | 7.37 | 7.18 | 5.71 |
-| Full frame, 32 pooled transients | 6.10 | 6.30 | 6.20 | 6.45 | 4.32 | 4.02 | 3.99 | 4.11 | 4.08 | 3.14 |
+| Row | Before | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Declare 41 passes into a warm graph | 2.33 | 2.33 | 2.34 | 2.35 | 2.35 | 2.53 | 2.52 | 2.56 | 2.56 | 2.39 | 2.37 |
+| Declare 41 passes into a fresh graph | 3.99 | 4.04 | 4.14 | 4.10 | 4.03 | 4.10 | 4.15 | 4.27 | 4.27 | 3.93 | 3.93 |
+| Declare + compile a full frame | 7.32 | 7.45 | 6.78 | 7.04 | 4.39 | 4.35 | 4.35 | 4.38 | 4.35 | 2.96 | 3.00 |
+| Compile 41 passes / 41 resources | 5.30 | 5.37 | 4.68 | 4.89 | 2.07 | 1.81 | 1.83 | 1.82 | 1.82 | 0.66 | 0.66 |
+| Compile 41 passes / 41 resources, with usages | 5.37 | 5.48 | 5.46 | 5.65 | 2.63 | 2.36 | 2.39 | 2.38 | 2.38 | 1.16 | 1.18 |
+| Compile a graph that is half dead | 5.57 | 5.78 | 5.02 | 5.06 | 1.81 | 1.52 | 1.52 | 1.54 | 1.56 | 0.78 | 0.79 |
+| Compile only, 60 passes | 9.13 | 9.44 | 8.09 | 8.42 | 3.09 | 2.71 | 2.74 | 2.74 | 2.76 | 0.95 | 0.97 |
+| Compile only, 80 passes | 14.65 | 15.37 | 12.93 | 13.29 | 4.18 | 3.78 | 3.84 | 3.85 | 3.90 | 1.24 | 1.26 |
+| Compile only, 100 passes | 21.41 | 21.88 | 18.39 | 19.31 | 5.31 | 4.75 | 4.88 | 4.85 | 4.84 | 1.57 | 1.55 |
+| Full frame cycle, 60 passes | 12.18 | 12.35 | 11.09 | 11.41 | 6.55 | 6.52 | 6.57 | 6.61 | 6.56 | 4.50 | 4.47 |
+| Full frame cycle, 80 passes | 18.62 | 19.23 | 16.85 | 17.26 | 8.98 | 8.87 | 8.94 | 8.97 | 9.04 | 6.10 | 6.06 |
+| Full frame cycle, 100 passes | 25.91 | 26.57 | 23.57 | 24.38 | 11.28 | 11.24 | 11.24 | 11.31 | 11.35 | 7.61 | 7.69 |
+| Execute 41 passes (serial, fused) | 0.62 | 0.94 | 0.73 | 0.76 | 0.74 | 0.46 | 0.46 | 0.49 | 0.49 | 0.48 | 0.49 |
+| Execute 41 passes, with usages | 0.63 | 1.24 | 1.24 | 1.25 | 1.25 | 0.93 | 0.93 | 0.96 | 0.96 | 0.93 | 0.96 |
+| Execute 40 passes that look up 3 resources each | – | – | – | – | – | 0.97 | 0.97 | 1.00 | 1.00 | 0.98 | 0.99 |
+| Record + Submit (serial) | 0.64 | 0.92 | 0.63 | 0.67 | 0.70 | – | – | – | – | – | – |
+| Record + Submit (parallel), from step 6 on RecordParallel | 15.72 | 17.02 | 15.36 | 16.22 | 15.76 | 7.13 | 7.63 | 7.37 | 7.18 | 5.71 | 5.54 |
+| Full frame, 32 pooled transients | 6.10 | 6.30 | 6.20 | 6.45 | 4.32 | 4.02 | 3.99 | 4.11 | 4.08 | 3.14 | 3.22 |
 
 **Differences below 7% mean nothing:** two measurements of step 10 differ by up to 6%, and steps 6 and 7 by 7% in the
 parallel row, although step 7 changes almost nothing for these graphs. The mock command list does nothing with a barrier
@@ -2311,6 +2522,7 @@ or a drawing call, so the driver's part isn't in the numbers.
 | 8 | One check per pass, less than 1 ns. A pass with three attachments costs about 20 ns more than one that declares the same writes by hand |
 | 9 | Nothing here. Whether every texture could be created is checked once per frame |
 | 10 | Without the sort, `Compile` takes a third to a half of the time: 1.6 µs instead of 4.8 µs for 100 passes. `Execute` asks for each pass whether to measure it, which takes less than 1 ns. The parallel row is faster only because its benchmark's counter got cache lines of its own: with the same benchmark, step 9 takes 5.79 µs |
+| 11 | Nothing here: every row is within 5% of step 10, measured at the same time. `Compile` counts the passes that it already goes through |
 
 **Whole frames on a real GPU,** from `[vulkan]`: the median in µs with the profiler off → on, without a window. Measured
 on 2026-12-31 on an i9-9900K and an RX 6900 XT, as the lowest of three runs.
@@ -2330,6 +2542,14 @@ on 2026-12-31 on an i9-9900K and an RX 6900 XT, as the lowest of three runs.
   for that one.
 - **Validation takes most of the time of a Debug frame,** because it checks every call to Vulkan. To judge speed in
   Debug, turn it off with `--validation=off`.
+- **Step 11 changes almost nothing here.** It was measured on 2027-01-01, in turn with step 10. In Debug, `Render` takes
+  0.4 µs longer. No other CPU time changed by more than 3.2%, in Release or in Debug, and step 10's own runs differ by
+  more than that.
+- **The profiler's cost at the end of the phase,** measured on 2027-01-01 with 100 passes on one thread: 73.7 → 82.8 µs
+  in Release, which is 9.1 µs, and 200.6 → 223.1 µs in Debug, which is 22.5 µs. With several threads it's 6.7 µs in
+  Release and 23.1 µs in Debug. **In Release, that is close to the limit of 10 µs:** the single runs show between 8.4
+  and 10.3 µs. Step 10 shows 6.6 µs on the same day, but not because it measures faster: with the profiler on, both steps
+  take 83 µs. With it off, step 11 is 3 µs faster.
 - With validation on, the GPU looks slower because its clock stays lower: the CPU gives it less to do. The driver mostly
   reports 0.2 GHz then, and 2.5 GHz otherwise.
 
@@ -2337,33 +2557,45 @@ The costs of the checks, imports and attachments were measured separately, with 
 
 ## Done when
 
-- [ ] `vkCmdPipelineBarrier2` is called in one place in `engine/`, in `EmitBarriers`
-- [ ] Synchronization validation, including at submit, reports nothing. A test shows that it works: it breaks barriers
+- [x] `vkCmdPipelineBarrier2` is called in one place in `engine/`, in `EmitBarriers`
+- [x] Synchronization validation, including at submit, reports nothing. A test shows that it works: it breaks barriers
       in three ways, one at a time, and one of them is the wait for the frame before
-- [ ] `frame_graph_resource_tests.cpp` and `pooled_transients_benchmarks.cpp` are in their builds, and the tests pass
-- [ ] Pressing F3 twice in the sandbox prints each pass's CPU and GPU time, in a Debug and in a `release-profiling` build.
-      Pressing F4 twice saves a timeline that [ui.perfetto.dev](https://ui.perfetto.dev) opens
-- [ ] In `[vulkan]` with validation off, the profiler adds less than 10 µs to a frame of 100 passes on the CPU in a
+- [x] `frame_graph_resource_tests.cpp` and `pooled_transients_benchmarks.cpp` are in their builds, and the tests pass
+- [x] Pressing F3 twice in the sandbox prints each pass's CPU and GPU time, in a Debug and in a `release-profiling` build.
+      Pressing F4 twice saves a timeline
+- [ ] [ui.perfetto.dev](https://ui.perfetto.dev) opens that timeline
+- [x] `RendererStatistics` describes the last submitted frame. On a real GPU, the triangle has 1 pass, 1 draw, 1
+      pipeline bind and 2 barrier batches, and its depth image counts as memory
+- [x] In `[vulkan]` with validation off, the profiler adds less than 10 µs to a frame of 100 passes on the CPU in a
       `release-profiling` build, and less than 30 µs in Debug
-- [ ] In a Release build without the profiler, all tests pass, and `nm -C` finds no `Profile`, `PassTimer` or
+- [x] In a Release build without the profiler, all tests pass, and `nm -C` finds no `Profile`, `PassTimer` or
       `TimestampPool` in the sandbox
 - [ ] A RenderDoc capture shows the object and pass names in a Debug build, and in a Release build with
       `--debug-names=on`
-- [ ] With neither switch on, the engine doesn't ask for `VK_EXT_debug_utils`, and a Debug build logs no warning about
+- [x] With neither switch on, the engine doesn't ask for `VK_EXT_debug_utils`, and a Debug build logs no warning about
       it. A Release build can't show the second part, because its presets compile warnings out
-- [ ] With `EnableDebugNames` and validation off, the engine allocates nothing in a frame after warm-up. Only the driver
+- [x] With `EnableDebugNames` and validation off, the engine allocates nothing in a frame after warm-up. Only the driver
       may, inside `vkQueueSubmit2`
-- [ ] A frame without memory for its textures is still presented, and the next one is drawn. So is a frame whose graph
+- [x] A frame without memory for its textures is still presented, and the next one is drawn. So is a frame whose graph
   has a mistake, in a Release build
-- [ ] [`known-bugs.md`](../known-bugs.md) says "fixed" for every bug listed at the top, except the last part of bug 12,
+- [x] [`known-bugs.md`](../known-bugs.md) says "fixed" for every bug listed at the top, except the last part of bug 12,
       which is phase 4's
-- [ ] The benchmark numbers of the last step are in this document, and no row is slower without a reason
+- [x] The benchmark numbers of the last step are in this document, and no row is slower without a reason
 
-**What the trials of steps 5 to 11 didn't check,** so check it here: a RenderDoc capture, any GPU other than the RX 6900
-XT, Windows with MSVC or MinGW, and step 12. F3 and F4 were sent from code, not pressed on a keyboard, and the timeline
-that F4 saves was checked as JSON, but not opened in Perfetto. Steps 5 to 10 passed all tests with Clang and GCC in
-Debug, and with Clang in Release. Step 11 did too, but on top of earlier versions of steps 7, 8 and 10, and without
-clang-tidy.
+**Checked on 2027-01-01,** with the finished phase and Clang: every target builds without warnings in Debug, in Release
+and in Release with the profiler, and the whole test suite passes in each (1,443, 1,369 and 1,455 tests, none skipped).
+Both apps run with validation on and report nothing. F3 and F4 were pressed through an X server, in both builds that the
+list above names.
+
+**Two checks are left,** because this machine has no RenderDoc, and the Perfetto page needs a browser:
+
+1. Take a RenderDoc capture of the sandbox in a Debug build, and in a Release build with `--debug-names=on`. The frame has
+   a pass called "Triangle", and the images and the pipeline have names.
+2. In the sandbox, press F4 twice, and open the `profile.json` that it saves in the working directory in
+   [ui.perfetto.dev](https://ui.perfetto.dev).
+
+**Not checked at all:** GCC with the last versions of steps 11 and 12, any GPU other than the RX 6900 XT, and Windows with
+MSVC or MinGW.
 
 **Suggestion for the end of this phase:** set up automated builds. The repo has no `.github/workflows`, and from here on
 the `[gpu]` tests can run on the software driver, on any machine.

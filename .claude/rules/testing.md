@@ -46,6 +46,8 @@ import std;
 
 ## Benchmarks
 
-- Only measure Release builds. Debug presets build the target only so it can't rot.
+- Only measure Release builds. Debug presets build the target only so it can't rot, with two exceptions: `[vulkan]` and
+  `[profiler]` are measured in Debug too, because the engine has a speed target for Debug builds.
+- Measure what the profiler costs in `release-profiling` or Debug. The `release` presets leave it out.
 - Benchmarks aren't registered with CTest: they measure, they don't pass or fail.
 - `benchmarks/README.md` explains how to add one.

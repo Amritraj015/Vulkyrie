@@ -87,6 +87,8 @@ namespace Vulkyrie {
     }
 
     void VulkanCommandList::Begin() {
+        mCounts = {};
+
         const VkCommandBufferBeginInfo beginInfo{
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
             .pNext = VK_NULL_HANDLE,
@@ -173,11 +175,15 @@ namespace Vulkyrie {
     }
 
     void VulkanCommandList::BindPipeline(const VulkanPipeline &pipeline) {
+        ++mCounts.PipelineBinds;
+
         vkCmdBindPipeline(
             mVkCommandBufferHandle, pipeline.IsCompute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.PipelineHandle);
     }
 
     void VulkanCommandList::Draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) {
+        ++mCounts.DrawCalls;
+
         vkCmdDraw(mVkCommandBufferHandle, vertexCount, instanceCount, firstVertex, firstInstance);
     }
 
@@ -207,6 +213,12 @@ namespace Vulkyrie {
     }
 
     void VulkanCommandList::EmitBarriers(ImageBarriers imageBarriers, BufferBarriers bufferBarriers) {
+        if (imageBarriers.empty() && bufferBarriers.empty()) {
+            return;
+        }
+
+        ++mCounts.BarrierBatches;
+
         std::array<VkImageMemoryBarrier2, kMaxBarriersPerCall> images;
         std::array<VkBufferMemoryBarrier2, kMaxBarriersPerCall> buffers;
 

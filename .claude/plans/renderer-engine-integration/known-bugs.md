@@ -43,9 +43,9 @@ Bugs 1 to 20 were found by reading the code. **Most of them haven't been reprodu
 
 ### 2. Deleted objects are freed before the wait
 
-**Status: fixed**, 2026-12-25. A test covers the order of the wait, the acquire, the submit and the present. The rest of
-the test comes with [phase 3, step 9](phases/03-frame-graph-on-vulkan.md#9-the-triangle-as-a-pass): until then nothing
-deletes an object through the renderer, so a test can't see when one is freed.
+**Status: fixed**, 2026-12-25. Two tests in `renderer_impl_tests.cpp` cover it: one the order of the wait, the acquire,
+the submit and the present, the other ("destroys an old depth image only after waiting for the last frame that used it",
+from [phase 3, step 9](phases/03-frame-graph-on-vulkan.md#9-the-triangle-as-a-pass)) when an object is freed.
 
 **Where:** `RendererImpl<B>::Render()` calls `Collect` first; the GPU wait happens later, inside `test()`. **Fix:** wait
 → acquire → free ([phase 1, step 8](phases/01-foundation-and-frame-loop.md)). **Test:** the mock context records events.
@@ -155,7 +155,8 @@ in parallel and keeps its commands, joining the lists in submit order gives the 
 
 ### 11. Memory sharing is on but asserts
 
-**Status: fixed**, 2026-12-30. The test on a real GPU comes with [phase 3, step
+**Status: fixed**, 2026-12-30. The test on a real GPU is "textures of different sizes can follow each other"
+(`tests/src/vulkan/frame_graph_tests.cpp`), from [phase 3, step
 10](phases/03-frame-graph-on-vulkan.md#10-time-and-label-every-pass).
 
 **Where:** `VulkanBackend::kHasMemoryAliasing = true`, but `FrameGraphTexture::Acquire` asserts if the plan placed the

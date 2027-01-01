@@ -12,10 +12,8 @@ import vulkyrie.core.types.static_string;
 
 export namespace Vulkyrie {
 
-    /** @brief Identifies the resource a barrier applies to, in whatever numbering the barrier's producer uses.
-     *
-     * The frame graph passes its resource-entry ids through here. A backend uses this only to correlate a barrier
-     * with a resource it has already been handed - it is not an index into any backend-owned storage. */
+    /** @brief Identifies the resource that a planned barrier is for. It's the frame graph's own number for the resource. A backend
+     * never sees it: `EmitBarriers` gets the real image or buffer, in an `ImageBarrier` or a `BufferBarrier`. */
     using BarrierResourceID = Handle<struct BarrierResourceTag>;
 
     /** @brief Pipeline stages an access can happen in.
@@ -152,7 +150,7 @@ export namespace Vulkyrie {
         /** @brief The queue the access happens on.
          *
          * Really a property of the pass rather than of one access - a pass runs on exactly one queue - which is why
-         * two accesses in a pass disagreeing about it is an assertion rather than something to merge. */
+         * two accesses in a pass disagreeing about it is a mistake that the graph reports, rather than something to merge. */
         QueueType Queue{ QueueType::Graphics };
 
         friend constexpr bool operator==(const ResourceUsage &, const ResourceUsage &) = default;
@@ -165,8 +163,8 @@ export namespace Vulkyrie {
     // module is the first to need it.
     static_assert(ResourceUsage{} == ResourceUsage{});
 
-    /** @brief A single transition the backend must emit before a pass runs. The frame graph batches these so that
-     * execution makes one `EmitBarriers` call per pass rather than one per resource. */
+    /** @brief A single transition that the frame graph plans for a resource before a pass runs. Recording turns it into an
+     * `ImageBarrier` or a `BufferBarrier`, and makes one `EmitBarriers` call per pass rather than one per resource. */
     struct ResourceBarrier {
     public:
         BarrierResourceID Entry{};

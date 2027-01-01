@@ -96,7 +96,8 @@ totals to `RendererStatistics`.
 ### 8. The overlay
 
 `UIOverlay::Draw(const RendererStatistics &)`: frame times, the CPU's and the GPU's time for every row of the profiler,
-draws, pipeline binds, barriers, GPU memory, upload ring peak. F3 toggles it, and with it `Profiler::SetEnabled`,
+passes and how many of them were left out, draws, pipeline binds, barriers, the memory of the frame graph's own images
+and buffers (`TransientBytes`), all GPU memory, upload ring peak. F3 toggles it, and with it `Profiler::SetEnabled`,
 because times are measured only while somebody looks. F4 starts a timeline, and saves it when pressed again. The overlay
 reads only [the statistics](../api-design.md#statistics) and [the profiler](../api-design.md#profiler), so it works in
 any app, and physics, animation and the game appear in it by themselves.

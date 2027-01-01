@@ -18,9 +18,11 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.renderer.renderer;
 import vulkyrie.renderer.renderer_impl;
+import vulkyrie.renderer.renderer_statistics;
 import vulkyrie.rhi.capabilities;
 import vulkyrie.rhi.device_creation_info;
 import vulkyrie.rhi.captured_image;
+import vulkyrie.rhi.rendering_types;
 
 using namespace Vulkyrie;
 using Vulkyrie::Tests::FunctionOverride;
@@ -132,7 +134,14 @@ TEST_CASE("Headless renderer - draws the triangle, and every pixel can be read b
         requireTriangle(*image, size);
     }
 
-    REQUIRE(renderer.Get().GetStatistics().FrameIndex == 7);
+    const RendererStatistics &statistics = renderer.Get().GetStatistics();
+    REQUIRE(statistics.FrameIndex == 7);
+    REQUIRE(statistics.Graph.PassesDeclared == 1);
+    REQUIRE(statistics.Graph.PassesCulled == 0);
+    REQUIRE(statistics.Commands == CommandCounts{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 1 });
+
+    // The depth image, which a GPU may pad.
+    REQUIRE(statistics.TransientBytes >= u64{ size.Width } * size.Height * 4);
     REQUIRE_FALSE(renderer.Get().DeviceLost());
 }
 

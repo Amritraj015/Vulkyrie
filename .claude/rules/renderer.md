@@ -19,8 +19,8 @@ document before working on it, and check `known-bugs.md` before trusting existin
 
 The renderer draws one triangle. `RendererImpl<B>::Render()` runs the frame: recreate the swapchain if the window changed, wait,
 acquire, record, submit, present. With `DeviceCreationInfo::Headless` it draws into its own image instead, without acquiring or
-presenting, and `[gpu]` tests read the picture back. Its frame graph has no passes yet, so `RecordTriangle` in
-`vulkan/vulkan_renderer.cpp` draws the picture until phase 3. Many classes are still stubs, and the editor's UI layer is empty.
+presenting, and `[gpu]` tests read the picture back. Each frame is recorded by the frame graph, which has one pass:
+`AddTrianglePass` in `renderer/passes/triangle_pass.cppm`. Many classes are still stubs, and the editor's UI layer is empty.
 A green build proves the templates compile, not that anything renders: run the sandbox and the editor.
 
 ## Structure
@@ -46,6 +46,8 @@ A green build proves the templates compile, not that anything renders: run the s
 - Pass execute functions **must not capture**: they convert to plain function pointers.
 - A pass uses the handle that **its own** `Create`, `Read` or `Write` returned, never the one it was given. The graph reports any
   other one.
+- **No barrier is written by hand.** A pass declares how it uses each resource, and the graph writes the barriers.
+- A new pass is a private file in `renderer/passes/`, added to the graph by `RendererImpl<B>`.
 - A wrong graph is reported with `FrameGraphCore::ReportInvalid`, not with an assert: Debug stops there, and Release logs it and
   records nothing for that frame.
 

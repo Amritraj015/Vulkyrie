@@ -10,6 +10,7 @@ import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
 import vulkyrie.core.types.static_string;
 import vulkyrie.rhi.barrier_types;
+import vulkyrie.rhi.formats;
 import vulkyrie.rhi.resource_types;
 import vulkyrie.renderer.common.resource_lifetime;
 import vulkyrie.rhi.device_creation_info;
@@ -59,7 +60,7 @@ TEST_CASE("TransientPool - two disjoint lifetimes in the same frame share one re
 
     REQUIRE(first.Image.Id == second.Image.Id);
     REQUIRE(fixture.Context.ImagesCreated() == 1);
-    REQUIRE(fixture.Pool.GetStats().ImagesCreatedThisFrame == 1);
+    REQUIRE(fixture.Pool.GetStatistics().ImagesCreatedThisFrame == 1);
 }
 
 TEST_CASE("TransientPool - overlapping lifetimes in the same frame get distinct resources", "[transientpool]") {
@@ -70,7 +71,7 @@ TEST_CASE("TransientPool - overlapping lifetimes in the same frame get distinct 
 
     REQUIRE(first.Image.Id != second.Image.Id);
     REQUIRE(fixture.Context.ImagesCreated() == 2);
-    REQUIRE(fixture.Pool.GetStats().ImagesCreatedThisFrame == 2);
+    REQUIRE(fixture.Pool.GetStatistics().ImagesCreatedThisFrame == 2);
 }
 
 TEST_CASE("TransientPool - a third request slots into whichever earlier entry is free", "[transientpool]") {
@@ -109,7 +110,7 @@ TEST_CASE("TransientPool - ResetFrame lets a new frame reuse an entry regardless
 
     REQUIRE(frame1.Image.Id == frame2.Image.Id);
     REQUIRE(fixture.Context.ImagesCreated() == 1);
-    REQUIRE(fixture.Pool.GetStats().ImagesCreatedThisFrame == 0);
+    REQUIRE(fixture.Pool.GetStatistics().ImagesCreatedThisFrame == 0);
 }
 
 TEST_CASE("TransientPool - buffers reuse the same way images do", "[transientpool]") {
@@ -120,7 +121,7 @@ TEST_CASE("TransientPool - buffers reuse the same way images do", "[transientpoo
 
     REQUIRE(first.Buffer.Id == second.Buffer.Id);
     REQUIRE(fixture.Context.BuffersCreated() == 1);
-    REQUIRE(fixture.Pool.GetStats().BuffersCreatedThisFrame == 1);
+    REQUIRE(fixture.Pool.GetStatistics().BuffersCreatedThisFrame == 1);
 }
 
 TEST_CASE("TransientPool - a failed create returns nothing and is tried again", "[transientpool]") {
@@ -129,12 +130,12 @@ TEST_CASE("TransientPool - a failed create returns nothing and is tried again", 
 
     REQUIRE_FALSE(fixture.Pool.Acquire(fixture.SomeTexture, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 2 } }).Image.Valid());
     REQUIRE_FALSE(fixture.Pool.Acquire(fixture.SomeBuffer, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 2 } }).Buffer.Valid());
-    REQUIRE(fixture.Pool.GetStats().ImagesCreatedThisFrame == 0);
-    REQUIRE(fixture.Pool.GetStats().BuffersCreatedThisFrame == 0);
+    REQUIRE(fixture.Pool.GetStatistics().ImagesCreatedThisFrame == 0);
+    REQUIRE(fixture.Pool.GetStatistics().BuffersCreatedThisFrame == 0);
 
     fixture.Pool.ResetFrame();
-    REQUIRE(fixture.Pool.GetStats().ImageCount == 0);
-    REQUIRE(fixture.Pool.GetStats().BufferCount == 0);
+    REQUIRE(fixture.Pool.GetStatistics().ImageCount == 0);
+    REQUIRE(fixture.Pool.GetStatistics().BufferCount == 0);
 
     fixture.Context.FailResourceCreates = false;
 
@@ -152,7 +153,7 @@ TEST_CASE("TransientPool - ResetFrame frees what eight frames in a row didn't ta
 
     (void)fixture.Pool.Acquire(fixture.SomeTexture);
     (void)fixture.Pool.Acquire(fixture.SomeBuffer);
-    REQUIRE(fixture.Pool.GetStats().ImageCount == 0); // Only `ResetFrame` updates the counts.
+    REQUIRE(fixture.Pool.GetStatistics().ImageCount == 0); // Only `ResetFrame` updates the counts.
 
     // The frames that follow take something else, or nothing at all.
     const bool takesOther = GENERATE(true, false);
@@ -161,8 +162,8 @@ TEST_CASE("TransientPool - ResetFrame frees what eight frames in a row didn't ta
     for (u32 unusedFrames = 0; unusedFrames < 8; ++unusedFrames) {
         CAPTURE(unusedFrames);
         fixture.Pool.ResetFrame();
-        REQUIRE(fixture.Pool.GetStats().ImageCount == (takesOther && unusedFrames > 0 ? 2 : 1));
-        REQUIRE(fixture.Pool.GetStats().BufferCount == 1);
+        REQUIRE(fixture.Pool.GetStatistics().ImageCount == (takesOther && unusedFrames > 0 ? 2 : 1));
+        REQUIRE(fixture.Pool.GetStatistics().BufferCount == 1);
 
         if (takesOther) {
             (void)fixture.Pool.Acquire(fixture.OtherTexture);
@@ -172,8 +173,8 @@ TEST_CASE("TransientPool - ResetFrame frees what eight frames in a row didn't ta
     REQUIRE(fixture.Deletion.PendingCount() == 0);
 
     fixture.Pool.ResetFrame();
-    REQUIRE(fixture.Pool.GetStats().ImageCount == (takesOther ? 1 : 0));
-    REQUIRE(fixture.Pool.GetStats().BufferCount == 0);
+    REQUIRE(fixture.Pool.GetStatistics().ImageCount == (takesOther ? 1 : 0));
+    REQUIRE(fixture.Pool.GetStatistics().BufferCount == 0);
 
     // The GPU may still use them, so they only wait for their turn.
     REQUIRE(fixture.Deletion.PendingCount() == 2);
@@ -181,6 +182,52 @@ TEST_CASE("TransientPool - ResetFrame frees what eight frames in a row didn't ta
 
     // Whoever needs one again gets a new one.
     REQUIRE_FALSE(fixture.Pool.Acquire(fixture.SomeTexture).RequiresDiscard);
+}
+
+TEST_CASE("TransientPool - Bytes is the memory of everything in the pool, used or not", "[transientpool]") {
+    Fixture fixture;
+
+    // The fixture's textures have no format, so they take no memory.
+    const TransientTextureID small = fixture.Registry.Register(TextureDescriptor{ .Extents = Extent3D{ 16, 8, 1 }, .Format = Format::RGBA8Unorm });
+    const TransientTextureID large = fixture.Registry.Register(TextureDescriptor{ .Extents = Extent3D{ 64, 32, 1 }, .Format = Format::RGBA8Unorm });
+    constexpr u64 smallBytes = 16 * 8 * 4;
+    constexpr u64 largeBytes = 64 * 32 * 4;
+    constexpr u64 bufferBytes = SOME_BUFFER.Size;
+
+    const TransientPool<MockBackend>::Stats &stats = fixture.Pool.GetStatistics();
+    REQUIRE(stats.Bytes == 0);
+
+    fixture.Context.FailResourceCreates = true;
+    (void)fixture.Pool.Acquire(small);
+    (void)fixture.Pool.Acquire(fixture.SomeBuffer);
+    REQUIRE(stats.Bytes == 0);
+    fixture.Context.FailResourceCreates = false;
+
+    // The second user gets the first one's image. The third needs its own, because it overlaps with both.
+    (void)fixture.Pool.Acquire(small, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 } });
+    REQUIRE(stats.Bytes == smallBytes);
+    (void)fixture.Pool.Acquire(small, TransientRequest{ .Lifetime = { .FirstUse = 2, .LastUse = 3 } });
+    REQUIRE(stats.Bytes == smallBytes);
+    (void)fixture.Pool.Acquire(small, TransientRequest{ .Lifetime = { .FirstUse = 1, .LastUse = 2 } });
+    REQUIRE(stats.Bytes == 2 * smallBytes);
+
+    (void)fixture.Pool.Acquire(large);
+    (void)fixture.Pool.Acquire(fixture.SomeBuffer);
+    REQUIRE(stats.Bytes == 2 * smallBytes + largeBytes + bufferBytes);
+
+    // What nobody takes again still counts, until the pool frees it.
+    for (u32 unusedFrames = 0; unusedFrames < 8; ++unusedFrames) {
+        CAPTURE(unusedFrames);
+        fixture.Pool.ResetFrame();
+        (void)fixture.Pool.Acquire(large);
+        REQUIRE(stats.Bytes == 2 * smallBytes + largeBytes + bufferBytes);
+    }
+
+    fixture.Pool.ResetFrame();
+    REQUIRE(stats.Bytes == largeBytes);
+
+    (void)fixture.Pool.Acquire(fixture.SomeBuffer);
+    REQUIRE(stats.Bytes == largeBytes + bufferBytes);
 }
 
 TEST_CASE("TransientPool - ResetFrame keeps what is still being taken", "[transientpool]") {
@@ -197,8 +244,8 @@ TEST_CASE("TransientPool - ResetFrame keeps what is still being taken", "[transi
         }
 
         fixture.Pool.ResetFrame();
-        REQUIRE(fixture.Pool.GetStats().ImageCount == 2);
-        REQUIRE(fixture.Pool.GetStats().BufferCount == 1);
+        REQUIRE(fixture.Pool.GetStatistics().ImageCount == 2);
+        REQUIRE(fixture.Pool.GetStatistics().BufferCount == 1);
     }
 
     REQUIRE(fixture.Context.ImagesCreated() == 2);
@@ -219,7 +266,7 @@ TEST_CASE("TransientPool - Taking one resource several times in a frame doesn't 
         (void)fixture.Pool.Acquire(fixture.SomeTexture, TransientRequest{ .Lifetime = { .FirstUse = 2, .LastUse = 3 } });
     }
 
-    REQUIRE(fixture.Pool.GetStats().ImageCount == 1);
+    REQUIRE(fixture.Pool.GetStatistics().ImageCount == 1);
     REQUIRE(fixture.Context.ImagesCreated() == 2);
     REQUIRE(fixture.Deletion.PendingCount() == 1);
 }
@@ -246,7 +293,7 @@ TEST_CASE("TransientPool - What is left can still be found after something was f
         REQUIRE(taken == std::set<u32>{ first, second, third });
     }
 
-    REQUIRE(fixture.Pool.GetStats().ImageCount == 3);
+    REQUIRE(fixture.Pool.GetStatistics().ImageCount == 3);
     REQUIRE(fixture.Context.ImagesCreated() == 4);
 }
 

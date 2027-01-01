@@ -112,7 +112,7 @@ TEST_CASE("FrameGraphTexture - Disjoint lifetimes share one pooled image", "[fra
 
     // Two images for three textures. The pool only reaches that answer because the graph told it the intervals;
     // without them every request looks live-forever and each texture gets its own image.
-    REQUIRE(fixture.Dev.Transients().GetStats().ImagesCreatedThisFrame == 2);
+    REQUIRE(fixture.Dev.Transients().GetStatistics().ImagesCreatedThisFrame == 2);
     REQUIRE(fixture.Dev.Context().ImagesCreated() == 2);
 }
 
@@ -228,7 +228,7 @@ TEST_CASE("FrameGraphTexture - Overlapping lifetimes get separate pooled images"
     graph.Compile();
     REQUIRE(graph.Execute(fixture.Frame));
 
-    REQUIRE(fixture.Dev.Transients().GetStats().ImagesCreatedThisFrame == 2);
+    REQUIRE(fixture.Dev.Transients().GetStatistics().ImagesCreatedThisFrame == 2);
 }
 
 TEST_CASE("FrameGraphTexture - A pass binds the image the pool handed over", "[framegraph][resources]") {
@@ -646,7 +646,7 @@ TEST_CASE("FrameGraph - Without memory for a texture, no pass runs and only the 
         REQUIRE(fixture.Dev.Transients().Acquire(fixture.Target).Image.Valid());
     }
 
-    REQUIRE(fixture.Dev.Transients().GetStats().ImageCount == 1);
+    REQUIRE(fixture.Dev.Transients().GetStatistics().ImageCount == 1);
     fixture.Dev.Context().FailResourceCreates = true;
 
     for (const bool parallel : { false, true }) {
@@ -654,6 +654,10 @@ TEST_CASE("FrameGraph - Without memory for a texture, no pass runs and only the 
         const auto [drawn, commands] = record(parallel);
         REQUIRE_FALSE(drawn);
         REQUIRE(graph.GetExecutionOrder().empty());
+
+        // The pass didn't run, but nothing culled it.
+        REQUIRE(graph.GetStatistics().PassesDeclared == 1);
+        REQUIRE(graph.GetStatistics().PassesCulled == 0);
 
         // The history texture is in its final state already.
         REQUIRE(commands == std::vector<std::string>{ "Begin",
@@ -1192,7 +1196,7 @@ TEST_CASE("TransientRegistry - A frame costs no descriptor queries at all", "[fr
 
     // And the pool reused rather than creating, which is the other half of keying by id: one image and one
     // buffer served all sixteen frames.
-    REQUIRE(fixture.Dev.Transients().GetStats().ImagesCreatedThisFrame == 0);
+    REQUIRE(fixture.Dev.Transients().GetStatistics().ImagesCreatedThisFrame == 0);
     REQUIRE(fixture.Dev.Context().ImagesCreated() == 1);
     REQUIRE(fixture.Dev.Context().BuffersCreated() == 1);
 }

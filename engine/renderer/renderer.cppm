@@ -66,7 +66,7 @@ export namespace Vulkyrie {
         /** @brief Returns whether rendering has stopped for good, because the GPU was lost or work for it failed. */
         [[nodiscard]] virtual bool DeviceLost() const noexcept = 0;
 
-        /** @brief Returns the frame count and what the last frame consisted of. Only `FrameIndex` is filled in so far. */
+        /** @brief Returns the frame count and what the last of these frames consisted of. All zeros before the first. */
         [[nodiscard]] virtual const RendererStatistics &GetStatistics() const noexcept = 0;
 
     protected:

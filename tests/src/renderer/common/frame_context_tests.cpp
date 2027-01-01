@@ -5,6 +5,7 @@
 
 import std;
 import tests.memory.memory_test_support;
+import tests.renderer.frame_graph.frame_graph_test_support;
 import tests.support.mock_backend;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
@@ -12,11 +13,14 @@ import vulkyrie.memory.memory_scope;
 import vulkyrie.memory.memory_tag;
 import vulkyrie.memory.memory_tracker;
 import vulkyrie.renderer.common.frame_context;
+import vulkyrie.rhi.barrier_types;
+import vulkyrie.rhi.rendering_types;
 import vulkyrie.rhi.rhi_types;
 import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 using namespace Vulkyrie::RendererTests;
+using Vulkyrie::FrameGraphTests::RecordingBackend;
 
 namespace {
 
@@ -119,6 +123,41 @@ TEST_CASE("FrameContext - Lists returns the used lists in worker order", "[rende
 
     fixture.Frame.BeginFrame(1);
     for (const QueueType queue : kQueues) REQUIRE(fixture.Frame.Lists(queue).empty());
+}
+
+TEST_CASE("FrameContext - GetStatistics adds up the lists that this frame used, and no others", "[renderer][framecontext]") {
+    Fixture<RecordingBackend> fixture{ 4 };
+
+    const auto record = [&fixture](u32 group, QueueType queue, const CommandCounts &counts) {
+        constexpr std::array<ImageBarrier<MockImage>, 1> barrier{};
+        MockCommandList &list = fixture.Frame.AcquireCommandList(group, queue);
+
+        for (u32 i = 0; i < counts.BarrierBatches; ++i) list.EmitBarriers(barrier, {});
+        for (u32 i = 0; i < counts.DrawCalls; ++i) list.Draw(3, 1, 0, 0);
+        for (u32 i = 0; i < counts.PipelineBinds; ++i) list.BindPipeline({});
+    };
+
+    fixture.Frame.BeginFrame(0);
+    record(0, QueueType::Graphics, { .DrawCalls = 20, .BarrierBatches = 1, .PipelineBinds = 3 });
+    record(3, QueueType::Graphics, { .DrawCalls = 2, .BarrierBatches = 10, .PipelineBinds = 30 });
+    record(1, QueueType::Compute, { .BarrierBatches = 4, .PipelineBinds = 5 });
+    record(3, QueueType::Transfer, { .BarrierBatches = 6 });
+    REQUIRE(fixture.Frame.GetStatistics() == CommandCounts{});
+
+    fixture.Frame.EndFrame();
+    REQUIRE(fixture.Frame.GetStatistics() == CommandCounts{ .DrawCalls = 22, .BarrierBatches = 21, .PipelineBinds = 38 });
+
+    fixture.Frame.BeginFrame(1);
+    REQUIRE(fixture.Frame.GetStatistics() == CommandCounts{});
+
+    // The other three lists still hold what the frame before recorded.
+    record(0, QueueType::Graphics, { .DrawCalls = 1 });
+    fixture.Frame.EndFrame();
+    REQUIRE(fixture.Frame.GetStatistics() == CommandCounts{ .DrawCalls = 1 });
+
+    fixture.Frame.BeginFrame(2);
+    fixture.Frame.EndFrame();
+    REQUIRE(fixture.Frame.GetStatistics() == CommandCounts{});
 }
 
 TEST_CASE("FrameContext - every worker can ask for its lists at the same time", "[renderer][framecontext]") {

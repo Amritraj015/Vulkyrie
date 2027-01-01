@@ -492,6 +492,11 @@ export namespace Vulkyrie {
             return mCore.ToDot();
         }
 
+        /** @brief Returns how many passes the graph has. All zeros until `Compile`, and then the same until `Reset`. */
+        [[nodiscard]] VE_INLINE FrameGraphStatistics GetStatistics() const {
+            return mCore.GetStatistics();
+        }
+
     private:
         friend class Builder;
 

@@ -316,7 +316,7 @@ TEST_CASE("FrameGraph on Vulkan - drawing, copying and drawing again needs no ba
     REQUIRE_FALSE(device.Dev.DeviceLost());
 
     // Every frame uses the same two images again.
-    REQUIRE(device.Dev.Transients().GetStats().ImageCount == 2);
+    REQUIRE(device.Dev.Transients().GetStatistics().ImageCount == 2);
 }
 
 TEST_CASE("FrameGraph on Vulkan - validation notices each kind of missing barrier", "[gpu][vulkan][framegraph]") {
@@ -354,7 +354,7 @@ TEST_CASE("FrameGraph on Vulkan - textures of different sizes can follow each ot
 
     device.Dev.WaitIdle();
     REQUIRE(device.ErrorCount() == 0);
-    REQUIRE(device.Dev.Transients().GetStats().ImageCount == 4);
+    REQUIRE(device.Dev.Transients().GetStatistics().ImageCount == 4);
 }
 
 TEST_CASE("Headless renderer - only the driver's submit allocates in a frame without names and validation", "[gpu][vulkan][headless][alloc]") {

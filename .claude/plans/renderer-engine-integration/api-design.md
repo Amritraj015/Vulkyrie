@@ -157,12 +157,23 @@ and the handle keeps showing the fallback.
 long a frame took is in [`Profiler`](#profiler).
 
 ```cpp
-struct RendererStatistics {
+// In engine/rhi/rendering_types.cppm, because every command list returns one.
+struct CommandStatistics final {
+    u32 DrawCalls = 0, BarrierBatches = 0, PipelineBinds = 0;
+};
+
+// In engine/renderer/frame_graph/frame_graph_types.cppm. `FrameGraph::GetStatistics()` returns it.
+struct FrameGraphStatistics final {
+    u32 PassesDeclared = 0, PassesCulled = 0;
+};
+
+struct RendererStatistics final {
     u64 FrameIndex = 0;                  // how many frames were submitted
 
-    // The last frame.
-    u64 TransientBytes = 0;
-    u32 PassesDeclared = 0, PassesCulled = 0, BarrierBatches = 0, DrawCalls = 0, PipelineBinds = 0;
+    // The last of them.
+    FrameGraphStatistics Graph;
+    u64 TransientBytes = 0;              // the frame graph's own images and buffers, also those it didn't use
+    CommandStatistics Commands;          // over all command lists
 };
 ```
 
@@ -856,7 +867,7 @@ void CopyBufferToImage(const Buffer &, const Image &, std::span<const BufferImag
 void CopyImageToBuffer(const Image &, const Buffer &, const BufferImageCopy &);
 void WriteTimestamp(const TimestampPool &, u32 index);    // the time when everything before it has finished
 void BeginLabel(StaticString);   void EndLabel();
-CommandCounts Counts() const;                       // draws, pipeline binds and barrier batches since Begin
+CommandStatistics Statistics() const;               // draws of every kind, pipeline binds, barrier batches since Begin
 
 // TimestampPool: one per frame slot, only while measuring
 static TimestampPool Create(Context *, QueueType, u32 capacity);   // never fails, but the pool may never have any times

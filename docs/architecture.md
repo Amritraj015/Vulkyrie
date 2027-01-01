@@ -18,8 +18,8 @@ the table. Everything links statically. A library lists every engine library it 
 | `jobs/`         | `Vulkyrie::Jobs`        | The job system: work-stealing workers, job dependencies, `ParallelFor`                                                            | Core, Memory                                                              | —                         | —                                                  |
 | `ecs/`          | `Vulkyrie::ECS`         | `Entity` and `EntityManager`                                                                                                      | Core                                                                      | —                         | —                                                  |
 | `platform/`     | `Vulkyrie::Platform`    | The window, OS events, input polling                                                                                              | Core                                                                      | —                         | `vulkyrie_glfw`                                    |
-| `rhi/`          | `Vulkyrie::RHI`         | Backend-neutral rendering types (handles, formats, resource, pipeline and barrier descriptions) and the `RendererBackend` concept | Core                                                                      | —                         | —                                                  |
-| `renderer/`     | `Vulkyrie::Renderer`    | `Renderer`, `RendererImpl<B>`, `Device<B>` with its caches and pools, the frame graph, the shader library, materials              | Core, Memory, Jobs, RHI                                                   | —                         | stb, `unofficial::spirv-reflect`, `assimp::assimp` |
+| `rhi/`          | `Vulkyrie::RHI`         | Backend-neutral rendering types (handles, formats, resources, pipelines, attachments, barriers) and the `RendererBackend` concept | Core                                                                      | —                         | —                                                  |
+| `renderer/`     | `Vulkyrie::Renderer`    | `Renderer`, `RendererImpl<B>`, `Device<B>` with its caches and pools, the frame graph and its passes, shader library, materials   | Core, Memory, Jobs, RHI                                                   | —                         | stb, `unofficial::spirv-reflect`, `assimp::assimp` |
 | `vulkan/`       | `Vulkyrie::Vulkan`      | The Vulkan backend and its factory, `CreateVulkanRenderer`                                                                        | Core, RHI, Renderer                                                       | Memory                    | `vulkyrie_vulkan_sdk`, `vulkyrie_glfw`             |
 | `physics/`      | `Vulkyrie::Physics`     | `PhysicsWorld`: collision detection, islands, constraint solvers, integration                                                     | Core, ECS                                                                 | Memory                    | —                                                  |
 | `audio/`        | `Vulkyrie::Audio`       | Audio clips and sources, the audio system                                                                                         | Core                                                                      | Memory                    | `OpenAL::OpenAL`                                   |
@@ -127,6 +127,10 @@ graph BT
   | `vulkyrie.renderer.frame_graph.frame_graph`                           | `frame_graph_concepts`, `frame_graph_context`, `frame_graph_resources`, `pass_node`, `resource_entry`, `resource_node`                                                                                                          |
   | `vulkyrie.core.logger`                                                | `log_sink`                                                                                                                                                                                                                      |
 
+- **Each render pass has its own file in `renderer/passes/`.** The file contains one function, such as `AddTrianglePass`,
+  which adds the pass to the frame graph. These files are private partitions, because only `RendererImpl<B>` adds passes.
+  The name of a private partition also follows its path, so the triangle pass is
+  `vulkyrie.renderer.renderer_impl:internal.passes.triangle_pass`.
 - **Apps, tests and benchmarks** name their modules `<target>.<path under the target's src/>`, such as
   `tests.jobs.jobs_test_support`. Their folders under `src/` follow the engine's library folders:
   `tests/src/jobs/`, `tests/src/physics/`, `benchmarks/src/renderer/`. Modules that both tests and benchmarks import, such
@@ -165,7 +169,7 @@ template over a backend trait struct, checked by the `RendererBackend` concept (
 | ------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `application` | `CreateRenderer`, in `engine.cpp`, calls the factory that matches the `GraphicsAPI` setting.                               |
 | `vulkan`      | The trait struct `VulkanBackend` and the backend types, all private. The library's one public module declares its factory. |
-| `renderer`    | `Renderer`, `RendererImpl<B>`, `Device<B>`, `FrameGraph<B>`.                                                               |
+| `renderer`    | `Renderer`, `RendererImpl<B>`, `Device<B>`, `FrameGraph<B>` and its passes.                                                |
 | `rhi`         | The types every layer above shares, and the `RendererBackend` concept.                                                     |
 
 - `RendererImpl<B>` lives in `renderer/renderer_impl.cppm`, a public module so the backends can import it, and
@@ -265,7 +269,7 @@ folder, with dots>;`, export nothing else, and add `export import :internal.<…
    `assets/shaders/<name>.spv` beside each app and the tests (`cmake/Shaders.cmake`). An app loads them from there unless it sets
    `DirectorySettings::ShaderDirectory`.
 2. Put code that several shaders import in a subfolder. Those files aren't compiled on their own.
-3. To step through a shader, configure with `-DVULKYRIE_UNOPTIMIZED_SHADERS=ON`. Shaders are optimised in Debug too.
+3. To step through a shader, configure with `-DVULKYRIE_UNOPTIMIZED_SHADERS=ON`. Shaders are optimized in Debug too.
 
 **Adding a third-party dependency**
 

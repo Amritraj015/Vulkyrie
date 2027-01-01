@@ -37,6 +37,7 @@ namespace Vulkyrie {
 
         [[nodiscard]] static std::expected<VulkanCommandList, StatusCode> Create(VulkanContext *context, VkCommandPool pool, enum QueueType queueType);
 
+        /** @brief Opens the list for recording and sets its counts to 0. If it was used before, its pool must have been reset since. */
         void Begin();
         void End();
 
@@ -90,14 +91,21 @@ namespace Vulkyrie {
         /** @brief Ends the last label that began in this list. */
         void EndLabel();
 
-        /** @brief Emits one pass's barriers as `vkCmdPipelineBarrier2`.
+        /** @brief Emits one pass's barriers as `vkCmdPipelineBarrier2`. However many calls that takes, they count as one batch. Without barriers,
+         * it does nothing.
          * @param imageBarriers One per image, for the whole image. If `Before.Layout` is `Undefined`, its old contents are lost.
          * @param bufferBarriers One per buffer, for the whole buffer. */
         void EmitBarriers(ImageBarriers imageBarriers, BufferBarriers bufferBarriers);
 
+        /** @brief Returns how much was recorded since the last `Begin`. */
+        [[nodiscard]] VE_INLINE CommandCounts Counts() const noexcept {
+            return mCounts;
+        }
+
     private:
         explicit VulkanCommandList(VulkanContext *context, VkCommandBuffer commandBuffer, enum QueueType queueType);
 
+        CommandCounts mCounts{};
         VulkanContext *pContext{ nullptr };
         VkCommandBuffer mVkCommandBufferHandle{ VK_NULL_HANDLE };
         enum QueueType mQueueType { QueueType::Count };

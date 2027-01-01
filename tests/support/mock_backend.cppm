@@ -187,6 +187,15 @@ export namespace Vulkyrie::RendererTests {
             Commands.emplace_back("EndLabel");
         }
 
+        /** @brief Counts what `Commands` holds. */
+        [[nodiscard]] CommandCounts Counts() const {
+            const auto count = [this](std::string_view name) {
+                return static_cast<u32>(std::ranges::count_if(Commands, [name](const std::string &command) { return command.starts_with(name); }));
+            };
+
+            return { .DrawCalls = count("Draw("), .BarrierBatches = count("Batch("), .PipelineBinds = count("BindPipeline(") };
+        }
+
         /** @brief Every call since the last `Begin`, in order, starting with that `Begin`. */
         std::vector<std::string> Commands;
 
@@ -989,6 +998,11 @@ export namespace Vulkyrie::RendererTests {
         }
 
         VE_INLINE void EndLabel() {
+        }
+
+        /** @brief Always zeros: counting would be work that a benchmark measures. */
+        [[nodiscard]] VE_INLINE CommandCounts Counts() const noexcept {
+            return {};
         }
     };
 

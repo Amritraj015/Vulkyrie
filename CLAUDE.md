@@ -12,6 +12,7 @@ of them the repo builds `editor`, `examples/sandbox`, `vulky-cli`, `tests` and `
 | Renderer work: phases, status, target design, known bugs | `.claude/plans/renderer-engine-integration/README.md`, then that phase's document |
 | The frame graph | `docs/renderer/frame_graph/frame_graph.md` |
 | The job system | `docs/jobs/job_system.md` |
+| The profiler: measuring your own code, the log's table of times, a timeline | `docs/core/profiler.md` |
 | Writing benchmarks | `benchmarks/README.md` |
 | GCC 16 module bugs and workarounds | "Open risks" in `.claude/plans/cpp-modules-migration-plan.md` |
 
@@ -72,6 +73,9 @@ build/<preset>/tests/tests "[physics]"       # by tag, or by name: "Test case na
 | `VE_RETURN_ON_FAILURE(expr)` | Return early when a `StatusCode` isn't `Successful` |
 | `VFATAL`, `VERROR`, `VWARN`, `VINFO`, `VDEBUG`, `VTRACE` | Logging, `std::format` style. `VE_LOG_LEVEL` decides which are compiled in; the first two always are |
 | `VASSERT`, `VASSERT_EXPR` | Log and trap in Debug builds, nothing in Release |
+| `VE_PROFILE_SCOPE("Physics - Broadphase")` | Measure to the end of the block while the profiler is on. The name must be a string literal |
+| `VE_PROFILE_WAIT("Renderer - Wait")` | The same, for a block that only waits |
+| `VE_PROFILE_END_FRAME()`, `VE_PROFILE_SKIP_FRAME()` | End a frame, or one that wasn't drawn. `Engine` calls them, so an app doesn't |
 
 **Comments:** every public type and method has a `/** @brief ... */` comment, with `@param` and `@returns`, even when the
 name seems clear.

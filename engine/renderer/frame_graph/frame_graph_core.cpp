@@ -73,6 +73,9 @@ namespace Vulkyrie::detail {
             mImportNumber = 1;
         }
 
+        // Clear statistics.
+        mStats = {};
+
         // clear() rather than shrinking: every buffer keeps its capacity, which is what makes the next frame
         // allocation-free.
         mPassNodes.clear();
@@ -391,6 +394,11 @@ namespace Vulkyrie::detail {
         computeReferenceCounts();
         cullUnreferencedPasses();
         buildExecutionOrder();
+
+        const u32 passCount = static_cast<u32>(mPassNodes.size());
+        mStats.PassesDeclared = passCount;
+        mStats.PassesCulled = passCount - static_cast<u32>(GetExecutionOrder().size());
+
         computeResourceLifetimes();
 
         // Aliasing before barriers, not after: a transient that inherits another's bytes needs a discard at its

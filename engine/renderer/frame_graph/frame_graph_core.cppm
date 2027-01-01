@@ -300,6 +300,11 @@ namespace Vulkyrie {
                 return std::span{ mBarriers }.subspan(mFinalBarrierBegin);
             }
 
+            /** @brief Returns how many passes the graph has. All zeros until `Compile`. */
+            [[nodiscard]] VE_INLINE FrameGraphStatistics GetStatistics() const noexcept {
+                return mStats;
+            }
+
             /** @brief Renders the compiled graph as a GraphViz DOT document. */
             [[nodiscard]] std::string ToDot() const;
 
@@ -353,18 +358,18 @@ namespace Vulkyrie {
             /** @brief One transient resource competing for storage in the aliasing plan, and the offset it was given. */
             struct AliasCandidate {
             public:
-                u32 EntryIndex = 0;
-                u64 Size = 0;
-                u64 Alignment = 1;
-                u32 FirstUse = 0;
-                u32 LastUse = 0;
-                u64 Offset = 0;
+                u32 EntryIndex{ 0 };
+                u64 Size{ 0 };
+                u64 Alignment{ 1 };
+                u32 FirstUse{ 0 };
+                u32 LastUse{ 0 };
+                u64 Offset{ 0 };
 
                 /** @brief Which memory types can back this resource. Candidates are packed per distinct mask. */
-                u32 MemoryTypeBits = 0;
+                u32 MemoryTypeBits{ 0 };
 
                 /** @brief Index of the block this candidate was packed into. */
-                u32 BlockIndex = 0;
+                u32 BlockIndex{ 0 };
             };
 
             /** @brief Every pass declared this frame, indexed by `FrameGraphPassID`. */
@@ -434,20 +439,22 @@ namespace Vulkyrie {
 
             FrameGraphAliasingReport mAliasingReport;
 
+            FrameGraphStatistics mStats{};
+
             /** @brief Where the final barriers begin in `mBarriers`. */
-            usize mFinalBarrierBegin = 0;
+            usize mFinalBarrierBegin{ 0 };
 
             /** @brief The number that this frame's imports carry. Its passes have the ones after it. Never 0, which means empty. */
-            u32 mImportNumber = 1;
+            u32 mImportNumber{ 1 };
 
-            bool mCompiled = false;
-            bool mInSetup = false;
+            bool mCompiled{ false };
+            bool mInSetup{ false };
 
             /** @brief Whether the frame before was invalid, so that a mistake repeated every frame is logged once. */
-            bool mWasInvalid = false;
+            bool mWasInvalid{ false };
 
             /** @brief Atomic, and writable through a const graph, because passes that are recorded at the same time report through one. */
-            mutable std::atomic<bool> mIsInvalid = false;
+            mutable std::atomic<bool> mIsInvalid{ false };
         };
 
     } // namespace detail

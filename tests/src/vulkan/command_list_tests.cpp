@@ -69,6 +69,10 @@ namespace {
         return { .ImageViewHandle = reinterpret_cast<VkImageView>(view), .Mips = 1, .Layers = 1 };
     }
 
+    VKAPI_ATTR VkResult VKAPI_CALL beginSuccessfully(VkCommandBuffer, const VkCommandBufferBeginInfo *) {
+        return VK_SUCCESS;
+    }
+
     std::vector<std::pair<VkPipelineBindPoint, VkPipeline>> sBinds;
 
     VKAPI_ATTR void VKAPI_CALL recordBindPipeline(VkCommandBuffer, VkPipelineBindPoint bindPoint, VkPipeline pipeline) {
@@ -291,6 +295,40 @@ TEST_CASE("VulkanCommandList::Draw - passes its counts on in order", "[vulkan][c
     list.Draw(3, 4, 5, 6);
 
     CHECK(sDraws == std::vector<std::array<u32, 4>>{ { 3, 4, 5, 6 } });
+}
+
+TEST_CASE("VulkanCommandList::Counts - counts draws, pipeline binds and barrier batches since Begin", "[vulkan][commandlist]") {
+    const FunctionOverride begin(vkBeginCommandBuffer, &beginSuccessfully);
+    const FunctionOverride bindPipeline(vkCmdBindPipeline, &recordBindPipeline);
+    const FunctionOverride draw(vkCmdDraw, &recordDraw);
+    const FunctionOverride pipelineBarrier(vkCmdPipelineBarrier2, &recordPipelineBarrier);
+
+    VulkanCommandList list;
+    CHECK(list.Counts() == CommandCounts{});
+
+    // One command, however many instances it draws.
+    list.Draw(3, 1000, 0, 0);
+    CHECK(list.Counts() == CommandCounts{ .DrawCalls = 1 });
+
+    list.BindPipeline({});
+    list.BindPipeline({ .IsCompute = true });
+    CHECK(list.Counts() == CommandCounts{ .DrawCalls = 1, .PipelineBinds = 2 });
+
+    list.EmitBarriers({}, {});
+    CHECK(list.Counts() == CommandCounts{ .DrawCalls = 1, .PipelineBinds = 2 });
+
+    list.EmitBarriers(imageBarriers(1), {});
+    list.EmitBarriers({}, bufferBarriers(1));
+    CHECK(list.Counts() == CommandCounts{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 2 });
+
+    // Three calls to the driver, but the GPU waits for all of them in one place.
+    sBarrierCalls.clear();
+    list.EmitBarriers(imageBarriers(65), bufferBarriers(129));
+    CHECK(sBarrierCalls.size() == 3);
+    CHECK(list.Counts() == CommandCounts{ .DrawCalls = 1, .BarrierBatches = 3, .PipelineBinds = 2 });
+
+    list.Begin();
+    CHECK(list.Counts() == CommandCounts{});
 }
 
 TEST_CASE("VulkanCommandList::EmitBarriers - sends up to 64 of each kind per call", "[vulkan][commandlist]") {

@@ -134,6 +134,7 @@ namespace Vulkyrie {
         /** @brief What a command list must do. Only one thread at a time may record into it. */
         template <typename B>
         concept RendererBackendCommandListOps = requires(typename B::CommandList &cl,
+                                                         const typename B::CommandList &ccl,
                                                          std::span<const ImageBarrier<typename B::Image>> ibs,
                                                          std::span<const BufferBarrier<typename B::Buffer>> bbs,
                                                          const RenderingInfo<typename B::Image> &ri,
@@ -156,6 +157,7 @@ namespace Vulkyrie {
             { cl.Draw(vc, ic, fv, fi) } -> std::same_as<void>;   // Vertex and instance count, first vertex and instance. Only while rendering.
             { cl.BeginLabel(ln) } -> std::same_as<void>;         // Groups the commands until `EndLabel` under a name, for tools such as RenderDoc.
             { cl.EndLabel() } -> std::same_as<void>;             // Ends the last label that began in the same list.
+            { ccl.Counts() } -> std::same_as<CommandCounts>;     // How much was recorded since the last `Begin`.
         };
 
         /** @brief What a queue must do. Only the thread that created it may submit. */
