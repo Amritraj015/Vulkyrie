@@ -29,8 +29,9 @@ namespace {
             Frame.BeginFrame(0);
         }
 
-        /** @brief Adds passes that each draw a texture and sample the one before, so every pass has a barrier.
-         * @param count How many passes. */
+        /** @brief Adds passes that each draw into a texture and sample the previous one, so that every pass needs a
+         * barrier.
+         * @param count The number of passes. */
         void AddChain(u32 count) {
             Handle previous;
             Runs = std::vector<std::atomic<u32>>(count);
@@ -57,7 +58,7 @@ namespace {
         }
 
         /** @brief Ends the frame.
-         * @returns The commands of each list, in the order they would be submitted. */
+         * @returns The commands of each list, in the order in which the lists are submitted. */
         [[nodiscard]] std::vector<Commands> EndFrame() {
             Frame.EndFrame();
 
@@ -79,7 +80,7 @@ namespace {
         std::vector<std::atomic<u32>> Runs;
     };
 
-    /** @brief Returns what `Execute` records for a chain of passes: one list. */
+    /** @brief Returns the single list that `Execute` records for a chain of passes. */
     [[nodiscard]] Commands ExecuteChain(u32 passCount) {
         Fixture fixture{ 1 };
         fixture.AddChain(passCount);
@@ -121,7 +122,7 @@ TEST_CASE("FrameGraph - RecordParallel records what Execute records, split into 
 
     const Commands expected = ExecuteChain(passCount);
 
-    // Groups finish in another order each time.
+    // Repeat this, because the groups can finish in a different order each time.
     for (u32 repeat = 0; repeat < 20; ++repeat) {
         Fixture fixture{ groupCount };
         fixture.AddChain(passCount);
@@ -169,7 +170,8 @@ TEST_CASE("FrameGraph - Each pass is timed with its barriers, from the end of th
     for (const Commands &list : lists) {
         REQUIRE(1 == list.size() % 5);
 
-        // When the list starts, which for all but the first is later than the end of the pass before it.
+        // This is the start of the list. For every list except the first, it is later than the end of the previous
+        // pass.
         CHECK(list.front() == std::format("WriteTimestamp({})", timestamp++));
         fixture.Display.TimestampMs.push_back(static_cast<f32>(pass));
 
@@ -190,7 +192,7 @@ TEST_CASE("FrameGraph - Each pass is timed with its barriers, from the end of th
     fixture.Dev.GetPassTimer().BeginSlot(0);
     Profiler::EndFrame();
 
-    // Every pass has the same name, so they share one row.
+    // All passes have the same name, so they share one row.
     REQUIRE(Profiler::Frame().Gpu.Count() == 1);
     REQUIRE(Profiler::Frame().Gpu.Latest() == static_cast<f32>(passCount));
     REQUIRE(GetRow("Pass").Gpu.Latest() == static_cast<f32>(passCount));
@@ -204,7 +206,7 @@ TEST_CASE("FrameGraph - Passes that never reach the GPU aren't timed", "[framegr
     fixture.Display.TimestampMs.assign(64, 1.0F);
 
     SECTION("because the profiler is off, which also creates nothing") {
-        // Forgets what other tests measured.
+        // This deletes the times that other tests measured.
         session.emplace();
         session.reset();
         fixture.AddChain(6);
@@ -271,7 +273,7 @@ TEST_CASE("FrameGraph - The final barriers come after every pass, in the last li
     fixture.AddChain(passCount);
     REQUIRE(fixture.Graph.RecordParallel(fixture.Frame));
 
-    // Without passes, there's still one list for the barriers.
+    // Even without passes, there is one list for the barriers at the end.
     const std::vector<Commands> lists = fixture.EndFrame();
     REQUIRE(lists.size() == std::clamp(passCount, 1U, groupCount));
 
@@ -285,7 +287,7 @@ TEST_CASE("FrameGraph - A single group is recorded on the calling thread", "[fra
         std::thread::id *Recorder = nullptr;
     };
 
-    // One group because the frame allows only one, and because the graph has only one pass.
+    // There is only one group, either because the frame doesn't allow more or because the graph only has one pass.
     const u32 maxGroups = GENERATE(1U, 16U);
     CAPTURE(maxGroups);
 
@@ -307,7 +309,7 @@ TEST_CASE("FrameGraph - A single group is recorded on the calling thread", "[fra
 }
 
 TEST_CASE("FrameGraph - Recording in parallel allocates nothing once warmed up", "[framegraph][record][alloc]") {
-    // Its command list does nothing. The one of `RecordingBackend` allocates text for every command.
+    // The command list of this backend does nothing. The one of `RecordingBackend` allocates text for every command.
     using SilentBackend = RendererTests::MockParallelBackend;
     using SilentTexture = MockPodTextureFor<SilentBackend>;
 
@@ -394,7 +396,8 @@ TEST_CASE("FrameGraph - A pass gets every resource that it declared", "[framegra
     const UserData reader = fixture.Graph.AddPass<UserData>(
         "Reader",
         [&](FrameGraph<RecordingBackend>::Builder &builder, UserData &data) {
-            // Only looks up what `Depth` is, so it doesn't have to declare that.
+            // This pass only looks up the descriptor of `Depth`, so it doesn't have to declare that it uses the
+            // texture.
             data = { .Color = builder.Read(source.Color, SAMPLED), .Depth = source.Depth, .Read = &read, .DepthWidth = &depthWidth, .DepthName = &depthName };
             builder.MarkSideEffect();
         },
@@ -412,7 +415,7 @@ TEST_CASE("FrameGraph - A pass gets every resource that it declared", "[framegra
         },
         [](const UserData &data, FrameGraphPassContext<RecordingBackend> &context) { *data.Written = &context.Resources.Get(data.Color); });
 
-    // The reader's handle is its own, but it names the same version. The writer's names a new one.
+    // The reader gets its own handle for the same version of the resource. The writer gets a handle for a new version.
     REQUIRE(reader.Color == source.Color);
     REQUIRE(reader.Color.DeclaredBy != source.Color.DeclaredBy);
     REQUIRE(writer.Color != source.Color);

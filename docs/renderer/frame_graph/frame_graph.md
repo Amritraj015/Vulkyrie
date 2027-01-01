@@ -180,8 +180,8 @@ The `Load` option says what the image should hold when the pass starts to draw:
 | `LoadOp::Load` | The image keeps what was drawn into it before. If nothing has been drawn into it yet, the graph reports a mistake. |
 | `LoadOp::DontCare` | The image may hold anything. Only use this if the pass draws over every pixel. |
 
-You don't have to say whether the image should be kept after the pass. The graph keeps it if a later pass uses it, or if
-it's imported.
+You don't have to say whether the image should be kept after the pass, which is the store operation in Vulkan. The graph
+keeps the image if a later pass uses it, or if it's imported.
 
 ## Using an image that the graph doesn't own
 
@@ -282,7 +282,7 @@ flowchart LR
 
 ### Step 1: Count the readers
 
-The graph counts how many passes read each resource:
+The graph counts how many passes read each resource. The code calls this number the reference count.
 
 | Resource | Passes that read it | Number |
 | --- | --- | --- |
@@ -320,7 +320,8 @@ The graph doesn't need to sort them. A pass can only read what an earlier pass h
 
 ### Step 4: Find out how long each resource is needed
 
-For each resource, the graph notes the first and the last pass that uses it:
+For each resource, the graph notes the first and the last pass that uses it. This range is the lifetime of the
+resource.
 
 ```
  Position                0         1         2         3         4
@@ -343,9 +344,9 @@ Vulkan doesn't use this step yet, because the engine can't place two different t
 it can, textures are only reused as a whole. If two textures have the same description and are never needed at the same
 time, the graph uses one image for both of them.
 
-On a backend that can share memory, the graph plans one large block of memory for all transient resources. It starts
-with the largest resource and gives each one the lowest free place. A place is free if no resource that is needed at the
-same time already uses it.
+On a backend that supports memory aliasing, different resources can use the same memory at different times. The graph
+then plans one large block of memory for all transient resources. It starts with the largest resource and gives each one
+the lowest free offset. An offset is free if no resource with an overlapping lifetime already uses that memory.
 
 | Resource | Size | Needed at positions | Starts at | Reason |
 | --- | --- | --- | --- | --- |

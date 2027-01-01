@@ -170,12 +170,12 @@ namespace Vulkyrie {
             // Dispatch to the appropriate computation based on number of vertices
             switch (_vertexCount) {
                 case 0:
-                    // Empty simplex - no valid closest point
+                    // An empty simplex has no closest point.
                     _closestPointValid = false;
                     break;
 
                 case 1: {
-                    // Single vertex - it is the closest point by definition
+                    // The only vertex is the closest point.
                     _closestPoint = _vertices[0];
                     _closestSupportPointOnShapeOne = _supportPointsOnShapeOne[0];
                     _closestSupportPointOnShapeTwo = _supportPointsOnShapeTwo[0];
@@ -186,7 +186,7 @@ namespace Vulkyrie {
                     break;
                 }
                 case 2: {
-                    // Line segment - find closest point on segment AB
+                    // Find the closest point on the line segment AB.
                     i32 bitsUsedVertices = 0;
                     f32 t = 0.0f;
 
@@ -208,7 +208,7 @@ namespace Vulkyrie {
                     break;
                 }
                 case 3: {
-                    // Triangle - find closest point on triangle ABC
+                    // Find the closest point on the triangle ABC.
                     i32 bitsUsedVertices = 0;
                     glm::vec3 barycentricCoords;
 
@@ -231,7 +231,7 @@ namespace Vulkyrie {
                     break;
                 }
                 case 4: {
-                    // Tetrahedron - find closest point on tetrahedron ABCD
+                    // Find the closest point on the tetrahedron ABCD.
                     i32 bitsUsedVertices = 0;
                     glm::vec2 barycentricCoordsAB, barycentricCoordsCD;
                     bool isDegenerate = false;
@@ -241,7 +241,7 @@ namespace Vulkyrie {
                         _vertices[0], _vertices[1], _vertices[2], _vertices[3], bitsUsedVertices, barycentricCoordsAB, barycentricCoordsCD, isDegenerate);
 
                     if (isOutside) {
-                        // Origin is outside - use barycentric coordinates from closest face
+                        // The origin is outside, so use the barycentric coordinates on the closest face.
                         _closestSupportPointOnShapeOne =
                             _supportPointsOnShapeOne[0] * barycentricCoordsAB.x + _supportPointsOnShapeOne[1] * barycentricCoordsAB.y +
                             _supportPointsOnShapeOne[2] * barycentricCoordsCD.x + _supportPointsOnShapeOne[3] * barycentricCoordsCD.y;
@@ -262,7 +262,7 @@ namespace Vulkyrie {
                             // Degenerate tetrahedron (all points coplanar)
                             _closestPointValid = false;
                         } else {
-                            // Valid tetrahedron containing origin - closest point is origin itself
+                            // The origin is inside the tetrahedron, so the origin itself is the closest point.
                             setBarycentricCoords(0.0f, 0.0f, 0.0f, 0.0f);
 
                             _closestSupportPointOnShapeOne = glm::vec3(0.0f);
@@ -422,11 +422,10 @@ namespace Vulkyrie {
         barycentricCoordsAB = glm::vec2(0.0f);
         barycentricCoordsCD = glm::vec2(0.0f);
 
-        // Test if the origin is outside each of the four triangular faces
-        // Each test returns:
-        //   1 = origin is outside (on opposite side from the 4th vertex)
-        //   0 = origin is inside (on same side as the 4th vertex)
-        //  -1 = degenerate case (4th vertex is coplanar with the face)
+        // Test for each of the four faces whether the origin is outside of it. The results are:
+        //  1: The origin is outside, on the other side of the face than the fourth vertex.
+        //  0: The origin is inside, on the same side as the fourth vertex.
+        // -1: The tetrahedron is degenerate, because the fourth vertex lies in the plane of the face.
         i32 isOriginOutsideFaceABC = testOriginOutsideOfPlane(a, b, c, d);
         i32 isOriginOutsideFaceACD = testOriginOutsideOfPlane(a, c, d, b);
         i32 isOriginOutsideFaceADB = testOriginOutsideOfPlane(a, d, b, c);
@@ -443,12 +442,12 @@ namespace Vulkyrie {
         // If origin is not outside any face, it must be inside the tetrahedron
         if (isOriginOutsideFaceABC == 0 && isOriginOutsideFaceACD == 0 && isOriginOutsideFaceADB == 0 && isOriginOutsideFaceBDC == 0) {
 
-            // The origin is inside the tetrahedron - it is the closest point
+            // The origin is inside the tetrahedron, so it is the closest point.
             return false; // false = not outside
         }
 
-        // Origin is outside at least one face - find which face is closest
-        // Track the minimum squared distance to any face
+        // The origin is outside of at least one face. Find the face that is closest to it by comparing the squared
+        // distances.
         f32 closestSquareDistance = std::numeric_limits<f32>::max();
         i32 tempUsedVertices;
         glm::vec3 triangleBarycentricCoords;
@@ -558,21 +557,18 @@ namespace Vulkyrie {
     }
 
     i32 VoronoiSimplex::testOriginOutsideOfPlane(const glm::vec3 &a, const glm::vec3 &b, const glm::vec3 &c, const glm::vec3 &d) const {
-        // Compute the (unnormalized) plane normal for triangle (a, b, c) and the
-        // signed distances (dot products) of the origin and point `d` to that plane.
-        // Return values:
-        //  -1  : degenerate case (point `d` lies approximately in the plane of a,b,c)
-        //   1  : origin and `d` are on opposite sides of the plane (origin is "outside")
-        //   0  : origin and `d` are on the same side of the plane
-        // The test uses the sign of the dot products with the triangle normal; if
-        // the signs differ the origin and `d` lie on opposite sides.
+        // Compute the plane of the triangle (a, b, c) and the distances of the origin and of `d` to it. The normal
+        // isn't normalized, so the distances are only correct relative to each other. If they have different signs,
+        // then the origin and `d` are on opposite sides of the plane. The results are:
+        // -1: The tetrahedron is degenerate, because `d` lies almost in the plane.
+        //  1: The origin and `d` are on opposite sides, so the origin is outside.
+        //  0: The origin and `d` are on the same side.
         glm::vec3 normal = glm::cross(b - a, c - a);
         f32 originSignedDistanceToPlane = glm::dot(-a, normal); // signed distance of origin.
         f32 dSignedDistanceToPlane = glm::dot(d - a, normal);   // signed distance of point d.
 
-        // If point `d` lies (approximately) in the plane of (a,b,c) treat this as
-        // a degenerate tetrahedron and return -1. The caller should avoid adding
-        // affinely-dependent points (see `IsAffinelyDependent()`).
+        // `d` lies almost in the plane of (a, b, c), so the tetrahedron has no volume. The caller should avoid this by
+        // not adding such points (see `IsAffinelyDependent()`).
         if (dSignedDistanceToPlane * dSignedDistanceToPlane < VoronoiSimplex::EPSILON * VoronoiSimplex::EPSILON) {
             return -1;
         }
@@ -583,13 +579,11 @@ namespace Vulkyrie {
     i32 VoronoiSimplex::mapTriangleUsedVerticesToTetrahedron(i32 triangleUsedVertices, i32 first, i32 second, i32 third) const {
         VASSERT(triangleUsedVertices <= 7, "Invalid triangle used vertices: must be between 0 and 7 (inclusive).");
 
-        // Map triangle vertex usage bits to tetrahedron vertex usage bits
-        // triangleUsedVertices uses bits 0,1,2 for the three triangle vertices
-        // This function remaps them to the specified tetrahedron vertex indices (first, second, third)
+        // Bits 0, 1 and 2 of triangleUsedVertices stand for the three vertices of the triangle. Move each of them to
+        // the bit of the same vertex in the tetrahedron, which is given by `first`, `second` and `third`.
         //
-        // Example: If triangle uses vertices (0,2) with bits = 5 (binary 101),
-        //          and we map to tetrahedron indices (0,2,3),
-        //          result will have bits set at positions 0 and 2
+        // Example: The triangle uses its vertices 0 and 2, so its bits are 101 (5). With first = 0, second = 2 and
+        // third = 3, the result has the bits 0 and 3 set.
         i32 tetrahedronUsedVertices = (((1 & triangleUsedVertices) != 0) << first) |  // Check bit 0 and shift to 'first' position
                                       (((2 & triangleUsedVertices) != 0) << second) | // Check bit 1 and shift to 'second' position
                                       (((4 & triangleUsedVertices) != 0) << third);   // Check bit 2 and shift to 'third' position

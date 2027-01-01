@@ -28,13 +28,14 @@ using namespace Vulkyrie;
 
 namespace {
 
-    // Not MockBackend: that one cannot record in parallel, so RecordParallel against it is Execute, and
-    // its command list allocates a string per barrier batch - which would make these rows a measurement of the mock
-    // rather than of the graph.
+    // MockBackend isn't suitable here, because these rows would then measure the mock and not the graph. It can't
+    // record in parallel, so RecordParallel would behave like Execute, and its command list allocates a string for each
+    // batch of barriers.
     using Backend = RendererTests::MockParallelBackend;
 
-    /** @brief A resource type with a POD descriptor and no callbacks, so a benchmark measures the graph rather than
-     * the backend. Reports memory requirements, which the aliasing planner uses on a backend that shares memory. */
+    /** @brief A resource type with a simple descriptor and callbacks that do almost nothing, so that a benchmark
+     * measures the graph and not the backend. It reports its memory requirements, which the aliasing plan uses on a
+     * backend that shares memory. */
     struct BenchTexture {
     public:
         struct Descriptor {
@@ -59,15 +60,17 @@ namespace {
 
     using BenchTextureHandle = FrameGraphHandle<BenchTexture>;
 
-    // The planner is only fed by types that satisfy this, and the concept is opt-in: a signature that drifts out
-    // of date silently drops the resource from the plan rather than failing to compile. `Backend` doesn't share memory,
-    // so these rows measure no plan. With `kHasMemoryAliasing` set to true they do.
+    // The aliasing plan only contains types that satisfy this concept. If the signature of the function doesn't match,
+    // nothing fails to compile, and the plan silently leaves the resource out. This assert detects that.
+    //
+    // `Backend` doesn't share memory, so these rows don't contain the cost of the plan. To measure it, set
+    // `kHasMemoryAliasing` to true.
     static_assert(HasMemoryRequirements<BenchTexture, Backend>, "BenchTexture must be able to feed the aliasing planner.");
 
     static_assert(HasAppendBarrier<BenchTexture, Backend>, "BenchTexture must add its barriers, or the execute benchmarks stop measuring them.");
 
-    /** @brief The device and frame a benchmark's graph executes against. Nothing here is measured - the mock
-     * backend does no work - but the graph needs a typed context to run at all. */
+    /** @brief The device and the frame that a graph needs to run. They aren't measured themselves, because this backend
+     * does no work. */
     struct BenchDevice {
     public:
         DeviceCreationInfo Info{
@@ -79,7 +82,7 @@ namespace {
         };
         Device<Backend> Dev{ Info };
 
-        // One command list per worker, so RecordParallel splits the graph over all of them.
+        // One command list per worker, so that RecordParallel divides the graph among all of them.
         FrameContext<Backend> Frame{ Dev.Context(), 0, JobSystem::WorkerCount(), 0 };
         FrameGraphContext<Backend> Context{ Dev, Frame };
 
@@ -89,8 +92,8 @@ namespace {
         }
     };
 
-    /** @brief Pass data for a body doing a fixed amount of busy work. Pass bodies are function pointers, so what
-     * they accumulate into travels here rather than in a capture. */
+    /** @brief The data of a pass that does a fixed amount of work. The body of a pass is a function pointer and can't
+     * capture anything, so the pass data contains the sum that it adds its result to. */
     struct WorkPassData {
     public:
         BenchTextureHandle Output;
@@ -98,26 +101,29 @@ namespace {
         u32 Pass = 0;
     };
 
-    /** @brief Pass data for a body that only marks that it ran. */
+    /** @brief The data of a pass that only shows that it ran. */
     struct SinkPassData {
     public:
         u64 *Sink = nullptr;
     };
 
-    /** @brief Busy-work body, kept out of line so every pass shares one function pointer. */
+    /** @brief The body of a pass that does a fixed amount of work. All passes use this function, so they all have the
+     * same function pointer. */
     void RunBusyWork(const WorkPassData &data, FrameGraphPassContext<Backend> &) {
         *data.Sink += Bench::BusyWork(data.Pass, Bench::TINY_WORK);
     }
 
-    /** @brief Minimal body: proves the pass ran without measuring anything but the dispatch. */
+    /** @brief The smallest possible body. It only shows that the pass ran, so that the benchmark measures what calling
+     * it costs. */
     template <typename TPassData> void BumpSink(const TPassData &data, FrameGraphPassContext<Backend> &) {
         ++*data.Sink;
     }
 
-    /** @brief Passes in the synthetic graph, matching the plan's 40-pass / 60-resource reference shape. */
+    /** @brief How many passes the synthetic graph has. This matches the graph with 40 passes and 60 resources that the
+     * renderer plan uses as its reference. */
     constexpr u32 PASS_COUNT = 40;
 
-    /** @brief How many earlier outputs a pass reads, which is what gives the graph its fan-in. */
+    /** @brief How many earlier textures each pass reads. */
     constexpr u32 READS_PER_PASS = 2;
 
     /** @brief How a pass draws into the texture it creates. */
@@ -128,19 +134,19 @@ namespace {
     /** @brief How a pass samples an earlier pass's texture. */
     constexpr ResourceUsage SAMPLED{ .Stages = PipelineStage::FragmentShader, .Access = AccessFlags::ShaderSampledRead, .Layout = ImageLayout::ShaderReadOnly };
 
-    /** @brief Reserve hints scaled to a graph's size, so every benchmark reaches the allocation-free steady state
-     * the engine runs in rather than measuring the arena and node arrays growing.
-     * @param passCount Passes the graph will hold. */
+    /** @brief Returns a configuration that reserves enough memory for a graph of this size. The engine normally runs in
+     * a state in which the graph doesn't allocate anymore. With this configuration, every benchmark measures that
+     * state, and not how the arena and the arrays grow.
+     * @param passCount How many passes the graph will have. */
     [[nodiscard]] FrameGraphConfig ConfigFor(u32 passCount) {
         return FrameGraphConfig{ .ExpectedPasses = passCount + 8, .ExpectedResources = (passCount + 8) * 2, .InitialArenaBytes = 128 * 1024 };
     }
 
-    /** @brief Declares a synthetic graph: a spine of producers, each reading a couple of earlier outputs, with a
-     * final side-effect pass so nothing upstream is culled. Returns the accumulator the pass bodies feed so a
-     * caller can consume it.
-     * @param graph The graph to populate.
-     * @param sink Accumulator the pass bodies write to, keeping their work from being optimized away.
-     * @param passCount Producer passes to declare, one output texture each.
+    /** @brief Declares a synthetic graph. Each pass creates a texture and reads a few earlier ones. The last pass has a
+     * side effect, so that no pass before it is culled.
+     * @param graph The graph to fill.
+     * @param sink The sum that the pass bodies add their results to, so that the compiler doesn't remove their work.
+     * @param passCount How many passes create a texture.
      * @param writeUsage How each pass uses the texture it creates. Without usages, the graph plans no barriers.
      * @param readUsage How each pass uses the textures it reads. */
     void DeclareSyntheticGraph(
@@ -174,16 +180,18 @@ namespace {
             &BumpSink<SinkPassData>);
     }
 
-    /** @brief Pass data for a body that looks up everything its pass uses, like a real pass that binds it. */
+    /** @brief The data of a pass that looks up every resource that it uses, as a real pass does before it binds them.
+     */
     struct LookupPassData {
     public:
         std::array<BenchTextureHandle, READS_PER_PASS + 1> Textures;
         u64 *Sink = nullptr;
     };
 
-    /** @brief Declares passes that each create a texture, sample earlier ones, and look all of them up while recording.
-     * @param graph The graph to populate.
-     * @param sink Accumulator the pass bodies write to, keeping the lookups from being optimized away. */
+    /** @brief Declares passes that create a texture, sample earlier ones, and look up all of them while recording.
+     * @param graph The graph to fill.
+     * @param sink The sum that the pass bodies add their results to, so that the compiler doesn't remove the lookups.
+     */
     void DeclareLookupGraph(FrameGraph<Backend> &graph, u64 &sink) {
         std::array<BenchTextureHandle, READS_PER_PASS> previous{};
 
@@ -209,11 +217,11 @@ namespace {
         }
     }
 
-    /** @brief Declares a graph where half the passes feed the present chain and half are dead ends, so the cull
-     * worklist actually has work to propagate rather than terminating immediately.
-     * @param graph The graph to populate.
-     * @param sink Accumulator the pass bodies write to.
-     * @param passCount Live passes to declare; the same number of dead ones is declared alongside them. */
+    /** @brief Declares a graph in which only half of the passes affect the result. Culling then has real work to do.
+     * @param graph The graph to fill.
+     * @param sink The sum that the pass bodies add their results to.
+     * @param passCount How many of the passes are needed. The graph gets the same number of passes that nothing uses.
+     */
     void DeclareHalfDeadGraph(FrameGraph<Backend> &graph, u64 &sink, u32 passCount = PASS_COUNT) {
         std::vector<BenchTextureHandle> live;
         live.reserve(passCount);
@@ -251,22 +259,21 @@ namespace {
             &BumpSink<SinkPassData>);
     }
 
-    /** @brief Builds `count` graphs, each declared but left uncompiled, so `Compile` can be timed on its own.
+    /** @brief Creates graphs that are declared but not compiled, so that `Compile` can be measured on its own.
      *
-     * `Compile` cannot be measured by calling it repeatedly against a single declared graph: the `_compiled` guard
-     * turns every call after the first into an early return, so what gets reported is a predicted branch rather
-     * than the six derivation stages. Handing each measured run its own fresh graph is the only way to time the
-     * real work, and declaring the pool here keeps that declaration outside the timed region.
+     * A graph can only be compiled once after it was declared. Any further call returns immediately, so calling
+     * `Compile` in a loop on the same graph would measure nothing. Each measured run therefore needs its own graph, and
+     * this function declares all of them before the measurement starts.
      *
-     * Sized to `Chronometer::runs()`, which Catch2 keeps at a handful for an operation this long, so the pool
-     * stays small.
+     * Create as many graphs as `Chronometer::runs()` returns. Catch2 only does a few runs for an operation that takes
+     * this long, so there are never many graphs.
      *
-     * @param count How many graphs to declare, i.e. the number of measured runs in one sample.
-     * @param passCount Passes each graph will hold, used to size its reserve hints.
-     * @param declare Builder invoked as `declare(graph, sink)` to populate each graph.
-     * @param sink Accumulator the pass bodies write to.
-     * @param device The device the graphs acquire against.
-     * @returns The declared, uncompiled graphs, one per measured run. */
+     * @param count How many graphs to create, which is the number of measured runs in a sample.
+     * @param passCount How many passes each graph will have. This determines how much memory is reserved.
+     * @param declare Called as `declare(graph, sink)` to fill each graph.
+     * @param sink The sum that the pass bodies add their results to.
+     * @param device The device that the graphs use.
+     * @returns One graph for each measured run. */
     template <typename TDeclare>
     [[nodiscard]] std::vector<Scope<FrameGraph<Backend>>> DeclaredGraphPool(u32 count, u32 passCount, TDeclare &&declare, u64 &sink, Device<Backend> &device) {
         std::vector<Scope<FrameGraph<Backend>>> pool;
@@ -281,17 +288,17 @@ namespace {
         return pool;
     }
 
-    /** @brief Times one complete per-frame cycle - declare, compile, reset - which is exactly what the engine pays
-     * each frame for a graph of this size.
-     * @param meter The chronometer for the calling benchmark.
-     * @param passCount Producer passes to declare. */
+    /** @brief Measures a complete cycle of declaring, compiling and resetting a graph of this size. The engine does all
+     * three in each frame.
+     * @param meter The chronometer of the benchmark.
+     * @param passCount How many passes create a texture. */
     void MeasureFullFrameCycle(Catch::Benchmark::Chronometer meter, u32 passCount) {
         BenchDevice device;
         FrameGraph<Backend> graph{ device.Dev, ConfigFor(passCount) };
         u64 sink = 0;
 
-        // A warm-up frame so the arena and every node array reach their high-water mark before anything is timed;
-        // the steady state is the state the engine actually runs in.
+        // Run one frame first, so that the arena and the arrays of the graph are as large as they will ever be. The
+        // engine normally runs in this state.
         DeclareSyntheticGraph(graph, sink, passCount);
         graph.Compile();
         graph.Reset();
@@ -300,7 +307,7 @@ namespace {
             DeclareSyntheticGraph(graph, sink, passCount);
             graph.Compile();
 
-            // Read before the reset: the execution order is empty once the graph has been returned to empty.
+            // Read this before the reset, because resetting also clears the execution order.
             const size_t ordered = graph.GetExecutionOrder().size();
             graph.Reset();
 
@@ -308,9 +315,9 @@ namespace {
         });
     }
 
-    /** @brief Times `Compile` on its own for a graph of this size, each run against its own freshly declared graph.
-     * @param meter The chronometer for the calling benchmark.
-     * @param passCount Producer passes to declare. */
+    /** @brief Measures only `Compile` for a graph of this size. Each run has its own graph.
+     * @param meter The chronometer of the benchmark.
+     * @param passCount How many passes create a texture. */
     void MeasureCompileOnly(Catch::Benchmark::Chronometer meter, u32 passCount) {
         u64 sink = 0;
 
@@ -339,8 +346,8 @@ TEST_CASE("Frame graph construction", "[framegraph]") {
         FrameGraph<Backend> graph{ device.Dev, FrameGraphConfig{ .ExpectedPasses = 64, .ExpectedResources = 128, .InitialArenaBytes = 64 * 1024 } };
         u64 sink = 0;
 
-        // One warm-up frame so the arena and every node array reach their high-water mark; what is measured is the
-        // steady state, which is the state the engine actually runs in.
+        // Run one frame first, so that the arena and the arrays of the graph are as large as they will ever be. The
+        // engine normally runs in this state.
         DeclareSyntheticGraph(graph, sink);
         graph.Compile();
         graph.Reset();
@@ -353,8 +360,8 @@ TEST_CASE("Frame graph construction", "[framegraph]") {
     };
 
     BENCHMARK_ADVANCED("Declare 41 passes into a fresh graph")(Catch::Benchmark::Chronometer meter) {
-        // The cold path, for comparison: every buffer and the arena grow from nothing. The device is built outside
-        // the measured body so only the graph's own growth is timed.
+        // For comparison, this graph starts without any reserved memory, so its arrays and its arena grow while it is
+        // measured. The device is created outside of the measured function, so that it isn't part of the result.
         BenchDevice device;
 
         meter.measure([&device] {
@@ -370,7 +377,7 @@ TEST_CASE("Frame graph compilation", "[framegraph]") {
     BENCHMARK_ADVANCED("Compile 41 passes / 41 resources")(Catch::Benchmark::Chronometer meter) {
         u64 sink = 0;
 
-        // One freshly declared graph per run - see DeclaredGraphPool for why a single graph cannot be reused.
+        // One new graph for each run. DeclaredGraphPool explains why a graph can't be used twice.
         BenchDevice device;
 
         std::vector<Scope<FrameGraph<Backend>>> pool = DeclaredGraphPool(
@@ -457,8 +464,8 @@ TEST_CASE("Frame graph execution", "[framegraph]") {
     };
 
     BENCHMARK_ADVANCED("RecordParallel 41 passes")(Catch::Benchmark::Chronometer meter) {
-        // The pass bodies here are deliberately tiny, so this row mostly reports the fan-out overhead rather than
-        // a speed-up. It is the number to beat once passes record real command buffers.
+        // The pass bodies do very little work here, so this row mostly shows what distributing the passes among the
+        // threads costs, and not how much faster the recording becomes.
         BenchDevice device;
         FrameGraph<Backend> graph{ device.Dev, FrameGraphConfig{ .ExpectedPasses = 64, .ExpectedResources = 128, .InitialArenaBytes = 64 * 1024 } };
         alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> sink{ 0 };
@@ -466,7 +473,8 @@ TEST_CASE("Frame graph execution", "[framegraph]") {
         std::vector<BenchTextureHandle> outputs;
         outputs.reserve(PASS_COUNT);
 
-        // Concurrent bodies accumulate into an atomic, reached through the pass data like every other body.
+        // Several bodies run at the same time, so they add their results to an atomic. They reach it through the pass
+        // data, like all other bodies.
         struct AtomicPassData {
             BenchTextureHandle Output;
             std::atomic<u64> *Sink = nullptr;
@@ -510,7 +518,8 @@ TEST_CASE("Frame graph culling", "[framegraph]") {
     BENCHMARK_ADVANCED("Compile a graph that is half dead")(Catch::Benchmark::Chronometer meter) {
         u64 sink = 0;
 
-        // Twice PASS_COUNT passes are declared, so the graph is sized for the live and dead halves together.
+        // The graph has PASS_COUNT passes that are needed and the same number that aren't, so reserve memory for twice
+        // as many.
         BenchDevice device;
 
         std::vector<Scope<FrameGraph<Backend>>> pool = DeclaredGraphPool(
@@ -526,16 +535,13 @@ TEST_CASE("Frame graph culling", "[framegraph]") {
 }
 
 TEST_CASE("Frame graph scaling", "[framegraph]") {
-    // How the per-frame cost grows across the sizes a scene is actually expected to produce. The two families
-    // answer different questions: "Full frame cycle" is everything a frame pays - declare, compile, reset - and is
-    // the row to watch for regressions, while "Compile only" isolates how much of that is the six derivation
-    // stages.
+    // Shows how the cost grows for the graph sizes that a real scene is expected to have. "Full frame cycle" measures
+    // everything that a frame pays for: declaring, compiling and resetting the graph. Use it to detect regressions.
+    // "Compile only" shows how much of that is compiling.
     //
-    // Compile is the part that grows superlinearly: the transient aliasing plan sweeps the placement list twice
-    // per candidate, so its cost climbs faster than linearly while every other stage does not. That growth is
-    // easier to read at sizes past anything realistic, which is what `[framegraph-large]` is for. A graph whose
-    // resource types do not implement `GetMemoryRequirements` sits out the plan entirely and keeps the whole
-    // compile linear, so that is the first difference to check when these rows disagree with a real frame.
+    // These rows don't contain the cost of the aliasing plan, because `Backend` doesn't share memory. With a plan, the
+    // cost of Compile grows faster than linearly, because each resource is compared with the ones that already have a
+    // place. `[framegraph-large]` shows that more clearly, because its graphs are larger than any real one.
 
     BENCHMARK_ADVANCED("Full frame cycle - 60 passes")(Catch::Benchmark::Chronometer meter) {
         MeasureFullFrameCycle(meter, 60);
@@ -562,12 +568,12 @@ TEST_CASE("Frame graph scaling", "[framegraph]") {
     };
 }
 
-// Hidden behind `[.]`, so neither a bare run nor `[framegraph]` picks it up - only an explicit
-// `benchmarks "[framegraph-large]"` does. These sizes are far past what a scene is expected to produce and cost
-// roughly four times the rest of the frame graph benchmarks put together, which is a poor trade for a run whose
-// question is usually "did anything regress". They exist to show the shape of the growth rather than a number to
-// track: the compile stages climb as roughly n^1.7 here while declare and reset stay linear, so this is where the
-// aliasing plan's quadratic sweeps become the whole cost.
+// The tag `[.]` hides this test case, so it only runs with `benchmarks "[framegraph-large]"`. Its graphs are much
+// larger than any real scene needs, and it takes about four times as long as all other frame graph benchmarks together.
+//
+// It shows how the cost grows with the size of the graph. Don't use its results to detect regressions. Declaring and
+// resetting grow linearly. If the backend shares memory, the cost of Compile grows roughly with n^1.7, because almost
+// all of it is then the aliasing plan.
 TEST_CASE("Frame graph scaling at large graph sizes", "[.][framegraph-large]") {
     BENCHMARK_ADVANCED("Full frame cycle - 200 passes")(Catch::Benchmark::Chronometer meter) {
         MeasureFullFrameCycle(meter, 200);

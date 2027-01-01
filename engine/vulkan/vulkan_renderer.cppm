@@ -4,7 +4,7 @@ import vulkyrie.renderer.renderer;
 import vulkyrie.rhi.device_creation_info;
 import vulkyrie.core.types;
 
-// Private: nothing in these is exported.
+// These modules are private. Nothing in them is exported.
 export import :internal.vulkan_backend;
 export import :internal.vulkan_command_list;
 export import :internal.vulkan_command_pool;
@@ -24,7 +24,7 @@ export namespace Vulkyrie {
 
     /** @brief Creates the Vulkan renderer.
      * @param info The device creation info.
-     * @returns The renderer, with its context not yet initialized.
+     * @returns The renderer. Its context isn't initialized yet.
      */
     [[nodiscard]] Scope<Renderer> CreateVulkanRenderer(const DeviceCreationInfo &info);
 

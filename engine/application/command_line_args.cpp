@@ -27,7 +27,8 @@ namespace Vulkyrie {
 
     StatusCode CommandLineArgs::CheckAllTaken() const {
         for (const std::string_view argument : mArguments) {
-            // `{:?}` escapes control characters. Printed as they are, they could clear the terminal or fake lines in the log.
+            // `{:?}` escapes control characters. Otherwise, an argument could clear the terminal or write fake lines
+            // into the log.
             VERROR("The argument {:?} is unknown, or its value is wrong.", argument);
         }
 

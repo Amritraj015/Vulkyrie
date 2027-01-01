@@ -12,10 +12,11 @@ namespace Vulkyrie {
             return {};
         }
 
-        // The order doesn't matter, and until the history is full its times are the first ones.
+        // The order doesn't matter here. Until the history is full, its times are the first ones in the array.
         const std::span times = std::span{ mTimes }.first(mCount);
 
-        // The fastest of these is what 99 of 100 times are at most. Sorting only them reads the history just once.
+        // 99 of 100 times are at most as long as the fastest of these slow ones. Sorting only the slow ones reads the
+        // history just once.
         std::array<f32, kCapacity / 100 + 1> slowest{};
         const std::span wanted = std::span{ slowest }.first(mCount - (99 * mCount + 99) / 100 + 1);
 

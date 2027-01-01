@@ -55,7 +55,7 @@ namespace Vulkyrie {
             DestroyConvexMeshShape(*_convexMeshShapes.begin());
         }
 
-        // Destroy the heigh-field shapes.
+        // Destroy the height field shapes.
         while (!_heightFieldShapes.empty()) {
             DestroyHeightFieldShape(*_heightFieldShapes.begin());
         }

@@ -14,7 +14,6 @@
 - [Running the Applications](#running-the-applications)
   - [Vulkyrie Editor](#vulkyrie-editor)
   - [Sandbox Application](#sandbox-application)
-  - [Asteroids Application](#asteroids-application)
 
 ## How to build from source
 
@@ -44,7 +43,7 @@ The project supports several CMake options to control what gets built:
 - `VULKYRIE_BUILD_TESTS` - Build tests (default: ON)
 - `VULKYRIE_BUILD_BENCHMARKS` - Build benchmarks (default: OFF; the `all-*` and `benchmarks-*` presets turn it on)
 - `VULKYRIE_EXPORT_COMPILE_COMMANDS` - Export compile_commands.json (default: ON)
-- `VULKYRIE_UNOPTIMIZED_SHADERS` - Compile shaders without optimisation, to step through them (default: OFF)
+- `VULKYRIE_UNOPTIMIZED_SHADERS` - Compile shaders without optimization, so that you can step through them (default: OFF)
 - `VE_LOG_LEVEL` - Most detailed log messages to build in: 1 errors, 2 warnings, 3 info, 4 debug, 5 trace (default: 5 in Debug, otherwise 1)
 - `VE_PROFILING` - Build [the profiler](docs/core/profiler.md) into the engine (default: ON; the Release presets turn it off)
 
@@ -59,13 +58,15 @@ cmake --preset <preset-name>
 cmake --build --preset <preset-name>
 ```
 
-Debug presets have [the profiler](docs/core/profiler.md), and Release presets leave all of it out. To measure a Release build, write `release-profiling` instead of `release` in the name of any preset below, as in `clang-all-release-profiling` or `gcc-all-release-profiling-win`.
+Debug presets include [the profiler](docs/core/profiler.md), and Release presets leave it out completely. To measure a Release build, write `release-profiling` instead of `release` in the name of any preset below, for example `clang-all-release-profiling` or `gcc-all-release-profiling-win`.
+
+To build only [the benchmarks](benchmarks/README.md), write `benchmarks` instead of `tests` in the name of any preset below, for example `clang-benchmarks-release`.
 
 #### System Default Compiler
 
 - Debug presets: `all-debug`, `examples-debug`, `cli-debug`, `tests-debug`
 - Release presets: `all-release`, `examples-release`, `cli-release`, `tests-release`
-- `all-*` presets build the engine, editor, examples, CLI, and tests
+- `all-*` presets build the engine, editor, examples, CLI, tests, and benchmarks
 
 #### GCC
 
@@ -136,16 +137,15 @@ To run on another GPU, or on Mesa's software driver, give part of its name:
 ./sandbox --device=llvmpipe
 ```
 
-To see the names of GPU objects and passes in a tool such as RenderDoc, in a Release build:
+To see the names of GPU objects and passes of a Release build in a tool such as RenderDoc:
 
 ```bash
 ./sandbox --debug-names=on
 ```
 
-They are on in Debug builds, and always on while validation is. Passes only have names if the tool was there when the app started and tells Vulkan that it reads labels, as RenderDoc does.
+Debug builds show these names by default, and every build shows them while validation is on. Passes only have names if the tool is already attached when the app starts, and if it tells Vulkan that it reads labels, as RenderDoc does.
 
-Every app takes these arguments, and stops at any that it doesn't know. To add your own, take them from the `CommandLineArgs` that
-`DescribeApplication` receives.
+Every app accepts these arguments. If you pass an argument that the app doesn't know, it logs an error and exits. To add arguments of your own, take them from the `CommandLineArgs` that `DescribeApplication` receives.
 
 ### Vulkyrie Editor
 
@@ -159,17 +159,15 @@ build/<preset-name>/editor/editor
 build/<preset-name>/examples/sandbox/sandbox
 ```
 
-In [a build with the profiler](docs/core/profiler.md#which-builds-have-it), it shows where the time of a frame goes. Press F3 to start measuring, and again to print how long each part took, on the CPU and on the GPU.
-Press F4 to start recording a timeline, and again to save it as `profile.json` in the working directory; open that in [ui.perfetto.dev](https://ui.perfetto.dev). [docs/core/profiler.md](docs/core/profiler.md) explains both, and how to measure code of your own.
+In [a build with the profiler](docs/core/profiler.md#which-builds-have-it), the sandbox can show how long each part of a frame takes on the CPU and on the GPU:
 
-### Asteroids Application
+- Press F3 to start measuring. Press it again to print the times.
+- Press F4 to start recording a timeline. Press it again to save the timeline as `profile.json` in the working directory. You can open this file in [ui.perfetto.dev](https://ui.perfetto.dev).
 
-```bash
-build/<preset-name>/examples/asteroids/asteroids
-```
+[The profiler's documentation](docs/core/profiler.md) explains both, and shows how to measure your own code.
 
-Examples:
+Examples of complete paths:
 
 - `build/clang-all-debug/examples/sandbox/sandbox`
-- `build/gcc-all-debug-win/examples/asteroids/asteroids.exe`
+- `build/gcc-all-debug-win/examples/sandbox/sandbox.exe`
 - `build/msvc-all-debug/editor/editor.exe`

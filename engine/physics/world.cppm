@@ -1,7 +1,7 @@
-// The physics world and the objects it hands out. Bodies, colliders and joints refer to the world and to each other,
-// and files that forward-declare each other's classes have to share one module, so each is a partition of this one.
-// The code they keep private is here too, and so is `PhysicsContext`, which shares some of it.
-// This file only re-exports them: every partition must be listed here.
+// The physics world and the objects that it creates. Bodies, colliders and joints refer to the world and to each other.
+// Classes that forward-declare each other must be in the same module, so each file here is a partition of this module.
+// The private code of these classes is here too, and so is `PhysicsContext`, which shares some of it.
+// This file only exports the partitions again, and every partition must be listed here.
 export module vulkyrie.physics.world;
 
 export import :body.body;

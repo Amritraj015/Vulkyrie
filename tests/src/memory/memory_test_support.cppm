@@ -10,21 +10,20 @@ import vulkyrie.core.types;
 import vulkyrie.memory.memory_scope;
 import vulkyrie.memory.memory_tag;
 
-// Shared probes for the memory tests. Several build configurations deliberately compile parts of the memory
-// subsystem out, and a test that depends on one of them should skip rather than fail.
+// Helpers for the memory tests. Some configurations deliberately leave out parts of the memory library. A test that
+// needs such a part should be skipped there and not fail.
 export namespace Vulkyrie::MemoryTests {
 
-    /** @brief Reports whether the replaced global `operator new` is actually installed.
+    /** @brief Returns whether the operator new of the engine is installed. Without it, the counters and the table of
+     * all allocations stay empty.
      *
-     * `VE_MEMORY_DISABLE_GLOBAL_NEW` compiles the replacements out so ASan/Valgrind builds do not fight them, and
-     * the linker can in principle drop the translation unit that defines them (which the anchor in `memory_scope.cppm`
-     * exists to prevent). Either way the per-subsystem counters and the deep table stop being populated, so this is
-     * probed at runtime rather than assumed from a macro: it answers "did the mitigation hold" as well as "is the
-     * feature compiled in".
+     * There are two reasons why it could be missing. `VE_MEMORY_DISABLE_GLOBAL_NEW` leaves it out, so that it doesn't
+     * conflict with ASan or Valgrind. The linker could also drop the file that contains it, which the anchor in
+     * `memory_scope.cppm` prevents. This function therefore tries an allocation and doesn't only check the macro.
      *
-     * @returns True if a heap allocation moves the counters. */
+     * @returns True if an allocation changes the counters. */
     [[nodiscard]] inline bool GlobalNewOverrideActive() {
-        // Cached: the answer cannot change within a process, and the probe itself allocates.
+        // The result can't change while the program runs, and checking it allocates memory, so only do that once.
         static const bool active = [] {
             constexpr auto PROBE_TAG = MemoryTag::Untagged;
             constexpr std::size_t PROBE_SIZE = 4096;

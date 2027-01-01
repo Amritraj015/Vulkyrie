@@ -20,24 +20,22 @@ namespace Vulkyrie {
     }
 
     glm::vec3 CapsuleShape::GetLocalInertiaTensor(f32 mass) const {
-        // The inertia tensor for a capsule is computed as a weighted sum of
-        // the inertia of the cylindrical part and the two hemispherical caps.
-        // The formulas below assume the capsule is aligned with the y-axis.
+        // The tensor is the sum of the tensors of the cylinder and of the two hemispheres. The capsule is aligned with
+        // the y-axis, r = _margin is its radius, and h = 2 * _halfHeight is the height of the cylinder.
         //
-        // Let r = _margin (radius), h = height of the cylindrical part (2 * _halfHeight)
+        // The mass is split by volume:
+        //  mass_cylinder   = mass * (3*h) / (4*r + 3*h)
+        //  mass_hemisphere = mass * (2*r) / (4*r + 3*h), for each of the two
         //
-        // The total mass is split between the cylinder and the two hemispheres:
-        //   mass_cylinder = mass * (2*r) / (4*r + 3*h)
-        //   mass_spheres  = mass * (3*h) / (4*r + 3*h)
+        // The tensor of a solid cylinder around its center:
+        //  I_xx = I_zz = (1/12) * m * (3*r^2 + h^2)
+        //  I_yy = (1/2) * m * r^2
         //
-        // The inertia tensor for a solid cylinder (about its center):
-        //   I_cylinder_xx = I_cylinder_zz = (1/12) * m * (3*r^2 + h^2)
-        //   I_cylinder_yy = (1/2) * m * r^2
+        // The tensor of a solid sphere around its center:
+        //  I = (2/5) * m * r^2
         //
-        // The inertia tensor for a solid sphere (about its center):
-        //   I_sphere = (2/5) * m * r^2
-        //
-        // The code below combines these using the parallel axis theorem and appropriate mass ratios.
+        // The hemispheres aren't at the center of the capsule, so the parallel axis theorem adds their distance to it
+        // (sum2).
         const f32 height = _halfHeight + _halfHeight;
         const f32 radiusSquared = _margin * _margin;
         const f32 heightSquared = height * height;
@@ -55,13 +53,11 @@ namespace Vulkyrie {
     }
 
     bool CapsuleShape::ContainsPoint(const glm::vec3 &localPoint) const {
-        // Checks if a point is inside the capsule.
-        // The capsule consists of a cylinder (centered on the y-axis, height 2*_halfHeight, radius _margin)
-        // and two hemispherical end caps (centered at y = +_halfHeight and y = -_halfHeight).
-        //
-        // The point is inside the capsule if it is:
-        //   - inside the infinite cylinder (x^2 + z^2 < r^2, and y between the caps), or
-        //   - inside either hemisphere (distance to cap center < r)
+        // The capsule consists of a cylinder along the y-axis, with the height 2 * _halfHeight and the radius _margin,
+        // and of a hemisphere at each end. A point is inside the capsule if one of these is true:
+        // - It is closer to the y-axis than the radius, and its y is between the two ends of the cylinder.
+        // - It is closer to the center of one of the hemispheres (y = +_halfHeight or y = -_halfHeight) than the
+        //   radius.
         const f32 diffYCenterSphere1 = localPoint.y - _halfHeight; // distance to top cap center
         const f32 diffYCenterSphere2 = localPoint.y + _halfHeight; // distance to bottom cap center
         const f32 xSquare = localPoint.x * localPoint.x;

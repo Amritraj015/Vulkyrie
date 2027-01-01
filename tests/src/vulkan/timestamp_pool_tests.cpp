@@ -37,7 +37,7 @@ using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
 
-    /** @brief A device without a window. Skips the test on a machine that can't have one. */
+    /** @brief A device without a window. Skips the test on a machine that can't create one. */
     class TimestampTestDevice final {
     public:
         TimestampTestDevice() {
@@ -81,7 +81,7 @@ namespace {
         std::optional<VulkanContext> mContext;
     };
 
-    /** @brief Passes timestamps on to the driver, and remembers what each waits for. */
+    /** @brief Passes timestamps on to the driver, and records which stages each one waits for. */
     struct TimestampRecorder final {
         static inline PFN_vkCmdWriteTimestamp2 sDriver{ nullptr };
         static inline std::vector<VkPipelineStageFlags2> sStages{};
@@ -100,7 +100,7 @@ namespace {
         return VK_SUCCESS;
     }
 
-    /** @brief Answers with the squares of 1,000, 1,001 and so on. */
+    /** @brief Returns the squares of 1,000, 1,001 and so on as timestamps. */
     VKAPI_ATTR VkResult VKAPI_CALL readSquares(VkDevice, VkQueryPool, u32 first, u32 count, size_t, void *data, VkDeviceSize, VkQueryResultFlags) {
         for (u64 i = first; i < first + count; ++i) {
             static_cast<u64 *>(data)[i] = (1'000 + i) * (1'000 + i);
@@ -148,7 +148,7 @@ TEST_CASE("TimestampsToMilliseconds - survives the counter starting over", "[vul
     CAPTURE(bits);
     const u64 highest = 64 == bits ? ~u64{ 0 } : (u64{ 1 } << bits) - 1;
 
-    // 400,000 ticks before the counter reaches 0 again, and 600,000 after.
+    // The counter starts again at 0 after 400,000 ticks. Another 600,000 ticks follow.
     CHECK(TimestampsToMilliseconds(highest - 399'999, 600'000, bits, 1.0F) == 1.0F);
     CHECK(TimestampsToMilliseconds(highest, 0, bits, 1'000'000.0F) == 1.0F);
 }
@@ -161,7 +161,7 @@ TEST_CASE("TimestampsToMilliseconds - ignores the bits that don't count", "[vulk
 }
 
 TEST_CASE("VulkanTimestampPool - without a query pool it has no times, and nothing reaches the driver", "[vulkan][timestamps]") {
-    // Without a device, a call to Vulkan would crash.
+    // There is no device, so a call to Vulkan would crash.
     VulkanTimestampPool pool;
     VulkanCommandList list;
     std::array milliseconds{ 7.0F, 8.0F };
@@ -185,7 +185,7 @@ TEST_CASE("VulkanTimestampPool - only a queue with timestamps gets a query pool"
         const bool hasTimestamps = VK_NULL_HANDLE != pool.Handle();
         REQUIRE(hasTimestamps == (0 != device.ValidBits(type)));
 
-        // Nothing has been written, so there is nothing to read either way.
+        // No timestamp was written yet, so reading must fail before and after the reset.
         std::array<f32, 4> milliseconds{};
         REQUIRE_FALSE(pool.Read(milliseconds));
         pool.Reset(4);
@@ -208,7 +208,8 @@ TEST_CASE("VulkanTimestampPool - times what the GPU did, once per reset", "[gpu]
     std::array<f32, 4> milliseconds{};
     const std::span firstTwo = std::span{ milliseconds }.first(2);
 
-    // A pool can be used again after each reset, and validation reports an entry that is written twice without one.
+    // A pool can be used again after each reset. If a timestamp is written twice without a reset, the validation layer
+    // reports an error.
     for (u32 round = 0; round < 3; ++round) {
         CAPTURE(round);
         commandPool->ResetAll();
@@ -233,14 +234,14 @@ TEST_CASE("VulkanTimestampPool - times what the GPU did, once per reset", "[gpu]
         CHECK(milliseconds[1] >= 0.0F);
         CHECK(milliseconds[1] < 1000.0F);
 
-        // The other two were never written.
+        // The other two timestamps were never written.
         REQUIRE_FALSE(pool.Read(milliseconds));
 
         pool.Reset(2);
         REQUIRE_FALSE(pool.Read(firstTwo));
     }
 
-    // Any other stage could write the time before the work of the pass has finished.
+    // With any other stage, the timestamp could be written before the work of the pass has finished.
     REQUIRE(TimestampRecorder::sStages == std::vector<VkPipelineStageFlags2>(6, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT));
 }
 
@@ -267,7 +268,7 @@ TEST_CASE("VulkanTimestampPool - forgets only as many times as it is told to", "
     VulkanQueue &queue = context.GraphicsQueue();
     queue.WaitValue(queue.Submit(lists, {}, {}));
 
-    /** @brief Returns whether the driver has the time with this index. */
+    /** @brief Returns whether the driver has a value for the timestamp with this index. */
     const auto hasTime = [&](u32 index) {
         u64 ticks = 0;
 
@@ -298,7 +299,7 @@ TEST_CASE("VulkanTimestampPool - returns the milliseconds since the first time",
         CHECK(milliseconds[i] == Catch::Approx(expected));
     }
 
-    // It wasn't asked for these.
+    // These weren't requested, so they must not change.
     CHECK(std::ranges::all_of(std::span{ milliseconds }.subspan(5), [](f32 time) { return -1.0F == time; }));
 }
 
@@ -311,7 +312,7 @@ TEST_CASE("VulkanTimestampPool - moves without destroying the query pool twice",
     VulkanTimestampPool moved{ std::move(first) };
     REQUIRE(moved.Handle() == handle);
 
-    // The way `PassTimer` replaces a pool that is too small.
+    // `PassTimer` replaces a pool that is too small in the same way.
     second = std::move(moved);
     REQUIRE(second.Handle() == handle);
 }
@@ -324,7 +325,7 @@ TEST_CASE("VulkanTimestampPool - missing times and errors only mean that there a
     std::array<f32, 2> milliseconds{};
 
     {
-        // Vulkan doesn't allow a count of 0.
+        // Vulkan doesn't allow a count of 0, so this must not call the driver.
         sReads = 0;
         const FunctionOverride read(vkGetQueryPoolResults, &countRead);
         REQUIRE_FALSE(pool.Read({}));
@@ -361,7 +362,7 @@ TEST_CASE("Headless renderer - creates timestamps only while it measures, and re
         if (0 == device.ValidBits(QueueType::Graphics)) SKIP("This GPU's graphics queue has no timestamps.");
     }
 
-    // Without validation: with it on, names are always on.
+    // Two of the cases have no validation, because names are always on with validation.
     const HeadlessOptions options =
         GENERATE(HeadlessOptions{ .Validation = false, .DebugNames = true }, HeadlessOptions{ .Validation = false, .DebugNames = false }, HeadlessOptions{});
     CAPTURE(options.Validation, options.DebugNames);
@@ -382,7 +383,7 @@ TEST_CASE("Headless renderer - creates timestamps only while it measures, and re
 
         const ProfileRow &triangle = GetRow("Triangle");
 
-        // The GPU's times of the last two frames aren't read yet.
+        // The GPU times of the last two frames weren't read yet.
         const FrameTimes &times = Profiler::Frame();
         REQUIRE(triangle.Gpu.Count() == 4);
         REQUIRE(triangle.Cpu.Count() == 5);
@@ -392,7 +393,7 @@ TEST_CASE("Headless renderer - creates timestamps only while it measures, and re
         REQUIRE(triangle.Gpu.Summarize().Average > 0.0F);
         REQUIRE(triangle.Gpu.Summarize().Worst < 1000.0F);
 
-        // With only one pass, the frame takes as long as it does.
+        // The frame only has one pass, so both must take the same time.
         REQUIRE(times.Gpu.Latest() == triangle.Gpu.Latest());
 
         Profiler::SetEnabled(false);

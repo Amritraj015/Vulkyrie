@@ -12,15 +12,17 @@ using namespace Vulkyrie;
 using namespace Vulkyrie::RendererTests;
 using Vulkyrie::Tests::TemporaryDirectory;
 
-// The blobs point into the library, so a copy would point into the original.
+// The shader blobs point into the library. A copied library would contain pointers into the original one, so copying
+// must not compile.
 static_assert(!std::is_copy_constructible_v<ShaderLibrary> && !std::is_copy_assignable_v<ShaderLibrary>);
 
 namespace {
 
-    // An OpenCL stage. Vulkan has no use for it.
+    // This is a stage for OpenCL, which Vulkan doesn't use.
     constexpr u32 kKernel = 6;
 
-    /** @brief Returns whether the entry point's name lies inside the shader's own bytes, which live as long as the library. */
+    /** @brief Returns whether the name of the entry point is stored in the bytes of the shader. These exist as long as
+     * the library does. */
     [[nodiscard]] bool nameIsInBytes(const ShaderBlob &blob) {
         const auto *name = reinterpret_cast<const std::byte *>(blob.EntryPoint);
         const std::byte *begin = blob.Bytes.data();
@@ -28,7 +30,7 @@ namespace {
         return std::greater_equal<>{}(name, begin) && std::less<>{}(name, begin + blob.Bytes.size());
     }
 
-    /** @brief Returns the `SourceHash` of `shader.main` when `shader.spv` holds these bytes. */
+    /** @brief Returns the `SourceHash` of `shader.main` if `shader.spv` contains these bytes. */
     [[nodiscard]] u64 sourceHashOf(std::span<const std::byte> bytes) {
         const TemporaryDirectory directory;
         directory.Write("shader.spv", bytes);
@@ -90,7 +92,7 @@ TEST_CASE("ShaderLibrary::Load - fills in the blob and the key of every entry po
         hashes.insert(shader->Key.SourceHash);
     }
 
-    // The bytes are the same for all three, so only the names tell the hashes apart.
+    // All three have the same bytes, so only their names can make the hashes different.
     CHECK(hashes.size() == 3);
 }
 
@@ -102,11 +104,13 @@ TEST_CASE("ShaderLibrary::Load - recognises every stage", "[renderer][shaderlibr
         { 3, ShaderStage::Geometry },
         { 4, ShaderStage::Fragment },
         { 5, ShaderStage::Compute },
-        { 5267, ShaderStage::Task }, // NVIDIA's own task and mesh stages, then the shared ones.
+        // These are the task and mesh stages of the NVIDIA extension. The common ones follow.
+        { 5267, ShaderStage::Task },
         { 5268, ShaderStage::Mesh },
         { 5364, ShaderStage::Task },
         { 5365, ShaderStage::Mesh },
-        { 5313, ShaderStage::RayTracing }, // Ray generation, intersection, any hit, closest hit, miss and callable.
+        // These are ray generation, intersection, any hit, closest hit, miss and callable.
+        { 5313, ShaderStage::RayTracing },
         { 5314, ShaderStage::RayTracing },
         { 5315, ShaderStage::RayTracing },
         { 5316, ShaderStage::RayTracing },
@@ -154,7 +158,7 @@ TEST_CASE("ShaderLibrary::Load - keeps every blob valid however many files it lo
 
         CHECK(std::ranges::equal(shader->Blob.Bytes, CompiledShader({ { kCompute, "main" } }, i)));
 
-        // Checked before the name is read: anywhere else, it would be memory that the library doesn't keep.
+        // Check this before reading the name. If the name were stored anywhere else, its memory might already be freed.
         REQUIRE(nameIsInBytes(shader->Blob));
         CHECK(std::string_view{ shader->Blob.EntryPoint } == "main");
     }
@@ -179,7 +183,7 @@ TEST_CASE("ShaderLibrary::Load - reads only the .spv files directly in the direc
     std::filesystem::create_directory(directory.Path() / "nested");
     directory.Write(std::filesystem::path{ "nested" } / "other.spv", shader);
 
-    // A directory, despite its name.
+    // This is a directory, even though its name looks like a shader file.
     std::filesystem::create_directory(directory.Path() / "directory.spv");
 
     ShaderLibrary library;
@@ -214,7 +218,8 @@ TEST_CASE("ShaderLibrary::Load - rejects a file that isn't a valid shader", "[re
     std::vector<std::byte> wrongFirstWord = valid;
     wrongFirstWord[0] = std::byte{ 0 };
 
-    // The first instruction follows the 20-byte header, and the upper half of its first word is its length.
+    // The first instruction starts after the header, which has 20 bytes. The upper half of its first word is its
+    // length.
     std::vector<std::byte> emptyInstruction = valid;
     emptyInstruction[22] = std::byte{ 0 };
 
@@ -224,7 +229,7 @@ TEST_CASE("ShaderLibrary::Load - rejects a file that isn't a valid shader", "[re
         StatusCode Expected;
     };
 
-    // A file cut off after its header isn't here: spirv-reflect can crash on one.
+    // This list doesn't contain a file that ends right after its header, because spirv-reflect can crash with one.
     const std::array<BadFile, 7> badFiles{ {
         { "empty", bytes.first(0), StatusCode::FailedToLoadSpirvShaders },
         { "one byte", bytes.first(1), StatusCode::FailedToLoadSpirvShaders },
@@ -256,7 +261,7 @@ TEST_CASE("ShaderLibrary::Load - keeps nothing of a file that isn't a valid shad
     ShaderLibrary library;
     REQUIRE(library.Load(directory.Path()) == StatusCode::FailedToReflectSpirvShader);
 
-    // A library that kept the bad file's bytes would count as loaded and refuse this.
+    // If the library had kept the bytes of the bad file, it would count as loaded, and this call would fail.
     directory.Write("shader.spv", valid);
     CHECK(library.Load(directory.Path()) == StatusCode::Successful);
     CHECK(library.Find("shader.main") != nullptr);
@@ -280,7 +285,7 @@ TEST_CASE("ShaderLibrary::Load - refuses a second call and keeps the first shade
     directory.Write("added.spv", edited);
     CHECK(library.Load(directory.Path()) == StatusCode::ShaderLibraryAlreadyLoaded);
 
-    // The same entry, unchanged, and nothing new beside it.
+    // The library must still contain the same entry, unchanged, and no others.
     REQUIRE(library.Find("shader.main") == shader);
     CHECK(std::ranges::equal(shader->Blob.Bytes, original));
     CHECK(shader->Key.SourceHash == sourceHash);
@@ -375,7 +380,7 @@ TEST_CASE("ShaderLibrary::Find - finds a shader that two files hold", "[renderer
     REQUIRE(original != nullptr);
     REQUIRE(copy != nullptr);
 
-    // The same contents have the same key, so either file will do.
+    // Both files have the same contents and therefore the same key, so the library may return either of them.
     CHECK(original->Key == copy->Key);
 
     const ShaderEntry *found = library.Find(original->Key);

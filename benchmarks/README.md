@@ -1,80 +1,103 @@
 # Vulkyrie benchmarks
 
-Timing harness for the engine, built on [Catch2's microbenchmarking
-support](https://github.com/catchorg/Catch2/blob/devel/docs/benchmarks.md). Separate binary from
-`tests`: a test asks *is this correct*, a benchmark asks *how fast is this*, and only one of those
-belongs on the path of every `ctest` run. Nothing here is registered with CTest.
+The benchmarks measure how fast the parts of the engine are. They use [Catch2's support for
+benchmarks](https://github.com/catchorg/Catch2/blob/devel/docs/benchmarks.md).
 
-## Running
+They are a separate program and not part of `tests`, because they only measure times and can't pass or fail. For the
+same reason they aren't registered with CTest, so `ctest` never runs them.
 
-Benchmarks are opt-in (`VULKYRIE_BUILD_BENCHMARKS`, default `OFF`); the `benchmarks-*` and `all-*`
-presets turn them on.
+## Running the benchmarks
+
+The CMake option `VULKYRIE_BUILD_BENCHMARKS` builds the benchmarks. It is off by default, and the `benchmarks-*` and
+`all-*` presets turn it on.
 
 ```bash
 cmake --preset clang-benchmarks-release
 cmake --build --preset clang-benchmarks-release
-
-build/clang-benchmarks-release/benchmarks/benchmarks              # everything (~70 s)
-build/clang-benchmarks-release/benchmarks/benchmarks "[jobs]"     # one subsystem
-build/clang-benchmarks-release/benchmarks/benchmarks "[scaling]"  # only the worker-count sweeps
-build/clang-benchmarks-release/benchmarks/benchmarks "[vulkan]"   # whole frames on the GPU, see below
-build/clang-benchmarks-release/benchmarks/benchmarks --list-tests
-build/clang-benchmarks-release/benchmarks/benchmarks "[framegraph-large]"  # opt-in, see below
 ```
 
-A few cases are tagged `[.]`, which is Catch2's *hidden* marker: they are skipped by a bare run and
-by a subsystem filter, and only run when their own tag is named explicitly. `[framegraph-large]` is
-one — it compiles graphs of 200 to 600 passes to show how the compile stages grow, and takes ~14 s.
-Reach for it when changing the frame graph's compile stages; leave it out when the question is just
-whether something regressed.
+Run all benchmarks, which takes about 70 seconds:
 
-Hide any new case the same way if it is slow and narrow rather than part of the routine picture, and
-note that what makes a run slow is mostly the *number* of `BENCHMARK` rows, not how fast each one
-is: Catch2 spends a fixed warm-up and clock-estimation budget per row, so a dozen rows measuring a
-20 µs operation still cost seconds.
-
-`[vulkan]` draws frames without a window. It prints the median, the time that 99 of 100 frames stay under,
-and the worst, for the CPU and for the GPU, because the engine's speed target is about the slow frames and
-not the average. It is skipped on a machine without a Vulkan driver.
-
-**To see what measuring costs, build `clang-benchmarks-release-profiling`,** because the other Release
-presets leave the profiler out. There, `[vulkan]` draws every frame with the profiler off and on in turn,
-and `[profiler]` measures the profiler itself.
-
-**Always measure a Release build.** A Debug number describes the unoptimized build, not the design,
-and the sweeps take minutes instead of seconds. `all-debug` builds this target only so it cannot rot.
-The exceptions are `[vulkan]` and `[profiler]`: the engine has a speed target for Debug builds too, and
-these show whether a change keeps it.
-
-Useful Catch2 flags: `--benchmark-samples N` (default 100 — lower it while iterating),
-`--benchmark-warmup-time MS`, and `--reporter xml` for machine-readable output. Engine log lines are
-interleaved with the results on purpose — a benchmark quietly hitting a slow path (an exhausted
-pool, a failed core pin) is worse than no benchmark — so pipe through `grep -v INFO` if they are in
-the way.
-
-## Layout
-
-```
-benchmarks/src/
-  support/                    scaffolding shared by every benchmark, whatever it measures
-    benchmark_support.cppm      BusyWork, JobSystemScope, ScalingWorkerCounts, WorkerLabel
-    benchmark_listener.cpp      brings engine subsystems up once per run
-  jobs/                       mirrors the engine's module layout, same as tests/src/
+```bash
+build/clang-benchmarks-release/benchmarks/benchmarks
 ```
 
-Sources are globbed (`CONFIGURE_DEPENDS`), so a new file is picked up without touching CMake.
+To run only some of them, pass a tag:
 
-## Adding benchmarks for another subsystem
+| Argument | What it runs |
+|---|---|
+| `"[jobs]"` | The benchmarks of one subsystem. Others are `[physics]`, `[framegraph]` and `[vulkan]` |
+| `"[scaling]"` | The benchmarks that compare different numbers of worker threads |
+| `"[framegraph-large]"` | Frame graphs with 200 to 600 passes. This takes about 14 seconds |
+| `--list-tests` | Nothing. It lists all benchmarks with their tags, except the hidden ones |
 
-1. Create `benchmarks/src/<module>/<thing>_benchmarks.cpp`, mirroring the engine's layout — e.g.
-   `benchmarks/src/physics/collision/dynamic_aabb_tree_benchmarks.cpp`.
-2. Include `<catch2/benchmark/catch_benchmark.hpp>` and `<catch2/catch_test_macros.hpp>`, then
-   `import benchmarks.support.benchmark_support;` and the engine modules the benchmark uses.
-   Third-party includes go before every `import`.
-3. Tag the `TEST_CASE` with the subsystem (`"[physics]"`) so it can be run on its own, and add
-   `[scaling]` to worker-count sweeps.
-4. If the subsystem needs its own one-time setup, add it to `benchmark_listener.cpp` rather than to
-   individual benchmarks — everything measured should start from the engine's normal running state.
+These options of Catch2 are useful as well:
+
+- `--benchmark-samples N` sets how many samples are taken. The default is 100. Lower it to get results faster while you
+  are still changing the code.
+- `--benchmark-warmup-time MS` sets how long each benchmark warms up.
+- `--reporter xml` writes the results in a format that other programs can read.
+
+The engine's log messages appear between the results. This is intended: a warning can tell you that a benchmark measured
+a slow path, for example because a pool was exhausted or because a thread couldn't be pinned to its core. To hide the
+harmless messages, add `| grep -v INFO` to the command.
+
+### Measure Release builds
+
+Always measure a Release build. The results of a Debug build describe unoptimized code and say little about the design,
+and the benchmarks with the `[scaling]` tag take minutes instead of seconds. The `all-debug` presets only build the
+benchmarks so that we notice when they don't compile anymore.
+
+`[vulkan]` and `[profiler]` are the exceptions. The engine has a speed target for Debug builds too, and these benchmarks
+show whether a change still meets it.
+
+### Whole frames
+
+The benchmarks with the `[vulkan]` tag draw frames without a window. For the CPU and for the GPU, they print the median
+time of a frame, the time that 99 of 100 frames stay below, and the time of the slowest frame. The engine's speed target
+is about the slow frames, and an average would hide them. On a machine without a Vulkan driver, these benchmarks are
+skipped.
+
+### The cost of the profiler
+
+To measure what the profiler costs, build `clang-benchmarks-release-profiling`, because the other Release presets leave
+the profiler out. In this build, `[vulkan]` measures rounds of frames, with the profiler off in one round and on in the
+next, and prints the times of both. `[profiler]` measures the functions of the profiler itself.
+
+### Hidden benchmarks
+
+A benchmark with the tag `[.]` is hidden. Catch2 only runs it if you pass its name or one of its other tags, and skips
+it if you run all benchmarks. `[framegraph-large]` is hidden: it shows how the time of each stage of
+`FrameGraph::Compile` grows with the size of the graph. Run it when you change one of these stages. You don't need it to
+find out whether a change made something slower.
+
+Hide a new benchmark in the same way if it is slow and only answers a special question. The time of a run mostly depends
+on the number of `BENCHMARK` blocks and not on how fast each of them is, because Catch2 spends a fixed time on the
+warm-up and on estimating the clock's resolution for every block. A dozen blocks therefore take seconds, even if each of
+them only measures an operation of 20 µs.
+
+## Where the files are
+
+The folders in `benchmarks/src/` have the same structure as the folders of the engine, as in `tests/src/`. The code that
+all benchmarks share is in `benchmarks/src/support/`:
+
+- `benchmark_support.cppm` has `BusyWork`, `JobSystemScope`, `ScalingWorkerCounts` and `WorkerLabel`.
+- `benchmark_listener.cpp` starts the logger and the job system before the first benchmark, and shuts the job system
+  down after the last one.
+
+CMake finds new files by itself, so you don't have to change a `CMakeLists.txt` for them.
+
+## Adding a benchmark
+
+1. Create `benchmarks/src/<module>/<thing>_benchmarks.cpp`, in the same folder as the code has in the engine. An example
+   is `benchmarks/src/physics/collision/broadphase/dynamic_aabb_tree_benchmarks.cpp`.
+2. Include `<catch2/benchmark/catch_benchmark.hpp>` and `<catch2/catch_test_macros.hpp>`. Then import
+   `benchmarks.support.benchmark_support` and the engine modules that the benchmark uses. All includes must come before
+   the first `import`.
+3. Give the `TEST_CASE` the tag of its subsystem, such as `[physics]`, so that it can be run on its own. Add `[scaling]`
+   if it compares different numbers of worker threads.
+4. If the benchmark needs another part of the engine to be initialized, do that in `benchmark_listener.cpp` and not in
+   the benchmark. All benchmarks should measure the engine in its normal running state.
 
 ```cpp
 #include <catch2/benchmark/catch_benchmark.hpp>
@@ -86,12 +109,12 @@ using namespace Vulkyrie;
 
 TEST_CASE("Broadphase insertion", "[physics]") {
     BENCHMARK("Insert 1000 proxies") {
-        // Return something derived from the work: a body whose result is discarded can be
-        // optimized away entirely, and the benchmark will happily report the time to do nothing.
+        // Return a value that depends on the work. Otherwise the compiler may remove all of it, and the benchmark
+        // measures nothing.
         return DoTheWork();
     };
 
-    // Setup that must not be timed goes outside meter.measure().
+    // Everything outside of meter.measure() isn't measured.
     BENCHMARK_ADVANCED("Query a populated tree")(Catch::Benchmark::Chronometer meter) {
         auto tree = BuildTree();
         meter.measure([&tree] { return tree.Query(...); });
@@ -99,27 +122,40 @@ TEST_CASE("Broadphase insertion", "[physics]") {
 }
 ```
 
-## Writing benchmarks that mean something
+## How to get results that you can trust
 
-- **Consume the result.** Return it from the benchmark body, or the optimizer deletes the work.
-  `Bench::BusyWork` exists for this: its rounds are serially dependent, so nothing vectorizes or
-  folds away, and it returns a value you can feed back.
-- **Compare against a baseline in the same file.** A number in isolation is noise; `687 us serial
-  vs 63 us at 15 workers` is a result. The `[scaling]` cases always include a `synchronous` row.
-- **Keep setup out of the measured region** with `BENCHMARK_ADVANCED` + `Chronometer::measure`.
-- **Align a variable that several threads change:** `alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> sink{ 0 };`.
-  Otherwise the row also measures what lies next to it on the stack, and that depends on the length of the
-  program's path: `Run + Wait, 1024 empty jobs` took 191 to 259 µs for the same program. Even with it, rows that use
-  many threads differ by up to 8%, so give two programs paths of the same length before comparing them.
-- **Never measure an idempotent operation by repeating it.** Anything that latches —
-  `FrameGraph::Compile` guarding on `_compiled`, a cache that fills on first use — does the work once
-  and early-returns on every later call, so the mean reported is a predicted branch. This is silent:
-  the benchmark looks healthy and reads several orders of magnitude too fast. Give each run its own
-  fresh state instead, via the indexed overload `meter.measure([&](int run) { ... })` over a pool of
-  objects prepared outside the timed region — see `DeclaredGraphPool` in the frame graph benchmarks.
-- **Stay inside the pools.** The default job pool is 8192 slots; a benchmark that exhausts it
-  measures the exhaustion-recovery path instead of the thing under test. Use `Bench::JobSystemScope`
-  with an explicit `JobSystemConfig` if a benchmark genuinely needs bigger pools.
-- **Reconfigure through `Bench::JobSystemScope`**, never by calling `JobSystem::Shutdown` directly:
-  it restores the run listener's configuration on the way out, so a throwing benchmark cannot leave
-  every later one measuring the wrong pool.
+**Use the result of the work.** Return it from the benchmark, or the compiler may remove the work. If you only need some
+work that takes time, use `Bench::BusyWork`. Each of its rounds needs the result of the previous one, so the compiler
+can't vectorize or shorten it.
+
+**Compare with a second benchmark in the same file.** A single number says little, but "687 µs in a serial loop and 63
+µs with 15 workers" is a result. The benchmarks with the `[scaling]` tag always include a row called `synchronous`,
+which has no worker threads.
+
+**Don't measure the setup.** Use `BENCHMARK_ADVANCED`, and put only the code that you want to measure into
+`meter.measure()`.
+
+**Don't repeat an operation that only does its work once.** `FrameGraph::Compile` is an example: it returns immediately
+if the graph is already compiled. A cache that is filled on first use is another one. If a benchmark calls such an
+operation in a loop, almost all calls do nothing. The result looks normal, but it is much too fast. Prepare a new object
+for every run before the measurement starts, and pick it with the index that `meter.measure([&](int run) { ... })`
+passes. `DeclaredGraphPool` in `frame_graph_benchmarks.cpp` shows how.
+
+**Align a variable that several threads change:**
+
+```cpp
+alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> sink{ 0 };
+```
+
+Without this, the result also depends on what is next to the variable on the stack, and that changes with the length of
+the program's path. `Run + Wait, 1024 empty jobs` took between 191 and 259 µs in the same program for this reason. Even
+with the alignment, benchmarks that use many threads differ by up to 8%. Before you compare two builds of the program,
+put them into folders whose paths have the same length.
+
+**Don't exhaust the pools of the job system.** By default, it has room for 8192 jobs. A benchmark that needs more
+measures how the job system handles a full pool, and not the code that you want to measure. If you need larger pools,
+pass a `JobSystemConfig` to `Bench::JobSystemScope`.
+
+**Change the job system only through `Bench::JobSystemScope`.** Never call `JobSystem::Shutdown` yourself. The scope
+restores the normal configuration at its end, even if the benchmark throws. Otherwise, all later benchmarks would run
+with the wrong configuration.

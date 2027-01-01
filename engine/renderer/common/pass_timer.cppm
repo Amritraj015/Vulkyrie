@@ -17,32 +17,34 @@ import vulkyrie.rhi.rhi_types;
 
 export namespace Vulkyrie {
 
-    /** @brief Tells `Profiler` how long each pass of the frame graph takes, on the CPU and on the GPU, while that is on.
+    /** @brief Measures how long each pass of the frame graph takes on the CPU and on the GPU, and reports that to
+     * `Profiler` while it is on.
      *
-     * A pass lasts from the end of the one before it to its own end, so it needs only one GPU timestamp. The GPU's times arrive some frames
-     * later: `BeginSlot` reads what the slot's last frame measured, so it never waits.
+     * A pass lasts from the end of the previous pass to its own end, so each pass only needs one GPU timestamp. The
+     * GPU's times arrive some frames later. `BeginSlot` reads the times of the last frame that used the slot, which the
+     * GPU has already finished, so it never waits.
      * @tparam B The renderer backend. */
     template <RendererBackend B> class PassTimer final {
-        /** @brief One pass, until the GPU's times arrive. */
+        /** @brief What is known about a pass until the GPU's times arrive. */
         struct Pass final {
-            /** @brief Where `Profiler` adds its times. */
+            /** @brief The row of `Profiler` that the times of this pass go to. */
             u32 Row{ 0 };
 
-            /** @brief The timestamp that is written when it ends. The one before it is when it started. */
+            /** @brief The index of the timestamp at the end of the pass. The timestamp before it marks the start. */
             u32 Timestamp{ 0 };
         };
 
     public:
-        /** @brief Measures the passes of one command list, in order. */
+        /** @brief Measures the passes of one command list in order. */
         class List final {
         public:
             VE_DELETE_MOVE_AND_COPY(List);
 
             ~List() = default;
 
-            /** @brief Ends a pass, and with that starts the next one. Call it after everything the pass recorded. */
+            /** @brief Ends a pass and starts the next one. Call this after everything in the pass was recorded. */
             VE_INLINE void EndPass() {
-                // Null while nothing is measured.
+                // This is null if nothing is measured.
                 if (nullptr != pPass) [[unlikely]] {
                     pPass->Timestamp = ++mTimestamp;
                     mCommands.WriteTimestamp(mTimestamps, mTimestamp);
@@ -55,10 +57,10 @@ export namespace Vulkyrie {
             friend class PassTimer;
 
             /** @brief Starts the first pass.
-             * @param commands The list.
-             * @param timestamps Where the GPU writes its times.
-             * @param firstPass The first pass. Null if nothing is measured.
-             * @param firstTimestamp The timestamp for when it starts. */
+             * @param commands The command list.
+             * @param timestamps The pool that the GPU writes its timestamps to.
+             * @param firstPass The first pass. It is null if nothing is measured.
+             * @param firstTimestamp The index of the timestamp at the start of that pass. */
             VE_INLINE List(typename B::CommandList &commands, const typename B::TimestampPool &timestamps, Pass *firstPass, u32 firstTimestamp)
                 : mCommands(commands)
                 , mTimestamps(timestamps)
@@ -70,24 +72,24 @@ export namespace Vulkyrie {
                 }
             }
 
-            /** @brief The list that the passes are recorded into. */
+            /** @brief The command list that the passes are recorded into. */
             typename B::CommandList &mCommands;
 
-            /** @brief Where the GPU writes its times. */
+            /** @brief The pool that the GPU writes its timestamps to. */
             const typename B::TimestampPool &mTimestamps;
 
-            /** @brief The current pass. Null if nothing is measured. */
+            /** @brief The current pass. It is null if nothing is measured. */
             Pass *pPass;
 
-            /** @brief The last timestamp that was written. */
+            /** @brief The index of the last timestamp that was written. */
             u32 mTimestamp;
 
-            /** @brief When the current pass started, on the CPU. */
+            /** @brief When the CPU started to record the current pass. */
             u64 mTime{ 0 };
         };
 
-        /** @brief Creates nothing yet.
-         * @param context The backend. Must outlive the timer. */
+        /** @brief Creates the timer. The timestamp pools are only created when they are needed.
+         * @param context The backend's context. It must outlive the timer. */
         explicit PassTimer(typename B::Context &context)
             : mContext(context) {
         }
@@ -96,8 +98,9 @@ export namespace Vulkyrie {
 
         ~PassTimer() = default;
 
-        /** @brief Passes on what the GPU took for the slot's last frame, then empties the slot for a new one. The GPU must be finished with it.
-         * @param slot The new frame's slot; `[0, B::kFramesInFlight)`. */
+        /** @brief Reports the GPU times of the last frame that used this slot, and then empties the slot for a new
+         * frame. The GPU must have finished that last frame.
+         * @param slot The slot of the new frame, in `[0, B::kFramesInFlight)`. */
         void BeginSlot(u32 slot) {
             mCurrentSlot = slot;
 
@@ -110,7 +113,7 @@ export namespace Vulkyrie {
 
             const u32 timestampCount = passCount + frame.ListCount;
 
-            // Off since that frame was recorded: nobody wants its times.
+            // The profiler was turned off after that frame was recorded, so its times aren't needed.
             if (Profiler::Enabled()) {
                 const std::span milliseconds = std::span{ mMilliseconds }.first(timestampCount);
 
@@ -128,10 +131,12 @@ export namespace Vulkyrie {
             frame.Timestamps.Reset(timestampCount);
         }
 
-        /** @brief Gets ready to measure the current slot's frame. Call it before recording any pass. Does nothing while the profiler is off.
-         * @param passCount How many passes the frame has.
-         * @param listCount How many lists they are recorded into. Each must get at least one.
-         * @param nameOf Returns the name of a pass by its place in the execution order. */
+        /** @brief Prepares to measure the frame in the current slot. Call this before any pass is recorded. It does
+         * nothing while the profiler is off.
+         * @param passCount The number of passes in the frame.
+         * @param listCount The number of command lists that the passes are recorded into. Each list must contain at
+         * least one pass.
+         * @param nameOf Returns the name of a pass from its position in the execution order. */
         void BeginFrame(u32 passCount, u32 listCount, const std::invocable<u32> auto &nameOf) {
             if (!Profiler::Enabled() || 0 == passCount) {
                 return;
@@ -143,7 +148,8 @@ export namespace Vulkyrie {
             const u32 timestampCount = passCount + listCount;
 
             if (timestampCount > frame.Passes.size()) {
-                // Rounded up, or a graph that grows pass by pass would need a new pool each time.
+                // Round the size up. Otherwise, a graph that grows by one pass at a time would need a new pool every
+                // time.
                 const u32 capacity = std::bit_ceil(timestampCount);
 
                 frame.Timestamps = B::TimestampPool::Create(&mContext, QueueType::Graphics, capacity);
@@ -152,7 +158,8 @@ export namespace Vulkyrie {
                 mGpuTimes.resize(mMilliseconds.size());
             }
 
-            // Here instead of on the threads that record, so that new names always get their rows in the order of the passes.
+            // Do this here and not on the threads that record, so that new names always get their rows in the order of
+            // the passes.
             for (u32 i = 0; i < passCount; ++i) {
                 frame.Passes[i].Row = Profiler::RowOf(nameOf(i));
             }
@@ -162,55 +169,60 @@ export namespace Vulkyrie {
             frame.RecordedAt = Profiler::Now();
         }
 
-        /** @brief Forgets the current slot's frame. Call it if what was recorded will never reach the GPU. */
+        /** @brief Discards the measurement of the frame in the current slot. Call this if the recorded commands will
+         * never be submitted. */
         VE_INLINE void DropFrame() noexcept {
             mFrames[mCurrentSlot].PassCount = 0;
         }
 
-        /** @brief Starts measuring the passes of one list. Several threads may call it at once, each for its own list.
-         * @param commands The list, before anything of its first pass is recorded.
-         * @param list Which of the frame's lists it is.
-         * @param firstPass The first pass's place in the execution order.
-         * @returns What measures them. Call its `EndPass` after each pass. */
+        /** @brief Starts to measure the passes of one command list. Several threads may call this at the same time,
+         * each for its own list.
+         * @param commands The command list, before anything of its first pass was recorded.
+         * @param list The index of the list in the frame.
+         * @param firstPass The position of the list's first pass in the execution order.
+         * @returns The object that measures the passes. Call its `EndPass` after each pass. */
         [[nodiscard]] VE_INLINE List BeginList(typename B::CommandList &commands, u32 list, u32 firstPass) {
             Frame &frame = mFrames[mCurrentSlot];
 
-            // Each list before this one wrote one timestamp more than it has passes.
+            // Each earlier list wrote one more timestamp than it has passes.
             return List{ commands, frame.Timestamps, 0 == frame.PassCount ? nullptr : &frame.Passes[firstPass], firstPass + list };
         }
 
     private:
-        /** @brief The passes of one slot's frame. */
+        /** @brief The passes of the frame in one slot. */
         struct Frame final {
-            /** @brief The GPU's times: for each list one for its start, then one for the end of each of its passes. */
+            /** @brief The pool with the GPU's timestamps. Each list has one for its start, followed by one for the end
+             * of each of its passes. */
             typename B::TimestampPool Timestamps;
 
-            /** @brief As many as `Timestamps` has. Only the first `PassCount` belong to the frame. */
+            /** @brief The passes, with room for as many as `Timestamps` has. Only the first `PassCount` belong to the
+             * frame. */
             std::vector<Pass> Passes;
 
-            /** @brief How many passes are measured. 0 if nothing is. */
+            /** @brief The number of measured passes. It is 0 if nothing is measured. */
             u32 PassCount{ 0 };
 
-            /** @brief How many lists they were recorded into. */
+            /** @brief The number of command lists that the passes were recorded into. */
             u32 ListCount{ 0 };
 
-            /** @brief When the CPU recorded them. */
+            /** @brief When the CPU recorded the passes. */
             u64 RecordedAt{ 0 };
         };
 
-        /** @brief The backend, which creates the timestamps. */
+        /** @brief The backend's context, which creates the timestamp pools. */
         typename B::Context &mContext;
 
-        /** @brief What each slot's frame measured, until the slot comes round again. */
+        /** @brief The measurements of each slot, which are kept until the slot is used again. */
         std::array<Frame, B::kFramesInFlight> mFrames;
 
-        /** @brief The timestamps of the frame being passed on. A member only to keep its memory, like the next one. */
+        /** @brief The timestamps of the frame that is being reported. This and the next one are members so that their
+         * memory is reused. */
         std::vector<f32> mMilliseconds;
 
-        /** @brief What each pass of that frame took. */
+        /** @brief The GPU time of each pass in that frame. */
         std::vector<GpuTime> mGpuTimes;
 
-        /** @brief The slot of the frame being recorded. */
+        /** @brief The slot of the frame that is being recorded. */
         u32 mCurrentSlot{ 0 };
     };
 

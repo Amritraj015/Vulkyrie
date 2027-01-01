@@ -70,15 +70,14 @@ export namespace Vulkyrie {
             return *this;
         }
 
-        // NOT constexpr: casting from const void* is ill-formed during constant
-        // evaluation, so marking it so would be a promise the compiler rejects.
+        // This can't be constexpr, because a cast from const void* isn't allowed in a constant expression.
         HashBuilder &Bytes(const void *data, usize size) noexcept {
             return Bytes(std::span<const std::byte>{ static_cast<const std::byte *>(data), size });
         }
 
-        // Own loop rather than delegating to the void* overload -- that delegation
-        // is what makes String() unusable in a constant expression. Semantics are
-        // identical to Bytes(span): 8 bytes/round, tail word, then length.
+        // This has its own loop instead of calling the void* overload, because that call would make String() unusable
+        // in a constant expression. It must hash exactly like Bytes(span): 8 bytes per round, then the remaining bytes,
+        // then the length.
         constexpr HashBuilder &String(std::string_view value) noexcept {
             const usize size = value.size();
             usize i = 0;

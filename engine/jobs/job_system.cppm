@@ -10,84 +10,88 @@ export import :internal.job_queue;
 
 export namespace Vulkyrie {
 
-    /** @brief Sentinel returned by `JobSystem::CurrentWorkerIndex` on threads the job system does not
-     * own (anything other than the main thread and the worker pool). */
+    /** @brief What `JobSystem::CurrentWorkerIndex` returns on a thread that the job system doesn't own, which is any
+     * thread except the main thread and the workers. */
     inline constexpr u32 INVALID_WORKER_INDEX = ~u32{ 0 };
 
     /** @brief Configuration for `JobSystem::Initialize`. */
     struct JobSystemConfig {
     public:
-        /** @brief Number of worker threads to spawn. 0 => `hardware_concurrency() - 1` (the main
-         * thread participates as worker 0, so total parallelism matches the core count). */
+        /** @brief The number of worker threads to start. 0 means one less than the number of hardware threads. The main
+         * thread also runs jobs, so together they match the hardware. */
         u32 WorkerCount = 0;
 
-        /** @brief Pin worker i to core i for cache locality. Failure is a warning, never fatal. */
+        /** @brief Whether to pin worker i to core i, for better cache locality. If that fails, only a warning is
+         * logged. */
         bool PinToCores = true;
 
-        /** @brief Job pool size; rounded up to a power of two. Must exceed peak in-flight jobs.
-         * Slots held by created-but-unscheduled jobs cannot be reclaimed by the scheduler, so a
-         * builder that creates a whole graph before scheduling any of it must size for the full
-         * graph; exhausting the pool with nothing schedulable is a fatal error, not a wait. */
+        /** @brief The size of the job pool, which is rounded up to a power of two. It must be larger than the highest
+         * number of unfinished jobs at any time.
+         *
+         * Jobs that were created but not scheduled keep their slots. Code that creates a whole graph before it
+         * schedules any of it therefore needs a pool that fits the whole graph. If the pool is exhausted and no job can
+         * run, that is a fatal error. */
         u32 MaxJobs = 8192;
 
-        /** @brief Dependency-edge pool size. Bounds the total fan-out of unfinished jobs; edges of
-         * never-scheduled predecessors are likewise unreclaimable until those jobs run. */
+        /** @brief The size of the pool for dependency edges, which limits how many dependencies between unfinished jobs
+         * can exist at once. The edges of a job that was never scheduled stay in use until it runs. */
         u32 MaxEdges = 8192;
     };
 
-    /** @brief Engine-wide lock-free, work-stealing job system with dependency-graph scheduling.
+    /** @brief The engine's lock-free, work-stealing job system, which schedules jobs by their dependencies.
      *
-     * A static facade with an explicit lifecycle, mirroring `MemorySystem`: `Initialize` in `main`
-     * right after the memory subsystem, `Shutdown` right before its report. Each participating
-     * thread (main + workers) owns a Chase-Lev deque; ready jobs are pushed to the scheduling
-     * thread's own queue and idle workers steal from random victims. Waiting threads assist (run
-     * jobs) instead of blocking, so a job may safely create and wait on other jobs.
+     * All functions are static. Call `Initialize` in `main` right after the memory system starts, and `Shutdown` right
+     * before the memory system prints its report.
      *
-     * Graceful degradation: with zero workers — or on any call made before `Initialize` — jobs
-     * execute inline on the calling thread the moment their dependencies are met, in topological
-     * order. That path is fully synchronous and deterministic, and no code ever spawns threads
-     * without an explicit `Initialize`.
+     * **How it works:** The main thread and each worker own a Chase-Lev deque. A ready job goes into the queue of the
+     * thread that scheduled it, and idle workers steal from random queues. A thread that waits for a job runs other
+     * jobs in the meantime, so a job may safely create other jobs and wait for them.
      *
-     * Foreign threads: a thread the job system does not own (anything other than the main thread
-     * and the workers) has no work queue, so a job it schedules — or that becomes ready during a
-     * completion cascade on it — executes inline on that thread, synchronously, before the
-     * scheduling call returns. A dedicated producer thread (e.g. asset streaming) that submits
-     * work therefore serializes itself; submit from the main thread or from inside jobs to get
-     * parallelism.
+     * **Without workers:** If there are no workers, or if `Initialize` wasn't called yet, a job runs inline on the
+     * calling thread as soon as its dependencies are finished. The jobs then always run in the same topological order.
+     * No thread ever starts without an explicit `Initialize`.
+     *
+     * **Other threads:** A thread that isn't the main thread or a worker has no queue. Every job that it schedules, and
+     * every job that becomes ready through that, runs inline on it before the call returns. A separate thread, such as
+     * one for asset streaming, therefore gets no parallelism from submitting jobs. Submit them from the main thread or
+     * from inside other jobs instead.
      */
     class JobSystem final {
     public:
         JobSystem() = delete;
 
-        /** @brief Allocates the job/edge pools and spawns the worker threads.
-         * @param config Pool sizes, worker count, and affinity policy.
-         * @returns `StatusCode::Successful`, or `JobSystemAlreadyInitialized` if an explicit
-         * instance is already running (an implicit synchronous instance is replaced transparently).
+        /** @brief Allocates the pools for jobs and edges, and starts the worker threads.
+         * @param config The pool sizes, the number of workers, and whether to pin them.
+         * @returns `StatusCode::Successful`, or `JobSystemAlreadyInitialized` if `Initialize` was already called. An
+         * instance that was only created by using the job system early is replaced.
          */
         static StatusCode Initialize(const JobSystemConfig &config = {});
 
-        /** @brief Stops and joins all workers, asserts the pool is drained, and frees the pools. */
+        /** @brief Stops and joins all workers, asserts that no job is left, and frees the pools. */
         static void Shutdown();
 
-        /** @brief Returns true if the job system is initialized (explicitly or implicitly). */
+        /** @brief Returns whether the job system exists, either through `Initialize` or because it was used before
+         * that. */
         [[nodiscard]] static bool IsInitialized();
 
-        /** @brief Returns the number of threads participating in job execution, including the main
-         * thread (i.e. spawned workers + 1). Useful for sizing per-thread scratch space. */
+        /** @brief Returns the number of threads that run jobs, which is the number of workers plus the main thread. Use
+         * it to size scratch memory that each thread needs. */
         [[nodiscard]] static u32 WorkerCount();
 
-        /** @brief Returns the calling thread's worker index: 0 for the main thread, 1..N for pool
-         * workers, `INVALID_WORKER_INDEX` for threads the job system does not own. */
+        /** @brief Returns the index of the calling thread: 0 for the main thread, 1 to N for workers, and
+         * `INVALID_WORKER_INDEX` for any other thread. */
         [[nodiscard]] static u32 CurrentWorkerIndex();
 
-        /** @brief Claims a job slot and stores the callable — created, not yet scheduled. Captures
-         * the calling thread's current memory tag so worker-side allocations attribute correctly.
-         * Never heap-allocates; a too-large capture is a compile error. The callable must not let
-         * an exception escape: on a worker that terminates the process, and on the inline path it
-         * unwinds through the scheduler and leaks the slot.
-         * @tparam TFunc The callable type; invoked as `fn()`.
+        /** @brief Creates a job from a callable, without scheduling it.
+         *
+         * The job remembers the memory tag of the calling thread, so that allocations on a worker count for the right
+         * subsystem. This never allocates heap memory, and a capture that is too large is a compile error.
+         *
+         * The callable must not throw. On a worker, an exception ends the process. Inline, it passes through the
+         * scheduler and the slot is never freed.
+         * @tparam TFunc The callable type, which is called as `fn()`.
          * @param fn The work to run.
-         * @returns A generational handle for `AddDependency`/`Schedule`/`Wait`.
+         * @returns A handle for `AddDependency`, `Schedule` and `Wait`.
          */
         template <typename TFunc> [[nodiscard]] static JobHandle Create(TFunc &&fn) {
             const JobHandle handle = AcquireSlot();
@@ -95,23 +99,22 @@ export namespace Vulkyrie {
             return handle;
         }
 
-        /** @brief Makes `job` wait for `dependsOn`. Must be called after creating `job` and before
-         * scheduling it; `dependsOn` may be in any state (already-finished dependencies are
-         * satisfied immediately).
-         * @param job The successor job (created, not yet scheduled).
-         * @param dependsOn The prerequisite job.
+        /** @brief Makes `job` wait for `dependsOn`. Call it after creating `job` and before scheduling it. `dependsOn`
+         * may be in any state. If it has already finished, there is nothing to wait for.
+         * @param job The job that has to wait. It must be created, but not scheduled yet.
+         * @param dependsOn The job that has to finish first.
          */
         static void AddDependency(JobHandle job, JobHandle dependsOn);
 
-        /** @brief Releases a created job for execution; it runs once all dependencies are met.
+        /** @brief Schedules a job that was created earlier. It runs once all of its dependencies have finished.
          * @param job The job to schedule.
          */
         static void Schedule(JobHandle job);
 
-        /** @brief Creates and immediately schedules a job with no dependencies.
-         * @tparam TFunc The callable type; invoked as `fn()`.
+        /** @brief Creates a job without dependencies and schedules it immediately.
+         * @tparam TFunc The callable type, which is called as `fn()`.
          * @param fn The work to run.
-         * @returns The scheduled job's handle.
+         * @returns The handle of the scheduled job.
          */
         template <typename TFunc> static JobHandle Run(TFunc &&fn) {
             const JobHandle handle = Create(std::forward<TFunc>(fn));
@@ -119,23 +122,23 @@ export namespace Vulkyrie {
             return handle;
         }
 
-        /** @brief Blocks until `job` completes, executing other jobs while waiting (so the calling
-         * thread stays useful and job-waits-on-job never deadlocks).
-         * @param job The job to wait for. Stale/invalid handles return immediately.
+        /** @brief Blocks until `job` has finished. The calling thread runs other jobs while it waits, so a job can wait
+         * for another job without a deadlock.
+         * @param job The job to wait for. An invalid or stale handle returns immediately.
          */
         static void Wait(JobHandle job);
 
-        /** @brief Returns true if `job` has finished (stale/invalid handles count as finished).
-         * @param job The job to query.
+        /** @brief Returns whether `job` has finished. An invalid or stale handle counts as finished.
+         * @param job The job to check.
          */
         [[nodiscard]] static bool IsComplete(JobHandle job);
 
     private:
-        /** @brief Claims and re-initializes a free pool slot (lazily bootstrapping a synchronous,
-         * zero-worker instance if `Initialize` has not run). */
+        /** @brief Claims a free slot and resets it. If `Initialize` wasn't called yet, this creates the instance
+         * without workers first. */
         [[nodiscard]] static JobHandle AcquireSlot();
 
-        /** @brief Resolves a just-claimed handle to its slot for payload emplacement. */
+        /** @brief Returns the slot of a handle that was just claimed, so that the callable can be stored in it. */
         [[nodiscard]] static Job &ResolveClaimedJob(JobHandle handle);
     };
 

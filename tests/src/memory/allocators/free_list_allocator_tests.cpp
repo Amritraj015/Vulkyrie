@@ -31,7 +31,7 @@ TEST_CASE("FreeListAllocator - Allocations are distinct, aligned and non-overlap
     REQUIRE(reinterpret_cast<uintptr_t>(second) % 32 == 0);
     REQUIRE(reinterpret_cast<uintptr_t>(third) % 64 == 0);
 
-    // Writing each region fully must not disturb the others, which is the real test that the blocks are disjoint.
+    // Fill each block completely. If two blocks overlapped, this would change the contents of the other one.
     std::memset(first, 0xAA, 100);
     std::memset(second, 0xBB, 200);
     std::memset(third, 0xCC, 50);
@@ -57,8 +57,8 @@ TEST_CASE("FreeListAllocator - Typed Allocate and Emplace propagate exhaustion",
     allocator.Free(array);
     allocator.Free(value);
 
-    // This allocator is the one that can genuinely fail, so the typed forms must hand back nullptr rather than
-    // constructing into it.
+    // This allocator can run out of memory. The typed functions must then return nullptr, and must not construct an
+    // object there.
     FreeListAllocator tiny{ 64, TAG };
 
     REQUIRE(tiny.AllocateArray<u64>(4096) == nullptr);
@@ -74,7 +74,7 @@ TEST_CASE("FreeListAllocator - Freed space is reused", "[memory][allocator][free
     allocator.Free(block);
     REQUIRE(allocator.AllocationCount() == 0);
 
-    // Same size and alignment, so the block just released is the obvious fit.
+    // The size and the alignment are the same, so the block that was just freed must be used again.
     REQUIRE(allocator.Allocate(256, 16) == block);
 }
 
@@ -92,11 +92,11 @@ TEST_CASE("FreeListAllocator - Adjacent free blocks coalesce", "[memory][allocat
     REQUIRE(b != nullptr);
     REQUIRE(c != nullptr);
 
-    // Free the middle first: it has an allocated neighbour on each side, so nothing can merge yet.
+    // Free the middle block first. Both of its neighbors are still in use, so it can't be merged with anything yet.
     allocator.Free(b);
     const size_t afterMiddle = allocator.LargestFreeBlock();
 
-    // Now free both neighbours. Backward and forward coalescing must fold all three back into the tail.
+    // Now free both neighbors. All three blocks must be merged with the free memory behind them, in both directions.
     allocator.Free(a);
     allocator.Free(c);
 
@@ -104,7 +104,7 @@ TEST_CASE("FreeListAllocator - Adjacent free blocks coalesce", "[memory][allocat
     REQUIRE(allocator.Used() == 0);
     REQUIRE(allocator.LargestFreeBlock() > afterMiddle);
 
-    // The decisive check: without coalescing the region would be three stranded holes and this could not fit.
+    // Without merging, the memory would still be split into three parts, and this allocation couldn't succeed.
     REQUIRE(allocator.LargestFreeBlock() == wholeRegion);
     REQUIRE(allocator.Allocate(wholeRegion, 1) != nullptr);
 }
@@ -120,15 +120,16 @@ TEST_CASE("FreeListAllocator - Fragmentation is visible without coalescing oppor
         blocks.push_back(block);
     }
 
-    // Free every other block, leaving holes separated by live allocations.
+    // Free every second block, so that the free parts are separated by blocks that are still in use.
     for (size_t i = 0; i < blocks.size(); i += 2) {
         allocator.Free(blocks[i]);
     }
 
-    // Plenty of free bytes in total, but none of the holes is large enough on its own - which is exactly the
-    // condition LargestFreeBlock exists to surface.
+    // There is enough free memory in total, but each of the free parts is small. LargestFreeBlock exists to show
+    // exactly this.
     REQUIRE(allocator.LargestFreeBlock() < allocator.Capacity() - allocator.Used());
-    REQUIRE(allocator.Allocate(2048, 16) != nullptr); // The untouched tail can still serve a big request.
+    // The unused memory at the end is still large enough for this.
+    REQUIRE(allocator.Allocate(2048, 16) != nullptr);
 
     for (size_t i = 1; i < blocks.size(); i += 2) {
         allocator.Free(blocks[i]);
@@ -138,7 +139,7 @@ TEST_CASE("FreeListAllocator - Fragmentation is visible without coalescing oppor
 TEST_CASE("FreeListAllocator - A request that cannot fit returns nullptr", "[memory][allocator][freelist]") {
     FreeListAllocator allocator{ 1024, TAG };
 
-    // Fixed reservation by design: growth would mean a second region and defeat the bounded budget.
+    // This allocator deliberately never grows, so that it can't use more memory than it was given.
     REQUIRE(allocator.Allocate(4096, 8) == nullptr);
     REQUIRE(allocator.AllocationCount() == 0);
 
@@ -170,7 +171,7 @@ TEST_CASE("FreeListAllocator - Reset returns the region to one free block", "[me
 TEST_CASE("FreeListAllocator - Zero-sized requests get distinct addresses", "[memory][allocator][freelist]") {
     FreeListAllocator allocator{ 4096, TAG };
 
-    // Matches operator new: a zero-byte allocation is still a unique address.
+    // As with operator new, an allocation of 0 bytes gets its own address.
     void *first = allocator.Allocate(0, 8);
     void *second = allocator.Allocate(0, 8);
 
@@ -185,7 +186,7 @@ TEST_CASE("FreeListAllocator - Churn keeps the region consistent", "[memory][all
     std::vector<void *> live;
     std::set<void *> seen;
 
-    // Interleaved allocate/free with varying sizes, so blocks split, merge and get reused repeatedly.
+    // Allocate and free blocks of different sizes in turn, so that blocks are split, merged and used again many times.
     for (i32 round = 0; round < 200; ++round) {
         const size_t size = 16 + static_cast<size_t>((round * 37) % 400);
 
@@ -207,9 +208,10 @@ TEST_CASE("FreeListAllocator - Churn keeps the region consistent", "[memory][all
 
     REQUIRE(allocator.AllocationCount() == 0);
     REQUIRE(allocator.Used() == 0);
-    REQUIRE(seen.size() > 1); // Addresses were genuinely recycled rather than the region just marching forward.
+    // The allocator must have used some addresses again, and not only moved forward through its memory.
+    REQUIRE(seen.size() > 1);
 
-    // Everything merged back: the region is whole again after all that churn.
+    // After all of that, the free memory must be a single block again.
     REQUIRE(allocator.Allocate(allocator.LargestFreeBlock(), 1) != nullptr);
 }
 

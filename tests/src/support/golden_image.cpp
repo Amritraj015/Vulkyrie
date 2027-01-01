@@ -20,7 +20,7 @@ namespace Vulkyrie::Tests {
         constexpr i32 kLargestDifference = 4;
         constexpr u32 kLargestSide = 256;
 
-        // PNG files are read and written straight from the pixels.
+        // PNG files are written directly from the pixels and read directly into them.
         static_assert(sizeof(Rgba8) == 4);
 
         [[nodiscard]] bool close(u8 a, u8 b) {

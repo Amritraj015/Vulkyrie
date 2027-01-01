@@ -16,14 +16,15 @@ namespace Vulkyrie {
 
 #if VE_MEMORY_DEEP_TRACKING
 
-        /** @brief Shards the deep table so concurrent allocations on different threads rarely contend. A power of
-         * two, because the shard index is a mask of the pointer hash. */
+        /** @brief The number of shards of the table. Threads that allocate at the same time usually use different
+         * shards, so they rarely wait for each other. It must be a power of two, because a mask of the pointer's hash
+         * selects the shard. */
         constexpr std::size_t SHARD_COUNT = 64;
 
         static_assert((SHARD_COUNT & (SHARD_COUNT - 1)) == 0, "SHARD_COUNT must be a power of two for the index mask.");
 
-        /** @brief Spreads pointer values across shards. Allocator-returned addresses are typically aligned and
-         * clustered, so the low bits are nearly constant - mixing before masking is what keeps the shards balanced. */
+        /** @brief Mixes the bits of a pointer, so that the pointers are spread evenly over the shards. Allocators
+         * return aligned addresses that are close together, so the lowest bits are almost always the same. */
         struct PointerHash {
             [[nodiscard]] std::size_t operator()(const void *pointer) const noexcept {
                 auto value = reinterpret_cast<std::uintptr_t>(pointer);
@@ -38,13 +39,13 @@ namespace Vulkyrie {
         template <typename TKey, typename TValue, typename THash>
         using UntrackedMap = std::unordered_map<TKey, TValue, THash, std::equal_to<TKey>, UntrackedAllocator<std::pair<const TKey, TValue>>>;
 
-        /** @brief One stripe of the allocation table. */
+        /** @brief One shard of the table of all allocations. */
         struct RecordShard {
             std::mutex Lock;
             UntrackedMap<const void *, AllocationRecord, PointerHash> Records;
         };
 
-        /** @brief One stripe of the call-site table. */
+        /** @brief One shard of the table of call sites. */
         struct SiteShard {
             std::mutex Lock;
             UntrackedMap<std::uint64_t, AllocationSite, std::hash<std::uint64_t>> Sites;
@@ -58,12 +59,12 @@ namespace Vulkyrie {
 
         static_assert(alignof(DeepTable) <= alignof(std::max_align_t), "DeepTable must not be over-aligned; it is placed into malloc'd storage.");
 
-        /** @brief Guards the tracker against re-entering itself. Nothing in the deep path should allocate through
-         * `operator new` - the containers are untracked and callstack capture has its own guard - but a single
-         * missed path would recurse until the stack ran out, so the invariant is enforced rather than assumed. */
+        /** @brief Set while the tracker runs on this thread. Nothing in the tracker should use `operator new`: its
+         * containers are untracked, and capturing a callstack has its own guard. A single mistake, however, would make
+         * the tracker call itself until the stack overflows. This flag prevents that. */
         thread_local bool tInTracker = false;
 
-        /** @brief RAII form of `tInTracker`. */
+        /** @brief An RAII guard for `tInTracker`. */
         class TrackerReentrancyGuard final {
         public:
             TrackerReentrancyGuard()
@@ -79,7 +80,7 @@ namespace Vulkyrie {
 
             VE_DELETE_MOVE_AND_COPY(TrackerReentrancyGuard);
 
-            /** @brief True when this guard is the outermost one, i.e. the caller may proceed. */
+            /** @brief Returns whether this is the outermost guard. Only then may the caller continue. */
             [[nodiscard]] bool Entered() const {
                 return _entered;
             }
@@ -88,11 +89,11 @@ namespace Vulkyrie {
             bool _entered;
         };
 
-        /** @brief The deep table, deliberately never destroyed.
+        /** @brief The table of all allocations, which is deliberately never destroyed.
          *
-         * Allocations made by other translation units' globals are freed during static destruction, in an order
-         * this file cannot control. A table with a destructor would be gone by then and every late free would
-         * touch freed memory. Leaking one fixed-size structure at exit is the correct trade. */
+         * The globals of other files free their memory during static destruction, in an order that this file can't
+         * control. If the table were destroyed, a late free would access memory that no longer exists. Leaking one
+         * structure of a fixed size at exit is better than that. */
         [[nodiscard]] DeepTable &Table() {
             static auto *table = ::new (std::malloc(sizeof(DeepTable))) DeepTable{};
             return *table;
@@ -168,8 +169,8 @@ namespace Vulkyrie {
 
         DeepTable &table = Table();
 
-        // Captured before taking any lock: the capture routine can be slow, and holding a shard while it runs
-        // would serialize every allocating thread that hashes to the same stripe.
+        // Capture the callstack before taking any lock. Capturing can be slow, and every thread that needs the same
+        // shard would have to wait.
         const Callstack callstack = CaptureCallstack(2);
 
         const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - table.Origin).count();
@@ -229,7 +230,7 @@ namespace Vulkyrie {
 
             const auto it = shard.Records.find(address);
 
-            // Not an error: anything allocated before the table first came up is legitimately absent.
+            // This isn't an error, because memory that was allocated before the table existed isn't in it.
             if (it == shard.Records.end()) {
                 return;
             }
@@ -320,7 +321,8 @@ namespace Vulkyrie {
     }
 
     void MemoryTracker::ReportToLog() {
-        // Guard the whole body so release builds (where VINFO compiles out) don't warn on unused locals.
+        // The whole body is inside this #if, so that Release builds, where VINFO does nothing, don't warn about unused
+        // variables.
 #if VE_LOG_LEVEL >= VULKYRIE_INFO_LEVEL_LOG
         VINFO("================= Memory report (per subsystem) =================");
         VINFO("{:<12}{:>14}{:>14}{:>10}{:>16}{:>16}", "Subsystem", "Current(B)", "Peak(B)", "Live", "TotalAlloc(B)", "TotalFreed(B)");
@@ -336,7 +338,7 @@ namespace Vulkyrie {
                   TotalFreed(tag));
         }
 
-        // Only worth the lines when something actually uses a toolkit allocator.
+        // Only print these lines if one of the engine's allocators is in use.
         bool anyPools = false;
 
         for (std::uint32_t index = 0; index < MemoryTagCount; ++index) {

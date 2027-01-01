@@ -73,8 +73,8 @@ export namespace Vulkyrie {
             Clear();
         }
 
-        /** @brief Detaches and destroys every layer, active or suspended. Layers that wait to be pushed are destroyed without being
-         * attached. */
+        /** @brief Detaches and destroys every layer, whether it is active or suspended. Layers that are still waiting
+         * to be pushed are destroyed without being attached. */
         void Clear() {
             for (auto &layer : _activeLayers) {
                 layer->OnDetached();
@@ -219,8 +219,8 @@ export namespace Vulkyrie {
 
         /** @brief Processes queued operations on the layer stack. */
         VE_INLINE void ProcessQueuedOperations() {
-            // By index, because a layer may queue more operations while it is attached, and those are for this frame too. The list never grows
-            // beyond the room reserved for it, so the reference stays valid.
+            // Loop by index, because a layer may queue more operations while it is being attached, and those must run
+            // in this frame too. The list never grows beyond its reserved capacity, so the reference stays valid.
             for (usize index = 0; index < _layerOperations.size(); ++index) {
                 LayerOperation &operation = _layerOperations[index];
 

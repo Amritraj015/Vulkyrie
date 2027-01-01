@@ -8,7 +8,6 @@ import std;
 import vulkyrie.core.types;
 
 namespace Vulkyrie {
-    // Define the static member variable
     Scope<LogSink> Logger::_logSink = nullptr;
 
     StatusCode Logger::InitializeLogger(LoggerType loggerType) {

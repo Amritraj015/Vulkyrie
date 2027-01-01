@@ -1,177 +1,159 @@
 ---
-# Clang-Tidy configuration for Vulkyrie Game Engine
-# Configured for C++26 with Vulkan and game engine best practices
+# The checks that clang-tidy runs, and the names it expects. `CLAUDE.md` has the project's rules for names.
+#
+# `Checks` has to stay a list. In a text block (`Checks: >`), a comment would become part of the entry after it, and that
+# entry would then do nothing.
 
-Checks: >
-  -*,
+Checks:
+  - '-*'
 
-  # High-value correctness and bug detection
-  bugprone-*,
-  -bugprone-easily-swappable-parameters,
-  -bugprone-exception-escape,
-  -bugprone-assignment-in-if-condition,
+  - 'bugprone-*'
+  - '-bugprone-assignment-in-if-condition'
+  - '-bugprone-easily-swappable-parameters'
+  - '-bugprone-exception-escape'
+  # It reports every `BIT(3)` and every test such as `flags & 0x1`.
+  - '-bugprone-signed-bitwise'
 
-  # Selected CERT checks with good signal/noise ratio
-  cert-dcl58-cpp,
-  cert-err34-c,
-  cert-oop54-cpp,
+  - 'cert-dcl58-cpp'
+  - 'cert-err34-c'
+  - 'cert-oop54-cpp'
 
-  # Static analyzer
-  clang-analyzer-*,
+  - 'clang-analyzer-*'
 
-  # Concurrency
-  concurrency-*,
+  - 'concurrency-*'
 
-  # C++ Core Guidelines
-  cppcoreguidelines-*,
-  -cppcoreguidelines-avoid-magic-numbers,
-  -cppcoreguidelines-avoid-c-arrays,
-  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
-  -cppcoreguidelines-pro-bounds-constant-array-index,
-  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
-  -cppcoreguidelines-pro-type-reinterpret-cast,
-  -cppcoreguidelines-pro-type-const-cast,
-  -cppcoreguidelines-pro-type-union-access,
-  -cppcoreguidelines-macro-usage,
-  -cppcoreguidelines-owning-memory,
-  -cppcoreguidelines-non-private-member-variables-in-classes,
-  -cppcoreguidelines-special-member-functions,
-  -cppcoreguidelines-avoid-non-const-global-variables,
+  - 'cppcoreguidelines-*'
+  - '-cppcoreguidelines-avoid-c-arrays'
+  - '-cppcoreguidelines-avoid-magic-numbers'
+  - '-cppcoreguidelines-avoid-non-const-global-variables'
+  - '-cppcoreguidelines-macro-usage'
+  - '-cppcoreguidelines-non-private-member-variables-in-classes'
+  - '-cppcoreguidelines-owning-memory'
+  - '-cppcoreguidelines-pro-bounds-array-to-pointer-decay'
+  # It asks for `.at()` instead of `[]`, which would check the index of every access in Release builds too.
+  - '-cppcoreguidelines-pro-bounds-avoid-unchecked-container-access'
+  - '-cppcoreguidelines-pro-bounds-constant-array-index'
+  - '-cppcoreguidelines-pro-bounds-pointer-arithmetic'
+  - '-cppcoreguidelines-pro-type-const-cast'
+  - '-cppcoreguidelines-pro-type-reinterpret-cast'
+  - '-cppcoreguidelines-pro-type-union-access'
+  - '-cppcoreguidelines-special-member-functions'
+  # These four report the same lines as `misc-unconventional-assign-operator`, `misc-explicit-constructor`,
+  # `modernize-use-override` and `modernize-use-default-member-init`.
+  - '-cppcoreguidelines-c-copy-assignment-signature'
+  - '-cppcoreguidelines-explicit-constructor'
+  - '-cppcoreguidelines-explicit-virtual-functions'
+  - '-cppcoreguidelines-use-default-member-init'
 
-  # Selected HICPP checks
-  hicpp-exception-baseclass,
-  hicpp-invalid-access-moved,
-  hicpp-move-const-arg,
-  hicpp-use-auto,
+  - 'misc-*'
+  # It looks for an `#include` for every name, and doesn't know that names can come from an `import`.
+  - '-misc-include-cleaner'
+  - '-misc-no-recursion'
+  - '-misc-non-private-member-variables-in-classes'
 
-  # Miscellaneous
-  misc-*,
-  -misc-non-private-member-variables-in-classes,
-  -misc-no-recursion,
+  - 'modernize-*'
+  - '-modernize-avoid-c-arrays'
+  # It reports conversions such as `f32(0.5)`. `cppcoreguidelines-pro-type-cstyle-cast` still finds the unsafe casts.
+  - '-modernize-avoid-c-style-cast'
+  # It reports the tables that have one short row per line, such as the one in `formats.cpp`.
+  - '-modernize-use-designated-initializers'
+  - '-modernize-use-nodiscard'
+  - '-modernize-use-trailing-return-type'
 
-  # Modernization
-  modernize-*,
-  -modernize-use-trailing-return-type,
-  -modernize-avoid-c-arrays,
-  -modernize-use-nodiscard,
+  - 'performance-*'
 
-  # Performance
-  performance-*,
+  - 'portability-*'
+  # The engine's headers use `#pragma once`.
+  - '-portability-avoid-pragma-once'
 
-  # Portability
-  portability-*,
-
-  # Readability
-  readability-*,
-  -readability-braces-around-statements,
-  -readability-else-after-return,
-  -readability-identifier-length,
-  -readability-magic-numbers,
-  -readability-function-cognitive-complexity,
-  -readability-uppercase-literal-suffix,
-  -readability-isolate-declaration,
+  - 'readability-*'
+  - '-readability-braces-around-statements'
+  - '-readability-else-after-return'
+  - '-readability-function-cognitive-complexity'
+  - '-readability-identifier-length'
+  # It reports every `VkBool32`, and every test such as `if (flags & bit)`.
+  - '-readability-implicit-bool-conversion'
+  - '-readability-isolate-declaration'
+  - '-readability-magic-numbers'
+  # It asks for parentheses in `a * b + c`.
+  - '-readability-math-missing-parentheses'
+  # The engine writes `typename B::Image` and `#if defined(VE_DEBUG)`, although shorter forms exist.
+  - '-readability-redundant-typename'
+  - '-readability-use-concise-preprocessor-directives'
+  # clang-format decides about the layout of the code.
+  - '-readability-trailing-comma'
+  - '-readability-uppercase-literal-suffix'
 
 CheckOptions:
-  # Naming conventions
-  - key: readability-identifier-naming.NamespaceCase
-    value: CamelCase
-  - key: readability-identifier-naming.ClassCase
-    value: CamelCase
-  - key: readability-identifier-naming.StructCase
-    value: CamelCase
-  - key: readability-identifier-naming.EnumCase
-    value: CamelCase
-  - key: readability-identifier-naming.EnumConstantCase
-    value: CamelCase
-  - key: readability-identifier-naming.FunctionCase
-    value: CamelCase
-  - key: readability-identifier-naming.MethodCase
-    value: CamelCase
-  - key: readability-identifier-naming.PrivateMethodCase
-    value: camelBack
-  - key: readability-identifier-naming.ParameterCase
-    value: camelBack
-  - key: readability-identifier-naming.LocalVariableCase
-    value: camelBack
-  - key: readability-identifier-naming.PublicMemberCase
-    value: CamelCase
-  - key: readability-identifier-naming.PrivateMemberCase
-    value: camelBack
-  - key: readability-identifier-naming.PrivateMemberPrefix
-    value: '_'
-  - key: readability-identifier-naming.ProtectedMemberCase
-    value: camelBack
-  - key: readability-identifier-naming.ProtectedMemberPrefix
-    value: '_'
-  - key: readability-identifier-naming.ConstantCase
-    value: camelBack
-  - key: readability-identifier-naming.ConstexprVariableCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.GlobalConstantCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.StaticConstantCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.TemplateParameterCase
-    value: CamelCase
-  - key: readability-identifier-naming.TemplateParameterPrefix
-    value: 'T'
-  - key: readability-identifier-naming.TypeAliasCase
-    value: CamelCase
-  - key: readability-identifier-naming.TypedefCase
-    value: CamelCase
-  
-  # Function length and complexity
-  - key: readability-function-size.LineThreshold
-    value: '200'
-  - key: readability-function-size.StatementThreshold
-    value: '400'
-  - key: readability-function-size.BranchThreshold
-    value: '40'
-  - key: readability-function-size.ParameterThreshold
-    value: '10'
-  - key: readability-function-size.NestingThreshold
-    value: '6'
-  
-  # Performance
-  - key: performance-move-const-arg.CheckTriviallyCopyableMove
-    value: 'false'
-  - key: performance-unnecessary-value-param.AllowedTypes
-    value: 'Ref;Scope;std::shared_ptr;std::unique_ptr'
-  
-  # Modernize
-  - key: modernize-use-auto.MinTypeNameLength
-    value: '5'
-  - key: modernize-use-auto.RemoveStars
-    value: 'true'
-  - key: modernize-loop-convert.MinConfidence
-    value: 'reasonable'
-  
-  # Narrowing conversions
-  - key: bugprone-narrowing-conversions.WarnOnIntegerNarrowingConversion
-    value: 'true'
-  - key: bugprone-narrowing-conversions.WarnOnFloatingPointNarrowingConversion
-    value: 'true'
-  - key: bugprone-narrowing-conversions.WarnWithinTemplateInstantiation
-    value: 'true'
+  # Types, and the template parameters that stand for a type. The ignored names are those that the standard library
+  # expects, and short ones such as `u32` and `B`.
+  readability-identifier-naming.NamespaceCase: CamelCase
+  readability-identifier-naming.NamespaceIgnoredRegexp: '^(detail|std)$'
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.StructIgnoredRegexp: '^rebind$'
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.EnumConstantCase: CamelCase
+  readability-identifier-naming.TypeAliasCase: CamelCase
+  readability-identifier-naming.TypeAliasIgnoredRegexp: '^([uif](8|16|32|64)|usize|value_type|difference_type|other)$'
+  readability-identifier-naming.TypedefCase: CamelCase
+  readability-identifier-naming.TypeTemplateParameterCase: CamelCase
+  readability-identifier-naming.TypeTemplateParameterPrefix: T
+  readability-identifier-naming.TypeTemplateParameterIgnoredRegexp: '^[A-Z]$'
+  readability-identifier-naming.ValueTemplateParameterCase: CamelCase
 
-  # Misc
-  - key: misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic
-    value: 'true'
-  
-  # Core Guidelines
-  - key: cppcoreguidelines-explicit-virtual-functions.IgnoreDestructors
-    value: 'true'
-  - key: cppcoreguidelines-avoid-do-while.IgnoreMacros
-    value: 'true'
+  # Methods. The ignored names are those that the standard library calls.
+  readability-identifier-naming.PublicMethodCase: CamelCase
+  readability-identifier-naming.PublicMethodIgnoredRegexp: '^(r?begin|r?end|allocate|deallocate)$'
+  readability-identifier-naming.PrivateMethodCase: camelBack
 
-# Header filter regex - only check project headers
-HeaderFilterRegex: '(engine|editor|examples|tests|runtime|vulky-cli)/.*\.(h|hpp)$'
+  # Members. The names with `_` are being replaced, so they aren't reported. A `p` marks some of the pointers.
+  readability-identifier-naming.PublicMemberCase: CamelCase
+  readability-identifier-naming.PrivateMemberCase: CamelCase
+  readability-identifier-naming.PrivateMemberPrefix: m
+  readability-identifier-naming.PrivateMemberIgnoredRegexp: '^(_[a-z]|p[A-Z]).*$'
+  readability-identifier-naming.ProtectedMemberCase: CamelCase
+  readability-identifier-naming.ProtectedMemberPrefix: m
+  readability-identifier-naming.ProtectedMemberIgnoredRegexp: '^(_[a-z]|p[A-Z]).*$'
 
-# Warnings as errors for CI/CD
+  # Variables and constants. Constants are written `kName`. Names such as `MAX_WORKERS` exist too and aren't reported.
+  readability-identifier-naming.ParameterCase: camelBack
+  readability-identifier-naming.LocalVariableCase: camelBack
+  readability-identifier-naming.ConstexprVariableCase: CamelCase
+  readability-identifier-naming.ConstexprVariablePrefix: k
+  readability-identifier-naming.ConstexprVariableIgnoredRegexp: '^[A-Z][A-Z0-9_]*$'
+
+  # The largest function that isn't reported.
+  readability-function-size.LineThreshold: 200
+  readability-function-size.StatementThreshold: 400
+  readability-function-size.BranchThreshold: 40
+  readability-function-size.ParameterThreshold: 10
+  readability-function-size.NestingThreshold: 6
+
+  # `VASSERT` negates its condition, which would otherwise be reported in every assertion with `&&`.
+  readability-simplify-boolean-expr.SimplifyDeMorgan: false
+
+  performance-move-const-arg.CheckTriviallyCopyableMove: false
+  performance-unnecessary-value-param.AllowedTypes: 'Ref;Scope;std::shared_ptr;std::unique_ptr'
+
+  modernize-use-auto.MinTypeNameLength: 5
+  modernize-use-auto.RemoveStars: true
+  modernize-use-override.IgnoreDestructors: true
+  modernize-loop-convert.MinConfidence: reasonable
+
+  bugprone-narrowing-conversions.WarnOnIntegerNarrowingConversion: true
+  bugprone-narrowing-conversions.WarnOnFloatingPointNarrowingConversion: true
+  bugprone-narrowing-conversions.WarnWithinTemplateInstantiation: true
+
+  cppcoreguidelines-avoid-do-while.IgnoreMacros: true
+
+# The header files whose findings are shown. Findings in the file that is checked are always shown, `.cppm` files included.
+HeaderFilterRegex: '(engine|editor|examples|tests|benchmarks|runtime|vulky-cli)/.*\.(h|hpp)$'
+
+# Findings are warnings and never stop anything.
 WarningsAsErrors: ''
 
-# Use color output
 UseColor: true
 
-# Format style (matches your project)
+# Fixes that clang-tidy applies are formatted with `.clang-format`.
 FormatStyle: file

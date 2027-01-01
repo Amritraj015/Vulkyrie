@@ -27,7 +27,7 @@ namespace {
     constexpr std::array kQueues{ QueueType::Graphics, QueueType::Compute, QueueType::Transfer };
     static_assert(kQueues.size() == static_cast<usize>(QueueType::Count), "Every queue type must be tested.");
 
-    /** @brief A context and one initialised frame over it. */
+    /** @brief A context and one initialized frame that uses it. */
     template <typename B> struct Fixture final {
         explicit Fixture(u32 workerCount)
             : Frame(Context, 0, workerCount, 0) {
@@ -78,7 +78,7 @@ TEST_CASE("FrameContext - an unused list is never reset, begun, ended or returne
     REQUIRE(fixture.Frame.Lists(QueueType::Compute).empty());
     REQUIRE(fixture.Frame.Lists(QueueType::Transfer).empty());
 
-    // Its counts show that the two frames before this one never touched the compute list.
+    // Its counters show that the previous two frames never used the compute list.
     fixture.Frame.BeginFrame(2);
     const MockCommandList &compute = fixture.Frame.AcquireCommandList(0, QueueType::Compute);
     REQUIRE(compute.Begins == 1);
@@ -113,7 +113,8 @@ TEST_CASE("FrameContext - Lists returns the used lists in worker order", "[rende
 
     std::array<std::array<const MockSilentCommandList *, 3>, kQueues.size()> expected{};
     for (usize q = 0; q < kQueues.size(); ++q) {
-        // Asked for out of order: workers 0, 3 and 5 go to places 0, 1 and 2.
+        // The workers ask for their lists in a different order. Workers 0, 3 and 5 must still get the places 0, 1 and
+        // 2.
         for (const u32 worker : { 5U, 0U, 3U }) expected[q][worker / 2] = &fixture.Frame.AcquireCommandList(worker, kQueues[q]);
         REQUIRE(fixture.Frame.Lists(kQueues[q]).empty());
     }
@@ -128,13 +129,13 @@ TEST_CASE("FrameContext - Lists returns the used lists in worker order", "[rende
 TEST_CASE("FrameContext - GetStatistics adds up the lists that this frame used, and no others", "[renderer][framecontext]") {
     Fixture<RecordingBackend> fixture{ 4 };
 
-    const auto record = [&fixture](u32 group, QueueType queue, const CommandCounts &counts) {
+    const auto record = [&fixture](u32 group, QueueType queue, const CommandStatistics &statistics) {
         constexpr std::array<ImageBarrier<MockImage>, 1> barrier{};
         MockCommandList &list = fixture.Frame.AcquireCommandList(group, queue);
 
-        for (u32 i = 0; i < counts.BarrierBatches; ++i) list.EmitBarriers(barrier, {});
-        for (u32 i = 0; i < counts.DrawCalls; ++i) list.Draw(3, 1, 0, 0);
-        for (u32 i = 0; i < counts.PipelineBinds; ++i) list.BindPipeline({});
+        for (u32 i = 0; i < statistics.BarrierBatches; ++i) list.EmitBarriers(barrier, {});
+        for (u32 i = 0; i < statistics.DrawCalls; ++i) list.Draw(3, 1, 0, 0);
+        for (u32 i = 0; i < statistics.PipelineBinds; ++i) list.BindPipeline({});
     };
 
     fixture.Frame.BeginFrame(0);
@@ -142,22 +143,22 @@ TEST_CASE("FrameContext - GetStatistics adds up the lists that this frame used, 
     record(3, QueueType::Graphics, { .DrawCalls = 2, .BarrierBatches = 10, .PipelineBinds = 30 });
     record(1, QueueType::Compute, { .BarrierBatches = 4, .PipelineBinds = 5 });
     record(3, QueueType::Transfer, { .BarrierBatches = 6 });
-    REQUIRE(fixture.Frame.GetStatistics() == CommandCounts{});
+    REQUIRE(fixture.Frame.GetStatistics() == CommandStatistics{});
 
     fixture.Frame.EndFrame();
-    REQUIRE(fixture.Frame.GetStatistics() == CommandCounts{ .DrawCalls = 22, .BarrierBatches = 21, .PipelineBinds = 38 });
+    REQUIRE(fixture.Frame.GetStatistics() == CommandStatistics{ .DrawCalls = 22, .BarrierBatches = 21, .PipelineBinds = 38 });
 
     fixture.Frame.BeginFrame(1);
-    REQUIRE(fixture.Frame.GetStatistics() == CommandCounts{});
+    REQUIRE(fixture.Frame.GetStatistics() == CommandStatistics{});
 
-    // The other three lists still hold what the frame before recorded.
+    // The other three lists still contain the commands of the previous frame, which must not be counted.
     record(0, QueueType::Graphics, { .DrawCalls = 1 });
     fixture.Frame.EndFrame();
-    REQUIRE(fixture.Frame.GetStatistics() == CommandCounts{ .DrawCalls = 1 });
+    REQUIRE(fixture.Frame.GetStatistics() == CommandStatistics{ .DrawCalls = 1 });
 
     fixture.Frame.BeginFrame(2);
     fixture.Frame.EndFrame();
-    REQUIRE(fixture.Frame.GetStatistics() == CommandCounts{});
+    REQUIRE(fixture.Frame.GetStatistics() == CommandStatistics{});
 }
 
 TEST_CASE("FrameContext - every worker can ask for its lists at the same time", "[renderer][framecontext]") {
@@ -198,7 +199,8 @@ TEST_CASE("FrameContext - every worker can ask for its lists at the same time", 
 
 TEST_CASE("FrameContext - still returns a list after the driver fails", "[renderer][framecontext]") {
     const bool failReset = GENERATE(true, false);
-    const u32 failingFrame = GENERATE(0U, 1U, 2U); // 0: the pool has never been reset
+    // 0: The pool has never been reset before.
+    const u32 failingFrame = GENERATE(0U, 1U, 2U);
     Fixture<MockBackend> fixture{ 1 };
 
     const MockCommandList *previous = nullptr;

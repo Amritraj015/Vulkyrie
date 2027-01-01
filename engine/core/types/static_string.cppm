@@ -10,23 +10,25 @@ import std;
 
 export namespace Vulkyrie {
 
-    /** @brief A string reference the compiler has proven points at static storage, so it is safe to store without
-     * copying. Accepts string literals; `std::string`, `const char *` and anything built at runtime are rejected.
-     * There is no escape hatch by design - a name that varies comes from a table of literals. */
+    /** @brief A reference to text that is known at compile time to live in static storage, so it can be stored without
+     * copying it. It accepts string literals. It rejects `std::string`, `const char *` and anything that is built at
+     * runtime, and there is deliberately no way around that. If a name has to vary, take it from a table of literals.
+     */
     class StaticString final {
     public:
         constexpr StaticString() noexcept = default;
 
-        /** @brief Adopts a string literal.
+        /** @brief Refers to a string literal.
          *
-         * `consteval` rather than `constexpr` is what enforces the guarantee: it makes the call itself have to be a
-         * constant expression, so an array whose address is not known until runtime cannot bind. Relaxing it to
-         * `constexpr` silently admits automatic buffers and destroys the type's entire purpose.
+         * The constructor must stay `consteval`. That forces every call to be a constant expression, so an array whose
+         * address is only known at runtime is rejected. With `constexpr`, local arrays would be accepted, and a stored
+         * reference to one would dangle.
          *
-         * @tparam N Array extent, deduced; the trailing NUL is not counted in the size.
-         * @param literal The character array to reference. */
+         * @tparam N The size of the array, which is deduced. The NUL at its end isn't counted in the size of the
+         * string.
+         * @param literal The character array to refer to. */
         template <size_t N>
-        consteval StaticString(const char (&literal)[N]) // NOLINT(google-explicit-constructor)
+        consteval StaticString(const char (&literal)[N]) // NOLINT(misc-explicit-constructor)
             : _data{ literal }
             , _size{ N - 1 } {
             if ('\0' != literal[N - 1]) {
@@ -39,7 +41,7 @@ export namespace Vulkyrie {
             return _data;
         }
 
-        /** @brief Returns the number of characters, excluding any terminator. */
+        /** @brief Returns the number of characters, without the NUL at the end. */
         [[nodiscard]] VE_INLINE constexpr size_t Size() const noexcept {
             return _size;
         }
@@ -55,12 +57,12 @@ export namespace Vulkyrie {
         }
 
         /** @brief Converts to `std::string_view` implicitly. */
-        [[nodiscard]] VE_INLINE constexpr operator std::string_view() const noexcept { // NOLINT(google-explicit-constructor)
+        [[nodiscard]] VE_INLINE constexpr operator std::string_view() const noexcept { // NOLINT(misc-explicit-constructor)
             return View();
         }
 
-        /** @brief Compares by content. The only comparison overload: a second one taking `StaticString` would make
-         * `name == "literal"` ambiguous. */
+        /** @brief Compares the contents. This is the only overload, because a second one that takes `StaticString`
+         * would make `name == "literal"` ambiguous. */
         friend constexpr bool operator==(const StaticString &lhs, std::string_view rhs) noexcept {
             return lhs.View() == rhs;
         }

@@ -56,8 +56,8 @@ TEST_CASE("A job can create and wait on another job without deadlocking", "[jobs
 }
 
 TEST_CASE("Job payloads up to the inline capacity are stored and invoked correctly", "[jobs]") {
-    // 48 bytes of data + an 8-byte reference = 56 bytes: close to JOB_PAYLOAD_CAPACITY without
-    // exceeding it (a larger capture is a compile error by design).
+    // 48 bytes of data and a reference of 8 bytes, so 56 bytes in total. This is a little less than
+    // JOB_PAYLOAD_CAPACITY. A lambda that captures more than that doesn't compile.
     std::array<u8, 48> data{};
     std::iota(data.begin(), data.end(), u8{ 1 });
     const u64 expected = std::accumulate(data.begin(), data.end(), u64{ 0 });
@@ -76,10 +76,9 @@ TEST_CASE("Job payloads up to the inline capacity are stored and invoked correct
 }
 
 TEST_CASE("A capture of exactly JOB_PAYLOAD_CAPACITY bytes still fits inline", "[jobs]") {
-    // The boundary itself: 56 bytes of data plus one 8-byte reference is exactly the inline
-    // capacity, one byte short of the static_assert in Job::Emplace. If the slot layout ever
-    // regresses (padding, an extra dispatch pointer inside the payload line), this is where it
-    // shows up as a compile error rather than in a caller's capture months later.
+    // 56 bytes of data and a reference of 8 bytes, which is exactly JOB_PAYLOAD_CAPACITY. One more byte would fail the
+    // static_assert in Job::Emplace. If a change to the layout of the slot makes this space smaller, this test no
+    // longer compiles, so the mistake is found here and not later in the code of a caller.
     std::array<u8, 56> data{};
     std::iota(data.begin(), data.end(), u8{ 1 });
     const u64 expected = std::accumulate(data.begin(), data.end(), u64{ 0 });
@@ -108,15 +107,15 @@ TEST_CASE("Non-trivially-destructible captures are destroyed after execution", "
     JobSystem::Wait(handle);
 
     REQUIRE(seen.load(std::memory_order_relaxed) == 42);
-    // Wait acquires the job's Finished store, which the payload destruction happens-before: the
-    // job's copy of the shared_ptr is gone again.
+    // The job destroys its lambda before it is marked as finished, and Wait synchronizes with that. The copy of the
+    // shared_ptr in the job must therefore be gone.
     REQUIRE(shared.use_count() == 1);
 }
 
 TEST_CASE("CurrentWorkerIndex is in range inside jobs and WorkerCount includes the main thread", "[jobs]") {
     REQUIRE(JobSystem::IsInitialized());
     REQUIRE(JobSystem::WorkerCount() >= 1);
-    REQUIRE(JobSystem::CurrentWorkerIndex() == 0); // The test runner is the main thread.
+    REQUIRE(JobSystem::CurrentWorkerIndex() == 0); // The tests run on the main thread.
 
     std::atomic<u32> observedIndex{ INVALID_WORKER_INDEX };
     const JobHandle handle = JobSystem::Run([&observedIndex] { observedIndex.store(JobSystem::CurrentWorkerIndex(), std::memory_order_relaxed); });

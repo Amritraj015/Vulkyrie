@@ -20,12 +20,11 @@ export namespace Vulkyrie {
         /** @brief Default destructor. */
         ~CapsuleVsCapsuleAlgorithm() = default;
 
-        /** @brief Performs narrow phase collision detection for a batch of capsule pairs.
-         * For each pair, checks if the capsules are intersecting and, if so, computes contact information.
-         * @param batch Batch of narrow phase data for collision pairs.
-         * @param batchStartIndex Index of the first pair in the batch.
-         * @param batchItemsCount Number of pairs to process in the batch.
-         * @returns True if any collision is detected in the batch, false otherwise.
+        /** @brief Checks a range of capsule pairs for collisions and computes the contacts of those that collide.
+         * @param batch The pairs to check. The results are written into the same batch.
+         * @param batchStartIndex The index of the first pair to check.
+         * @param batchItemsCount The number of pairs to check.
+         * @returns True if at least one pair collides, false otherwise.
          */
         bool PerformCollisionCheck(NarrowPhaseDataBatch &batch, size_t batchStartIndex, size_t batchItemsCount);
     };

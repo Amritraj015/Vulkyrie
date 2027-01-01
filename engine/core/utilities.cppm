@@ -16,7 +16,7 @@ export namespace Vulkyrie {
 
     enum class Axis : i32 { X, Y, Z };
 
-    /** Reads the contents of a file at the given path and returns it as a string.
+    /** @brief Reads the contents of a file at the given path and returns it as a string.
      * @param path The path to the file to read.
      * @returns The contents of the file as a string, or std::nullopt if an error occurred.
      */
@@ -50,11 +50,10 @@ export namespace Vulkyrie {
         return (static_cast<u64>(number1) << 32U) | static_cast<u64>(number2);
     }
 
-    /** @brief Pairs two 32-bit unsigned integers into a single 64-bit unsigned integer using a specific formula.
+    /** @brief Pairs two 32-bit unsigned integers into a single 64-bit unsigned integer with the formula `number1 *
+     * number1 + number1 + number2`.
      *
-     * The function takes two 32-bit unsigned integers, `number1` and `number2`, and combines them into a single 64-bit unsigned integer.
-     * The formula used is: `number1 * number1 + number1 + number2`. This ensures that the resulting 64-bit integer is unique for each pair of input numbers,
-     * as long as `number1` is greater than or equal to `number2`.
+     * The result is unique for each pair of inputs, as long as `number1` is greater than or equal to `number2`.
      *
      * @param number1 The first 32-bit unsigned integer. Must be greater than or equal to `number2`.
      * @param number2 The second 32-bit unsigned integer.
@@ -470,7 +469,7 @@ export namespace Vulkyrie {
      *
      * Compares the components directly rather than their magnitude, so callers that want the axis
      * of smallest magnitude must pass in the absolute value of the vector (e.g. via glm::abs).
-     * Ties are broken consistently but arbitrarily; any tied axis is a valid minimum.
+     * If several components are equally small, any of their axes may be returned, but it is always the same one.
      *
      * @param v The vector to inspect.
      * @returns The axis holding the smallest component value.
@@ -485,12 +484,11 @@ export namespace Vulkyrie {
 
     /** @brief Computes an arbitrary unit vector orthogonal to v.
      *
-     * Zeroes out the component along the axis with the smallest magnitude and swaps/negates the
-     * other two; this is guaranteed to be orthogonal to v regardless of which axis is dropped
-     * (e.g. for the dropped X axis, dot((0, -z, y), (x, y, z)) == -yz + zy == 0). Dropping the
-     * smallest-magnitude axis keeps the normalization numerically stable: since that axis holds
-     * at most |v| / sqrt(3), the remaining two components account for at least 2/3 of |v|^2,
-     * keeping the divisor safely away from zero.
+     * Sets the component with the smallest magnitude to zero, swaps the other two and negates one of them. The
+     * result is always orthogonal to v. If X is set to zero, for example, dot((0, -z, y), (x, y, z)) = -yz + zy = 0.
+     *
+     * Choosing the smallest component keeps the normalization numerically stable. Its magnitude is at most
+     * |v| / sqrt(3), so the other two components contain at least 2/3 of |v|^2, and the divisor is never close to zero.
      *
      * @param v The vector to find an orthogonal vector for. Its length must be greater than VE_MACHINE_EPSILON.
      * @returns A unit vector orthogonal to v.

@@ -1007,7 +1007,7 @@ TEST_CASE("TransformComponentStore - Remove last inactive that is also last elem
     store.AddComponent(a, makeTransform(1.0f), true);
     store.AddComponent(i, makeTransform(2.0f), false);
 
-    // Remove i - it is the last inactive AND the last overall element.
+    // i is the last inactive element and also the last one of all elements.
     store.RemoveComponent(i);
 
     requireDensePacking(store, { a }, {});
@@ -1068,7 +1068,7 @@ TEST_CASE("TransformComponentStore - Remove active when it is first active with 
     store.AddComponent(i1, makeTransform(2.0f), false);
     store.AddComponent(i2, makeTransform(3.0f), false);
 
-    // Remove the only active entity; inactive entities should remain intact.
+    // Remove the only active entity. The inactive ones must stay unchanged.
     store.RemoveComponent(a);
 
     requireDensePacking(store, {}, { i1, i2 });

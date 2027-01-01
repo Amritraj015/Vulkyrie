@@ -15,18 +15,19 @@ namespace Vulkyrie {
         VASSERT(!_faces.empty(), "ComputeHalfEdges requires at least one face.");
         VASSERT(!_vertices.empty(), "ComputeHalfEdges requires at least one vertex.");
 
-        // Temporary maps used during construction — discarded after ComputeHalfEdges returns.
-        std::unordered_map<VertexPair, Edge> edgeMap;                 // (v1,v2) → candidate half-edge, used to find twins.
-        std::unordered_map<VertexPair, VertexPair> nextEdgeMap;       // (v1,v2) → (v2,v3), the next directed edge around the same face.
-        std::unordered_map<VertexPair, size_t> edgeToIndexMap;        // (v1,v2) → final index in _edges.
-        std::unordered_map<size_t, VertexPair> edgeIndexToKeyMap;     // final index → (v1,v2), the inverse of edgeToIndexMap.
-        std::unordered_map<size_t, VertexPair> faceIndexToEdgeKeyMap; // face index → key of one half-edge on that face.
+        // These maps are only needed while the mesh is built. Their keys and values are half-edges, written as (start
+        // vertex, end vertex).
+        std::unordered_map<VertexPair, Edge> edgeMap;                 // All half-edges so far. The twin of (v1, v2) has the key (v2, v1).
+        std::unordered_map<VertexPair, VertexPair> nextEdgeMap;       // The next half-edge of the same face, for example (v1, v2) to (v2, v3).
+        std::unordered_map<VertexPair, size_t> edgeToIndexMap;        // The index of a half-edge in _edges.
+        std::unordered_map<size_t, VertexPair> edgeIndexToKeyMap;     // The inverse of edgeToIndexMap.
+        std::unordered_map<size_t, VertexPair> faceIndexToEdgeKeyMap; // One half-edge of each face.
 
         std::vector<VertexPair> currentFaceEdges;
         currentFaceEdges.reserve(_faces[0].FaceVertices.size());
 
-        // Note: this half-edge mesh only supports closed meshes. Boundary edges (those
-        // adjacent to only one face) have no twin and will not be added to _edges.
+        // An edge that belongs to only one face has no twin, so it is never added to _edges. The lookups at the end of
+        // this function then throw std::out_of_range, which is why the mesh must be closed.
 
         for (size_t f = 0; f < _faces.size(); ++f) {
             Face &face = _faces[f];
@@ -43,15 +44,15 @@ namespace Vulkyrie {
                 edge.StartVertexIndex = vertexOneIndex;
 
                 if (0 == v) {
-                    // Record the first edge of this face so the last edge can point back to it.
+                    // Remember the first edge of this face, because it comes after the last one.
                     firstEdgeKey = vertexOneTwoPair;
                 } else {
-                    // Map the previous edge to this edge to build the next-edge chain.
+                    // This edge comes after the previous one.
                     nextEdgeMap.emplace(currentFaceEdges[currentFaceEdges.size() - 1], vertexOneTwoPair);
                 }
 
                 if (v == face.FaceVertices.size() - 1) {
-                    // Close the cycle: the last edge's next is the first edge of this face.
+                    // The first edge of the face comes after the last one.
                     nextEdgeMap.emplace(vertexOneTwoPair, firstEdgeKey);
                 }
 
@@ -59,25 +60,26 @@ namespace Vulkyrie {
 
                 const VertexPair vertexTwoOnePair(vertexTwoIndex, vertexOneIndex);
 
-                // Record one edge key per face (only the first emplace wins) for the face EdgeIndex pass below.
+                // Remember one edge of this face. emplace() doesn't replace an entry, so this is always the first edge.
                 faceIndexToEdgeKeyMap.emplace(f, vertexOneTwoPair);
 
-                // Check if the reverse half-edge (twin) has already been registered by an adjacent face.
+                // If the face on the other side of this edge was already visited, the twin of this half-edge is in the
+                // map.
                 auto itEdge = edgeMap.find(vertexTwoOnePair);
 
                 if (itEdge != edgeMap.end()) {
-                    // Twin found: commit both half-edges to _edges as a consecutive pair.
+                    // Both half-edges are known now, so add them to _edges one after the other.
                     const size_t edgeIndex = _edges.size();
 
-                    // Wire up twin indices: each half-edge points at the other.
+                    // Each half-edge refers to the other one as its twin.
                     itEdge->second.TwinEdgeIndex = edgeIndex + 1;
                     edge.TwinEdgeIndex = edgeIndex;
 
-                    // Record the bidirectional mapping between _edges index and VertexPair key.
+                    // Store which half-edge is at which index.
                     edgeIndexToKeyMap.emplace(edgeIndex, vertexTwoOnePair);
                     edgeIndexToKeyMap.emplace(edgeIndex + 1, vertexOneTwoPair);
 
-                    // Set the entry-point half-edge for each endpoint vertex.
+                    // Each of the two vertices needs one half-edge that starts at it.
                     _vertices[vertexOneIndex].EdgeIndex = edgeIndex + 1;
                     _vertices[vertexTwoIndex].EdgeIndex = edgeIndex;
 
@@ -94,13 +96,13 @@ namespace Vulkyrie {
             currentFaceEdges.clear();
         }
 
-        // Resolve NextEdgeIndex for each half-edge: map the edge's key to its next key via nextEdgeMap,
-        // then convert that key back to a final _edges index via edgeToIndexMap.
+        // Find the index of the half-edge that comes next for each half-edge. nextEdgeMap contains its two vertices,
+        // and edgeToIndexMap contains its index.
         for (size_t i = 0; i < _edges.size(); ++i) {
             _edges[i].NextEdgeIndex = edgeToIndexMap.at(nextEdgeMap.at(edgeIndexToKeyMap.at(i)));
         }
 
-        // Resolve the entry-point half-edge index for each face.
+        // Find the index of one half-edge for each face.
         for (size_t i = 0; i < _faces.size(); ++i) {
             _faces[i].EdgeIndex = edgeToIndexMap.at(faceIndexToEdgeKeyMap.at(i));
         }

@@ -251,7 +251,7 @@ TEST_CASE("DynamicAABBTree - Interleaved add and remove keeps tree consistent", 
 
 TEST_CASE("DynamicAABBTree - UpdateObject returns false when new AABB fits inside fat AABB", "[physics][bvh]") {
     DynamicAABBTree tree(0.2f);                   // 20% inflation
-    AABB aabb(glm::vec3(0.0f), glm::vec3(10.0f)); // extents=10, inflation=2 → fat=[−2..12]
+    AABB aabb(glm::vec3(0.0f), glm::vec3(10.0f)); // size 10, so the fat AABB is [-2, 12]
 
     u32 idx = tree.AddObject(aabb, static_cast<size_t>(0));
 
@@ -263,7 +263,7 @@ TEST_CASE("DynamicAABBTree - UpdateObject returns false when new AABB fits insid
 }
 
 TEST_CASE("DynamicAABBTree - UpdateObject returns true when new AABB escapes fat AABB", "[physics][bvh]") {
-    DynamicAABBTree tree(0.0f); // No padding → any movement escapes immediately
+    DynamicAABBTree tree(0.0f); // no padding, so every movement leaves the fat AABB
 
     u32 idx = tree.AddObject(MakeAABB(0.0f, 0.0f, 0.0f), static_cast<size_t>(0));
 
@@ -272,7 +272,7 @@ TEST_CASE("DynamicAABBTree - UpdateObject returns true when new AABB escapes fat
 }
 
 TEST_CASE("DynamicAABBTree - UpdateObject forceReinsert always returns true", "[physics][bvh]") {
-    DynamicAABBTree tree(0.5f); // Large padding — AABB is well inside fat
+    DynamicAABBTree tree(0.5f); // large padding
     AABB aabb(glm::vec3(0.0f), glm::vec3(10.0f));
 
     u32 idx = tree.AddObject(aabb, static_cast<size_t>(0));
@@ -387,7 +387,7 @@ TEST_CASE("DynamicAABBTree - QueryOverlaps appends to existing results vector", 
 
     tree.QueryOverlaps(MakeAABB(0.0f, 0.0f, 0.0f), results);
 
-    // Results are appended; the pre-existing element is still at front
+    // Results are appended, so the existing element is still the first one.
     REQUIRE(results.size() == 2);
     REQUIRE(results[0] == AABB_TREE_NULL_NODE);
 }
@@ -480,7 +480,7 @@ TEST_CASE("DynamicAABBTree - QueryOverlappingPairs finds one overlapping pair (n
 }
 
 TEST_CASE("DynamicAABBTree - QueryOverlappingPairs three mutually overlapping nodes yield six raw entries", "[physics][bvh]") {
-    // C(3,2) = 3 geometric pairs; each active node finds both others → 3*2 = 6 raw entries.
+    // There are 3 pairs of boxes. Every active node finds the two others, so there are 3 * 2 = 6 raw entries.
     DynamicAABBTree tree(0.0f);
     u32 i0 = tree.AddObject(AABB(glm::vec3(0.0f), glm::vec3(3.0f)), static_cast<size_t>(0));
     u32 i1 = tree.AddObject(AABB(glm::vec3(1.0f), glm::vec3(4.0f)), 1);
@@ -493,8 +493,8 @@ TEST_CASE("DynamicAABBTree - QueryOverlappingPairs three mutually overlapping no
 }
 
 TEST_CASE("DynamicAABBTree - QueryOverlappingPairs mixed: one overlapping, one not", "[physics][bvh]") {
-    // i0 and i1 overlap; i2 is isolated. Both i0 and i1 are active so the pair is emitted
-    // twice (once from each direction). i2 finds nothing.
+    // i0 and i1 overlap, and i2 overlaps nothing. i0 and i1 are both active, so each of them finds the other one and
+    // their pair appears twice.
     DynamicAABBTree tree(0.0f);
     u32 i0 = tree.AddObject(AABB(glm::vec3(0.0f), glm::vec3(2.0f)), static_cast<size_t>(0));
     u32 i1 = tree.AddObject(AABB(glm::vec3(1.0f), glm::vec3(3.0f)), 1); // overlaps i0
@@ -511,7 +511,7 @@ TEST_CASE("DynamicAABBTree - QueryOverlappingPairs mixed: one overlapping, one n
 }
 
 TEST_CASE("DynamicAABBTree - QueryOverlappingPairs appends to existing output vector", "[physics][bvh]") {
-    // Two active overlapping nodes → 2 raw entries appended to the sentinel.
+    // The two active nodes overlap, so two raw entries are added after the one that is already in the vector.
     DynamicAABBTree tree(0.0f);
     u32 i0 = tree.AddObject(AABB(glm::vec3(0.0f), glm::vec3(2.0f)), static_cast<size_t>(0));
     u32 i1 = tree.AddObject(AABB(glm::vec3(1.0f), glm::vec3(3.0f)), 1);
@@ -530,7 +530,7 @@ TEST_CASE("DynamicAABBTree - QueryOverlappingPairs appends to existing output ve
 // ===========================================================================================
 
 TEST_CASE("DynamicAABBTree - Tree capacity grows automatically when exceeded", "[physics][bvh]") {
-    // Start with capacity for 2 nodes; every insertion past that doubles the pool
+    // Start with room for 2 nodes. The pool doubles its size whenever it is full.
     DynamicAABBTree tree(0.0f, 2);
 
     std::vector<u32> indices;
@@ -609,7 +609,7 @@ TEST_CASE("DynamicAABBTree - Remove half then query remaining are still correct"
         REQUIRE(results.empty());
     }
 
-    // Remaining nodes (15–29) should still be found
+    // The other nodes (15 to 29) must still be found.
     for (int i = 15; i < 30; ++i) {
         auto x = static_cast<f32>(i * 3);
         std::vector<u32> results;
@@ -620,8 +620,8 @@ TEST_CASE("DynamicAABBTree - Remove half then query remaining are still correct"
 }
 
 TEST_CASE("DynamicAABBTree - QueryOverlappingPairs on 10 overlapping objects yields N*(N-1) raw entries", "[physics][bvh]") {
-    // All 10 objects at the same position → every active node finds every other active node.
-    // Each of the 10 test nodes emits 9 entries → 90 raw entries total (each geometric pair twice).
+    // All 10 objects are at the same position, so each of the 10 active nodes finds the 9 others. This gives 90 raw
+    // entries, in which every pair appears twice.
     DynamicAABBTree tree(0.0f);
 
     std::vector<u32> indices;
@@ -632,7 +632,7 @@ TEST_CASE("DynamicAABBTree - QueryOverlappingPairs on 10 overlapping objects yie
     std::vector<Pair<u32, u32>> pairs;
     tree.QueryOverlappingPairs(indices, pairs);
 
-    // 10 test nodes × 9 other active leaves = 90 raw entries
+    // 10 active nodes * 9 other nodes = 90 raw entries
     REQUIRE(pairs.size() == 90);
 }
 
@@ -641,15 +641,13 @@ TEST_CASE("DynamicAABBTree - QueryOverlappingPairs on 10 overlapping objects yie
 // ===========================================================================================
 
 TEST_CASE("DynamicAABBTree - QueryOverlappingPairs: moved node (higher index) finds static node (lower index)", "[physics][bvh]") {
-    // Only the higher-indexed node is in nodeIndices; the lower-indexed node is static.
-    // The single test node finds the static node and emits exactly one raw entry.
-    //
-    // Moved nodes: [i1]   Static: [i0]   (i0 inserted first → i0 < i1)
+    // Only i1 has moved and is in the list of nodes to test. i0 is static and has the lower index, because it was added
+    // first. i1 finds i0, which gives exactly one raw entry.
     DynamicAABBTree tree(0.0f);
     u32 i0 = tree.AddObject(AABB(glm::vec3(0.0f), glm::vec3(2.0f)), static_cast<size_t>(0)); // static
     u32 i1 = tree.AddObject(AABB(glm::vec3(1.0f), glm::vec3(3.0f)), 1); // "moved"
 
-    // Only i1 is in the active (moved) set; i0 is static
+    // Only test the node that has moved.
     std::vector<Pair<u32, u32>> pairs;
     tree.QueryOverlappingPairs({ i1 }, pairs);
 
@@ -661,7 +659,7 @@ TEST_CASE("DynamicAABBTree - QueryOverlappingPairs: moved node (higher index) fi
 }
 
 TEST_CASE("DynamicAABBTree - QueryOverlappingPairs: moved node finds static node, no false positives", "[physics][bvh]") {
-    // The moved node overlaps one static node but not another. Single test node → one raw entry.
+    // The moved node overlaps one of the two static nodes. Only the moved node is tested, so there is one raw entry.
     DynamicAABBTree tree(0.0f);
     u32 iStatic0 = tree.AddObject(AABB(glm::vec3(0.0f), glm::vec3(2.0f)), static_cast<size_t>(0)); // overlaps moved
     u32 iStatic1 = tree.AddObject(MakeAABB(50.0f, 50.0f, 50.0f), 1);          // far away
@@ -678,10 +676,11 @@ TEST_CASE("DynamicAABBTree - QueryOverlappingPairs: moved node finds static node
 }
 
 TEST_CASE("DynamicAABBTree - QueryOverlappingPairs: mixed active+static, raw entry count", "[physics][bvh]") {
-    // Two active nodes (iA, iB) each overlap the static node AND each other.
-    // iA finds {iStatic, iB}  → 2 entries
-    // iB finds {iStatic, iA}  → 2 entries
-    // Total: 4 raw entries (active-active pair appears twice, each active-static once).
+    // The active nodes iA and iB overlap the static node and each other.
+    // - iA finds iStatic and iB, which gives 2 entries.
+    // - iB finds iStatic and iA, which gives 2 entries.
+    // This makes 4 raw entries. The pair of the two active nodes appears twice, and each pair with the static node
+    // appears once.
     DynamicAABBTree tree(0.0f);
     u32 iStatic = tree.AddObject(AABB(glm::vec3(0.0f), glm::vec3(5.0f)), static_cast<size_t>(0)); // overlaps everything
     u32 iA = tree.AddObject(AABB(glm::vec3(1.0f), glm::vec3(4.0f)), 1);

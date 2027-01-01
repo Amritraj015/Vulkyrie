@@ -19,7 +19,7 @@ namespace {
         u32 Sectors;
     };
 
-    // The smallest sphere allowed, uneven divisions both ways, and radii below and above 1.
+    // The smallest allowed sphere, different numbers of sectors and stacks, and radii below and above 1.
     constexpr SphereParameters kSpheres[]{
         { 1.0F, 2, 3 },
         { 0.25F, 5, 12 },
@@ -93,7 +93,7 @@ TEST_CASE("MakeSphere - every triangle is counter-clockwise seen from outside", 
 
     u32 zeroArea = 0;
     for (usize i = 0; i < mesh.Indices.size(); i += 3) {
-        // Normals are the positions at radius 1, so one tolerance fits every radius.
+        // For a radius of 1, the positions are the normals, so the same tolerance works for every radius.
         const glm::vec3 a = ReadVec3(mesh, mesh.Indices[i], 3);
         const glm::vec3 b = ReadVec3(mesh, mesh.Indices[i + 1], 3);
         const glm::vec3 c = ReadVec3(mesh, mesh.Indices[i + 2], 3);
@@ -107,6 +107,6 @@ TEST_CASE("MakeSphere - every triangle is counter-clockwise seen from outside", 
         REQUIRE(glm::dot(faceNormal, a + b + c) > 0.0F);
     }
 
-    // At each pole, one triangle per sector has two corners on the pole itself.
+    // At each pole, one triangle per sector has two of its corners at the pole.
     REQUIRE(zeroArea == sphere.Sectors * 2);
 }

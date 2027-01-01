@@ -14,8 +14,8 @@ namespace Vulkyrie::detail {
 
     namespace {
 
-        /** @brief Appends a text the way JSON wants it.
-         * @param json Receives the text, with quotes around it.
+        /** @brief Appends a text as a JSON string, with quotes and escaped characters.
+         * @param json Receives the text.
          * @param text The text. */
         void appendText(std::string &json, std::string_view text) {
             json += '"';
@@ -50,12 +50,14 @@ namespace Vulkyrie::detail {
         Thread &target = mThreads[thread];
         const std::scoped_lock lock(target.Mutex);
 
-        // Again, now that `End` can't come in between. After it, nobody would ever read the scope.
+        // Check again now that the lock is held and `End` can't run in between. After `End`, nobody would ever read the
+        // scope.
         if (0 == mIsActive.load(std::memory_order_acquire) || start < mStart.load(std::memory_order_relaxed)) {
             return;
         }
 
-        // All at once: growing step by step would copy the scopes, which takes long enough to show up in the timeline.
+        // Reserve all of the memory at once. Growing step by step would copy the scopes, which takes long enough to
+        // show up in the timeline.
         if (0 == target.Events.capacity()) {
             target.Events.reserve(kMaxEventsPerThread);
         }
@@ -98,7 +100,7 @@ namespace Vulkyrie::detail {
             json += "}}";
             separator = ",\n";
 
-            // A scope before the ones inside it, which ended earlier.
+            // A scope must come before the scopes inside it, which ended earlier.
             std::ranges::sort(thread.Events, [](const Event &a, const Event &b) { return a.Start != b.Start ? a.Start < b.Start : a.End > b.End; });
 
             for (const Event &event : thread.Events) {
@@ -117,7 +119,7 @@ namespace Vulkyrie::detail {
                 }
             }
 
-            // Gives the memory back too.
+            // This also frees the memory.
             thread.Events = {};
         }
 

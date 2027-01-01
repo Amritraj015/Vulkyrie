@@ -264,7 +264,7 @@ namespace Vulkyrie {
             std::vector<u64> &collisionPairOne = _colliderComponentStore.GetOverlappingPairs(pairToRemove.ColliderOneEntity);
             std::vector<u64> &collisionPairTwo = _colliderComponentStore.GetOverlappingPairs(pairToRemove.ColliderTwoEntity);
 
-            // Remove the pair ID from the collision pairs of both colliders
+            // Remove the ID of the pair from the lists of both colliders.
             std::erase(collisionPairOne, pairToRemove.PairID);
             std::erase(collisionPairTwo, pairToRemove.PairID);
         }
@@ -278,9 +278,8 @@ namespace Vulkyrie {
             _convexPairIDToPairIndexMap[_convexPairs[convexPairsCount - 1].PairID] = pairIndex;
         }
 
-        // Swap the pair to remove with the last pair and pop back
-        // This is done to avoid shifting all elements after the removed pair,
-        // which would be more expensive. Order of pairs is not preserved.
+        // Overwrite the pair with the last one, then remove the last one. The pairs after it don't have to move, but
+        // the order changes.
         _convexPairs[pairIndex] = _convexPairs[convexPairsCount - 1];
         _convexPairs.pop_back();
     }
@@ -304,7 +303,7 @@ namespace Vulkyrie {
             std::vector<u64> &collisionPairOne = _colliderComponentStore.GetOverlappingPairs(pairToRemove.ColliderOneEntity);
             std::vector<u64> &collisionPairTwo = _colliderComponentStore.GetOverlappingPairs(pairToRemove.ColliderTwoEntity);
 
-            // Remove the pair ID from the collision pairs of both colliders
+            // Remove the ID of the pair from the lists of both colliders.
             std::erase(collisionPairOne, pairToRemove.PairID);
             std::erase(collisionPairTwo, pairToRemove.PairID);
         }
@@ -320,9 +319,8 @@ namespace Vulkyrie {
             _concavePairIDToPairIndexMap[_concavePairs[concavePairsCount - 1].PairID] = pairIndex;
         }
 
-        // Swap the pair to remove with the last pair and pop back
-        // This is done to avoid shifting all elements after the removed pair,
-        // which would be more expensive. Order of pairs is not preserved.
+        // Overwrite the pair with the last one, then remove the last one. The pairs after it don't have to move, but
+        // the order changes.
         _concavePairs[pairIndex] = _concavePairs[concavePairsCount - 1];
         _concavePairs.pop_back();
     }
@@ -362,7 +360,7 @@ namespace Vulkyrie {
             std::vector<u64> &overlappingPairsOne = _colliderComponentStore.GetOverlappingPairs(pairToRemove.ColliderOneEntity);
             std::vector<u64> &overlappingPairsTwo = _colliderComponentStore.GetOverlappingPairs(pairToRemove.ColliderTwoEntity);
 
-            // Remove the pair ID from the collision pairs of both colliders
+            // Remove the ID of the pair from the lists of both colliders.
             std::erase(overlappingPairsOne, pairToRemove.PairID);
             std::erase(overlappingPairsTwo, pairToRemove.PairID);
         }
@@ -377,9 +375,8 @@ namespace Vulkyrie {
             _disabledConvexPairIDToPairIndexMap[_disabledConvexPairs[disabledConvexPairsCount - 1].PairID] = pairIndex;
         }
 
-        // Swap the pair to remove with the last pair and pop back
-        // This is done to avoid shifting all elements after the removed pair,
-        // which would be more expensive. Order of pairs is not preserved.
+        // Overwrite the pair with the last one, then remove the last one. The pairs after it don't have to move, but
+        // the order changes.
         _disabledConvexPairs[pairIndex] = _disabledConvexPairs[disabledConvexPairsCount - 1];
         _disabledConvexPairs.pop_back();
     }
@@ -402,7 +399,7 @@ namespace Vulkyrie {
             std::vector<u64> &overlappingPairsOne = _colliderComponentStore.GetOverlappingPairs(pairToRemove.ColliderOneEntity);
             std::vector<u64> &overlappingPairsTwo = _colliderComponentStore.GetOverlappingPairs(pairToRemove.ColliderTwoEntity);
 
-            // Remove the pair ID from the collision pairs of both colliders
+            // Remove the ID of the pair from the lists of both colliders.
             std::erase(overlappingPairsOne, pairToRemove.PairID);
             std::erase(overlappingPairsTwo, pairToRemove.PairID);
         }
@@ -417,9 +414,8 @@ namespace Vulkyrie {
             _disabledConcavePairIDToPairIndexMap[_disabledConcavePairs[disabledConcavePairsCount - 1].PairID] = pairIndex;
         }
 
-        // Swap the pair to remove with the last pair and pop back
-        // This is done to avoid shifting all elements after the removed pair,
-        // which would be more expensive. Order of pairs is not preserved.
+        // Overwrite the pair with the last one, then remove the last one. The pairs after it don't have to move, but
+        // the order changes.
         _disabledConcavePairs[pairIndex] = _disabledConcavePairs[disabledConcavePairsCount - 1];
         _disabledConcavePairs.pop_back();
     }

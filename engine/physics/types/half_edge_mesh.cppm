@@ -12,44 +12,48 @@ import vulkyrie.core.types.pair;
 
 export namespace Vulkyrie {
 
-    /** @brief Represents a closed polyhedron mesh using a half-edge data structure. Each undirected mesh edge is split into two directed half-edges pointing
-     * in opposite directions, one belonging to each of the two adjacent faces. This representation enables efficient O(1) traversal of face edges, twin edges,
-     * and vertex-adjacent edges purely through index lookups. This class only supports closed (watertight) meshes — boundary edges (adjacent to only one face)
-     * are not handled and will be silently omitted from the structure. Typical usage: add all vertices and faces first, then call `ComputeHalfEdges()` once to
-     * build the full connectivity. */
+    /** @brief A closed polyhedron mesh, stored as half-edges.
+     *
+     * Each edge of the mesh is split into two half-edges with opposite directions. Each of them belongs to one of the
+     * two faces that share the edge. Half-edges refer to each other by index, so the next half-edge of a face, the face
+     * on the other side and the half-edges around a vertex are all found in constant time.
+     *
+     * Add all vertices and faces first, then call `ComputeHalfEdges()` once. The mesh must be closed, which means that
+     * exactly two faces share each edge. */
     class HalfEdgeMesh final {
     public:
-        /** @brief Alias for a directed edge key represented as an ordered pair of vertex indices (start, end). Used as the key type in the internal lookup
-         * maps during half-edge construction. */
+        /** @brief A half-edge, given by the indices of its start vertex and its end vertex. It is the key of the maps
+         * that ComputeHalfEdges() uses. */
         using VertexPair = Pair<size_t, size_t>;
 
-        /** @brief Represents a single directed half-edge in the mesh. Each undirected mesh edge corresponds to exactly two half-edges pointing in opposite
-         * directions, linked via `TwinEdgeIndex`. Half-edges are ordered around their face in a counter-clockwise winding. */
+        /** @brief A half-edge, which is one direction of an edge. `TwinEdgeIndex` refers to the other direction. The
+         * half-edges of a face are in counter-clockwise order. */
         struct Edge final {
-            /** @brief Index of the vertex this half-edge originates from. */
+            /** @brief The index of the vertex where this half-edge starts. */
             size_t StartVertexIndex;
 
-            /** @brief Index of the twin half-edge (the half-edge on the adjacent face pointing in the opposite direction). */
+            /** @brief The index of the twin, which is the half-edge with the opposite direction. It belongs to the
+             * adjacent face. */
             size_t TwinEdgeIndex;
 
-            /** @brief Index of the face this half-edge belongs to. */
+            /** @brief The index of the face that this half-edge belongs to. */
             size_t FaceIndex;
 
-            /** @brief Index of the next half-edge around this face (counter-clockwise). */
+            /** @brief The index of the next half-edge of the same face, in counter-clockwise order. */
             size_t NextEdgeIndex;
         };
 
-        /** @brief Represents a polygonal face in the mesh. Stores its vertex indices and an entry-point half-edge index. Any half-edge belonging to this
-         * face can be used as the entry point — once you have one, the full face boundary can be walked via `NextEdgeIndex`. */
+        /** @brief A face of the mesh. To visit all of its half-edges, start at `EdgeIndex` and follow `NextEdgeIndex`
+         * until you are back at the start. */
         struct Face final {
-            /** @brief Ordered list of vertex indices forming this face. */
+            /** @brief The indices of the vertices of this face, in counter-clockwise order. */
             std::vector<size_t> FaceVertices;
 
-            /** @brief Index of one half-edge belonging to this face. Use as the entry point for walking the face boundary. */
+            /** @brief The index of one half-edge of this face. */
             size_t EdgeIndex;
 
-            /** @brief Construct a face from an ordered list of vertex indices.
-             * @param faceVertices The ordered vertex indices defining this face (counter-clockwise winding).
+            /** @brief Creates a face.
+             * @param faceVertices The indices of the vertices of this face, in counter-clockwise order.
              */
             Face(const std::vector<size_t> &faceVertices)
                 : FaceVertices(faceVertices)
@@ -57,17 +61,17 @@ export namespace Vulkyrie {
             }
         };
 
-        /** @brief Represents a vertex in the mesh, storing its index in the original vertex array and an entry-point half-edge. Once you have one outgoing
-         * half-edge, all other edges incident to this vertex can be reached by following twin and next links. */
+        /** @brief A vertex of the mesh. To visit all half-edges that start at it, start at `EdgeIndex` and repeatedly
+         * go to the next half-edge of the twin. */
         struct Vertex final {
-            /** @brief Index of this vertex in the original vertex position array supplied by the caller. */
+            /** @brief The index of this vertex in the caller's array of positions. */
             size_t VertexIndex;
 
-            /** @brief Index of one half-edge originating from this vertex. Use as the entry point for walking vertex-adjacent edges. */
+            /** @brief The index of one half-edge that starts at this vertex. */
             size_t EdgeIndex;
 
-            /** @brief Construct a vertex with the given position index.
-             * @param vertexIndex The index of this vertex in the caller's vertex position array.
+            /** @brief Creates a vertex.
+             * @param vertexIndex The index of this vertex in the caller's array of positions.
              */
             Vertex(size_t vertexIndex)
                 : VertexIndex(vertexIndex)
@@ -75,10 +79,10 @@ export namespace Vulkyrie {
             }
         };
 
-        /** @brief Construct a half-edge mesh and pre-allocate internal storage.
-         * @param faceCount Expected number of faces, used to reserve storage.
-         * @param vertexCount Expected number of vertices, used to reserve storage.
-         * @param edgeCount Expected number of half-edges, used to reserve storage.
+        /** @brief Creates an empty mesh and reserves memory for it.
+         * @param faceCount The expected number of faces.
+         * @param vertexCount The expected number of vertices.
+         * @param edgeCount The expected number of half-edges, which is twice the number of edges.
          */
         HalfEdgeMesh(const size_t faceCount, const size_t vertexCount, const size_t edgeCount) {
             _faces.reserve(faceCount);
@@ -89,14 +93,14 @@ export namespace Vulkyrie {
         /** @brief Default destructor. */
         ~HalfEdgeMesh() = default;
 
-        /** @brief Build the half-edge connectivity from the previously added vertices and faces. Must be called once after all vertices and faces have been
-         * added via `AddVertex()` and `AddFace()`. Populates `TwinEdgeIndex`, `NextEdgeIndex`, and `EdgeIndex` on all edges, faces, and vertices. Only
-         * supports closed (watertight) meshes — boundary edges with no twin will not be added to the mesh. */
+        /** @brief Creates the half-edges from the vertices and faces, and connects them. Call it once, after all calls
+         * to `AddVertex()` and `AddFace()`. The mesh must be closed, because an edge that belongs to only one face
+         * makes this function throw std::out_of_range. */
         void ComputeHalfEdges();
 
-        /** @brief Add a vertex to the mesh.
-         * @param vertexIndex The index of this vertex in the caller's vertex position array.
-         * @returns The index of the newly added vertex within this half-edge mesh.
+        /** @brief Adds a vertex to the mesh.
+         * @param vertexIndex The index of this vertex in the caller's array of positions.
+         * @returns The index of the new vertex in this mesh.
          */
         [[nodiscard]] VE_INLINE size_t AddVertex(size_t vertexIndex) {
             _vertices.emplace_back(vertexIndex);
@@ -104,37 +108,37 @@ export namespace Vulkyrie {
             return _vertices.size() - 1;
         }
 
-        /** @brief Add a polygonal face to the mesh.
-         * @param faceVertices Ordered vertex indices defining the face boundary (counter-clockwise winding).
+        /** @brief Adds a face to the mesh.
+         * @param faceVertices The indices of the vertices of the face, in counter-clockwise order.
          */
         VE_INLINE void AddFace(const std::vector<size_t> &faceVertices) {
             _faces.emplace_back(faceVertices);
         }
 
-        /** @brief Get the number of faces in the mesh.
+        /** @brief Returns the number of faces in the mesh.
          * @returns The number of faces.
          */
         [[nodiscard]] VE_INLINE size_t GetFaceCount() const {
             return _faces.size();
         }
 
-        /** @brief Get the number of half-edges in the mesh. For a closed mesh this is twice the number of undirected edges.
+        /** @brief Returns the number of half-edges in the mesh, which is twice the number of edges.
          * @returns The number of half-edges.
          */
         [[nodiscard]] VE_INLINE size_t GetHalfEdgeCount() const {
             return _edges.size();
         }
 
-        /** @brief Get the number of vertices in the mesh.
+        /** @brief Returns the number of vertices in the mesh.
          * @returns The number of vertices.
          */
         [[nodiscard]] VE_INLINE size_t GetVertexCount() const {
             return _vertices.size();
         }
 
-        /** @brief Get a face by index.
-         * @param faceIndex The index of the face to retrieve.
-         * @returns A const reference to the face at the given index.
+        /** @brief Returns a face.
+         * @param faceIndex The index of the face.
+         * @returns A const reference to the face.
          */
         [[nodiscard]] VE_INLINE const Face &GetFace(size_t faceIndex) const {
             VASSERT(faceIndex < _faces.size(), "Face index should be within the bounds of the number of faces in the half-edge mesh.");
@@ -142,9 +146,9 @@ export namespace Vulkyrie {
             return _faces[faceIndex];
         }
 
-        /** @brief Get a half-edge by index.
-         * @param edgeIndex The index of the half-edge to retrieve.
-         * @returns A const reference to the half-edge at the given index.
+        /** @brief Returns a half-edge.
+         * @param edgeIndex The index of the half-edge.
+         * @returns A const reference to the half-edge.
          */
         [[nodiscard]] VE_INLINE const Edge &GetHalfEdge(size_t edgeIndex) const {
             VASSERT(edgeIndex < _edges.size(), "Edge index should be within the bounds of the number of edges in the half-edge mesh.");
@@ -156,9 +160,9 @@ export namespace Vulkyrie {
             return _edges;
         }
 
-        /** @brief Get a vertex by index.
-         * @param vertexIndex The index of the vertex to retrieve.
-         * @returns A const reference to the vertex at the given index.
+        /** @brief Returns a vertex.
+         * @param vertexIndex The index of the vertex.
+         * @returns A const reference to the vertex.
          */
         [[nodiscard]] VE_INLINE const Vertex &GetVertex(size_t vertexIndex) const {
             VASSERT(vertexIndex < _vertices.size(), "Vertex index should be within the bounds of the number of vertices in the half-edge mesh.");
@@ -167,13 +171,13 @@ export namespace Vulkyrie {
         }
 
     private:
-        /** @brief All half-edges in the mesh. Populated by `ComputeHalfEdges()`. */
+        /** @brief All half-edges of the mesh. `ComputeHalfEdges()` creates them. */
         std::vector<HalfEdgeMesh::Edge> _edges;
 
-        /** @brief All faces in the mesh. Populated incrementally via `AddFace()`. */
+        /** @brief All faces of the mesh. */
         std::vector<HalfEdgeMesh::Face> _faces;
 
-        /** @brief All vertices in the mesh. Populated incrementally via `AddVertex()`. */
+        /** @brief All vertices of the mesh. */
         std::vector<HalfEdgeMesh::Vertex> _vertices;
     };
 

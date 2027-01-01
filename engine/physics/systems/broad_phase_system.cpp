@@ -33,9 +33,7 @@ namespace Vulkyrie {
         // Set the broad-phase ID for this collider in the collider component store.
         _colliderComponentStore.SetBroadPhaseID(colliderEntity, broadPhaseID);
 
-        // Add this collider to the set of moved colliders so that it will be included
-        // in the next update of the broad-phase system and any overlapping pairs
-        // involving this collider will be tested for overlap again.
+        // Treat a new collider like one that has moved, so that the next step searches for its overlapping pairs.
         AddMovedCollider(broadPhaseID, colliderEntity);
     }
 
@@ -45,16 +43,14 @@ namespace Vulkyrie {
 
         VASSERT(broadPhaseID != AABB_TREE_NULL_NODE, "Collider is not in the broad phase system.");
 
-        // Set the broad-phase ID for this collider to AABB_TREE_NULL_NODE in the collider component
-        // store to indicate that it is no longer in the broad phase system.
+        // The collider isn't part of the broad phase anymore.
         _colliderComponentStore.SetBroadPhaseID(colliderEntity, AABB_TREE_NULL_NODE);
 
         // Remove the collider object from the AABB tree using its broad-phase ID.
         _aabbTree.RemoveObject(broadPhaseID);
 
-        // Remove this collider from the set of moved colliders.
-        // WARN: This is an O(n) operation, but it should be rare for colliders to be removed
-        // from the broad phase system, so it should not cause significant performance issues.
+        // Remove this collider from the list of moved colliders. This searches the whole list, which is acceptable
+        // because colliders are rarely removed.
         std::erase(_movedShapes, broadPhaseID);
     }
 
@@ -83,7 +79,7 @@ namespace Vulkyrie {
         // Add the broad-phase ID of this moved collider to the set of moved colliders.
         _movedShapes.emplace_back(broadPhaseID);
 
-        // Any overlapping pair involving this collider has to be tested for overlap again.
+        // The bounding boxes of all pairs with this collider have to be tested again.
         for (const u64 pairID : _colliderComponentStore.GetOverlappingPairs(colliderEntity)) {
             _overlappingPairs.SetRequiresCollisionCheck(pairID, true);
         }
@@ -93,7 +89,7 @@ namespace Vulkyrie {
         VASSERT(shapeOneBroadPhaseID != AABB_TREE_NULL_NODE && shapeTwoBroadPhaseID != AABB_TREE_NULL_NODE,
                 "Both colliders must be in the broad phase system to test for overlap.");
 
-        // Get the Fat AABBs of the two shapes from the AABB tree.
+        // Get the fat AABBs of both colliders, which are a little larger than the colliders themselves.
         const AABB &aabbOne = _aabbTree.GetFatAABB(shapeOneBroadPhaseID);
         const AABB &aabbTwo = _aabbTree.GetFatAABB(shapeTwoBroadPhaseID);
 
@@ -102,11 +98,10 @@ namespace Vulkyrie {
     }
 
     void BroadPhaseSystem::ComputeOverlappingPairs(std::vector<Pair<u32, u32>> &outOverlappingPairs) {
-        // Query the AABB tree for overlapping pairs involving the moved shapes and populate the provided vector with the results.
+        // Find all pairs in which at least one collider has moved.
         _aabbTree.QueryOverlappingPairs(_movedShapes, outOverlappingPairs);
 
-        // After computing the overlapping pairs, we can clear the set of moved shapes since we have now
-        // accounted for their movement in the broad-phase system and any new overlaps have been identified.
+        // All moved colliders are processed now.
         _movedShapes.clear();
     }
 
@@ -116,12 +111,12 @@ namespace Vulkyrie {
         VASSERT(startIndex + count <= _colliderComponentStore.GetTotalComponentCount(),
                 "Start index and count must be within the bounds of the collider component store.");
 
-        // Iterate over the specified range of collider components in the collider component store to update their corresponding entries in the AABB tree.
+        // Update the AABB tree for each collider in the range.
         for (size_t i = startIndex; i < startIndex + count; i++) {
             // Get the broad-phase ID for this collider from the collider component store.
             const u32 broadPhaseID = _colliderComponentStore.GetBroadPhaseIDAtIndex(i);
 
-            // If the broad-phase ID is AABB_TREE_NULL_NODE, this collider has not yet been registered with the broad-phase system, so we skip it.
+            // Skip a collider that isn't part of the broad phase.
             if (AABB_TREE_NULL_NODE != broadPhaseID) {
 
                 // Get the body entity associated with this collider from the collider component store.
@@ -133,19 +128,17 @@ namespace Vulkyrie {
                 // Get the local-to-body transform for this collider from the collider component store.
                 const TransformComponent &localToBodyTransform = _colliderComponentStore.GetLocalToBodyTransformAtIndex(i);
 
-                // Get the collision shape for this collider from the collider component store and
-                // compute its transformed AABB using the body's transform and the local-to-body transform.
+                // Compute the AABB of the collision shape in world space.
                 const AABB aabb = _colliderComponentStore.GetCollisionShapeAtIndex(i).ComputeTransformedAABB(transform * localToBodyTransform);
 
-                // Check if the collider's collision shape has changed size since the last update.
+                // If the size of the shape has changed, the collider must be inserted into the tree again. Without
+                // this, the tree keeps the old fat AABB as long as it contains the new AABB, even if it is much too
+                // large.
                 const bool forceReInsert = _colliderComponentStore.HasCollisionShapeChangedSizeAtIndex(i);
 
-                // If it has, we need to force a re-insert into the AABB tree to ensure that the tree
-                // structure is updated correctly to accommodate the new size of the collider's shape.
                 const bool wasReInserted = _aabbTree.UpdateObject(broadPhaseID, aabb, forceReInsert);
 
-                // If the collider was re-inserted, we need to add it to the set of moved colliders
-                // so that the collision system will be notified to check for new overlaps.
+                // If the tree has a new AABB for the collider, search for its overlapping pairs in this step.
                 if (wasReInserted) {
                     AddMovedCollider(broadPhaseID, _colliderComponentStore.GetEntityAtIndex(i));
                 }

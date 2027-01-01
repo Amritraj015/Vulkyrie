@@ -79,9 +79,9 @@ namespace Vulkyrie {
         size_t offset = AlignUp(reinterpret_cast<size_t>(chunk.Memory) + _chunkOffset, alignment) - reinterpret_cast<size_t>(chunk.Memory);
 
         if (offset + size > chunk.Capacity) {
-            // Move to the next chunk rather than failing. Unlike the arena this never reuses a partially consumed
-            // chunk further down the stack: a marker names (chunk, offset), so rewinding has to be able to drop
-            // whole chunks in order.
+            // Move on to the next chunk instead of failing. A chunk further down the stack is never used again while it
+            // is partly full, unlike in an arena. A marker consists of a chunk and an offset, so rewinding must be able
+            // to drop whole chunks in order.
             bool placed = false;
 
             for (size_t next = _currentChunk + 1; next < _chunks.size(); ++next) {
@@ -140,7 +140,7 @@ namespace Vulkyrie {
         const size_t previous = _chunks.empty() ? 0 : _chunks.back().Capacity;
         const size_t capacity = std::max({ minimumBytes, previous * 2, MIN_CHUNK_BYTES });
 
-        // Untracked on purpose: reported below through the reserved-pool channel instead.
+        // This allocation is deliberately untracked, because it is reported below as a reserved pool.
         auto *memory = static_cast<std::byte *>(std::malloc(capacity));
         VASSERT(memory != nullptr, "Stack allocator failed to reserve a chunk.");
 

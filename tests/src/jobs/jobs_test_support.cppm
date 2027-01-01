@@ -6,15 +6,13 @@ export module tests.jobs.jobs_test_support;
 
 import vulkyrie.jobs.job_system;
 
-// Shared support for the job tests that rebuild the job system around a custom configuration.
-// Restoration is RAII rather than a call at the end of the test body because a failed assertion
-// throws out of the test: a missed restore would leave every following test running on (say) a
-// two-slot pool, turning one failure into a cascade of unrelated ones.
+// Helpers for tests that restart the job system with their own configuration. The configuration is restored in a
+// destructor, because a failed assertion leaves the test with an exception. Without that, all following tests would run
+// with the wrong configuration, and one failure would cause many others.
 export namespace Vulkyrie::Tests {
 
-    /** @brief Restores the run listener's job-system configuration (automatic worker count, no core
-     * pinning) when it goes out of scope. Declare one in any test that calls `JobSystem::Shutdown`
-     * or `JobSystem::Initialize`. */
+    /** @brief Restores the configuration of the run listener at the end of the scope, which is an automatic number of
+     * workers without pinning. Create one in every test that calls `JobSystem::Shutdown` or `JobSystem::Initialize`. */
     class JobSystemConfigRestorer final {
     public:
         JobSystemConfigRestorer() = default;
@@ -24,7 +22,8 @@ export namespace Vulkyrie::Tests {
         ~JobSystemConfigRestorer() {
             JobSystem::Shutdown();
 
-            JobSystemConfig config{}; // Mirrors jobs_test_listener.cpp.
+            // This must be the same configuration as in jobs_test_listener.cpp.
+            JobSystemConfig config{};
             config.PinToCores = false;
             JobSystem::Initialize(config);
         }

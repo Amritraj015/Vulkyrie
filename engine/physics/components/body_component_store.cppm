@@ -14,14 +14,11 @@ import vulkyrie.ecs.entity;
 
 namespace Vulkyrie {
 
-    /** @brief Stores body components using a Structure-of-Arrays (SoA) layout.
+    /** @brief Holds the colliders and flags of all bodies. The Body object of an entity is found with PhysicsWorld.
      *
-     * Each entity that participates in the physics simulation owns exactly one component here, which
-     * tracks the colliders attached to that body. PhysicsWorld finds the Body object of an entity. The store maintains
-     * the dense active-zone invariant inherited from ComponentStore: active components occupy indices
-     * [0, _activeCount) and inactive components occupy [_activeCount, size). Swap operations keep
-     * all parallel arrays (_colliders, _bodyActiveFlags, _simulationColliderFlags) in sync
-     * with _entities at all times. */
+     * Each property has an array of its own, and the data of one body has the same index in all of them (structure of
+     * arrays). The components of the enabled bodies come first, in the indices [0, _activeCount). Those of the disabled
+     * ones follow in [_activeCount, size). */
     class BodyComponentStore final : public ComponentStore {
     public:
         /** @brief Constructs an instance of BodyComponentStore. */
@@ -32,10 +29,9 @@ namespace Vulkyrie {
         /** @brief Destructor for BodyComponentStore. */
         ~BodyComponentStore() override = default;
 
-        /** @brief Adds a component to the specified entity. Active components are stored at the front of the
-         * vector and inactive ones at the back to maintain dense packing for efficient iteration.
-         * @param entity The entity to which the component will be added. Must not already have one.
-         * @param active Whether the entity is currently active. */
+        /** @brief Adds the component of a body.
+         * @param entity The entity of the body. It must not have a component in this store yet.
+         * @param active True to add the body to the enabled part of the store, false to add it to the disabled part. */
         void AddComponent(Entity entity, bool active);
 
         /** @brief Appends the specified collider entity to the collider list of the given body entity. The body entity
@@ -48,11 +44,10 @@ namespace Vulkyrie {
             _colliders[_entityToComponentIndex.find(bodyEntity)->second].push_back(colliderEntity);
         }
 
-        /** @brief Removes the specified collider entity from the collider list of the given body entity. Uses
-         * swap-erase so collider order within the list is not preserved. The body entity must have a BodyComponent
-         * associated with it, and the collider entity must exist in the body's collider list.
-         * @param bodyEntity The entity that owns the body.
-         * @param colliderEntity The collider entity to remove. */
+        /** @brief Removes a collider from the list of a body's colliders. The last collider of the list takes its
+         * place, so the order of the list changes.
+         * @param bodyEntity The entity of the body. It must have a component in this store.
+         * @param colliderEntity The entity of the collider. It must be in the list. */
         VE_INLINE void RemoveColliderFromBody(Entity bodyEntity, Entity colliderEntity) {
             VASSERT(HasComponent(bodyEntity), "Entity does not have a body component.");
 
@@ -67,10 +62,9 @@ namespace Vulkyrie {
             }
         }
 
-        /** @brief Retrieves the list of collider entities attached to the specified body entity. The entity must
-         * have a component associated with it.
-         * @param bodyEntity The entity whose collider list is to be retrieved.
-         * @returns A const reference to the vector of collider entities attached to the specified body. */
+        /** @brief Returns the colliders of a body.
+         * @param bodyEntity The entity of the body. It must have a component in this store.
+         * @returns A const reference to the list of collider entities. */
         [[nodiscard]] VE_INLINE const std::vector<Entity> &GetColliders(Entity bodyEntity) const {
             VASSERT(HasComponent(bodyEntity), "Entity does not have a body component.");
 
@@ -97,11 +91,10 @@ namespace Vulkyrie {
             _bodyActiveFlags[_entityToComponentIndex.find(bodyEntity)->second] = static_cast<u8>(active);
         }
 
-        /** @brief Checks whether the specified entity has any simulation colliders attached. A simulation collider
-         * participates in collision response, as opposed to a query-only collider. The entity must have a
-         * BodyComponent associated with it.
-         * @param bodyEntity The entity to be checked.
-         * @returns True if at least one simulation collider is attached, false otherwise. */
+        /** @brief Checks whether a body has simulation colliders, which push other simulation colliders away when they
+         * collide.
+         * @param bodyEntity The entity of the body. It must have a component in this store.
+         * @returns The value of the flag that SetHasSimulationColliders() sets. */
         [[nodiscard]] VE_INLINE bool HasSimulationColliders(Entity bodyEntity) const {
             VASSERT(HasComponent(bodyEntity), "Entity does not have a body component.");
 

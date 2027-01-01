@@ -4,12 +4,14 @@
 
 #if defined(VE_DEBUG)
 namespace Vulkyrie {
-    /** @brief Logs a leak that VMA found. Its body needs the logger's import, which must come after VMA's header.
-     * @param failedCheck The check that failed, as VMA wrote it. */
+    /** @brief Logs a memory leak that VMA has found. It is only declared here, because its body needs the logger, which
+     * must be imported after VMA's header.
+     * @param failedCheck The check that failed, as VMA has written it. */
     static void logVmaLeak(const char *failedCheck);
 } // namespace Vulkyrie
 
-// Never stop the app here: the validation layer names what leaked only when the device is destroyed, which comes after this.
+// Never stop the app here. The validation layer only reports which objects leaked when the device is destroyed, which
+// happens after this.
 #define VMA_ASSERT_LEAK(expression)                                                                                                                            \
     do {                                                                                                                                                       \
         if (!(expression)) {                                                                                                                                   \

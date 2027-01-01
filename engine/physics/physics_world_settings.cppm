@@ -31,29 +31,26 @@ export namespace Vulkyrie {
         f32 RestitutionVelocityThreshold;
         f32 RestitutionCoefficient;
 
-        /// Number of iterations when solving the velocity constraints of the Sequential Impulse technique
+        /** @brief How many iterations the solver uses for the velocity constraints in each step. */
         u16 VelocitySolverIterations;
 
-        /// Number of iterations when solving the position constraints of the Sequential Impulse technique
+        /** @brief How many iterations the solver uses for the position constraints in each step. */
         u16 PositionSolverIterations;
 
-        /// Time (in seconds) that a body must stay still to be considered sleeping
+        /** @brief How long an island must be at rest before its bodies fall asleep, in seconds. */
         f32 TimeToSleep;
 
-        /// A body with a linear velocity smaller than the sleep linear velocity (in m/s)
-        /// might enter sleeping mode.
+        /** @brief A body can only fall asleep while its linear velocity isn't greater than this value, in m/s. */
         f32 DefaultSleepLinearVelocity;
 
-        /// A body with angular velocity smaller than the sleep angular velocity (in rad/s)
-        /// might enter sleeping mode
+        /** @brief A body can only fall asleep while its angular velocity isn't greater than this value, in rad/s. */
         f32 DefaultSleepAngularVelocity;
 
-        /// This is used to test if two contact manifold are similar (same contact normal) in order to
-        /// merge them. If the cosine of the angle between the normals of the two manifold are larger
-        /// than the value bellow, the manifold are considered to be similar.
+        /** @brief Two contact manifolds are treated as the same one if the cosine of the angle between their contact
+         * normals is at least this value. */
         f32 CosAngleSimilarContactManifold;
 
-        /// True if the sleeping technique is enabled
+        /** @brief Whether bodies at rest can fall asleep. Sleeping bodies aren't simulated until something wakes them up. */
         bool EnableSleeping;
     };
 

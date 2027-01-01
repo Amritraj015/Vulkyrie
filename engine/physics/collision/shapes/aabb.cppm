@@ -11,9 +11,9 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie {
 
-    /** @brief Represents an Axis-Aligned Bounding Box (AABB) defined by its minimum and maximum coordinates in 3D "world" space. The edges of the box are
-     * aligned with the world axes, meaning that the box is not rotated and its faces are parallel to the coordinate planes. The AABB is used in collision
-     * detection and spatial partitioning algorithms due to its simplicity and efficiency. */
+    /** @brief An axis-aligned bounding box (AABB), stored as its minimum and maximum corner. Its edges are parallel to
+     * the axes of the space that it is used in, so it can't be rotated. This makes overlap tests between two boxes very
+     * cheap. */
     class AABB final {
     public:
         /** @brief Default constructor for AABB. */
@@ -53,11 +53,10 @@ export namespace Vulkyrie {
             _maxCoordinates = max;
         }
 
-        /** @brief Sets both the minimum and maximum corners of the AABB simultaneously. Use this instead of calling SetMin and SetMax separately when
-         * both bounds need to change at the same time, as those methods validate against the current (stale) opposite bound and would fire a false
-         * assertion.
-         * @param min The new minimum corner coordinates.
-         * @param max The new maximum corner coordinates. Must be component-wise >= min. */
+        /** @brief Sets both corners of the AABB. Use this when both corners change, because SetMin() and SetMax() each
+         * check their corner against the other one, which would still have its old value.
+         * @param min The new minimum corner.
+         * @param max The new maximum corner. No component may be smaller than the one of min. */
         VE_INLINE void SetMinMax(const glm::vec3 &min, const glm::vec3 &max) {
             VASSERT(min.x <= max.x && min.y <= max.y && min.z <= max.z, "New min must not exceed new max.");
 
@@ -120,13 +119,11 @@ export namespace Vulkyrie {
             return extents.x * extents.y * extents.z;
         }
 
-        /** @brief Tests whether a given point is inside or on the surface of this AABB, with an optional epsilon tolerance to account for floating-point
-         * precision issues.
-         * @param point The world-space point to test for containment.
-         * @param epsilon A small tolerance value to allow points that are very close to the surface to be considered inside. Defaults to the smallest
-         * representable positive float. This is useful to avoid false negatives due to floating-point inaccuracies when a point is very close to the
-         * boundary of the AABB.
-         * @returns True if the point is inside or on the surface of the AABB (within the epsilon tolerance), false otherwise. */
+        /** @brief Tests whether a point is inside this AABB or on its surface.
+         * @param point The point to test. It must be in the same space as the box.
+         * @param epsilon How far outside of the box the point may be and still count as inside. It makes up for
+         * rounding errors when the point is close to the surface. The default is the machine epsilon of f32.
+         * @returns True if the box contains the point, false otherwise. */
         [[nodiscard]] VE_INLINE bool Contains(const glm::vec3 &point, f32 epsilon = std::numeric_limits<f32>::epsilon()) const {
             return (point.x >= _minCoordinates.x - epsilon && point.x <= _maxCoordinates.x + epsilon) &&
                    (point.y >= _minCoordinates.y - epsilon && point.y <= _maxCoordinates.y + epsilon) &&
@@ -150,8 +147,8 @@ export namespace Vulkyrie {
             _maxCoordinates = glm::max(_maxCoordinates, other._maxCoordinates);
         }
 
-        /** @brief Sets this AABB to the smallest AABB that contains both given AABBs. This replaces this AABB's current bounds entirely with the
-         * union of the two input boxes. Unlike MergeWithAABB, this does not incorporate the current bounds of this AABB into the result.
+        /** @brief Sets this AABB to the smallest box that contains both given AABBs. The current bounds of this AABB
+         * are replaced. To include them, use MergeWithAABB().
          * @param first The first AABB to merge.
          * @param second The second AABB to merge. */
         VE_INLINE void MergeTwoAABBs(const AABB &first, const AABB &second) {
@@ -159,11 +156,10 @@ export namespace Vulkyrie {
             _maxCoordinates = glm::max(first._maxCoordinates, second._maxCoordinates);
         }
 
-        /** @brief Returns a new AABB that is the smallest box containing both input AABBs. This is a static version of MergeTwoAABBs that does not modify
-         * an existing AABB but instead creates and returns a new one representing the union of the two input boxes.
+        /** @brief Returns the smallest box that contains both given AABBs.
          * @param first The first AABB to merge.
          * @param second The second AABB to merge.
-         * @returns A new AABB that contains both input AABBs. */
+         * @returns A new AABB that contains both given AABBs. */
         [[nodiscard]] VE_INLINE static AABB With(const AABB &first, const AABB &second) {
             return AABB(glm::min(first._minCoordinates, second._minCoordinates), glm::max(first._maxCoordinates, second._maxCoordinates));
         }

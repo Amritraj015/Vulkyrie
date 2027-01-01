@@ -16,7 +16,7 @@ namespace Vulkyrie {
         ~FileLogSink() override;
 
     private:
-        /** @brief Guards `_logFile`'s lifetime and serializes writes from worker threads. */
+        /** @brief Protects `_logFile` from being closed during a write, and lets only one thread write at a time. */
         std::mutex _mutex;
         FILE *_logFile;
     };

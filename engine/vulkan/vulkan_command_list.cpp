@@ -35,12 +35,12 @@ namespace Vulkyrie {
             return kCommandBufferNames[static_cast<usize>(queueType)];
         }
 
-        /** @brief Describes one attachment.
+        /** @brief Describes an attachment for `vkCmdBeginRendering`.
          * @param image The image to draw into.
-         * @param layout The layout that the frame graph's barrier left it in.
-         * @param load What the image holds at the start.
-         * @param store What happens to it at the end.
-         * @param clearValue What every pixel holds at the start, for `LoadOp::Clear`. */
+         * @param layout The layout that the image is in after the frame graph's barrier.
+         * @param load What the image contains at the start.
+         * @param store What happens to the contents at the end.
+         * @param clearValue The value that `LoadOp::Clear` fills the image with. */
         [[nodiscard]] VE_INLINE constexpr VkRenderingAttachmentInfo
         toVkAttachment(const VulkanImage &image, ImageLayout layout, LoadOp load, StoreOp store, VkClearValue clearValue) {
             VASSERT(1 == image.Mips && 1 == image.Layers, "An attachment must have one mip and one layer: its view covers the whole image.");
@@ -87,7 +87,7 @@ namespace Vulkyrie {
     }
 
     void VulkanCommandList::Begin() {
-        mCounts = {};
+        mStatistics = {};
 
         const VkCommandBufferBeginInfo beginInfo{
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -156,10 +156,10 @@ namespace Vulkyrie {
             .maxDepth = f32(1.0),
         };
 
-        // firstViewport is the index of the first viewport whose parameters are updated by the command.
+        // The index of the first viewport that the command updates.
         constexpr u32 firstViewport{ 0 };
 
-        // viewportCount is the number of viewports whose parameters are updated by the command.
+        // The number of viewports that the command updates.
         constexpr u32 viewportCount{ 1 };
 
         vkCmdSetViewport(mVkCommandBufferHandle, firstViewport, viewportCount, &viewport);
@@ -175,14 +175,14 @@ namespace Vulkyrie {
     }
 
     void VulkanCommandList::BindPipeline(const VulkanPipeline &pipeline) {
-        ++mCounts.PipelineBinds;
+        ++mStatistics.PipelineBinds;
 
         vkCmdBindPipeline(
             mVkCommandBufferHandle, pipeline.IsCompute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.PipelineHandle);
     }
 
     void VulkanCommandList::Draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) {
-        ++mCounts.DrawCalls;
+        ++mStatistics.DrawCalls;
 
         vkCmdDraw(mVkCommandBufferHandle, vertexCount, instanceCount, firstVertex, firstInstance);
     }
@@ -206,7 +206,8 @@ namespace Vulkyrie {
     }
 
     void VulkanCommandList::EndLabel() {
-        // Tests the function that begins a label, as `BeginLabel` does: a list that ends a label it never began is invalid.
+        // This checks the function that begins a label, as `BeginLabel` does, because a list must not end a label that
+        // it never began.
         if (nullptr != vkCmdBeginDebugUtilsLabelEXT) {
             vkCmdEndDebugUtilsLabelEXT(mVkCommandBufferHandle);
         }
@@ -217,7 +218,7 @@ namespace Vulkyrie {
             return;
         }
 
-        ++mCounts.BarrierBatches;
+        ++mStatistics.BarrierBatches;
 
         std::array<VkImageMemoryBarrier2, kMaxBarriersPerCall> images;
         std::array<VkBufferMemoryBarrier2, kMaxBarriersPerCall> buffers;

@@ -12,7 +12,7 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie::Tests {
 
-    /** @brief One object name, as the driver receives it. */
+    /** @brief The name of an object, as the driver receives it. */
     struct RecordedName final {
         VkObjectType Type;
         u64 Handle;
@@ -21,8 +21,8 @@ export namespace Vulkyrie::Tests {
         bool operator==(const RecordedName &) const = default;
     };
 
-    /** @brief Records every object name on its way to the driver; Vulkan can't read one back. Create it after the device,
-     * which loads the function this replaces. */
+    /** @brief Records every object name that the driver receives, because Vulkan has no function that returns one.
+     * Create it after the device, because creating the device loads the function that this replaces. */
     class NameRecorder final {
     public:
         NameRecorder() {
@@ -42,7 +42,7 @@ export namespace Vulkyrie::Tests {
             return std::ranges::contains(sNames, name);
         }
 
-        /** @brief Returns whether the driver received a name for any object of this type. */
+        /** @brief Returns whether the driver received a name for an object of this type. */
         [[nodiscard]] bool ContainsType(VkObjectType type) const {
             return std::ranges::contains(sNames, type, &RecordedName::Type);
         }

@@ -20,13 +20,11 @@ namespace Vulkyrie {
         glm::vec3 anchorPointOnBodyTwoLocalSpace;
 
         if (jointData.IsUsingLocalSpaceAnchors) {
-            // Local-space anchors were provided directly — store them as-is.
+            // The anchor points are already in local space, so use them as they are.
             anchorPointOnBodyOneLocalSpace = jointData.AnchorPointInBodyOneLocalSpace;
             anchorPointOnBodyTwoLocalSpace = jointData.AnchorPointInBodyTwoLocalSpace;
         } else {
-            // Convert the single world-space anchor to each body's local space using the
-            // inverse of their current world transform so the constraint point tracks correctly
-            // as the bodies move.
+            // Convert the anchor point to the local space of both bodies, so that it moves with them.
             TransformComponentStore &transformStore = _physicsWorld.GetTransformComponentStore();
             const TransformComponent &bodyOneTransform = transformStore.GetTransform(jointData.BodyOne->GetEntity());
             const TransformComponent &bodyTwoTransform = transformStore.GetTransform(jointData.BodyTwo->GetEntity());
@@ -43,8 +41,7 @@ namespace Vulkyrie {
     void BallAndSocketJoint::EnableOrDisableConeLimit(bool enable) {
         _physicsWorld.GetBallAndSocketJointComponentStore().SetConeLimitEnabledFlag(_entity, enable);
 
-        // Resetting the accumulated impulse prevents stale limit forces from carrying over
-        // into the first step after the limit state changes.
+        // Reset the accumulated impulse, because it belongs to the old state of the limit.
         resetLimits();
     }
 
@@ -53,7 +50,7 @@ namespace Vulkyrie {
     }
 
     void BallAndSocketJoint::SetConeLimitHalfAngle(f32 coneHalfAngle) {
-        // Guard against redundant resets when the angle hasn't actually changed.
+        // Only reset the accumulated impulse if the angle really changes.
         if (_physicsWorld.GetBallAndSocketJointComponentStore().GetConeLimitHalfAngle(_entity) != coneHalfAngle) {
             _physicsWorld.GetBallAndSocketJointComponentStore().SetConeLimitHalfAngle(_entity, coneHalfAngle);
 
@@ -77,37 +74,37 @@ namespace Vulkyrie {
         RigidBodyComponentStore &rigidBodyStore = _physicsWorld.GetRigidBodyComponentStore();
         BallAndSocketJointComponentStore &ballAndSocketJointStore = _physicsWorld.GetBallAndSocketJointComponentStore();
 
-        // Compute the lever arms from each body's centre of mass to the joint anchor in local space.
-        // Subtracting the local CoM accounts for bodies whose centre of mass doesn't coincide with their origin.
+        // Compute the vector from the center of mass of each body to its anchor point, in the local space of the body.
+        // The center of mass can be somewhere else than the origin of the body.
         const glm::vec3 r1LocalSpace = ballAndSocketJointStore.GetLocalSpaceAnchorPointOnBodyOne(_entity) - rigidBodyStore.GetLocalCenterOfMass(bodyOneEntity);
         const glm::vec3 r2LocalSpace = ballAndSocketJointStore.GetLocalSpaceAnchorPointOnBodyTwo(_entity) - rigidBodyStore.GetLocalCenterOfMass(bodyTwoEntity);
 
-        // Rotate the local lever arms into world space using only the orientation (no translation needed
-        // for direction vectors), then normalize to obtain unit cone axes for angle computation.
+        // Rotate both vectors to world space and normalize them, because the angle is computed from unit vectors.
         const glm::vec3 r1WorldSpace = glm::normalize(bodyOneTransform.Rotation * r1LocalSpace);
         const glm::vec3 r2WorldSpace = glm::normalize(bodyTwoTransform.Rotation * r2LocalSpace);
 
-        // Negate r2 so both axes point away from the anchor, giving the half-angle between them.
+        // Reverse the second vector, so that the angle is 0 when the two bodies are on opposite sides of the anchor
+        // point.
         return BallAndSocketJointSolverSystem::ComputeCurrentConeHalfAngle(r1WorldSpace, -r2WorldSpace);
     }
 
     glm::vec3 BallAndSocketJoint::GetReactionForce(Timestep timestep) const {
         VASSERT(timestep.GetSeconds() > VE_K_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
 
-        // Convert the accumulated translational impulse (N·s) to a force (N) by dividing by dt.
+        // Divide the accumulated impulse (N·s) by the duration of the step to get the force (N).
         return _physicsWorld.GetBallAndSocketJointComponentStore().GetImpulse(_entity) / timestep.GetSeconds();
     }
 
     glm::vec3 BallAndSocketJoint::GetReactionTorque([[maybe_unused]] Timestep timestep) const {
         VASSERT(timestep.GetSeconds() > VE_K_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
 
-        // A ball-and-socket joint constrains only translation, so it produces no reaction torque.
+        // A ball-and-socket joint only constrains the translation, so it produces no torque.
         return glm::vec3(0.0f, 0.0f, 0.0f);
     }
 
     void BallAndSocketJoint::resetLimits() {
-        // Zero the accumulated cone limit impulse so the solver doesn't warm-start with an
-        // impulse that was computed under the old limit configuration.
+        // Reset the accumulated impulse, because it was computed with the old limit. The solver would otherwise start
+        // the next step with it.
         _physicsWorld.GetBallAndSocketJointComponentStore().SetConeLimitImpulse(_entity, f32(0.0));
 
         awakeBodies();

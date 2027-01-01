@@ -367,3 +367,12 @@ TEST_CASE("SphereShape - GetLocalSupportPointWithMargin is in same direction as 
     REQUIRE(glm::normalize(result).y == Catch::Approx(dir.y));
     REQUIRE(glm::normalize(result).z == Catch::Approx(dir.z));
 }
+
+TEST_CASE("SphereShape - GetLocalSupportPointWithMargin returns the lowest point for a direction of zero length", "[physics][sphere]") {
+    SphereShape shape(3.0f);
+    const glm::vec3 result = shape.GetLocalSupportPointWithMargin(glm::vec3(0.0f));
+
+    REQUIRE(result.x == Catch::Approx(0.0f));
+    REQUIRE(result.y == Catch::Approx(-3.0f));
+    REQUIRE(result.z == Catch::Approx(0.0f));
+}

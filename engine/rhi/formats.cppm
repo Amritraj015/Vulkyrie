@@ -8,12 +8,10 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie {
 
-    /**
-     * @brief Backend-agnostic texel formats the RHI can express.
+    /** @brief The texel formats that the RHI supports, independent of the backend.
      *
-     * Grouped by texel size. The numeric values are runtime-only — pipeline hashes
-     * built from them never outlive the process — so entries may be reordered, as
-     * long as the table in rhi/formats.cpp is reordered to match.
+     * They are grouped by texel size. The values are never stored outside of the running program, so the order may
+     * change. If you change it, change the order of the table in rhi/formats.cpp in the same way.
      */
     enum class Format : u16 {
         Undefined = 0,
@@ -31,7 +29,7 @@ export namespace Vulkyrie {
         // 16-bit per channel
         R16Uint,
         R16Float,
-        RG16Snorm, // octahedral-encoded normals
+        RG16Snorm, // Used for octahedral-encoded normals.
         RG16Float,
         RGBA16Float,
 
@@ -47,14 +45,14 @@ export namespace Vulkyrie {
         RGB10A2Unorm,
         RGB9E5Float,
 
-        // Depth / stencil. D24UnormS8Uint is the ubiquitous depth-stencil format and
-        // the cheaper of the two on NVIDIA; D32FloatS8Uint is its AMD-side counterpart.
+        // Depth and stencil. D24UnormS8Uint is the most common depth-stencil format, and the faster one on NVIDIA GPUs.
+        // D32FloatS8Uint is its counterpart on AMD GPUs.
         D16Unorm,
         D32Float,
         D24UnormS8Uint,
         D32FloatS8Uint,
 
-        // Block compressed, all 4x4 blocks
+        // Block compressed. All of these use 4x4 blocks.
         BC1Unorm,
         BC1Srgb,
         BC3Unorm,
@@ -79,40 +77,34 @@ export namespace Vulkyrie {
         X64 = BIT(6),
     };
 
-    /**
-     * @brief Tests whether a format carries a depth aspect.
-     * @param format Format to query.
+    /** @brief Returns whether a format has a depth aspect.
+     * @param format The format to check.
      * @returns True for the D* formats, false otherwise.
      */
     [[nodiscard]] bool IsDepthFormat(Format format) noexcept;
 
-    /**
-     * @brief Tests whether a format carries a stencil aspect.
-     * @param format Format to query.
+    /** @brief Returns whether a format has a stencil aspect.
+     * @param format The format to check.
      * @returns True for the combined depth-stencil formats, false otherwise.
      */
     [[nodiscard]] bool IsStencilFormat(Format format) noexcept;
 
-    /**
-     * @brief Tests whether a format stores texels in compressed blocks.
-     * @param format Format to query.
-     * @returns True for the BC family, false otherwise.
+    /** @brief Returns whether a format stores its texels in compressed blocks.
+     * @param format The format to check.
+     * @returns True for the BC formats, false otherwise.
      */
     [[nodiscard]] bool IsCompressed(Format format) noexcept;
 
-    /**
-     * @brief Size of one addressable unit of the format.
-     * @param format Format to query.
-     * @returns Bytes per texel for uncompressed formats, bytes per 4x4 block for
-     *          compressed ones, and 0 for Format::Undefined.
+    /** @brief Returns the size of one texel or block of a format.
+     * @param format The format to check.
+     * @returns The bytes per texel for uncompressed formats, the bytes per 4x4 block for compressed ones, and 0 for
+     * Format::Undefined.
      */
     [[nodiscard]] u32 BytesPerBlock(Format format) noexcept;
 
-    /**
-     * @brief Edge length in texels of one compression block.
-     * @param format Format to query.
-     * @returns 4 for the BC family, 1 for every uncompressed format, so callers can
-     *          divide extents by it unconditionally.
+    /** @brief Returns the width and height of a compression block, in texels.
+     * @param format The format to check.
+     * @returns 4 for the BC formats, and 1 for every uncompressed format, so callers can always divide by it.
      */
     [[nodiscard]] u32 BlockDim(Format format) noexcept;
 

@@ -1,7 +1,6 @@
-// The Chase-Lev deque on its own, with the scheduler stripped away. These numbers are the floor
-// under every job-system number: whatever a push/pop pair costs here is paid by every job that is
-// ever queued, so a regression that shows up in dispatch overhead can be attributed here or ruled
-// out from here.
+// Measures the Chase-Lev deque on its own, without the scheduler. Every job that is queued pays for one push and one
+// pop, so no benchmark of the job system can be faster than these. If dispatching jobs becomes slower, these benchmarks
+// show whether the deque is the cause.
 
 module;
 
@@ -27,17 +26,16 @@ namespace {
 TEST_CASE("JobQueue owner-side operations", "[jobs][queue]") {
     JobQueue queue(kCapacity);
 
-    // The hot path in miniature: the owning thread publishing one job and immediately taking it
-    // back (what every scheduling thread does when it out-runs the thieves).
+    // The most common case: the owning thread pushes one job and takes it back immediately. This is what a thread does
+    // as long as no other thread steals its jobs.
     BENCHMARK("Push + pop round trip") {
         const bool pushed = queue.TryPush(u64{ 1 });
         const std::optional<u64> popped = queue.TryPop();
         return pushed && popped.has_value();
     };
 
-    // Fill the whole deque, then drain it from the owner's end. Amortizes the round trip above over
-    // a full buffer, so the difference between the two is the cost of the empty/full boundary
-    // checks rather than the steady state.
+    // Fills the whole deque and then empties it from the owner's end. The checks for an empty and a full deque are
+    // spread over many jobs here, so the difference between this row and the one above is what those checks cost.
     BENCHMARK_ADVANCED("Fill 1024, drain via TryPop")(Catch::Benchmark::Chronometer meter) {
         meter.measure([&queue] {
             for (u64 i = 0; i < kCapacity; ++i) {
@@ -53,8 +51,8 @@ TEST_CASE("JobQueue owner-side operations", "[jobs][queue]") {
         });
     };
 
-    // Identical to the row above except the drain uses the thief path. Uncontended, so the delta
-    // between the two rows is what the steal-side CAS costs even when nobody is competing for it.
+    // The same as the row above, except that the jobs are stolen. No other thread competes for them, so the difference
+    // between the two rows is what the CAS of a steal costs on its own.
     BENCHMARK_ADVANCED("Fill 1024, drain via TrySteal")(Catch::Benchmark::Chronometer meter) {
         meter.measure([&queue] {
             for (u64 i = 0; i < kCapacity; ++i) {

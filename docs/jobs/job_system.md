@@ -1,680 +1,325 @@
-# The Job System
+# The job system
 
-A lock-free, work-stealing job system with dependency-graph scheduling. It is the engine's only
-sanctioned way to run work across threads — physics islands, broadphase queries, asset loads,
-anything that can be split into independent (or dependency-ordered) units of work goes through
-`JobSystem`, not raw `std::thread`.
+The job system spreads work over all CPU cores. You split the work into pieces that don't need each other,
+and give each piece to the job system as a job. It decides which thread runs which job, and when.
 
-This document explains the public API, the terminology the code and its comments use, and how the
-scheduler actually works internally. It is meant to be read alongside the modules, not instead of
-them — code snippets here are illustrative; the modules are the source of truth.
+All engine code that runs work on several threads should use the job system instead of creating threads of its own. The
+renderer uses it to record a frame and to build pipelines.
 
-## Table of contents
+This document first shows how to use the job system. The second half explains how it works inside, which you need when
+you change it, or when you want to understand why something is slow. The comments in
+[`job_system.cppm`](../../engine/jobs/job_system.cppm) and [`parallel_for.cppm`](../../engine/jobs/parallel_for.cppm)
+describe every function in detail.
 
-- [Design goals](#design-goals)
-- [Terminology](#terminology)
-- [Public API](#public-api)
-  - [`JobHandle`](#jobhandle)
-  - [`JobSystemConfig`](#jobsystemconfig)
-  - [`JobSystem`](#jobsystem)
-  - [`Job` (the payload container)](#job-the-payload-container)
-  - [`ParallelFor` / `ParallelForRange`](#parallelfor--parallelforrange)
-- [Building dependency graphs](#building-dependency-graphs)
-- [Internals](#internals)
-  - [Architecture at a glance](#architecture-at-a-glance)
-  - [The job pool and generational handles](#the-job-pool-and-generational-handles)
-  - [Scheduling: pending dependencies and the successor list](#scheduling-pending-dependencies-and-the-successor-list)
-  - [The completion cascade](#the-completion-cascade)
-  - [Dispatch: where a ready job actually runs](#dispatch-where-a-ready-job-actually-runs)
-  - [The Chase-Lev work-stealing deque](#the-chase-lev-work-stealing-deque)
-  - [The edge pool: a lock-free free list](#the-edge-pool-a-lock-free-free-list)
-  - [Idle workers: spin, yield, sleep](#idle-workers-spin-yield-sleep)
-  - [`Wait`: assisting instead of blocking](#wait-assisting-instead-of-blocking)
-  - [Pool exhaustion and the stall guard](#pool-exhaustion-and-the-stall-guard)
-  - [Lifecycle: explicit init, lazy bootstrap, foreign threads](#lifecycle-explicit-init-lazy-bootstrap-foreign-threads)
-  - [Memory tag propagation](#memory-tag-propagation)
-- [Design invariants worth remembering](#design-invariants-worth-remembering)
-- [See also](#see-also)
+## Contents
 
-## Design goals
+- [Running a loop on several threads](#running-a-loop-on-several-threads)
+- [Running single jobs](#running-single-jobs)
+- [Jobs that depend on other jobs](#jobs-that-depend-on-other-jobs)
+- [Starting and stopping the job system](#starting-and-stopping-the-job-system)
+- [Rules for your code](#rules-for-your-code)
+- [How it works inside](#how-it-works-inside)
+  - [The life of a job](#the-life-of-a-job)
+  - [An example: four jobs, step by step](#an-example-four-jobs-step-by-step)
+  - [How threads find work](#how-threads-find-work)
+  - [How threads sleep when there is no work](#how-threads-sleep-when-there-is-no-work)
+  - [Why a handle contains a generation](#why-a-handle-contains-a-generation)
+  - [How dependencies are stored](#how-dependencies-are-stored)
+  - [What happens when the job system is full](#what-happens-when-the-job-system-is-full)
+- [Where to find the code](#where-to-find-the-code)
 
-- **Lock-free on the hot path.** No mutex is taken to create, schedule, or run a job. The only
-  mutex in the system (`gLifecycleMutex`) guards `Initialize`/`Shutdown`, which are rare,
-  serialized-by-nature operations.
-- **Work-stealing.** Each participating thread owns a private queue; idle threads steal from
-  others instead of contending on a shared one.
-- **Dependency-graph scheduling**, not just a thread pool. A job can depend on others; the
-  scheduler runs it exactly when its dependencies are met, with no central scheduler thread.
-- **Graceful degradation.** With zero workers — or before `Initialize` is ever called — jobs run
-  synchronously and deterministically on the calling thread. No code path spawns a thread without
-  an explicit `Initialize`.
-- **Allocation-free jobs.** A job's captured state lives inline in a fixed-size payload; a capture
-  too large to fit is a compile error, never a silent heap allocation.
+## Running a loop on several threads
 
-## Terminology
-
-The code (and its comments) lean on a specific vocabulary. This section is the glossary; later
-sections assume you've read it.
-
-| Term | Meaning |
-|---|---|
-| **Job** | One schedulable unit of work: a type-erased callable plus scheduling state. Represented by the [`Job`](../../engine/jobs/job.cppm) struct, stored in a fixed pool. |
-| **Slot** | A single element of the job pool (`Job[MaxJobs]`). Slots are claimed, used, and recycled — never allocated or freed individually. |
-| **Handle** (`JobHandle`) | A `{index, generation}` pair identifying a job. Outlives the job itself; see [generational handles](#the-job-pool-and-generational-handles). |
-| **Generation** | A counter bumped every time a slot is claimed. Distinguishes "this handle refers to the job that used to be in this slot" from "this handle refers to what's in the slot *now*". |
-| **Create** | Claims a slot and stores a callable. The job exists but will not run until scheduled. |
-| **Schedule** | Releases a created job to run once its dependencies are met. |
-| **Run** | `Create` + `Schedule` in one call, for jobs with no dependencies. |
-| **Dependency / predecessor / successor** | If job B depends on job A, A is B's *predecessor* and B is A's *successor*. B will not run until every predecessor it was told about (via `AddDependency`) has finished. |
-| **Edge** | One dependency relationship, represented by a `JobEdge` node in the [edge pool](#the-edge-pool-a-lock-free-free-list). Threaded into the predecessor's *successor list*. |
-| **Successor list** | The linked list of edges hanging off a job, threaded through `Job::FirstEdge`. Walked once, when the job finishes, to release everything waiting on it. |
-| **PendingDependencies** | An atomic counter on each job: how many things must happen before it can run. Starts at 1 (held by `Create`, released by `Schedule`) plus one more per `AddDependency` call. The job becomes *ready* the instant this reaches 0. |
-| **Ready** | A job whose `PendingDependencies` has reached zero. Ready jobs are immediately handed to the scheduler (see [dispatch](#dispatch-where-a-ready-job-actually-runs)) — there is no separate "ready but not yet dispatched" state. |
-| **Dispatch** | The act of handing a ready job to `OnJobReady`, which either queues it or runs it inline. |
-| **Finish** | What happens after a job's callable returns: its slot is marked reusable and its successor list is walked (see [the completion cascade](#the-completion-cascade)). |
-| **Worker** | A thread owned by the job system: the main thread (worker 0) or a spawned pool thread (workers 1..N). Each owns exactly one queue. |
-| **Foreign thread** | Any thread the job system does not own. Has no queue; work it schedules runs inline, synchronously, on that thread. |
-| **Queue** ([`JobQueue`](../../engine/jobs/job_queue.cppm)) | A fixed-capacity Chase-Lev work-stealing deque, one per worker. Holds *packed handles* of ready jobs. |
-| **Owner** | The thread that owns a given `JobQueue`. Only the owner pushes/pops at the deque's "bottom". |
-| **Thief** | Any thread stealing from a queue it doesn't own, via the deque's "top". |
-| **Assist** | Run one job found by scanning queues (own first, then random victims), rather than sleeping or blocking. Both idle workers and a thread inside `Wait` assist. |
-| **Packed handle** | A `JobHandle` compressed into a single `u64` (`{generation:32, index:32}`) for cheap atomic transport through queues and edges. |
-| **Synchronous / inline execution** | Running a job immediately on the calling thread instead of queuing it — the path taken with zero workers, on foreign threads, or when a queue is full. |
-| **Chunk** (`ParallelFor`) | One contiguous sub-range of a parallel loop's index space, dispatched as one job. See [`ChunkCountFor`](../../engine/jobs/parallel_for.cppm)/`ChunkRangeFor`. |
-| **Grain size** | The target number of loop items per chunk, passed to `ParallelFor`/`ParallelForRange`. |
-| **Memory tag / scope** | The engine's allocation-attribution mechanism (`MemoryTag`, `VE_MEMORY_SCOPE`). The job system captures the submitting thread's tag and re-establishes it while the job runs, so worker-side allocations attribute correctly. |
-| **Eventcount** | The `WorkSignal` atomic idle workers `wait()` on. Bumped on every push so a wakeup can never be missed, even if the sleeper hasn't started waiting yet. |
-| **Futex-sleep** | Sleeping via `std::atomic<T>::wait`, which the standard library backs with a futex on Linux (an OS wait queue keyed on an address) rather than a spin loop. |
-| **Treiber stack** | A classic lock-free stack (push/pop via CAS on a head pointer). Used for the edge free list. |
-| **ABA tagging** | Pairing a Treiber stack's head index with a monotonically incrementing tag, so a CAS cannot be fooled by the head cycling back to a value it held before (the "ABA problem"). |
-| **CAS** | Compare-and-swap: the atomic primitive (`compare_exchange_weak`/`_strong`) every lock-free structure here is built from. |
-| **Stall guard** (`ExhaustionStallGuard`) | Detects a pool (jobs or edges) that has been exhausted with no possible way to recover, and aborts loudly rather than livelocking forever. |
-| **Lazy bootstrap / implicit instance** | If any `JobSystem` entry point is used before `Initialize`, a zero-worker synchronous instance is created automatically. It is transparently replaced if `Initialize` is called later. |
-
-## Public API
-
-Everything here lives in [`job_system.cppm`](../../engine/jobs/job_system.cppm) unless noted.
-
-### `JobHandle`
+Most of the time, you have a loop and want to run it faster. `ParallelFor` runs the body of a loop on all threads, and
+it returns when the whole loop is finished:
 
 ```cpp
-struct JobHandle {
-    std::size_t Index = INVALID_JOB_INDEX;
-    u32 Generation = 0;
+import vulkyrie.jobs;
 
-    bool IsValid() const;       // Index != INVALID_JOB_INDEX (does not prove non-stale)
-    bool operator==(const JobHandle &) const = default;
-};
+// This moves 10,000 particles. Each job handles about 256 of them.
+ParallelFor(10'000, 256, [&](u32 index) {
+    particles[index].Position += particles[index].Velocity * deltaTime;
+});
 ```
 
-A value type you pass around freely — store it in a container, hand it to another system, compare
-it. `IsValid()` only tells you the handle names *some* slot; it says nothing about whether that
-slot still holds the job the handle was minted for. See
-[generational handles](#the-job-pool-and-generational-handles) for how staleness is actually
-detected — every API below handles a stale or invalid handle safely (never a crash, never
-undefined behavior).
+The second argument is the grain size. It says how many items one job should handle. Starting a job costs a little time,
+so a job should do enough work to be worth it. If each item only takes a few nanoseconds, choose a grain size of some
+hundreds or thousands. If each item takes a millisecond, a grain size of 1 is fine.
 
-### `JobSystemConfig`
+The items that one job handles are called a chunk. A loop is split into at most 1,024 chunks, so in a very long loop
+each job handles more items than the grain size says. The body runs on several threads at the same time, so two chunks
+must never write to the same variable.
+
+### Collecting results from a loop
+
+A loop often produces a list, such as all pairs of objects that touch each other. The threads can't all add to one
+`std::vector`, because that would corrupt it. `ChunkedOutput` solves this by giving each chunk a list of its own.
+`ParallelForRange` is the version of the loop that tells you which chunk you are in:
 
 ```cpp
-struct JobSystemConfig {
-    u32 WorkerCount = 0;    // 0 => hardware_concurrency() - 1 (main thread is worker 0)
-    bool PinToCores = true; // Pin worker i to core i. Failure is a warning, never fatal.
-    u32 MaxJobs = 8192;     // Job pool size, rounded up to a power of two.
-    u32 MaxEdges = 8192;    // Dependency-edge pool size.
-};
-```
+const u32 chunkCount = ChunkCountFor(objectCount, 64);
+ChunkedOutput<ObjectPair> found(chunkCount);
 
-Passed to `Initialize`. `MaxJobs`/`MaxEdges` must exceed **peak in-flight** jobs/edges — see
-[pool exhaustion](#pool-exhaustion-and-the-stall-guard) for exactly what "in-flight" means and why
-a builder that creates a whole graph before scheduling any of it needs headroom for the entire
-graph.
-
-### `JobSystem`
-
-A static facade — there is no instance to construct, only global lifecycle calls and job
-operations.
-
-**Lifecycle**
-
-```cpp
-static StatusCode JobSystem::Initialize(const JobSystemConfig &config = {});
-static void JobSystem::Shutdown();
-static bool JobSystem::IsInitialized();
-```
-
-Call `Initialize` once, early (right after the memory subsystem), and `Shutdown` once, late (right
-before its report). `Initialize` on top of an already-explicit instance returns
-`StatusCode::JobSystemAlreadyInitialized` and changes nothing; on top of a
-[lazily-bootstrapped](#lifecycle-explicit-init-lazy-bootstrap-foreign-threads) implicit instance it
-silently replaces it and returns `StatusCode::Successful`.
-
-**Introspection**
-
-```cpp
-static u32 JobSystem::WorkerCount();        // Spawned workers + 1 (the main thread)
-static u32 JobSystem::CurrentWorkerIndex(); // 0 = main thread, 1..N = pool workers,
-                                             // INVALID_WORKER_INDEX = a foreign thread
-```
-
-**Creating and scheduling work**
-
-```cpp
-template <typename TFunc> [[nodiscard]] static JobHandle JobSystem::Create(TFunc &&fn);
-static void JobSystem::AddDependency(JobHandle job, JobHandle dependsOn);
-static void JobSystem::Schedule(JobHandle job);
-template <typename TFunc> static JobHandle JobSystem::Run(TFunc &&fn); // Create + Schedule
-```
-
-- `Create` claims a slot and stores `fn` (invoked as `fn()`); the job will not run until scheduled.
-  `fn`'s decayed type must be nothrow-move-constructible and fit in `JOB_PAYLOAD_CAPACITY` (64
-  bytes) — both are compile-time `static_assert`s in [`Job::Emplace`](../../engine/jobs/job.cppm), not runtime checks.
-- `AddDependency(job, dependsOn)` must be called **after** creating `job` and **before**
-  scheduling it. `dependsOn` may be in any state; if it has already finished, the dependency is
-  satisfied immediately.
-- `Schedule` releases the job to run once every dependency added via `AddDependency` is satisfied.
-  A job with no dependencies runs as soon as it's scheduled (subject to queue availability).
-- `Run` is the common case: no dependencies, run as soon as possible.
-
-**Waiting and querying**
-
-```cpp
-static void JobSystem::Wait(JobHandle job);
-[[nodiscard]] static bool JobSystem::IsComplete(JobHandle job);
-```
-
-`Wait` blocks the calling thread until `job` finishes — but it does so by
-[**assisting**](#wait-assisting-instead-of-blocking) (running other jobs), not by parking. This is
-what makes "a job creates and waits on another job" safe: the waiting thread stays useful instead
-of deadlocking. Both functions treat invalid or stale handles as already finished.
-
-### `Job` (the payload container)
-
-[`job.cppm`](../../engine/jobs/job.cppm) defines the pool element itself. You rarely touch this type directly — `Create`
-does — but its layout explains several of the internal invariants:
-
-```mermaid
-flowchart TB
-    subgraph L0["Cache line 0 (64 bytes) — scheduling state, what other threads contend on"]
-        direction TB
-        A["PendingDependencies : atomic&lt;u32&gt;"]
-        B["FirstEdge : atomic&lt;u64&gt;  { generation:32, edgeHead:32 }"]
-        C["Generation : atomic&lt;u32&gt;"]
-        D["Finished : atomic&lt;bool&gt;"]
-        E["Tag : MemoryTag"]
-        F["Invoke / Destroy : function pointers"]
-    end
-    subgraph L1["Cache line 1 (64 bytes) — inline payload"]
-        G["Payload (64 bytes) : captured callable, placement-constructed"]
-    end
-```
-
-A `static_assert` in `job.cppm` pins `sizeof(Job) == 2 * VE_CACHE_LINE_SIZE` — exactly two cache
-lines, and `alignas(VE_CACHE_LINE_SIZE)` on the struct keeps neighboring pool slots from
-false-sharing. Splitting scheduling state from payload this way means a thread spinning on another
-job's `Finished`/`PendingDependencies` never touches the cache line holding that job's captured
-data.
-
-`JOB_PAYLOAD_CAPACITY` (64 bytes) is deliberately small: it forces jobs to capture *references to*
-their working set (pointers, indices, small structs) rather than copies of it, which is both
-cheaper and is what keeps jobs allocation-free.
-
-### `ParallelFor` / `ParallelForRange`
-
-[`parallel_for.cppm`](../../engine/jobs/parallel_for.cppm) is a convenience layer built entirely on the public
-`JobSystem` API above — it introduces no new scheduling mechanism.
-
-```cpp
-template <typename TFunc> void ParallelForRange(u32 count, u32 grainSize, TFunc &&fn);
-// fn(chunkIndex, begin, end) once per chunk
-
-template <typename TFunc> void ParallelFor(u32 count, u32 grainSize, TFunc &&fn);
-// fn(index) once per index — built on ParallelForRange
-```
-
-The partition is **pure and machine-independent**: `ChunkCountFor(count, grainSize)` and
-`ChunkRangeFor(count, chunkCount, chunkIndex)` depend only on their arguments and the fixed
-constant `MAX_PARALLEL_FOR_CHUNKS` (1024) — never on the hardware. The same loop produces the same
-chunk boundaries on a 4-core machine and a 32-core machine; only *scheduling* differs. This is
-what makes `ChunkedOutput<T>` (per-chunk output buffers, merged in ascending chunk order) a
-deterministic collection primitive regardless of worker count.
-
-Implementation, in full:
-
-```cpp
-template <typename TFunc> void ParallelForRange(u32 count, u32 grainSize, TFunc &&fn) {
-    const u32 chunkCount = ChunkCountFor(count, grainSize);
-    if (chunkCount == 0) return;
-    if (chunkCount == 1) { fn(0, 0, count); return; }
-
-    const JobHandle join = JobSystem::Create([] {});
-    for (u32 chunk = 0; chunk < chunkCount; ++chunk) {
-        const IndexRange range = ChunkRangeFor(count, chunkCount, chunk);
-        const JobHandle handle = JobSystem::Create([&fn, chunk, range] { fn(chunk, range.Begin, range.End); });
-        JobSystem::AddDependency(join, handle);
-        JobSystem::Schedule(handle);
+ParallelForRange(objectCount, 64, [&](u32 chunk, u32 begin, u32 end) {
+    for (u32 index = begin; index < end; ++index) {
+        if (TouchesGround(objects[index])) {
+            found.Chunk(chunk).push_back(ObjectPair{ ground, index });
+        }
     }
-    JobSystem::Schedule(join);
-    JobSystem::Wait(join);
-}
+});
+
+std::vector<ObjectPair> pairs;
+found.MergeInto(pairs);
 ```
 
-A single **fan-in**: one job per chunk, all gating an empty `join` job, then `Wait(join)` — which,
-per the [assist mechanism](#wait-assisting-instead-of-blocking), means the calling thread runs
-chunks itself rather than sitting idle. The chunk jobs capture `fn` by reference, which is safe
-only because `ParallelForRange` does not return until every chunk (and therefore every use of
-`fn`) has completed.
+The merged list has the same order on every computer and in every run. The chunks only depend on the number of items and
+on the grain size, never on the number of cores, and `MergeInto` always puts them together in the same order.
 
-## Building dependency graphs
+## Running single jobs
 
-The three-call shape (`Create` → `AddDependency` → `Schedule`) composes into arbitrary DAGs.
-**Scheduling order never matters — only edges do**; you can create a chain and schedule it tail
-first, or schedule every node before any dependency resolves, and the result is identical.
-
-**A chain** (`A → B → C`):
-
-```mermaid
-flowchart LR
-    A[Job A] --> B[Job B] --> C[Job C]
-```
+`JobSystem::Run` starts one job and returns at once. `JobSystem::Wait` returns when that job is finished:
 
 ```cpp
-const JobHandle a = JobSystem::Create([] { /* ... */ });
-const JobHandle b = JobSystem::Create([] { /* ... */ });
-const JobHandle c = JobSystem::Create([] { /* ... */ });
+const JobHandle job = JobSystem::Run([&] { LoadSounds(); });
 
-JobSystem::AddDependency(b, a);
-JobSystem::AddDependency(c, b);
+LoadTextures();
 
-JobSystem::Schedule(c); // order doesn't matter
-JobSystem::Schedule(b);
-JobSystem::Schedule(a);
-
-JobSystem::Wait(c);
+JobSystem::Wait(job);
 ```
 
-**A diamond** (fan-out then fan-in, `A → {B, C} → D`):
+The `JobHandle` is a small value that stands for the job. You can copy it, store it and compare it.
 
-```mermaid
-flowchart TD
-    A[Job A] --> B[Job B]
-    A --> C[Job C]
-    B --> D[Job D]
-    C --> D
-```
-
-```cpp
-JobSystem::AddDependency(b, a);
-JobSystem::AddDependency(c, a);
-JobSystem::AddDependency(d, b);
-JobSystem::AddDependency(d, c);
-```
-
-`D` runs exactly once, only after both `B` and `C` have finished — `PendingDependencies` on `D`
-started at 3 (`Create`'s +1, plus one per `AddDependency`) and only reaches zero once `Schedule`
-and both predecessors have each contributed a decrement.
-
-**A job that creates and waits on another job** (safe, by design):
+A thread that calls `Wait` doesn't stand still. It runs other jobs until the one it waits for is finished. So a job may
+start another job and wait for it, and this never leaves all threads stuck:
 
 ```cpp
 const JobHandle outer = JobSystem::Run([] {
     const JobHandle inner = JobSystem::Run([] { /* ... */ });
-    JobSystem::Wait(inner); // assists rather than blocking — cannot deadlock
+    JobSystem::Wait(inner);
 });
+
 JobSystem::Wait(outer);
 ```
 
-## Internals
+If you look at a thread in the debugger, you may therefore find it inside `Wait`, running a job that has nothing to do
+with the one it waits for.
 
-Everything below lives in [`job_system.cpp`](../../engine/jobs/job_system.cpp) (an anonymous
-namespace holding all implementation detail) and the private module
-[`job_queue.cppm`](../../engine/jobs/job_queue.cppm).
+## Jobs that depend on other jobs
 
-### Architecture at a glance
-
-A single global `JobSystemState*` (`gState`), published through an atomic pointer so the
-[lazy-bootstrap](#lifecycle-explicit-init-lazy-bootstrap-foreign-threads) check is race-free from
-any thread. It owns:
-
-- **The job pool** — `Job[MaxJobs]`, rounded up to a power of two.
-- **The edge pool** — `JobEdge[MaxEdges]`.
-- **One `JobQueue` per participating thread** — index 0 is the main thread's, 1..N are workers'.
-- **The worker `std::jthread`s themselves.**
-- **The counters that every new job changes:** the cursors for claiming slots and edges, the edge pool's free list, and
-  `WorkSignal`. They have cache lines of their own, because a write takes a cache line away from every other core, and
-  each worker that searches for work keeps reading the members above. They start at a multiple of two lines, because
-  processors load them in pairs.
+Some work has an order. Say that the positions of all objects have to be updated first. After that, the visible objects
+and the sounds can be found at the same time. The frame can only be built when both are known:
 
 ```mermaid
-flowchart TB
-    subgraph Pools["Preallocated pools (sized once, at Initialize)"]
-        JP[("Job pool (MaxJobs slots)<br/>recycled by generation")]
-        EP[("Edge pool (MaxEdges entries)<br/>recycled via a free list")]
-    end
+flowchart LR
+    move[Move objects] --> visible[Find visible objects]
+    move --> sounds[Find sounds]
+    visible --> build[Build frame]
+    sounds --> build
+```
 
-    subgraph Threads["One Chase-Lev deque per participating thread — any thread may steal from any other"]
+To describe this, create the jobs without starting them, add the dependencies, and then schedule every job:
+
+```cpp
+const JobHandle move = JobSystem::Create([&] { MoveObjects(); });
+const JobHandle visible = JobSystem::Create([&] { FindVisibleObjects(); });
+const JobHandle sounds = JobSystem::Create([&] { FindSounds(); });
+const JobHandle build = JobSystem::Create([&] { BuildFrame(); });
+
+// The first job waits for the second one.
+JobSystem::AddDependency(visible, move);
+JobSystem::AddDependency(sounds, move);
+JobSystem::AddDependency(build, visible);
+JobSystem::AddDependency(build, sounds);
+
+JobSystem::Schedule(build);
+JobSystem::Schedule(sounds);
+JobSystem::Schedule(visible);
+JobSystem::Schedule(move);
+
+JobSystem::Wait(build);
+```
+
+`Schedule` says that a job may run as soon as everything it depends on has finished. The order in which you schedule the
+jobs makes no difference, and the example schedules them backward to show that. Only the dependencies count.
+
+`JobSystem::Run` is the same as `Create` followed by `Schedule`.
+
+## Starting and stopping the job system
+
+A program that links `Vulkyrie::Main` doesn't have to do anything, because `main` starts and stops the job system. Other
+programs call `JobSystem::Initialize` once at the start, after `MemorySystem::Initialize`, and `JobSystem::Shutdown`
+once at the end.
+
+`Initialize` takes a `JobSystemConfig` with these settings:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `WorkerCount` | 0 | This is the number of threads to create. The value 0 creates one less than the processor can run at once, because the main thread runs jobs too. There are never more than 128. |
+| `PinToCores` | `true` | Each thread stays on one core, so that it finds its data in the cache of that core. |
+| `MaxJobs` | 8192 | This is the number of jobs that can exist at the same time. It is rounded up to a power of two. |
+| `MaxEdges` | 8192 | This is the number of dependencies that can exist at the same time. |
+
+The job system also works if nobody has called `Initialize`. It then creates no threads, and every job runs immediately
+on the thread that schedules it. Tools and small programs can therefore call engine code that uses jobs without any
+preparation. If `Initialize` is called later, it replaces this simple version.
+
+## Rules for your code
+
+- **A job must not let an exception escape.** On a worker thread, that ends the program. On the main thread, the job
+  never counts as finished.
+- **Call `AddDependency` before you schedule the job that has to wait.** After that, it may already be running. A Debug
+  build stops with a message if you get this wrong. A Release build gives no message.
+- **Schedule every job that you create.** A job that is never scheduled occupies its place until the program ends. A
+  Debug build reports such a job in `Shutdown`.
+- **Capture pointers and indices, not large values.** The variables that a lambda captures have to fit into 64 bytes.
+  Otherwise, the code doesn't compile. Thanks to this limit, creating a job never allocates memory.
+- **Schedule jobs from the main thread or from inside another job.** A thread that you have created yourself can't hand
+  work to other threads, so a job that is ready to run is run by that same thread, before `Schedule` returns.
+- **Choose `MaxJobs` and `MaxEdges` large enough for a whole graph** if you create all of its jobs before you schedule
+  the first one. A job that hasn't been scheduled yet can't run, so its place can't become free either.
+
+Memory that a job allocates is counted for the part of the engine that created the job. If you create a job inside
+`VE_MEMORY_SCOPE(MemoryTag::Physics)`, its allocations count as physics, whichever thread runs it.
+
+## How it works inside
+
+The implementation is in [`job_system.cpp`](../../engine/jobs/job_system.cpp). The queues are in
+[`job_queue.cppm`](../../engine/jobs/job_queue.cppm), and a single job is in [`job.cppm`](../../engine/jobs/job.cppm).
+
+The job system creates these things once, in `Initialize`, and never allocates memory for jobs afterwards:
+
+- a pool of `MaxJobs` jobs, whose places are used again and again;
+- a pool of `MaxEdges` dependencies, which the code calls edges;
+- one queue for the main thread, and one for each thread that the job system creates, which is called a worker.
+
+No part of it uses a lock while jobs run. There is a mutex, but only `Initialize`, `Shutdown` and the very first use of
+the job system take it. All other parts use atomic variables, mostly with compare and swap. If another thread was
+faster, the compare and swap fails, and the thread tries again.
+
+### The life of a job
+
+1. `Create` takes a free place in the pool and stores your function there.
+2. `AddDependency` adds 1 to the number of things that the job still waits for.
+3. `Schedule` says that the job may run.
+4. When the job waits for nothing anymore, it is ready. It goes into the queue of the thread that made it ready.
+5. Some thread takes it out of the queue and runs your function.
+6. The job is marked as finished, and its place is free for a new job. Every job that waited for it now waits for one
+   thing less.
+
+Step 6 can make other jobs ready, which continue with step 4. This is how a whole graph runs. No thread has the task of
+planning the work.
+
+### An example: four jobs, step by step
+
+This is what happens to the four jobs of [the example above](#jobs-that-depend-on-other-jobs). Each job has a counter
+named `PendingDependencies`. It starts at 1, and only `Schedule` takes that 1 away. So a job can never start before it
+has been scheduled, even if it depends on nothing.
+
+| What happens | move | visible | sounds | build |
+| --- | --- | --- | --- | --- |
+| `Create` was called for every job | 1 | 1 | 1 | 1 |
+| All four dependencies were added | 1 | 2 | 2 | 3 |
+| `build`, `sounds` and `visible` were scheduled | 1 | 1 | 1 | 2 |
+| `move` was scheduled. It has reached 0, so it runs | 0 | 1 | 1 | 2 |
+| `move` has finished. `visible` and `sounds` are ready | 0 | 0 | 0 | 2 |
+| `visible` has finished | 0 | 0 | 0 | 1 |
+| `sounds` has finished. `build` is ready | 0 | 0 | 0 | 0 |
+
+Whoever brings a counter to 0 puts that job into a queue. It doesn't matter whether this is the call of `Schedule` or
+the last job that it waited for. That is why you can schedule the jobs in any order.
+
+Without workers, a ready job isn't put into a queue. It runs immediately, and the jobs that it makes ready run inside
+the same call. The whole graph then runs on one thread, always in the same order, which is useful in tests. The same
+happens if the queue is full.
+
+### How threads find work
+
+Each worker and the main thread have a queue of their own. A thread puts the jobs that it makes ready into its own
+queue. When it needs work, it first looks there. If its queue is empty, it looks into the queues of the other threads
+and takes a job from one of them, which is called stealing. It starts at a random queue, so that idle threads don't all
+try the same one.
+
+```mermaid
+flowchart LR
+    owner["The thread that owns the queue"] -- "adds and takes the newest job" --> newest
+    subgraph queue["One queue"]
         direction LR
-        M["Main Thread<br/>(Worker 0) — JobQueue #0"]
-        W1["Worker 1<br/>JobQueue #1"]
-        W2["Worker 2<br/>JobQueue #2"]
-        Wn["Worker N<br/>JobQueue #N"]
+        oldest["oldest job"] --- middle["..."] --- newest["newest job"]
     end
-
-    M <-.-> W1
-    M <-.-> W2
-    M <-.-> Wn
-    W1 <-.-> W2
-    W1 <-.-> Wn
-    W2 <-.-> Wn
-
-    Threads -.-> Pools
+    thief["Any other thread"] -- "steals the oldest job" --> oldest
 ```
 
-Every worker (`WorkerMain`) runs the same loop: try to find and run one job (own queue first, then
-steal), and if nothing is found, spin briefly then futex-sleep. There is **no central scheduler
-thread** — the scheduler is a property of how jobs release each other, described next.
+The owner takes the newest job, because the data of that job is probably still in the cache. Other threads take the
+oldest job from the other end. So the owner and the thieves only get in each other's way when a single job is left. In
+that case, both use compare and swap, and exactly one of them gets the job.
 
-### The job pool and generational handles
+This kind of queue is known as a Chase-Lev deque. The code follows the version in the paper ["Correct and Efficient
+Work-Stealing for Weak Memory Models"](https://fzn.fr/readings/ppopp13.pdf), including the memory order of every atomic
+operation. Compare any change to the queue with the paper.
 
-`AcquireSlot` (backing `Create`) claims a slot with a bump cursor (`NextJobSlot`, wrapping via
-`JobIndexMask`) and a CAS on that slot's `Finished` flag (`true → false`, i.e. "free → claimed"):
+Each queue has room for all jobs of the pool, so it can only be full if there is a mistake somewhere else.
 
-```cpp
-const u64 cursor = state.NextJobSlot.fetch_add(1, std::memory_order_relaxed);
-const auto index = cursor & state.JobIndexMask;
-Job &job = state.Jobs[index];
+### How threads sleep when there is no work
 
-bool expected = true;
-if (!job.Finished.compare_exchange_strong(expected, false, ...)) continue; // slot still in use, try the next
-```
+A worker that finds no job tries 64 times, and lets other threads run in between. After that it goes to sleep, so that
+an idle program doesn't use the processor.
 
-If the CAS wins, the slot is ours: bump its `Generation`, reset `PendingDependencies` to 1 (the
-count `Schedule` will later release), reset `FirstEdge` to an empty, open successor list, capture
-the calling thread's memory tag, and return `JobHandle{index, generation}`.
+There is a danger here. A worker could find all queues empty, then another thread adds a job and wakes the sleepers, and
+only then does the worker fall asleep. It would sleep even though there is work. The counter `WorkSignal` prevents this:
 
-**Why the generation exists**: slots are recycled the moment a job finishes — there is no delay,
-no epoch reclamation, no deferred free. A `JobHandle` can therefore easily outlive the job it names
-(store it, and by the time you use it, that slot may hold a completely different job). Every API
-that takes a handle (`ResolveJob`, `AddDependency`, `Schedule`, `Wait`, `IsComplete`) compares the
-handle's `Generation` against the slot's *current* `Generation` before trusting it. A mismatch
-means "stale" and is handled as "already finished" — never as undefined behavior, and never by
-touching the wrong job's data.
+1. Every thread that adds a job to a queue first adds the job, then adds 1 to `WorkSignal`, and then wakes one sleeper.
+2. A worker reads `WorkSignal` before it looks at the queues for the last time.
+3. It then goes to sleep with `std::atomic::wait`, which returns immediately if `WorkSignal` has changed since step 2.
 
-### Scheduling: pending dependencies and the successor list
+### Why a handle contains a generation
 
-Every job's `PendingDependencies` (an `atomic<u32>`) is the entire scheduling mechanism — there is
-no separate ready-queue-of-not-yet-ready-jobs. It starts at **1**, held by `Create` specifically so
-a job can never start before `Schedule` releases it, even with zero declared dependencies.
+The place of a finished job is used again right away. You may still hold the handle of the old job at that time. The
+place alone doesn't say whether it still holds your job or a new one.
 
-`AddDependency(job, dependsOn)`:
+So each place has a counter, its generation, which goes up by 1 with every new job. A handle contains the number of the
+place and the generation. If the generation of the place is different from the one in the handle, the old job must have
+finished. `Wait` and `IsComplete` then treat it as finished, so you can use an old handle without danger.
 
-1. Asserts `job`'s `PendingDependencies >= 1` (i.e. it hasn't been scheduled yet — the required
-   call order).
-2. If `dependsOn` has already finished (or is stale/invalid), does nothing further — the
-   dependency is already satisfied.
-3. Otherwise, increments `job`'s `PendingDependencies` and pushes a `JobEdge` onto `dependsOn`'s
-   **successor list** (`Job::FirstEdge`, a lock-free singly-linked list built with a CAS loop).
+`JobHandle::IsValid` only says whether the handle was ever set. It doesn't say whether the job is still there.
 
-`Schedule(job)` decrements `PendingDependencies` by exactly one (releasing `Create`'s hold).
-**Whichever decrement — `Schedule`'s or a finishing predecessor's — brings the counter to zero
-dispatches the job.** There's no ordering requirement between them; the last one to arrive wins the
-race to call `OnJobReady`.
+### How dependencies are stored
 
-`Job::FirstEdge` packs two things into one `atomic<u64>` via `PackEdgeHead(generation, head)`:
-the job's own generation, and the head index of its successor list (or the sentinels
-`INVALID_JOB_EDGE` / `JOB_EDGE_LIST_CLOSED`). Tagging the head with the generation matters because
-of a race window: a predecessor could finish and get recycled into a brand-new job *between* a
-successor validating the handle and actually CAS-pushing its edge onto `FirstEdge`. Without the
-generation check baked into that CAS, the edge could silently attach to a completely unrelated
-later job.
+Each job has a list of the jobs that wait for it. The list is made of edges, and an edge contains the handle of one
+waiting job and the number of the next edge. When a job finishes, the thread walks through the list, lowers the counter
+of each waiting job, and gives the edges back to their pool.
 
-### The completion cascade
+Two details of these lists are easy to break:
 
-`FinishJob` is where the scheduler actually "runs" — there's no other code that decides what to
-execute next. It:
+- **A finishing job closes its list.** It replaces the start of the list with a special value. If another thread calls
+  `AddDependency` at the same moment, it either adds its edge before that, or it sees that the list is closed and knows
+  that there is nothing to wait for.
+- **The start of a list is stored together with a second number.** In the list of a job, that number is the generation.
+  It makes sure that an edge is never added to a new job that has just taken over the same place. In the list of free
+  edges, it is a counter that goes up with every change. Without it, a thread could read the start of the list, be
+  interrupted while others take and return edges, and then find the same start again. Its compare and swap would
+  succeed, although the rest of the list has changed. This is known as the ABA problem.
 
-1. Atomically swaps `FirstEdge` to `JOB_EDGE_LIST_CLOSED` (grabbing the successor list's current
-   head in the same operation) and sets `Finished = true` — after this, the slot is fair game for
-   `AcquireSlot` to recycle.
-2. Walks the successor list. For each edge: frees the edge back to the pool, decrements that
-   successor's `PendingDependencies`, and if that decrement reaches zero, dispatches the successor
-   via `OnJobReady`.
+### What happens when the job system is full
 
-```mermaid
-flowchart LR
-    Exec["ExecutePackedJob(job)"] --> Fin["FinishJob(job)"]
-    Fin --> Close["Swap FirstEdge → JOB_EDGE_LIST_CLOSED<br/>(atomically grabs the old head)"]
-    Fin --> MarkDone["Finished = true<br/>(slot now recyclable)"]
-    Close --> Walk["Walk successor edges"]
-    Walk --> FreeE["FreeEdge(edge)"]
-    Walk --> Dec["successor.PendingDependencies -= 1"]
-    Dec -->|reaches 0| Ready["OnJobReady(successor)"]
-    Dec -->|"still &gt; 0"| StillWaiting["still waiting on other predecessors"]
-    Ready --> Exec
-```
+If more jobs or dependencies exist at the same time than there is room for, a Debug build stops with a message that
+names the setting to raise. A Release build tries to go on:
 
-This is a **mutual recursion** — `ExecutePackedJob → FinishJob → OnJobReady → ExecutePackedJob` —
-which is exactly what makes the fully-synchronous (zero-worker) mode work: with no queue to push
-to, `OnJobReady` just calls `ExecutePackedJob` directly, so an entire dependency chain unwinds on
-one call stack, in topological order, deterministically. (Measured at ~48 bytes of stack per chain
-link at `-O2`; an 8 MiB stack comfortably handles chains into the ~10⁵ range.)
+1. The thread that needs a place runs other jobs, because each finished job frees a place.
+2. If it finds none, it waits as long as any other thread still runs a job or has one in its queue.
+3. If nothing is running and nothing is queued for 5 seconds, no place can ever become free. The program then ends with
+   a message in the log, because it would otherwise hang forever.
 
-A closed successor list (`JOB_EDGE_LIST_CLOSED`) found at the *start* of `FinishJob` means the job
-somehow finished twice — an upstream contract violation (e.g. `AddDependency` called after the
-successor was already dispatched) — and is caught by a `VASSERT` rather than silently reading the
-sentinel as a pool index.
+Step 3 doesn't notice every case. If a job waits for something that never happens, it counts as running, and the program
+keeps waiting. This is on purpose, because ending a program that still works would be worse.
 
-### Dispatch: where a ready job actually runs
+## Where to find the code
 
-`OnJobReady` is the single decision point for "a job just became ready — what happens to it now?"
-It picks exactly one of three destinations, in order:
-
-1. **No workers at all** (`state.Workers.empty()`) → run it inline, immediately, on whichever
-   thread made it ready. This is the fully-synchronous mode.
-2. **Calling thread owns a queue, and that queue has room** → push it there (`TryPush`), then
-   `WakeOne` a sleeping worker. This is the common threaded case — a thread schedules work onto
-   *its own* deque.
-3. **Otherwise** (a foreign thread, or the owning queue is momentarily full) → run it inline on
-   the calling thread. A queue can only be full if every slot in the entire pool is simultaneously
-   queued on one deque, which in practice means "logic error upstream", not a real workload — but
-   the fallback keeps it *correct* rather than dropped.
-
-Because every queue is sized to hold the entire job pool, `TryPush` failing is a defensive
-fallback, not an expected event.
-
-### The Chase-Lev work-stealing deque
-
-[`JobQueue`](../../engine/jobs/job_queue.cppm) is a fixed-capacity ring buffer implementing the
-Lê/Pop/Cocchini/Nardelli (PPoPP'13) Chase-Lev deque. One instance per participating thread.
-
-```mermaid
-flowchart LR
-    subgraph Deque["One JobQueue — fixed-capacity ring buffer, power-of-two size"]
-        direction LR
-        Top["top<br/>(thieves CAS here)"] --- Mid["… buffer slots …"] --- Bottom["bottom<br/>(owner only)"]
-    end
-    Owner["Owning thread"] -- "TryPush / TryPop — LIFO" --> Bottom
-    Thief["Any other thread"] -- "TrySteal — FIFO" --> Top
-```
-
-- **The owner** pushes and pops at the **bottom** — LIFO, cache-hot, and lock-free without any
-  CAS in the common case (a single release-store publishes a push; a pop only needs a CAS when
-  racing a thief for the very last element).
-- **A thief** steals from the **top** — FIFO — via a CAS on `_top`, so any number of thieves can
-  race for the oldest element and exactly one wins.
-
-Why LIFO for the owner and FIFO for thieves: a thread that just pushed several dependent chunks
-(think `ParallelFor`) tends to want the one it *just* produced — it's cache-hot and often the
-continuation of what it was doing. Thieves take from the opposite end precisely so they don't
-collide with the owner on the same element, and so they pick up the *oldest*, most "cold" work,
-leaving the owner's freshest pushes alone.
-
-Memory ordering follows the paper exactly: buffer slots are relaxed atomics (racy reads by a late
-thief are still well-defined, just possibly stale), one `seq_cst` fence in `TryPop` orders the
-owner's bottom-decrement against a thief's top-read, and `TrySteal` resolves the "who gets the last
-element" race with a `seq_cst` CAS on `_top` — the same CAS `TryPop` falls back to when it detects
-it's down to one element.
-
-`AssistOne` is the only thing that ever consumes from a queue: pop from the calling thread's own
-queue first; if empty, pick a **random** victim (xorshift32, reseeded per-thread from the thread
-id) and scan every other queue starting there, stealing from the first non-empty one found.
-Randomizing the start point is what keeps idle workers from all piling onto the same victim.
-
-### The edge pool: a lock-free free list
-
-`JobEdge` nodes are never individually allocated — the whole array is preallocated at `Initialize`
-(`JobEdge[MaxEdges]`), and recycled edges are pushed/popped from an **ABA-tagged Treiber stack**
-(`EdgeFreeListHead`, an `atomic<u64>` of `{tag:32, index:32}`).
-
-```mermaid
-flowchart LR
-    Head["EdgeFreeListHead<br/>(tag, index)"] --> E5["Edge #5"] --> E2["Edge #2"] --> E9["Edge #9"] --> Null["INVALID_JOB_EDGE"]
-```
-
-Push (`FreeEdge`) and pop (inside `AllocateEdge`) are both simple CAS loops on the head. The `tag`
-half exists purely to defeat the classic **ABA problem**: without it, thread T1 could read the
-head, get preempted, and by the time it resumes and CASes, the head could have cycled back through
-several pops/pushes to the *same index* it started with — the CAS would succeed, but T1's cached
-"next" pointer might now be stale garbage. Incrementing the tag on every push guarantees the head
-value is never repeated, so a successful CAS really does mean "nothing changed since I read it".
-
-If the free list is empty, `AllocateEdge` bumps a fresh index from `NextEdge` (up to `MaxEdges`);
-if that's exhausted too, it enters the [pool-exhaustion recovery path](#pool-exhaustion-and-the-stall-guard).
-
-### Idle workers: spin, yield, sleep
-
-`WorkerMain`'s loop, after a failed `AssistOne`:
-
-```mermaid
-flowchart TD
-    Start(["loop"]) --> Assist{"AssistOne() succeeds?"}
-    Assist -- yes --> Start
-    Assist -- no --> Count["failedRounds++"]
-    Count --> Spin{"failedRounds &lt; SPIN_ROUNDS_BEFORE_SLEEP (64)?"}
-    Spin -- yes --> Yield["std::this_thread::yield()"]
-    Yield --> Start
-    Spin -- no --> Sleep["IdleWait(): futex-sleep on WorkSignal"]
-    Sleep --> Start
-```
-
-`WorkSignal` is an **eventcount**: every successful `OnJobReady` push bumps it
-(`fetch_add` + `notify_one`) *after* the push is published. `IdleWait` samples the current value,
-does one last check for pending work (or a stop request), and only then `wait()`s on the sampled
-value — so a push that lands in the gap between the sample and the actual sleep still changes the
-value out from under the wait, and the sleep returns immediately instead of missing the wakeup.
-This is the standard "check, sample, re-check, wait" eventcount pattern, and it's what makes the
-sleep path immune to the lost-wakeup race that a naive condition-variable use is prone to.
-
-### `Wait`: assisting instead of blocking
-
-```cpp
-void JobSystem::Wait(JobHandle job) {
-    while (!IsComplete(job)) {
-        if (!AssistOne(*state)) std::this_thread::yield();
-    }
-}
-```
-
-`Wait` never parks the calling thread on a condition variable or futex tied to the specific job —
-it just keeps calling `AssistOne` (running *any* available job, not necessarily the one being
-waited on) until the target completes. This is the mechanism that makes "a job creates and waits
-on another job" deadlock-free by construction: the waiting thread is always making forward
-progress on *something*, so there's no scenario where every thread is blocked and nothing runs.
-The cost is that `Wait` is not literally free while blocked — it's busy, doing useful work, which
-is the entire point.
-
-### Pool exhaustion and the stall guard
-
-Both `AcquireSlot` (jobs) and `AllocateEdge` (edges) can, in principle, run out of pool space. In
-debug builds this is an immediate, loud `VASSERT` — pool sizing is a configuration bug, and it
-should be caught in testing. In release builds, the code instead tries to **recover**:
-
-1. Call `AssistOne` — maybe running a job frees up a slot or an edge.
-2. If that made no progress, check `AnyJobDispatchedElsewhere`: is there a job running (or queued)
-   *anywhere in the system*, outside of this thread's own call stack? If yes, the pool is merely
-   busy — patience is warranted, since that job will eventually finish and free something.
-3. If truly nothing is dispatched anywhere (every slot is held by a job that was `Create`d but
-   never `Schedule`d, or has already deadlocked), the `ExhaustionStallGuard` starts a 5-second
-   countdown. If the whole window passes with zero progress, it's not a temporary busy pool — it's
-   a **permanent stall**, and the process aborts with a diagnostic (`VFATAL` + `std::abort()`)
-   rather than hanging forever.
-
-The `tExecutingDepth` subtlety in `AnyJobDispatchedElsewhere` matters: every job currently
-executing on *this thread's own stack* (because it, in turn, is waiting inside `AcquireSlot` after
-creating jobs) trivially counts as "dispatched" — but it can never make progress on its own, since
-it's the very thing stuck. The guard only counts dispatched work *beyond* that thread's own depth,
-so a builder job that exhausts the pool from inside its own body can't vouch for its own liveness
-forever.
-
-**Practical implication**: if you build an entire job graph before scheduling any of it, `MaxJobs`
-(and `MaxEdges`) must be sized for the *whole graph*, not the steady-state in-flight count — a
-created-but-unscheduled job holds its slot indefinitely (nothing can run it, so nothing can free
-it), and the recovery path above cannot help.
-
-### Lifecycle: explicit init, lazy bootstrap, foreign threads
-
-- **Explicit**: `Initialize(config)` at startup, `Shutdown()` at teardown. `Shutdown` requests
-  every worker to stop, wakes them via the eventcount, joins them, and (debug builds only) asserts
-  every slot in the pool is `Finished` — an unfinished slot means something was `Create`d but never
-  scheduled or waited on.
-- **Lazy bootstrap**: the first call to any entry point before `Initialize` (typically `Create`,
-  via `AcquireSlot`) creates a **zero-worker, fully synchronous** instance automatically
-  (`EnsureState`). This is what makes it safe for library code to use the job system without
-  forcing every executable to remember to call `Initialize` — including test binaries and tools
-  that never do. It is marked `Implicit`, and a later explicit `Initialize` call silently tears it
-  down and replaces it (rather than returning `JobSystemAlreadyInitialized`).
-- **Foreign threads**: any thread that is neither the main thread nor a spawned worker has no
-  queue (`tQueueIndex == -1` on it). `OnJobReady` on such a thread always falls through to the
-  inline-execution branch — so a dedicated producer thread that schedules work off the main
-  thread effectively serializes itself. Submit work from the main thread, or from inside jobs
-  (which run on a worker), to actually get parallelism.
-
-### Memory tag propagation
-
-The engine attributes every allocation to a `MemoryTag` (`Physics`, `Rendering`, `Core`, ...) via a
-thread-local scope stack (`VE_MEMORY_SCOPE`). Since a job's callable can run on a completely
-different thread than the one that created it, `AcquireSlot` captures
-`CurrentMemoryTag()` at `Create` time into `Job::Tag`, and `ExecutePackedJob` re-establishes it as
-a `MemoryScope` around the callable's invocation:
-
-```cpp
-{
-    MemoryScope memoryScope(job.Tag); // Re-enters the submitter's tag on whichever thread runs this.
-    job.Invoke(job.Payload);
-}
-```
-
-So a `VE_MEMORY_SCOPE(MemoryTag::Physics)` on the main thread correctly attributes allocations made
-inside a job it submits, no matter which worker actually executes it.
-
-## Design invariants worth remembering
-
-- A `JobHandle`'s validity says nothing about staleness — always let the API (`Wait`,
-  `IsComplete`, `AddDependency`) do the generation check; never assume a stored handle still
-  refers to the job you created.
-- `AddDependency(job, dependsOn)` must run after `Create(job)` and before `Schedule(job)` — never
-  after. In debug builds this is asserted; in release it's contained (skipped) rather than
-  corrupting an unrelated job's state, but the fix is always to reorder the caller's code.
-  See the release-only [misuse tests](../../tests/src/jobs/job_misuse_release_tests.cpp)
-  for exactly what "contained" means.
-- A job's callable must not let an exception escape — on a worker thread that terminates the
-  process; on the inline path it unwinds through the scheduler and leaks the slot.
-- Size `MaxJobs`/`MaxEdges` for the whole graph if you build it before scheduling any of it, not
-  for steady-state concurrency.
-- `Wait` is not a passive block — the calling thread does real work while "waiting". Don't be
-  surprised to see a thread inside `Wait` executing something unrelated to the job it's waiting on.
-- Scheduling order never matters, only edges do. Build graphs in whatever order is convenient.
-
-## See also
-
-- [`job.cppm`](../../engine/jobs/job.cppm), [`job_system.cppm`](../../engine/jobs/job_system.cppm), [`parallel_for.cppm`](../../engine/jobs/parallel_for.cppm) — the
-  public modules this document describes.
-- [`job_system.cpp`](../../engine/jobs/job_system.cpp),
-  [`job_queue.cppm`](../../engine/jobs/job_queue.cppm) — the implementation; heavily commented at
-  the point of every non-obvious decision.
-- [`tests/src/jobs/`](../../tests/src/jobs/) — correctness tests, including the
-  graph-shape tests, the deque's exactly-once stress test, and the release-only misuse/recovery
-  tests referenced above.
-- [`benchmarks/src/jobs/`](../../benchmarks/src/jobs/) and
-  [`benchmarks/README.md`](../../benchmarks/README.md) — throughput and scaling
-  measurements for this system.
+| File | What is in it |
+| --- | --- |
+| [`job_system.cppm`](../../engine/jobs/job_system.cppm) | This file contains `JobSystem` and its settings. |
+| [`parallel_for.cppm`](../../engine/jobs/parallel_for.cppm) | This file contains the parallel loops and `ChunkedOutput`. |
+| [`job.cppm`](../../engine/jobs/job.cppm) | This file contains `JobHandle` and the memory layout of a job. |
+| [`job_system.cpp`](../../engine/jobs/job_system.cpp) | This file contains the implementation. |
+| [`job_queue.cppm`](../../engine/jobs/job_queue.cppm) | This file contains the queue of one thread. It is private to the job system. |
+| [`tests/src/jobs/`](../../tests/src/jobs/) | This folder contains the tests. `job_queue_stress_tests.cpp` lets many threads steal from one queue at the same time. |
+| [`benchmarks/src/jobs/`](../../benchmarks/src/jobs/) | This folder contains the benchmarks. [`benchmarks/README.md`](../../benchmarks/README.md) explains how to run them. |

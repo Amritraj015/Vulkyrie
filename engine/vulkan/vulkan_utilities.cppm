@@ -28,10 +28,10 @@ namespace Vulkyrie {
 
         constexpr usize kFormatCount = static_cast<usize>(Format::Count);
 
-        // One row per Format, in declaration order. Each row names its Format rather than
-        // relying on position: the count assert alone cannot see a format inserted into the
-        // MIDDLE of the enum with a row appended at the end here, because the sizes still
-        // agree while every format past the insertion point maps to its neighbour.
+        // This table has one row for each Format, in the order of the enum. Each row also names its Format, so that the
+        // order can be checked. The assert on the number of rows isn't enough. It can't detect a format that was added
+        // in the middle of the enum while its row was added at the end of this table, and every format after it would
+        // then get the value of its neighbor.
         constexpr FormatPair kFormats[] = {
             { Format::Undefined, VK_FORMAT_UNDEFINED },
 
@@ -56,11 +56,11 @@ namespace Vulkyrie {
             { Format::RGB32Float, VK_FORMAT_R32G32B32_SFLOAT },
             { Format::RGBA32Float, VK_FORMAT_R32G32B32A32_SFLOAT },
 
-            // B10G11R11, and the components run in that order in memory: the name follows
-            // DXGI's R11G11B10, which lists them high bits first.
+            // This is B10G11R11, which is the order of the components in memory. The name of the RHI format follows
+            // DXGI's R11G11B10, which lists the components in the opposite order.
             { Format::R11G11B10Float, VK_FORMAT_B10G11R11_UFLOAT_PACK32 },
-            // A2B10G10R10, not A2R10G10B10: this is the component order DXGI calls
-            // R10G10B10A2 and the one every packing helper in the engine assumes.
+            // This is A2B10G10R10 and not A2R10G10B10. It has the component order that DXGI calls R10G10B10A2, and that
+            // every packing function in the engine uses.
             { Format::RGB10A2Unorm, VK_FORMAT_A2B10G10R10_UNORM_PACK32 },
             { Format::RGB9E5Float, VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 },
 
@@ -69,9 +69,8 @@ namespace Vulkyrie {
             { Format::D24UnormS8Uint, VK_FORMAT_D24_UNORM_S8_UINT },
             { Format::D32FloatS8Uint, VK_FORMAT_D32_SFLOAT_S8_UINT },
 
-            // BC1 maps to the RGBA variant, not BC1_RGB: both are 8 bytes per block and the
-            // RGB one differs only in ignoring the 1-bit alpha, so the RGBA form is the
-            // strictly more capable of the two at identical cost.
+            // BC1 maps to the RGBA variant and not to BC1_RGB. Both need 8 bytes per block, but the RGB variant ignores
+            // the 1-bit alpha, so the RGBA variant can do more at the same cost.
             { Format::BC1Unorm, VK_FORMAT_BC1_RGBA_UNORM_BLOCK },
             { Format::BC1Srgb, VK_FORMAT_BC1_RGBA_SRGB_BLOCK },
             { Format::BC3Unorm, VK_FORMAT_BC3_UNORM_BLOCK },
@@ -109,8 +108,8 @@ namespace Vulkyrie {
         }
 
         consteval auto MakeReverse() {
-            // Value-initialised to 0 == Format::Undefined, which is the correct
-            // answer for every VkFormat this backend does not name.
+            // All entries start as 0, which is Format::Undefined. That is the right result for every VkFormat that this
+            // backend doesn't use.
             std::array<Format, ReverseSize()> t{};
 
             for (const FormatPair &e : kFormats) t[static_cast<usize>(e.vk)] = e.rhi;
@@ -118,11 +117,12 @@ namespace Vulkyrie {
             return t;
         }
 
-        // Sized by the largest core VkFormat named above. Extension formats are numbered
-        // from 1000000000 and fall out through the bounds check in the lookup below.
+        // The size is determined by the largest core VkFormat above. Formats from extensions have numbers from
+        // 1000000000 on, and the bounds check in the lookup below rejects them.
         constexpr auto kReverseFormats = MakeReverse();
 
-        // One entry per PipelineStage bit, in the enum's order: ToVkFlags finds an entry by its bit number.
+        // One entry for each bit of PipelineStage, in the order of the enum, because ToVkFlags uses the number of the
+        // bit as the index.
         constexpr std::array kPipelineStages{
             VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
             VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT,
@@ -148,7 +148,7 @@ namespace Vulkyrie {
             VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
         };
 
-        // The same for AccessFlags.
+        // One entry for each bit of AccessFlags, in the order of the enum.
         constexpr std::array kAccessFlags{
             VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
             VK_ACCESS_2_INDEX_READ_BIT,
@@ -172,11 +172,10 @@ namespace Vulkyrie {
             VK_ACCESS_2_MEMORY_WRITE_BIT,
         };
 
-        /**
-         * @brief Maps every set bit through a table and combines the results.
-         * @param bits Bits to map.
-         * @param table The Vulkan flag of each bit, starting with bit 0.
-         * @returns The combined flags; 0 if no bit is set.
+        /** @brief Converts every set bit with a table, and combines the results.
+         * @param bits The bits to convert.
+         * @param table The Vulkan flag for each bit, starting with bit 0.
+         * @returns The combined flags. They are 0 if no bit is set.
          */
         template <usize Count> [[nodiscard]] constexpr VkFlags64 ToVkFlags(u32 bits, const std::array<VkFlags64, Count> &table) noexcept {
             VkFlags64 flags = 0;
@@ -193,9 +192,8 @@ namespace Vulkyrie {
 
     } // namespace detail
 
-    /**
-     * @brief Maps RHI texture dimensions to the type of a Vulkan view that covers the whole image.
-     * @param dimensions Dimensions to map.
+    /** @brief Converts RHI texture dimensions to the type of a Vulkan view that covers the whole image.
+     * @param dimensions The dimensions to convert.
      * @returns The matching VkImageViewType.
      */
     [[nodiscard]] VE_INLINE constexpr VkImageViewType ToVkImageViewType(TextureDimensions dimensions) noexcept {
@@ -219,11 +217,14 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Tests whether an image of the given dimensions can have this many layers.
-     * @param dimensions Dimensions of the image.
-     * @param layers Number of layers to test.
-     * @returns True for any number but 0 in an array, 6 in a cube map, a multiple of 6 in an array of them, and 1 otherwise.
+    /** @brief Returns whether an image of the given dimensions can have this many layers.
+     * @param dimensions The dimensions of the image.
+     * @param layers The number of layers to check.
+     * @returns True in the following cases:
+     * - An array has at least 1 layer.
+     * - A cube map has 6 layers.
+     * - An array of cube maps has a multiple of 6 layers.
+     * - Any other image has 1 layer.
      */
     [[nodiscard]] VE_INLINE constexpr bool HasValidLayers(TextureDimensions dimensions, u32 layers) noexcept {
         switch (dimensions) {
@@ -243,20 +244,18 @@ namespace Vulkyrie {
         return false;
     }
 
-    /**
-     * @brief Maps an RHI format to the Vulkan format the backend creates resources with.
-     * @param format Format to map.
-     * @returns The matching VkFormat; VK_FORMAT_UNDEFINED for Format::Undefined.
+    /** @brief Converts an RHI format to the Vulkan format that the backend creates resources with.
+     * @param format The format to convert.
+     * @returns The matching VkFormat, which is VK_FORMAT_UNDEFINED for Format::Undefined.
      */
     [[nodiscard]] VE_INLINE constexpr VkFormat ToVkFormat(Format format) noexcept {
         VASSERT(static_cast<usize>(format) < detail::kFormatCount, "Format index {} is out of range", static_cast<usize>(format));
         return detail::kFormats[static_cast<usize>(format)].vk;
     }
 
-    /**
-     * @brief Maps a Vulkan format back to the RHI format that names it.
-     * @param format Format to map, from a surface or capability query.
-     * @returns The matching Format, or Format::Undefined for anything the RHI does not name.
+    /** @brief Converts a Vulkan format to the matching RHI format.
+     * @param format The format to convert, from a query of the surface or the capabilities.
+     * @returns The matching Format, or Format::Undefined if the RHI doesn't have it.
      */
     [[nodiscard]] VE_INLINE constexpr Format ToRhiFormat(VkFormat format) noexcept {
         const auto v = static_cast<usize>(format);
@@ -264,10 +263,9 @@ namespace Vulkyrie {
         return detail::kReverseFormats[v];
     }
 
-    /**
-     * @brief Maps an RHI sample count to the Vulkan sample-count bit.
-     * @param s Sample count to map.
-     * @returns The matching bit; VK_SAMPLE_COUNT_1_BIT for SampleCount::None.
+    /** @brief Converts an RHI sample count to the Vulkan sample count.
+     * @param s The sample count to convert.
+     * @returns The matching flag, which is VK_SAMPLE_COUNT_1_BIT for SampleCount::None.
      */
     [[nodiscard]] VE_INLINE constexpr VkSampleCountFlagBits ToVkSampleCount(SampleCount s) noexcept {
         switch (s) {
@@ -285,16 +283,17 @@ namespace Vulkyrie {
                 return VK_SAMPLE_COUNT_32_BIT;
             case SampleCount::X64:
                 return VK_SAMPLE_COUNT_64_BIT;
-            // A combination of bits, which no pipeline can be created with.
+            // This is a combination of several sample counts, and no pipeline can be created with that.
             default:
                 return VK_SAMPLE_COUNT_1_BIT;
         }
     }
 
-    /**
-     * @brief Describes an image to Vulkan, both to create it and to ask how much memory it needs.
-     * @param descriptor The image to describe. Its layers must pass `HasValidLayers`, and a cube map's width and height must be equal.
-     * @returns The create info, for an image only the GPU reads and writes.
+    /** @brief Describes an image for Vulkan. The result is used to create the image, and to ask how much memory it
+     * needs.
+     * @param descriptor The image to describe. Its layers must pass `HasValidLayers`, and the width and height of a
+     * cube map must be equal.
+     * @returns The create info for an image that only the GPU reads and writes.
      */
     [[nodiscard]] VE_INLINE constexpr VkImageCreateInfo ToVkImageCreateInfo(const TextureDescriptor &descriptor) noexcept {
         const bool isCube = TextureDimensions::CubeMap == descriptor.Dimension || TextureDimensions::CubeMapArray == descriptor.Dimension;
@@ -324,7 +323,7 @@ namespace Vulkyrie {
             case TextureDimensions::Texture1DArray:
                 info.imageType = VK_IMAGE_TYPE_1D;
                 break;
-            // A cube map's faces are 2D layers.
+            // The faces of a cube map are 2D layers.
             case TextureDimensions::Texture2D:
             case TextureDimensions::Texture2DArray:
             case TextureDimensions::CubeMap:
@@ -347,10 +346,11 @@ namespace Vulkyrie {
         return info;
     }
 
-    /**
-     * @brief Describes a buffer to Vulkan, both to create it and to ask how much memory it needs.
-     * @param descriptor The buffer to describe. Its `Domain` isn't part of the create info: it decides the memory, not the buffer.
-     * @returns The create info, with one usage bit for each usage.
+    /** @brief Describes a buffer for Vulkan. The result is used to create the buffer, and to ask how much memory it
+     * needs.
+     * @param descriptor The buffer to describe. Its `Domain` isn't part of the create info, because it only affects the
+     * memory and not the buffer.
+     * @returns The create info, with one usage flag for each usage.
      */
     [[nodiscard]] VE_INLINE constexpr VkBufferCreateInfo ToVkBufferCreateInfo(const BufferDescriptor &descriptor) noexcept {
         VkBufferCreateInfo bufferCreateInfo{};
@@ -369,10 +369,9 @@ namespace Vulkyrie {
         return bufferCreateInfo;
     }
 
-    /**
-     * @brief Maps an RHI cull mode to the Vulkan cull-mode mask.
-     * @param m Cull mode to map.
-     * @returns The matching mask.
+    /** @brief Converts an RHI cull mode to the Vulkan cull mode.
+     * @param m The cull mode to convert.
+     * @returns The matching flags.
      */
     [[nodiscard]] VE_INLINE constexpr VkCullModeFlags ToVkCullMode(CullMode m) noexcept {
         switch (m) {
@@ -389,9 +388,8 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps an RHI comparison to the Vulkan compare op.
-     * @param op Comparison to map.
+    /** @brief Converts an RHI comparison to the Vulkan compare op.
+     * @param op The comparison to convert.
      * @returns The matching VkCompareOp.
      */
     [[nodiscard]] VE_INLINE constexpr VkCompareOp ToVkCompareOp(CompareOp op) noexcept {
@@ -417,9 +415,8 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps an RHI blend factor to the Vulkan blend factor.
-     * @param f Blend factor to map.
+    /** @brief Converts an RHI blend factor to the Vulkan blend factor.
+     * @param f The blend factor to convert.
      * @returns The matching VkBlendFactor.
      */
     [[nodiscard]] VE_INLINE constexpr VkBlendFactor ToVkBlendFactor(BlendFactor f) noexcept {
@@ -467,9 +464,8 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps an RHI blend equation to the Vulkan blend op.
-     * @param op Blend equation to map.
+    /** @brief Converts an RHI blend equation to the Vulkan blend op.
+     * @param op The blend equation to convert.
      * @returns The matching VkBlendOp.
      */
     [[nodiscard]] VE_INLINE constexpr VkBlendOp ToVkBlendOp(BlendOp op) noexcept {
@@ -489,9 +485,8 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps an RHI primitive topology to the Vulkan topology.
-     * @param t Topology to map.
+    /** @brief Converts an RHI primitive topology to the Vulkan topology.
+     * @param t The topology to convert.
      * @returns The matching VkPrimitiveTopology.
      */
     [[nodiscard]] VE_INLINE constexpr VkPrimitiveTopology ToVkTopology(PrimitiveTopology t) noexcept {
@@ -513,9 +508,8 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps an RHI fill mode to the Vulkan polygon mode.
-     * @param m Fill mode to map.
+    /** @brief Converts an RHI fill mode to the Vulkan polygon mode.
+     * @param m The fill mode to convert.
      * @returns The matching VkPolygonMode.
      */
     [[nodiscard]] VE_INLINE constexpr VkPolygonMode ToVkPolygonMode(PolygonFillMode m) noexcept {
@@ -531,9 +525,8 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps an RHI winding order to the Vulkan front face.
-     * @param f Winding order to map.
+    /** @brief Converts an RHI winding order to the Vulkan front face.
+     * @param f The winding order to convert.
      * @returns The matching VkFrontFace.
      */
     [[nodiscard]] VE_INLINE constexpr VkFrontFace ToVkFrontFace(FrontFace f) noexcept {
@@ -547,9 +540,8 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps an RHI filter to the Vulkan filter.
-     * @param filter Filter to map.
+    /** @brief Converts an RHI filter to the Vulkan filter.
+     * @param filter The filter to convert.
      * @returns The matching VkFilter.
      */
     [[nodiscard]] VE_INLINE constexpr VkFilter ToVkFilter(Filter filter) noexcept {
@@ -563,9 +555,8 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps an RHI mipmap mode to the Vulkan mipmap mode.
-     * @param mipmapMode Mipmap mode to map.
+    /** @brief Converts an RHI mipmap mode to the Vulkan mipmap mode.
+     * @param mipmapMode The mipmap mode to convert.
      * @returns The matching VkSamplerMipmapMode.
      */
     [[nodiscard]] VE_INLINE constexpr VkSamplerMipmapMode ToVkSamplerMipmapMode(MipmapMode mipmapMode) noexcept {
@@ -579,9 +570,8 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps an RHI address mode to the Vulkan address mode.
-     * @param addressMode Address mode to map.
+    /** @brief Converts an RHI address mode to the Vulkan address mode.
+     * @param addressMode The address mode to convert.
      * @returns The matching VkSamplerAddressMode.
      */
     [[nodiscard]] VE_INLINE constexpr VkSamplerAddressMode ToVkSamplerAddressMode(AddressMode addressMode) noexcept {
@@ -599,10 +589,9 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps an RHI border color to the Vulkan border color.
-     * @param borderColor Border color to map.
-     * @returns The matching VkBorderColor, always one of the floating-point ones.
+    /** @brief Converts an RHI border color to the Vulkan border color.
+     * @param borderColor The border color to convert.
+     * @returns The matching VkBorderColor, which is always one of the floating-point colors.
      */
     [[nodiscard]] VE_INLINE constexpr VkBorderColor ToVkBorderColor(BorderColor borderColor) noexcept {
         switch (borderColor) {
@@ -617,28 +606,25 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps RHI pipeline stages to the Vulkan stages.
-     * @param stages Stages to map. Tessellation, geometry, task, mesh and ray tracing stages are only valid in a barrier if the
-     * device was created with their feature.
-     * @returns Exactly the matching stages; 0 for PipelineStage::None.
+    /** @brief Converts RHI pipeline stages to the Vulkan stages.
+     * @param stages The stages to convert. In a barrier, the stages for tessellation, geometry, task and mesh shaders
+     * and ray tracing are only valid if the device was created with the matching feature.
+     * @returns Exactly the matching stages, or 0 for PipelineStage::None.
      */
     [[nodiscard]] VE_INLINE constexpr VkPipelineStageFlags2 ToVkPipelineStages(PipelineStage stages) noexcept {
         return detail::ToVkFlags(std::to_underlying(stages), detail::kPipelineStages);
     }
 
-    /**
-     * @brief Maps RHI access flags to the Vulkan access flags.
-     * @param access Access flags to map.
-     * @returns Exactly the matching flags; 0 for AccessFlags::None.
+    /** @brief Converts RHI access flags to the Vulkan access flags.
+     * @param access The access flags to convert.
+     * @returns Exactly the matching flags, or 0 for AccessFlags::None.
      */
     [[nodiscard]] VE_INLINE constexpr VkAccessFlags2 ToVkAccessFlags(AccessFlags access) noexcept {
         return detail::ToVkFlags(std::to_underlying(access), detail::kAccessFlags);
     }
 
-    /**
-     * @brief Maps what an attachment holds at the start of a pass.
-     * @param loadOp The operation to map.
+    /** @brief Converts the operation for the start of a pass.
+     * @param loadOp The operation to convert.
      * @returns The matching VkAttachmentLoadOp.
      */
     [[nodiscard]] VE_INLINE constexpr VkAttachmentLoadOp ToVkAttachmentLoadOp(LoadOp loadOp) noexcept {
@@ -654,9 +640,8 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps what happens to an attachment at the end of a pass.
-     * @param storeOp The operation to map.
+    /** @brief Converts the operation for the end of a pass.
+     * @param storeOp The operation to convert.
      * @returns The matching VkAttachmentStoreOp.
      */
     [[nodiscard]] VE_INLINE constexpr VkAttachmentStoreOp ToVkAttachmentStoreOp(StoreOp storeOp) noexcept {
@@ -670,10 +655,9 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Maps an RHI image layout to the Vulkan layout, which is the same for every format.
-     * @param layout Layout to map.
-     * @returns The matching VkImageLayout. VK_IMAGE_LAYOUT_UNDEFINED is only valid as the layout a barrier starts from.
+    /** @brief Converts an RHI image layout to the Vulkan layout, which is the same for every format.
+     * @param layout The layout to convert.
+     * @returns The matching VkImageLayout. In a barrier, VK_IMAGE_LAYOUT_UNDEFINED may only be the old layout.
      */
     [[nodiscard]] VE_INLINE constexpr VkImageLayout ToVkImageLayout(ImageLayout layout) noexcept {
         switch (layout) {
@@ -698,10 +682,9 @@ namespace Vulkyrie {
         std::unreachable();
     }
 
-    /**
-     * @brief Returns the aspects a barrier on a whole image must name.
-     * @param format Format of the image.
-     * @returns Depth for a depth format, depth and stencil for one with both, and colour for any other.
+    /** @brief Returns the aspects that a barrier for a whole image must contain.
+     * @param format The format of the image.
+     * @returns Depth for a depth format, depth and stencil for a combined format, and color for any other.
      */
     [[nodiscard]] VE_INLINE constexpr VkImageAspectFlags ToVkImageAspect(VkFormat format) noexcept {
         switch (format) {

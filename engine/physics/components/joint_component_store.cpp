@@ -36,9 +36,8 @@ namespace Vulkyrie {
         _entities.push_back(entity);
 
         if (active) {
-            // Swap the new component into the active zone if inactive components sit between it and _activeCount.
-            // swapComponents updates _entityToComponentIndex for both swapped entries;
-            // otherwise we set the mapping ourselves since no swap is needed.
+            // A disabled component sits at _activeCount, so swap the new one into that place. swapComponents() also
+            // updates _entityToComponentIndex for both. Without a swap, the index has to be stored here.
             if (index != _activeCount) {
                 swapComponents(index, _activeCount);
             } else {
@@ -48,7 +47,7 @@ namespace Vulkyrie {
             // Grow the active zone to include the newly added component.
             _activeCount++;
         } else {
-            // Inactive components stay at the end; just record the mapping.
+            // A disabled component stays at the end, so only its index has to be stored.
             _entityToComponentIndex[entity] = index;
         }
     }

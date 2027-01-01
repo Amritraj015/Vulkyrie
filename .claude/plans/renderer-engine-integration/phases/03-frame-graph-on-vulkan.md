@@ -2587,7 +2587,8 @@ and in Release with the profiler, and the whole test suite passes in each (1,443
 Both apps run with validation on and report nothing. F3 and F4 were pressed through an X server, in both builds that the
 list above names.
 
-**Two checks are left,** because this machine has no RenderDoc, and the Perfetto page needs a browser:
+**The phase was finished on 2027-01-01.** Two boxes in the list have no check mark, because nobody has recorded a result
+for them: this machine has no RenderDoc, and the Perfetto page needs a browser. To check them:
 
 1. Take a RenderDoc capture of the sandbox in a Debug build, and in a Release build with `--debug-names=on`. The frame has
    a pass called "Triangle", and the images and the pipeline have names.

@@ -17,9 +17,10 @@ namespace Vulkyrie {
         glm::vec3 supportPoint = GetLocalSupportPointWithoutMargin(direction);
 
         if (_margin != f32(0.0)) {
+            // A direction without a length can't be normalized, so the margin is added downward in that case.
             glm::vec3 unitVector(0.0f, -1.0f, 0.0f);
 
-            if (glm::length2(unitVector) > VE_K_MACHINE_EPSILON * VE_K_MACHINE_EPSILON) {
+            if (glm::length2(direction) > VE_K_MACHINE_EPSILON * VE_K_MACHINE_EPSILON) {
                 unitVector = glm::normalize(direction);
             }
 

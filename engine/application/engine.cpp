@@ -86,7 +86,8 @@ namespace Vulkyrie {
 
     Engine::~Engine() {
         if (nullptr != mApplication) {
-            // First, because C++ would destroy the members of the app's own class before them, and layers may use those.
+            // Destroy the layers first. Otherwise, C++ would destroy the members of the app's own class before them,
+            // and the layers may still use those members.
             mApplication->mLayers.Clear();
             mApplication.reset();
         }
@@ -136,7 +137,8 @@ namespace Vulkyrie {
 
                 // Calculate the time since the last frame.
                 const auto time = std::chrono::steady_clock::now();
-                const Timestep deltaTime(std::min(std::chrono::duration<f32>(time - lastFrameTime).count(), 0.1F)); // clamp MAX delta (100 ms)
+                // Clamp the delta to at most 100 ms.
+                const Timestep deltaTime(std::min(std::chrono::duration<f32>(time - lastFrameTime).count(), 0.1F));
                 lastFrameTime = time;
 
                 // Update each layer.
@@ -145,14 +147,14 @@ namespace Vulkyrie {
                 }
             }
 
-            // Try and render a frame.
+            // Try to render a frame.
             switch (mRenderer->Render()) {
                 case FrameResult::Rendered:
                     VE_PROFILE_END_FRAME();
                     break;
                 case FrameResult::Skipped:
                     mPlatform->WaitForEvents(0.01f);
-                    // After waiting, or the next frame would include it.
+                    // This must come after the wait, because otherwise the next frame would include the waiting time.
                     VE_PROFILE_SKIP_FRAME();
                     break;
                 case FrameResult::DeviceLost:
@@ -166,7 +168,7 @@ namespace Vulkyrie {
     void Engine::onEvent(Event &event) {
         EventDispatcher dispatcher(event);
 
-        // Before the layers, so that none can keep the new size from the renderer.
+        // Do this before the layers get the event, so that no layer can keep the new size from the renderer.
         dispatcher.Dispatch<FrameBufferResizedEvent>([this](auto &e) -> bool { return onFrameBufferResized(e); });
 
         // The window can send events while the application is still being created.
@@ -178,7 +180,7 @@ namespace Vulkyrie {
                     break;
                 }
 
-                // Else, pass the event to the layer.
+                // Otherwise, pass the event to the layer.
                 layer->OnEvent(event);
             }
         }
@@ -191,7 +193,7 @@ namespace Vulkyrie {
     }
 
     bool Engine::onFrameBufferResized(const FrameBufferResizedEvent &event) {
-        // The window exists before the renderer does.
+        // The window exists before the renderer, so an event can arrive before there is a renderer.
         if (nullptr != mRenderer) {
             mRenderer->OnFrameBufferResized(event.Extents);
         }

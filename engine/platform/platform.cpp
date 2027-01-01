@@ -7,7 +7,7 @@ module;
 #if defined(VE_PLATFORM_WINDOWS)
 #include <windows.h>
 
-// The header defines this name as a macro, which would rename `Platform::CreateWindow`.
+// windows.h defines CreateWindow as a macro, which would rename `Platform::CreateWindow`.
 #undef CreateWindow
 #endif
 
@@ -587,7 +587,7 @@ namespace Vulkyrie {
 
             return executable.parent_path();
 #elif defined(VE_PLATFORM_WINDOWS)
-            // The longest path Windows allows, with its terminator.
+            // The longest path that Windows allows, including the terminator.
             std::wstring buffer(32768, L'\0');
 
             const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));

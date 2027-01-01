@@ -16,7 +16,7 @@ namespace {
     /** @brief Leaves per side of the grid: 1000 leaves in all. */
     constexpr u32 PER_SIDE = 10;
 
-    /** @brief 1.2-wide boxes on a 1.0 grid, so every leaf overlaps all 26 of its neighbours. */
+    /** @brief Creates boxes with a size of 1.2 at a distance of 1.0, so every leaf overlaps all 26 of its neighbors. */
     std::vector<AABB> GridBoxes() {
         std::vector<AABB> boxes;
         boxes.reserve(static_cast<usize>(PER_SIDE) * PER_SIDE * PER_SIDE);

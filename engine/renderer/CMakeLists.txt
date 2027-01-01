@@ -1,4 +1,4 @@
-# assimp and stb (stb_image.cpp) have no callers yet.
+# No code uses assimp and stb (stb_image.cpp) yet.
 vulkyrie_add_library(renderer ALIAS Renderer
     PUBLIC_DEPS
         Vulkyrie::Memory
@@ -11,6 +11,6 @@ vulkyrie_add_library(renderer ALIAS Renderer
 
 target_include_directories(vulkyrie_renderer PRIVATE ${STB_INCLUDE_DIRS})
 
-# Only the files directly in shaders/. Those in its subfolders are for other shaders to import.
+# Compile only the files directly in shaders/. The files in its subfolders are imported by other shaders.
 file(GLOB VULKYRIE_RENDERER_SHADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.slang)
 vulkyrie_add_shaders(vulkyrie_renderer SOURCES ${VULKYRIE_RENDERER_SHADERS})

@@ -1,7 +1,8 @@
-// The benchmark binary gets its `main` from Catch2, not from `engine/main/main.cpp`, so engine
-// subsystems with an explicit lifecycle are brought up here — once per run, before the first
-// benchmark, and torn down after the last one. A benchmark for any subsystem can therefore assume
-// the engine is in its normal running state; add subsystems here as they grow benchmarks.
+// The benchmarks use the `main` of Catch2 and not the one in `engine/main/main.cpp`. This listener therefore starts the
+// parts of the engine that must be initialized explicitly. It starts them once before the first benchmark and shuts
+// them down after the last one.
+//
+// If a benchmark needs another part of the engine, initialize that part here.
 
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
@@ -16,13 +17,13 @@ namespace {
         using EventListenerBase::EventListenerBase;
 
         void testRunStarting(const Catch::TestRunInfo & /*testRunInfo*/) override {
-            // Without a sink, an engine warning during a benchmark vanishes — and a benchmark that
-            // is quietly hitting a slow path (an exhausted pool, a failed core pin) is worse than
-            // no benchmark at all.
+            // Without a logger, nobody would see the warnings of the engine. A benchmark could then measure a slow path
+            // without anyone noticing, for example because a pool is exhausted or a thread couldn't be pinned to its
+            // core.
             (void)Vulkyrie::Logger::InitializeLogger(Vulkyrie::LoggerType::Console);
 
             Vulkyrie::JobSystemConfig config{};
-            config.PinToCores = false; // See JobSystemScope: pinning distorts numbers on a busy machine.
+            config.PinToCores = false; // JobSystemScope explains why.
             Vulkyrie::JobSystem::Initialize(config);
         }
 

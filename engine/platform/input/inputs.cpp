@@ -13,7 +13,7 @@ namespace Vulkyrie {
 
     namespace {
 
-        /** @brief The window the input functions poll; set by `BindInputWindow`. */
+        /** @brief The window that the input functions read from. `BindInputWindow` sets it. */
         GLFWwindow *gInputWindow = nullptr;
 
     } // namespace

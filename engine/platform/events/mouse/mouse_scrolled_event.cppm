@@ -18,10 +18,10 @@ export namespace Vulkyrie {
             , OffsetY(offsetY) {
         }
 
-        /** The horizontal scroll offset of the mouse wheel. */
+        /** @brief The horizontal scroll offset of the mouse wheel. */
         const f32 OffsetX;
 
-        /** The vertical scroll offset of the mouse wheel. */
+        /** @brief The vertical scroll offset of the mouse wheel. */
         const f32 OffsetY;
 
         [[nodiscard]] VE_INLINE i32 GetCategoryFlags() const override {

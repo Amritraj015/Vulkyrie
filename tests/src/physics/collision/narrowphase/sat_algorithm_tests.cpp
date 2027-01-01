@@ -48,7 +48,7 @@ TEST_CASE("SATAlgorithm - sphere separated from box above top face", "[physics][
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Sphere at (0,3,0): bottom of sphere at y=2, top face of box at y=1 — gap = 1.
+    // The bottom of the sphere is at y=2 and the top of the box is at y=1, so they are 1 apart.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), sphere, box,
                              MakeTransform({0.0f, 3.0f, 0.0f}),
                              MakeTransform({0.0f, 0.0f, 0.0f}),
@@ -68,7 +68,7 @@ TEST_CASE("SATAlgorithm - sphere interpenetrating box through top face", "[physi
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Sphere at (0,1.5,0): centre 0.5 above top face (y=1), radius 1 → 0.5 penetration.
+    // The center of the sphere is 0.5 above the top of the box and its radius is 1, so the penetration depth is 0.5.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), sphere, box,
                              MakeTransform({0.0f, 1.5f, 0.0f}),
                              MakeTransform({0.0f, 0.0f, 0.0f}),
@@ -137,7 +137,7 @@ TEST_CASE("SATAlgorithm - sphere vs box with reversed shape order (polyhedron as
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Box as shapeOne, sphere as shapeTwo — algorithm handles either ordering.
+    // The box is the first shape and the sphere the second one. The algorithm accepts both orders.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), box, sphere,
                              MakeTransform({0.0f, 0.0f, 0.0f}),
                              MakeTransform({0.0f, 1.5f, 0.0f}),
@@ -225,8 +225,8 @@ TEST_CASE("SATAlgorithm - upright capsule separated from box above top face", "[
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Capsule at (0,3,0): segment from (0,2,0) to (0,4,0).
-    // Closest segment point to top face (y=1): (0,2,0). Gap = 2-1-0.5 = 0.5 → separated.
+    // The segment of the capsule goes from (0,2,0) to (0,4,0). Its lower end is 1 above the top of the box and the
+    // radius is 0.5, so they are 0.5 apart.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), capsule, box,
                              MakeTransform({0.0f, 3.0f, 0.0f}),
                              MakeTransform({0.0f, 0.0f, 0.0f}),
@@ -244,8 +244,8 @@ TEST_CASE("SATAlgorithm - upright capsule interpenetrating box through top face"
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Capsule at (0,2,0): segment from (0,1,0) to (0,3,0).
-    // Closest segment point to y=1 face: (0,1,0), on the face → penetration = radius 0.5.
+    // The segment of the capsule goes from (0,1,0) to (0,3,0). Its lower end is exactly on the top of the box, so the
+    // penetration depth is the radius (0.5).
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), capsule, box,
                              MakeTransform({0.0f, 2.0f, 0.0f}),
                              MakeTransform({0.0f, 0.0f, 0.0f}),
@@ -280,8 +280,8 @@ TEST_CASE("SATAlgorithm - horizontal capsule interpenetrating box top face (edge
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Capsule rotated 90° around Z (segment along X), centre at (0,1.3,0).
-    // Bottom surface at y = 1.3 - 0.5 = 0.8, inside box top face at y=1 → collision.
+    // The capsule is rotated by 90 degrees around Z, so its segment is parallel to the X axis. Its center is at
+    // (0,1.3,0) and its bottom is at y=0.8, below the top of the box at y=1.
     glm::quat rot90z = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), capsule, box,
                              MakeTransform({0.0f, 1.3f, 0.0f}, rot90z),
@@ -350,8 +350,8 @@ TEST_CASE("SATAlgorithm - capsule separated on all three axes from box", "[physi
 TEST_CASE("SATAlgorithm - IsMinkowskiFaceCapsuleVsEdge returns true when arcs intersect", "[physics][narrowphase][sat]") {
     SATAlgorithm sat(false);
 
-    // Capsule segment along Y. Two adjacent face normals straddle the equatorial plane
-    // of the capsule's Gauss map (one positive Y component, one negative) → arcs cross.
+    // The capsule points along Y. One face normal has a positive Y component and the other one a negative one. They are
+    // on different sides of the equator of the capsule's Gauss map, so the arcs cross.
     glm::vec3 capsuleSegment(0.0f, 1.0f, 0.0f);
     glm::vec3 faceNormal1(1.0f, 0.5f, 0.0f);  // dot with segment > 0
     glm::vec3 faceNormal2(1.0f, -0.5f, 0.0f); // dot with segment < 0
@@ -362,7 +362,7 @@ TEST_CASE("SATAlgorithm - IsMinkowskiFaceCapsuleVsEdge returns true when arcs in
 TEST_CASE("SATAlgorithm - IsMinkowskiFaceCapsuleVsEdge returns false when both normals on same hemisphere", "[physics][narrowphase][sat]") {
     SATAlgorithm sat(false);
 
-    // Both normals have positive Y component → same side of equatorial plane → arcs do not cross.
+    // Both normals have a positive Y component. They are on the same side of the equator, so the arcs don't cross.
     glm::vec3 capsuleSegment(0.0f, 1.0f, 0.0f);
     glm::vec3 faceNormal1(1.0f, 0.5f, 0.0f);
     glm::vec3 faceNormal2(1.0f, 0.3f, 0.0f);
@@ -373,7 +373,8 @@ TEST_CASE("SATAlgorithm - IsMinkowskiFaceCapsuleVsEdge returns false when both n
 TEST_CASE("SATAlgorithm - IsMinkowskiFaceCapsuleVsEdge returns false when one normal is orthogonal to segment", "[physics][narrowphase][sat]") {
     SATAlgorithm sat(false);
 
-    // One normal exactly orthogonal → dot = 0 → product = 0, not strictly < 0 → false.
+    // One normal is orthogonal to the segment, so the product of the two dot products is 0. The function only returns
+    // true if the product is less than 0.
     glm::vec3 capsuleSegment(0.0f, 1.0f, 0.0f);
     glm::vec3 faceNormal1(1.0f, 0.0f, 0.0f); // dot = 0
     glm::vec3 faceNormal2(1.0f, -0.5f, 0.0f);

@@ -19,99 +19,102 @@ namespace Vulkyrie {
 
     class VulkanContext;
 
-    /** @brief The window's backbuffers, and the acquire/present handshake around them.
+    /** @brief The images of the window, and the functions to acquire and present them.
      *
-     * Owns the swapchain, one image view per backbuffer, and the semaphores that order acquire, rendering and present.
-     * A frame is `Acquire` -> render -> `Present`; either end reports that the swapchain no longer matches the surface,
-     * and the caller answers with `Recreate` at a frame boundary. Non-copyable, movable, and destroyed against the
-     * `VulkanContext` it was built from, which must outlive it. */
+     * It owns the swapchain, one view per image, and the semaphores that put acquiring, rendering and presenting in
+     * order. Each frame calls `Acquire`, renders, and calls `Present`. Both functions report if the swapchain doesn't
+     * match the surface anymore. The caller must then call `Recreate` between two frames.
+     *
+     * A swapchain can be moved but not copied. The `VulkanContext` that it was created with must outlive it. */
     class VulkanSwapchain final {
     public:
-        /** @brief One acquired backbuffer and the semaphores a frame must wait on and signal.
-         * `Index` is `kInvalidRendererIndex` when the acquire failed; nothing else in the struct is then valid. */
+        /** @brief An acquired image, and the semaphores that the frame must wait for and signal. If acquiring failed,
+         * `Index` is `kInvalidRendererIndex` and all other members are invalid. */
         struct AcquiredImage final {
-            /** @brief The backbuffer to render into, owned by the swapchain. */
+            /** @brief The image to render into, which the swapchain owns. */
             VulkanImage Image{};
 
-            /** @brief Signalled once the image is safe to write; the frame's first submission must wait on it. */
+            /** @brief Signaled once the image may be written to. The first submit of the frame must wait for it. */
             VkSemaphore AcquireSemaphore{ VK_NULL_HANDLE };
 
-            /** @brief To be signalled by the frame's last submission and handed back to `Present`. */
+            /** @brief The last submit of the frame must signal this. `Present` waits for it. */
             VkSemaphore PresentSemaphore{ VK_NULL_HANDLE };
 
-            /** @brief Position in the swapchain, to be passed back to `Present`. */
+            /** @brief The index of the image in the swapchain, which `Present` needs. */
             u32 Index{ kInvalidRendererIndex };
 
-            /** @brief The swapchain still presents but no longer matches the surface; recreate at the next frame boundary. */
+            /** @brief Whether the swapchain doesn't match the surface exactly anymore. It can still present, but should
+             * be recreated before the next frame. */
             bool SubOptimal{ false };
 
-            /** @brief Returns a boolean value to indicate if the swapchain image was successfully acquired or not. */
+            /** @brief Returns whether the image was acquired successfully. */
             [[nodiscard]] VE_INLINE bool Valid() const noexcept {
                 return kInvalidRendererIndex != Index;
             }
 
-            /** @brief Makes a submit wait until the image is safe to write. For the frame's first submit.
-             * @returns An entry for the submit's list of waits. */
+            /** @brief Makes a submit wait until the image may be written to. Use it for the first submit of the frame.
+             * @returns An element for the list of waits of the submit. */
             [[nodiscard]] VE_INLINE VulkanSemaphoreSubmit AcquireWait() const noexcept {
                 return VulkanSemaphoreSubmit{ .Semaphore = AcquireSemaphore };
             }
 
-            /** @brief Makes a submit signal that the image can be presented. For the frame's last submit.
-             * @returns An entry for the submit's list of signals. */
+            /** @brief Makes a submit signal that the image can be presented. Use it for the last submit of the frame.
+             * @returns An element for the list of signals of the submit. */
             [[nodiscard]] VE_INLINE VulkanSemaphoreSubmit PresentSignal() const noexcept {
                 return VulkanSemaphoreSubmit{ .Semaphore = PresentSemaphore };
             }
         };
 
-        /** @brief Constructs an empty swapchain that owns nothing; only assignment from `Create` makes it usable. */
+        /** @brief Creates an empty swapchain. It can't be used until the result of `Create` is assigned to it. */
         VulkanSwapchain() = default;
 
         VE_DELETE_COPY(VulkanSwapchain);
 
-        /** @brief Takes over every handle from `other`, leaving it empty and safe to destroy.
+        /** @brief Takes over everything from `other`, which is empty afterwards.
          * @param other The swapchain to move from. */
         VulkanSwapchain(VulkanSwapchain &&other) noexcept;
 
-        /** @brief Destroys what this object holds, then takes over every handle from `other`.
+        /** @brief Destroys the current swapchain, and then takes over everything from `other`.
          * @param other The swapchain to move from.
          * @returns This swapchain. */
         VulkanSwapchain &operator=(VulkanSwapchain &&other) noexcept;
 
-        /** @brief Waits for the device to go idle, then destroys the swapchain, its views and its semaphores. */
+        /** @brief Waits until the device is idle, then destroys the swapchain, its views and its semaphores. */
         ~VulkanSwapchain();
 
-        /** @brief Builds a swapchain for the surface owned by `context`.
-         * @param context Owner of the device and surface; must outlive the swapchain.
-         * @param extents Requested size, overridden by the surface whenever it reports one of its own.
-         * @param vsync Whether to cap presentation to the display refresh rate.
-         * @returns The swapchain, or the status code of the first step that failed. A window with no area gives an empty swapchain:
-         * its size is {0, 0}, and `Acquire` returns an invalid image until `Recreate` succeeds. */
+        /** @brief Creates a swapchain for the surface of `context`.
+         * @param context The context that owns the device and the surface. It must outlive the swapchain.
+         * @param extents The requested size. If the surface reports a size, that one is used instead.
+         * @param vsync Whether to limit presenting to the refresh rate of the display.
+         * @returns The swapchain, or the status code of the first step that failed. If the window has no area, the
+         * swapchain is empty. Its size is then {0, 0}, and `Acquire` returns an invalid image until `Recreate` has
+         * succeeded. */
         [[nodiscard]] static std::expected<VulkanSwapchain, StatusCode> Create(VulkanContext *context, Extent2D extents, bool vsync);
 
-        /** @brief Builds the swapchain, its views and its semaphores, replacing any it already holds.
-         * Replacing waits for the device to go idle first, so this must not be called with a frame in flight. Failure
-         * leaves the object destructible but unusable: `Acquire` returns an invalid image until a later call succeeds.
-         * @param extents Requested size, overridden by the surface whenever it reports one of its own.
-         * @param vsync Whether to cap presentation to the display refresh rate.
+        /** @brief Creates the swapchain, its views and its semaphores, and replaces the existing ones. This waits until
+         * the device is idle, so don't call it while a frame is being recorded. After a failure, `Acquire` returns an
+         * invalid image until a later call succeeds.
+         * @param extents The requested size. If the surface reports a size, that one is used instead.
+         * @param vsync Whether to limit presenting to the refresh rate of the display.
          * @returns `StatusCode::Successful`, or the status code of the first step that failed.
-         * `InvalidSizeForVulkanSwapchain` means the surface has zero area and the caller should skip the frame; the
-         * existing swapchain is untouched, and every accessor keeps describing it. */
+         * `InvalidSizeForVulkanSwapchain` means that the surface has no area and the caller should skip the frame. In
+         * that case, the existing swapchain stays unchanged. */
         [[nodiscard]] StatusCode Recreate(Extent2D extents, bool vsync);
 
-        /** @brief Extents of the swapchain images in pixels.
-         * @returns The extents, {0, 0} before the first successful `Recreate`. */
+        /** @brief Returns the size of the images in pixels.
+         * @returns The size. It is {0, 0} before `Recreate` has succeeded for the first time. */
         [[nodiscard]] VE_INLINE Extent2D GetExtents() const noexcept {
             return mSwapchainExtents;
         }
 
-        /** @brief Format the backbuffers were created with.
-         * @returns The format, `Format::Undefined` before the first successful `Recreate`. */
+        /** @brief Returns the format of the images.
+         * @returns The format. It is `Format::Undefined` before `Recreate` has succeeded for the first time. */
         [[nodiscard]] VE_INLINE Format ImageFormat() const noexcept {
             return mFormat;
         }
 
-        /** @brief Number of backbuffers the driver handed out.
-         * @returns The image count, 0 before the first successful `Recreate`. */
+        /** @brief Returns the number of images that the driver has created.
+         * @returns The number. It is 0 before `Recreate` has succeeded for the first time. */
         [[nodiscard]] VE_INLINE u32 ImageCount() const noexcept {
             return static_cast<u32>(mVkSwapchainImages.size());
         }
@@ -123,73 +126,81 @@ namespace Vulkyrie {
             return mVSync;
         }
 
-        /** @brief Acquires the next backbuffer to render into.
-         * @param timeoutNs How long to block for an available image.
-         * @returns The acquired image, or one with `Index == kInvalidRendererIndex` when the caller must skip the frame and recreate. */
+        /** @brief Acquires the next image to render into.
+         * @param timeoutNs How long to wait for an available image, in nanoseconds.
+         * @returns The acquired image. If its `Index` is `kInvalidRendererIndex`, the caller must skip the frame and
+         * recreate the swapchain. */
         [[nodiscard]] AcquiredImage Acquire(u64 timeoutNs = std::numeric_limits<u64>::max());
 
-        /** @brief Queues an acquired backbuffer for presentation. Only call it from the thread that created the queues.
-         * @param image The acquired swapchain image.
-         * @returns False when the swapchain needs recreating, which a presented-but-outdated frame also reports. */
+        /** @brief Presents an acquired image. Only the thread that created the queues may call it.
+         * @param image The acquired image.
+         * @returns False if the swapchain must be recreated. The image may still have been presented in that case. */
         [[nodiscard]] bool Present(const AcquiredImage &image);
 
-        /** @brief Waits for the device to go idle, then releases everything this object owns. */
+        /** @brief Waits until the device is idle, and then destroys everything that this object owns. */
         void Destroy();
 
     private:
-        /** @brief Records the owners an empty swapchain needs before `Recreate` can build against them.
-         * @param context Owner of the device and surface.
+        /** @brief Creates an empty swapchain that `Recreate` can fill.
+         * @param context The context that owns the device and the surface.
          */
         VulkanSwapchain(VulkanContext *context);
 
-        /** @brief The backbuffers and the view each one is rendered through. The images belong to the driver, the views to this class. */
+        /** @brief The images and their views. The driver owns the images, and this class owns the views. */
         RendererVector<VulkanImage> mVkSwapchainImages;
 
-        /** @brief Handed out in turn on `mSemaphoreCursor`, one deeper than the image count. */
+        /** @brief The semaphores for acquiring, which are used in turn. There is one more of them than there are
+         * images. */
         RendererVector<VkSemaphore> mVkAcquireSemaphores;
 
-        /** @brief Indexed by image index, because a present may still be pending on any image. */
+        /** @brief The semaphores for presenting, indexed by image, because a present may still be pending for any
+         * image. */
         RendererVector<VkSemaphore> mVkPresentSemaphores;
 
-        /** @brief Indexed by image index. Each is signalled once the image's last present is finished with its semaphore and the
-         * swapchain. Null where the device has no present fences. */
+        /** @brief One fence for each image, indexed by image. A fence is signaled once the last present of its image
+         * doesn't use its semaphore and the swapchain anymore. It is null if the device doesn't support present fences.
+         */
         RendererVector<VkFence> mVkPresentFences;
 
-        /** @brief Owner of the device and surface. Null marks a moved-from object, which destroys nothing. */
+        /** @brief The context that owns the device and the surface. It is null after this object was moved from, which
+         * then destroys nothing. */
         VulkanContext *pContext{ nullptr };
 
-        /** @brief The swapchain itself, null until the first successful `Recreate`. */
+        /** @brief The Vulkan swapchain. It is null before `Recreate` has succeeded for the first time. */
         VkSwapchainKHR mVkSwapchain{ VK_NULL_HANDLE };
 
-        /** @brief Extents (width and height) the backbuffers were built with, which the surface may have chosen instead of the caller. */
+        /** @brief The size of the images. The surface may have chosen a different size than the caller. */
         Extent2D mSwapchainExtents{};
 
-        /** @brief Next acquire semaphore to hand out, advanced only when an acquire actually signalled one. */
+        /** @brief The index of the next acquire semaphore. It only advances after an acquire has signaled the current
+         * one. */
         u32 mSemaphoreCursor{ 0 };
 
-        /** @brief Format the backbuffers were created with. */
+        /** @brief The format of the images. */
         Format mFormat{ Format::Undefined };
 
-        /** @brief Whether presentation is capped to the display refresh rate. */
+        /** @brief Whether presenting is limited to the refresh rate of the display. */
         bool mVSync{ false };
 
-        /** @brief Whether the surface was lost, so that `Recreate` must replace it first. */
+        /** @brief Whether the surface was lost. `Recreate` must then replace it first. */
         bool mSurfaceLost{ false };
 
-        /** @brief Notes a lost surface or a lost device, and logs every error. Only a lost device stops rendering: after any other
-         * error, the caller recreates the swapchain.
-         * @param result What acquiring, presenting, querying the surface or creating the swapchain returned. */
+        /** @brief Checks a result, remembers whether the surface or the device was lost, and logs every error. Only a
+         * lost device stops rendering. After any other error, the caller recreates the swapchain.
+         * @param result The result of acquiring, presenting, querying the surface or creating the swapchain. */
         void handleSwapchainResult(VkResult result);
 
-        /** @brief Waits until the window system has finished with every present, then destroys their fences. Call it before destroying
-         * the swapchain, because an idle device can still be presenting. */
+        /** @brief Waits until the window system has finished every present, and then destroys the fences. Call this
+         * before the swapchain is destroyed, because the window system may still be presenting even if the device is
+         * idle. */
         void destroyPresentFences();
 
-        /** @brief Destroys the backbuffer views and empties `mVkSwapchainImages`. The device must be idle first. */
+        /** @brief Destroys the image views and empties `mVkSwapchainImages`. The device must be idle. */
         void destroyImageViews();
 
-        /** @brief Destroys both semaphore sets and empties them. The device must be idle and the swapchain destroyed first, because
-         * without present fences only that ends its use of them. */
+        /** @brief Destroys all semaphores. The device must be idle, and the swapchain must already be destroyed.
+         * Without present fences, only destroying the swapchain guarantees that it doesn't use the semaphores anymore.
+         */
         void destroySemaphores();
     };
 

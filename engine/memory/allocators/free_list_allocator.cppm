@@ -14,31 +14,30 @@ import vulkyrie.memory.memory_tag;
 
 export namespace Vulkyrie {
 
-    /** @brief A general-purpose allocator operating inside one reserved block: arbitrary sizes, freed in any
-     * order, with adjacent free space merged back together.
+    /** @brief A general-purpose allocator inside one reserved region. Allocations can have any size and can be freed in
+     * any order, and neighboring free blocks are merged.
      *
-     * This is the fallback of the toolkit. It is strictly more capable and strictly slower than the others -
-     * allocation walks a free list, and freeing has to look at physical neighbours - so reach for `ArenaAllocator`
-     * when everything can be released at once, and `PoolAllocator` when the objects are uniform. What this one buys is a
-     * bounded, self-contained heap: a subsystem can be given a fixed budget it cannot exceed, and its memory stays
-     * in one contiguous region rather than scattered across the process heap.
+     * It can do more than the other allocators, but it is slower, because an allocation has to search a free list and a
+     * free has to look at the neighboring blocks. Use `ArenaAllocator` if everything can be freed at once, and
+     * `PoolAllocator` if all objects have the same size. Use this one to give a subsystem a fixed budget that it can't
+     * exceed, with all of its memory in one contiguous region.
      *
-     * Blocks carry boundary tags (their own size and their physical predecessor's), so freeing can find both
-     * neighbours in constant time and coalesce with either. Free blocks are linked into a doubly-linked list
-     * threaded through their own payloads, so an empty allocator costs nothing beyond its reserved block.
+     * Each block stores its own size and the size of the physically previous block (boundary tags). A free can
+     * therefore find both neighbors in constant time and merge with them. The free blocks form a doubly linked list
+     * whose links are stored in the blocks themselves, so the list needs no extra memory.
      *
-     * The reservation is fixed: unlike the other allocators here this one does not grow, because growth would mean
-     * a second region and defeat the point of a bounded budget. `Allocate` returns nullptr when the request cannot
-     * be satisfied.
+     * This allocator never grows, because that would need a second region and would break the fixed budget. `Allocate`
+     * returns nullptr if there is no suitable block.
      *
-     * The reserved block is taken untracked and reported through `MemoryTracker`'s reserved-pool channel.
+     * The region is allocated untracked and reported to `MemoryTracker` as a reserved pool.
      *
-     * Not thread-safe: one allocator belongs to one thread (or is externally synchronized). */
+     * The allocator isn't thread-safe. Only one thread may use it, unless the caller synchronizes the access. */
     class FreeListAllocator final {
     public:
-        /** @brief Reserves a fixed region to allocate from.
-         * @param capacityBytes Size of the region in bytes.
-         * @param tag Subsystem the reservation is attributed to; required, see `ArenaAllocator`. */
+        /** @brief Reserves a fixed region for all allocations.
+         * @param capacityBytes The size of the region in bytes.
+         * @param tag The subsystem that the region counts for. `ArenaAllocator` explains why it has no default value.
+         */
         FreeListAllocator(size_t capacityBytes, MemoryTag tag);
 
         ~FreeListAllocator();
@@ -48,41 +47,44 @@ export namespace Vulkyrie {
         FreeListAllocator(FreeListAllocator &&other) noexcept;
         FreeListAllocator &operator=(FreeListAllocator &&other) noexcept;
 
-        /** @brief Finds a free block large enough, splitting it if the remainder is usable.
-         * @param size Bytes to allocate; zero is treated as one byte so every allocation has a distinct address.
-         * @param alignment Required alignment in bytes; must be a power of two.
-         * @returns Pointer to uninitialized storage, or nullptr when the region cannot satisfy the request. */
+        /** @brief Finds a free block that is large enough. If the rest of the block can be used for another allocation,
+         * it is split off.
+         * @param size The size in bytes. 0 counts as 1, so that every allocation has its own address.
+         * @param alignment The alignment in bytes, which must be a power of two.
+         * @returns A pointer to uninitialized storage, or nullptr if no free block is large enough. */
         [[nodiscard]] void *Allocate(size_t size, size_t alignment = alignof(std::max_align_t));
 
-        /** @brief Carves storage for `count` objects of type `T`, correctly aligned but not constructed.
-         * @tparam T The object type; only its size and alignment are used.
-         * @param count Number of objects; defaults to one.
-         * @returns Pointer to uninitialized storage, or nullptr when the region cannot satisfy the request. */
+        /** @brief Allocates aligned storage for `count` objects of type `T`, without constructing them.
+         * @tparam T The object type. Only its size and alignment are used.
+         * @param count The number of objects.
+         * @returns A pointer to uninitialized storage, or nullptr if no free block is large enough. */
         template <typename T> [[nodiscard]] T *AllocateArray(size_t count = 1) {
             VASSERT(count <= SIZE_MAX / sizeof(T), "Free list allocator array allocation overflows size_t.");
 
             return static_cast<T *>(Allocate(sizeof(T) * count, alignof(T)));
         }
 
-        /** @brief Carves storage for one `T` and constructs it in place.
-         * @tparam T The object type.
-         * @tparam TArgs Constructor argument types.
-         * @param args Arguments forwarded to `T`'s constructor.
-         * @returns Pointer to the constructed object, or nullptr when the region is exhausted - unlike the growing
-         * allocators this one can fail, so the null case is propagated rather than constructed into.
+        /** @brief Allocates storage for one `T` and constructs it there.
          *
-         * `Free` does not run the destructor; pair a non-trivial `T` with `std::destroy_at` before freeing. */
+         * `Free` doesn't call the destructor. If `T` isn't trivially destructible, call `std::destroy_at` before
+         * `Free`.
+         * @tparam T The object type.
+         * @tparam TArgs The types of the constructor arguments.
+         * @param args The arguments for the constructor of `T`.
+         * @returns A pointer to the constructed object, or nullptr if no free block is large enough. In that case,
+         * nothing is constructed. */
         template <typename T, typename... TArgs> [[nodiscard]] T *Emplace(TArgs &&...args) {
             T *storage = AllocateArray<T>();
 
             return storage == nullptr ? nullptr : std::construct_at(storage, std::forward<TArgs>(args)...);
         }
 
-        /** @brief Returns a block to the allocator, merging it with any free physical neighbour.
-         * @param pointer A pointer previously returned by `Allocate`, or nullptr. */
+        /** @brief Frees a block and merges it with its free neighbors.
+         * @param pointer A pointer from `Allocate`, or nullptr. */
         void Free(void *pointer);
 
-        /** @brief Returns the whole region to a single free block. Does not run destructors. */
+        /** @brief Frees all allocations at once, so that the whole region is one free block again. Destructors aren't
+         * called. */
         void Reset();
 
         /** @brief Returns the size of the reserved region. */
@@ -90,12 +92,12 @@ export namespace Vulkyrie {
             return _capacity;
         }
 
-        /** @brief Returns the payload bytes currently handed out, excluding per-block overhead. */
+        /** @brief Returns the payload bytes that are currently in use, without the overhead of the blocks. */
         [[nodiscard]] VE_INLINE size_t Used() const {
             return _used;
         }
 
-        /** @brief Returns the number of allocations currently outstanding. */
+        /** @brief Returns the number of allocations that haven't been freed yet. */
         [[nodiscard]] VE_INLINE size_t AllocationCount() const {
             return _allocationCount;
         }
@@ -105,41 +107,44 @@ export namespace Vulkyrie {
             return _highWaterMark;
         }
 
-        /** @brief Returns the largest single allocation the region could currently satisfy, ignoring alignment
-         * padding. Comparing this against `Capacity() - Used()` is the cheap read on fragmentation: a large gap
-         * between them means the free space is there but chopped up. */
+        /** @brief Returns the size of the largest single allocation that would currently fit, without alignment
+         * padding. Compare it with `Capacity() - Used()` to detect fragmentation. If it is much smaller, there is
+         * enough free memory, but it is split into small pieces. */
         [[nodiscard]] size_t LargestFreeBlock() const;
 
 
     private:
-        /** @brief Header prefixing every block, free or allocated. `PrevSize` is the boundary tag that makes
-         * backwards coalescing possible without a search. */
+        /** @brief The header in front of every block, free or not. `PrevSize` makes it possible to merge with the
+         * previous block without searching for it. */
         struct BlockHeader {
         public:
-            size_t Size = 0;     ///< Total block size in bytes, header included.
-            size_t PrevSize = 0; ///< Total size of the physically preceding block, or 0 for the first block.
-            bool Free = true;    ///< Whether this block is on the free list.
+            /** @brief @brief The size of the whole block in bytes, including the header. */
+            size_t Size = 0;
+            /** @brief @brief The size of the whole physically previous block. It is 0 for the first block. */
+            size_t PrevSize = 0;
+            /** @brief @brief Whether this block is in the free list. */
+            bool Free = true;
         };
 
-        /** @brief Free-list links, stored in a free block's payload area. This is why a block's payload can never
-         * be smaller than two pointers. */
+        /** @brief The links of the free list, which are stored in the payload of a free block. A payload therefore
+         * always has room for at least two pointers. */
         struct FreeNode {
         public:
             FreeNode *Next = nullptr;
             FreeNode *Prev = nullptr;
         };
 
-        /** @brief Written immediately before every returned pointer, recording how far back the block header is.
-         * Alignment padding means the header is not at a fixed distance, so `Free` needs this to find it. */
+        /** @brief The distance back to the block header, stored directly in front of every returned pointer. Alignment
+         * padding makes this distance vary, so `Free` needs it to find the header. */
         using PayloadOffset = u32;
 
-        /** @brief Smallest payload a block can have, so any block can hold the free-list links. */
+        /** @brief The minimum payload size, so that every block has room for the links of the free list. */
         static constexpr size_t MIN_PAYLOAD = sizeof(FreeNode);
 
-        /** @brief Bytes of bookkeeping between a block's start and the earliest possible payload. */
+        /** @brief The number of bytes between the start of a block and its first possible payload address. */
         static constexpr size_t BLOCK_OVERHEAD = sizeof(BlockHeader) + sizeof(PayloadOffset);
 
-        /** @brief Returns the header of the block containing a returned pointer. */
+        /** @brief Returns the header of the block that a returned pointer belongs to. */
         [[nodiscard]] static BlockHeader *headerFromPayload(void *pointer);
 
         /** @brief Returns the block physically after `block`, or nullptr if it is the last. */
@@ -148,13 +153,13 @@ export namespace Vulkyrie {
         /** @brief Returns the block physically before `block`, or nullptr if it is the first. */
         [[nodiscard]] BlockHeader *previousBlock(BlockHeader *block) const;
 
-        /** @brief Links a block into the free list. */
+        /** @brief Adds a block to the free list. */
         void pushFree(BlockHeader *block);
 
-        /** @brief Unlinks a block from the free list. */
+        /** @brief Removes a block from the free list. */
         void popFree(BlockHeader *block);
 
-        /** @brief Merges a free block with its free neighbours and returns the surviving block. */
+        /** @brief Merges a free block with its free neighbors and returns the resulting block. */
         [[nodiscard]] BlockHeader *coalesce(BlockHeader *block);
 
         /** @brief Releases the reserved region. */
@@ -166,19 +171,19 @@ export namespace Vulkyrie {
         /** @brief Size of the reserved region. */
         size_t _capacity = 0;
 
-        /** @brief Head of the doubly-linked free list. */
+        /** @brief The first block of the doubly linked free list. */
         FreeNode *_freeList = nullptr;
 
-        /** @brief Payload bytes currently handed out. */
+        /** @brief The payload bytes that are currently in use. */
         size_t _used = 0;
 
-        /** @brief Allocations currently outstanding. */
+        /** @brief The number of allocations that haven't been freed yet. */
         size_t _allocationCount = 0;
 
-        /** @brief High-water mark of `_used`. */
+        /** @brief The highest value that `_used` has ever reached. */
         size_t _highWaterMark = 0;
 
-        /** @brief Memory tag the region is attributed to. */
+        /** @brief The subsystem that the region counts for. */
         MemoryTag _tag;
     };
 

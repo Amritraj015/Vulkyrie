@@ -48,7 +48,7 @@ namespace Vulkyrie {
     } // namespace
 
     StatusCode ShaderLibrary::Load(const std::filesystem::path &directory) {
-        // Replacing the shaders would free bytes that blobs from `Find` still point into.
+        // Loading again would free the bytes that the blobs from `Find` still point to.
         if (!mFileBytes.empty()) {
             VWARN("ShaderLibrary::Load was called again. The shaders are already loaded.");
             return StatusCode::ShaderLibraryAlreadyLoaded;
@@ -63,15 +63,16 @@ namespace Vulkyrie {
 
             auto optionalBytes = ReadBytesFromFile(entry.path());
 
-            // A SPIR-V header is 20 bytes. spirv-reflect reads part of it even when it rejects the size, so an empty file would crash it.
+            // A SPIR-V header has 20 bytes. spirv-reflect reads a part of it even if it rejects the size, so an empty
+            // file would crash it.
             if (!optionalBytes.has_value() || 20 > optionalBytes->size()) {
                 return StatusCode::FailedToLoadSpirvShaders;
             }
 
             SpvReflectShaderModule module{};
 
-            // `NO_COPY` makes the entry points' names point into the file's bytes. Without it they would be freed with `module`, while the blobs still
-            // use them.
+            // With `NO_COPY`, the names of the entry points point to the bytes of the file. Otherwise, they would be
+            // freed together with `module`, while the blobs still use them.
             const SpvReflectResult reflectResult =
                 spvReflectCreateShaderModule2(SPV_REFLECT_MODULE_FLAG_NO_COPY, optionalBytes->size(), optionalBytes->data(), &module);
 
@@ -79,7 +80,7 @@ namespace Vulkyrie {
                 return StatusCode::FailedToReflectSpirvShader;
             }
 
-            // Moving the vector leaves the bytes where they are, so the names stay valid.
+            // Moving the vector doesn't move its bytes, so the names stay valid.
             const std::span<const std::byte> bytes = mFileBytes.emplace_back(std::move(*optionalBytes));
             const std::string filename = entry.path().stem().string();
 

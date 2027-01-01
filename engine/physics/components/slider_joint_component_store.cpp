@@ -101,9 +101,8 @@ namespace Vulkyrie {
 
         if (active) {
             if (index != _activeCount) {
-                // New entry landed beyond the active zone (inactive entities exist between
-                // _activeCount and index). Swap it into _activeCount; swapComponents also
-                // updates _entityToComponentIndex for both affected entities.
+                // A disabled component sits at _activeCount, so swap the new one into that place. swapComponents() also
+                // updates _entityToComponentIndex for both.
                 swapComponents(index, _activeCount);
             } else {
                 _entityToComponentIndex[jointEntity] = index;

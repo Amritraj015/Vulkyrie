@@ -3,7 +3,7 @@ module;
 #include "vulkyrie_macros.hpp"
 #include "vulkan_macros.hpp"
 
-// Vulkan's header before GLFW's, or GLFW leaves out `glfwCreateWindowSurface`.
+// Vulkan's header must come before GLFW's. Otherwise, GLFW doesn't declare `glfwCreateWindowSurface`.
 #include <volk.h>
 #include <vk_mem_alloc.h>
 #include <GLFW/glfw3.h>
@@ -200,8 +200,7 @@ namespace Vulkyrie {
             vkDeviceWaitIdle(mVkDevice);
         }
 
-        // Device functions are null until a device exists.
-        // TODO: Will need to be moved
+        // The functions of the device are null until there is a device. TODO: Will need to be moved
         if (VK_NULL_HANDLE != mVkDevice) {
             // Save the pipeline cache, then destroy it.
             savePipelineCache();
@@ -352,7 +351,7 @@ namespace Vulkyrie {
 
         SetDebugName(name, VK_OBJECT_TYPE_IMAGE, reinterpret_cast<u64>(image.ImageHandle));
 
-        // Vulkan forbids a view of an image that is only copied.
+        // Vulkan doesn't allow a view of an image that is only copied to or from.
         if (!HasFlag(descriptor.Usage, TextureUsage::Sampled | TextureUsage::Storage | TextureUsage::RenderTarget | TextureUsage::DepthStencil)) {
             return image;
         }
@@ -363,7 +362,8 @@ namespace Vulkyrie {
         viewCreateInfo.image = image.ImageHandle;
         viewCreateInfo.viewType = ToVkImageViewType(descriptor.Dimension);
         viewCreateInfo.format = image.Format;
-        // Never add the stencil aspect: a shader can't read a view that has both, and drawing uses the stencil anyway.
+        // Never add the stencil aspect, because a shader can't read a view that has both aspects. Drawing uses the
+        // stencil even if the view doesn't name it.
         viewCreateInfo.subresourceRange.aspectMask = IsDepthFormat(descriptor.Format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
         viewCreateInfo.subresourceRange.levelCount = descriptor.Mips;
         viewCreateInfo.subresourceRange.layerCount = descriptor.Layers;
@@ -473,16 +473,13 @@ namespace Vulkyrie {
     }
 
     Expected<VulkanShaderModule> VulkanContext::CreateShaderModule(std::string_view name, const ShaderBlob &blob) {
-        // If:
-        // - there are no shader bytes OR
-        // - the total bytes is not a multiple of 4 OR
-        // - there is no entry point name,
-        // then return an error straight-away.
+        // Return an error if the shader has no bytes, if the number of bytes isn't a multiple of 4, or if it has no
+        // entry point name.
         if (0 == blob.Bytes.size() || 0 != blob.Bytes.size() % 4 || nullptr == blob.EntryPoint) {
             return std::unexpected(StatusCode::FailedToReadSpirvShader);
         }
 
-        // Else, Let's try and create the shader module.
+        // Try to create the shader module.
         const VkShaderModuleCreateInfo shaderModuleCreateInfo{
             .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
             .pNext = VK_NULL_HANDLE,
@@ -529,7 +526,7 @@ namespace Vulkyrie {
     }
 
     void VulkanContext::DestroyImage(VulkanImage image) {
-        // Without a device there are only null images, and no function to destroy one with.
+        // Without a device, every image is null, and there is no function to destroy one.
         if (!image.Valid()) {
             return;
         }
@@ -571,7 +568,8 @@ namespace Vulkyrie {
     }
 
     StatusCode VulkanContext::SetDebugName(std::string_view name, VkObjectType objectType, u64 objectHandle) {
-        // Null when the debug utils extension is off or missing. Names are only for tools, so that isn't a failure.
+        // This function is null if the debug utils extension is turned off or not available. That isn't a failure,
+        // because the names are only for tools.
         if (nullptr == vkSetDebugUtilsObjectNameEXT) {
             return StatusCode::Successful;
         }
@@ -580,7 +578,8 @@ namespace Vulkyrie {
             return StatusCode::FailedToCreateVulkanObjectDebugName;
         }
 
-        // Vulkan needs a null at the end, which a `string_view` doesn't promise, and whole UTF-8 characters, so never cut one in half.
+        // Vulkan needs a null character at the end, which a `string_view` may not have. It also needs valid UTF-8, so
+        // never cut a character in half.
         std::array<char, 256> terminatedName{};
         usize length = std::min(name.size(), terminatedName.size() - 1);
 
@@ -638,7 +637,7 @@ namespace Vulkyrie {
         region.imageSubresource = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1 };
         region.imageExtent = { .width = width, .height = height, .depth = 1 };
 
-        // Lets the CPU see what the copy wrote.
+        // Makes the copied data visible to the CPU.
         const BufferBarrier<VulkanBuffer> toCpu{
             .Buffer = *expectedBuffer,
             .Before = { .Stages = PipelineStage::Copy, .Access = AccessFlags::TransferWrite },
@@ -664,7 +663,7 @@ namespace Vulkyrie {
         std::memcpy(captured.Pixels.data(), expectedBuffer->Mapped, captured.Pixels.size() * sizeof(Rgba8));
         DestroyBuffer(*expectedBuffer);
 
-        // The image is BGRA.
+        // The image is in BGRA order.
         for (Rgba8 &pixel : captured.Pixels) {
             std::swap(pixel.R, pixel.B);
         }
@@ -696,7 +695,8 @@ namespace Vulkyrie {
             VE_RETURN_ON_FAILURE(validateRequiredInstanceExtensions(availableExtensions, instanceExtensions));
         }
 
-        // Carries the names of objects and passes, and the validation messages. Without it, the functions for names are null.
+        // This extension provides the names of objects and passes, and the validation messages. Without it, the
+        // functions that set names are null.
         const bool wantsDebugUtils = mDeviceCreationInfo.EnableDebugNames || mDeviceCreationInfo.ValidationSettings.Enabled;
         const bool hasDebugUtils = wantsDebugUtils && hasExtension(availableExtensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
@@ -706,7 +706,7 @@ namespace Vulkyrie {
             VWARN("Vulkan extension {} isn't available, so GPU objects have no names and validation messages aren't shown.", VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         }
 
-        // For present fences. createLogicalDevice looks for the device's half.
+        // These extensions are needed for present fences. createLogicalDevice looks for the matching device extensions.
         if (mDeviceRequirements.RequirePresent && hasExtension(availableExtensions, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) {
             mHasSurfaceMaintenanceKHR = hasExtension(availableExtensions, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
             mHasSurfaceMaintenanceEXT = hasExtension(availableExtensions, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
@@ -737,9 +737,8 @@ namespace Vulkyrie {
         instanceCreateInfo.enabledExtensionCount = static_cast<u32>(instanceExtensions.size());
         instanceCreateInfo.ppEnabledExtensionNames = instanceExtensions.data();
 
-        // The loader walks instanceCreateInfo.pNext inside vkCreateInstance,
-        // so the chain and everything it points at has to live until that call returns.
-        // Hence declared here rather than inside the branch below.
+        // vkCreateInstance reads the whole pNext chain of instanceCreateInfo, so everything in the chain must exist
+        // until that call returns. That is why it is declared here and not inside the branch below.
         VkDebugUtilsMessengerCreateInfoEXT debugMessengerCreateInfo{};
         debugMessengerCreateInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
         debugMessengerCreateInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
@@ -771,12 +770,12 @@ namespace Vulkyrie {
         VE_VK_RETURN_STATUS_ON_FAILURE(vkCreateInstance(&instanceCreateInfo, mHostAllocator.Callbacks(), &mVkInstance),
                                        StatusCode::FailedToCreateVulkanInstance);
 
-        // Initialize instance level functions only.
-        // NOTE: The following will not load device specific functions pointers.
-        // Those are loaded by volkLoadDevice(mVkDevice) call after logical device creation.
+        // Load only the functions of the instance. NOTE: This doesn't load the functions of the device.
+        // volkLoadDevice(mVkDevice) does that after the logical device was created.
         volkLoadInstanceOnly(mVkInstance);
 
-        // The messenger linked to instanceCreateInfo only covers vkCreateInstance and vkDestroyInstance.
+        // The messenger in the pNext chain of instanceCreateInfo only covers vkCreateInstance and vkDestroyInstance, so
+        // create one for all other calls.
         if (showsMessages &&
             VK_SUCCESS != vkCreateDebugUtilsMessengerEXT(mVkInstance, &debugMessengerCreateInfo, mHostAllocator.Callbacks(), &mVkDebugMessenger)) {
             VWARN("Can't register the Vulkan message callback, so validation messages won't be shown.");
@@ -852,7 +851,7 @@ namespace Vulkyrie {
         const std::span<const char *const> requiredExtensions = mDeviceRequirements.Extensions();
         RendererVector<const char *> enabledExtensions(requiredExtensions.begin(), requiredExtensions.end());
 
-        // Optional, and only ever additive: a device that does not offer it still creates.
+        // This feature is optional. A device without it can still be used.
         VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT enabledPipelineLibraryFeatures{};
 
         if (mCapabilities.Features.GraphicsPipelineLibrary) {
@@ -865,7 +864,8 @@ namespace Vulkyrie {
             featureChain = &enabledPipelineLibraryFeatures;
         }
 
-        // Optional too. A device extension only works with the instance extension of its own kind.
+        // This is also optional. The KHR device extension only works with the KHR instance extension, and the EXT
+        // device extension only with the EXT one.
         const bool usesKHR = mHasSurfaceMaintenanceKHR && mCapabilities.HasExtension(VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
         const bool usesEXT = mHasSurfaceMaintenanceEXT && mCapabilities.HasExtension(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
         mHasPresentFences = mDeviceRequirements.RequirePresent && mCapabilities.Features.SwapchainMaintenance1 && (usesKHR || usesEXT);
@@ -897,7 +897,8 @@ namespace Vulkyrie {
         // NOTE: volkLoadDevice is recommended for applications that only use 1 vkDevice: https://github.com/zeux/volk#optimizing-device-calls
         volkLoadDevice(mVkDevice);
 
-        // The driver copies every label, in every frame. Without the functions for them, the command lists leave them out.
+        // The driver copies every label in every frame, which costs time. If no tool reads the labels, clear these
+        // functions, so that the command lists leave the labels out.
         if (!HasLabelReader(mVkPhysicalDevice)) {
             vkCmdBeginDebugUtilsLabelEXT = nullptr;
             vkCmdEndDebugUtilsLabelEXT = nullptr;
@@ -1006,17 +1007,19 @@ namespace Vulkyrie {
 
         const std::filesystem::path &directory = mDeviceCreationInfo.Directories.Cache;
 
-        // Written under its own name and then renamed, so that the cache file is always complete, even if two copies of the app close at once.
+        // Write to a file with a unique name first and rename it afterwards. The cache file is then always complete,
+        // even if two copies of the app close at the same time.
         const std::filesystem::path tempFile = directory / std::format("{}.{}.tmp", PIPELINE_CACHE_FILE_NAME, UUID{}.GetUUID());
 
-        // The overloads that take an error code: this runs in the destructor, where an exception would end the program.
+        // Use the overloads that return an error code. This runs in the destructor, where an exception would end the
+        // program.
         std::error_code error{};
         std::filesystem::create_directories(directory, error);
 
         std::ofstream file(tempFile, std::ios::binary | std::ios::trunc);
         file.write(reinterpret_cast<const char *>(cacheBytes.data()), static_cast<std::streamsize>(cacheBytes.size()));
 
-        // The last bytes are only written here, so check for failure afterwards.
+        // close() writes the last bytes, so check for a failure after it.
         file.close();
 
         if (!file.fail()) {

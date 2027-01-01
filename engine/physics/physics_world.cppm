@@ -203,7 +203,7 @@ export namespace Vulkyrie {
             return _collisionSystem.GetWorldAABB(collider.GetEntity());
         }
 
-        /** @brief Retrieves how many collider pairs touched in the last step.
+        /** @brief Returns how many pairs of colliders touched in the last step.
          * @returns The number of contact pairs. */
         [[nodiscard]] VE_INLINE usize GetContactPairCount() const {
             return _collisionSystem.GetCurrentContactPairs()->size();
@@ -237,42 +237,42 @@ export namespace Vulkyrie {
             return *_rigidBodies[index];
         }
 
-        /** @brief Retrieves the rigid body that belongs to an entity.
+        /** @brief Returns the rigid body that belongs to an entity.
          * @param entity The entity of a rigid body in this world.
          * @returns A reference to the rigid body. */
         [[nodiscard]] VE_INLINE RigidBody &GetRigidBody(Entity entity) {
             return _rigidBodyMap.Get(entity);
         }
 
-        /** @brief Retrieves the rigid body that belongs to an entity.
+        /** @brief Returns the rigid body that belongs to an entity.
          * @param entity The entity of a rigid body in this world.
          * @returns A const reference to the rigid body. */
         [[nodiscard]] VE_INLINE const RigidBody &GetRigidBody(Entity entity) const {
             return _rigidBodyMap.Get(entity);
         }
 
-        /** @brief Retrieves the collider that belongs to an entity.
+        /** @brief Returns the collider that belongs to an entity.
          * @param entity The entity of a collider in this world.
          * @returns A reference to the collider. */
         [[nodiscard]] VE_INLINE Collider &GetCollider(Entity entity) {
             return _colliderMap.Get(entity);
         }
 
-        /** @brief Retrieves the collider that belongs to an entity.
+        /** @brief Returns the collider that belongs to an entity.
          * @param entity The entity of a collider in this world.
          * @returns A const reference to the collider. */
         [[nodiscard]] VE_INLINE const Collider &GetCollider(Entity entity) const {
             return _colliderMap.Get(entity);
         }
 
-        /** @brief Retrieves the joint that belongs to an entity.
+        /** @brief Returns the joint that belongs to an entity.
          * @param entity The entity of a joint in this world.
          * @returns A reference to the joint. */
         [[nodiscard]] VE_INLINE Joint &GetJoint(Entity entity) {
             return _jointMap.Get(entity);
         }
 
-        /** @brief Retrieves the joint that belongs to an entity.
+        /** @brief Returns the joint that belongs to an entity.
          * @param entity The entity of a joint in this world.
          * @returns A const reference to the joint. */
         [[nodiscard]] VE_INLINE const Joint &GetJoint(Entity entity) const {
@@ -332,15 +332,16 @@ export namespace Vulkyrie {
             return _constraintSolverSystem;
         }
 
-        /** @brief Lets the world find a collider by its entity. Called by the body that creates the collider.
-         * @param entity The collider's entity.
-         * @param collider The collider. Must stay alive until `UnregisterCollider` is called. */
+        /** @brief Adds a collider to the map that GetCollider() uses. The body that creates the collider calls this.
+         * @param entity The entity of the collider.
+         * @param collider The collider. It must stay alive until UnregisterCollider() is called. */
         VE_INLINE void RegisterCollider(Entity entity, Collider &collider) {
             _colliderMap.Set(entity, collider);
         }
 
-        /** @brief Stops the world from finding a collider. Called by the body that owns the collider, before the entity is destroyed.
-         * @param entity The collider's entity. */
+        /** @brief Removes a collider from the map that GetCollider() uses. The body that owns the collider calls this
+         * before it destroys the entity.
+         * @param entity The entity of the collider. */
         VE_INLINE void UnregisterCollider(Entity entity) {
             _colliderMap.Remove(entity);
         }
@@ -364,7 +365,8 @@ export namespace Vulkyrie {
         EntityObjectMap<Collider> _colliderMap;
         EntityObjectMap<Joint> _jointMap;
 
-        /** @brief The edge mesh for the triangles of concave shapes. Declared before the collision system, which keeps a reference to it. */
+        /** @brief The edge mesh for the triangles of concave shapes. It is declared before the collision system, which
+         * keeps a reference to it. */
         HalfEdgeMesh _triangleHalfEdgeMesh;
 
         CollisionSystem _collisionSystem;

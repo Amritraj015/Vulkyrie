@@ -32,14 +32,14 @@ namespace {
         return settings;
     }
 
-    /** @brief Runs the engine with a hidden window. Skips the test on a machine that can't have one, or has no GPU to use.
+    /** @brief Runs the engine with a hidden window. Skips the test if the machine has no display or no suitable GPU.
      * @param create Creates the application.
-     * @returns What `Engine::Run` returned. */
+     * @returns The result of `Engine::Run`. */
     [[nodiscard]] StatusCode runEngine(std::function<Scope<Application>()> create) {
         if (GLFW_TRUE != glfwInit()) SKIP("GLFW can't start; is there a display?");
         if (GLFW_TRUE != glfwVulkanSupported()) SKIP("No Vulkan driver.");
 
-        // The engine sets other hints, and this one lasts until GLFW shuts down with the engine.
+        // The engine sets other hints but not this one. It stays in effect until the engine shuts GLFW down.
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 
         sDescribe = [&](CommandLineArgs &) { return ApplicationDescription{ .Settings = makeSettings(), .Create = create }; };
@@ -51,7 +51,7 @@ namespace {
         return status;
     }
 
-    /** @brief Returns whether GLFW runs, which it does as long as an engine has a window. */
+    /** @brief Returns whether GLFW is initialized. It is, as long as an engine has a window. */
     [[nodiscard]] bool isGlfwRunning() {
         static_cast<void>(glfwGetError(nullptr));
         static_cast<void>(glfwGetTime());
@@ -63,21 +63,22 @@ namespace {
         return static_cast<GLFWwindow *>(Engine::GetSingleton().GetWindowHandle());
     }
 
-    /** @brief Does what GLFW does when somebody clicks the window's close button. */
+    /** @brief Calls the callback that GLFW calls when the user clicks the close button of the window. */
     void closeWindow() {
         const GLFWwindowclosefun callback = glfwSetWindowCloseCallback(engineWindow(), nullptr);
         glfwSetWindowCloseCallback(engineWindow(), callback);
         callback(engineWindow());
     }
 
-    /** @brief Does what GLFW does when the window's size in pixels changes. */
+    /** @brief Calls the callback that GLFW calls when the size of the window in pixels changes. */
     void resizeFramebuffer() {
         const GLFWframebuffersizefun callback = glfwSetFramebufferSizeCallback(engineWindow(), nullptr);
         glfwSetFramebufferSizeCallback(engineWindow(), callback);
         callback(engineWindow(), 64, 64);
     }
 
-    /** @brief A layer that calls a function in every update, with the number of the update, from 0 on. */
+    /** @brief A layer that calls a function in every update. The function receives the number of the update, which
+     * starts at 0. */
     class UpdateLayer final : public Layer {
     public:
         explicit UpdateLayer(std::function<void(u32, Timestep)> onUpdate)
@@ -101,7 +102,8 @@ namespace {
         return application;
     }
 
-    /** @brief Writes down what the engine calls, and whether the window was there. Stops the engine in its third update. */
+    /** @brief Records which of its functions the engine calls, and whether the window exists at that time. Stops the
+     * engine in its third update. */
     class RecordingLayer final : public Layer {
     public:
         explicit RecordingLayer(std::vector<std::string> &calls)
@@ -132,7 +134,7 @@ namespace {
         u32 mUpdates = 0;
     };
 
-    /** @brief Stands for something that an app keeps in its own class. Writes down when it is created and destroyed. */
+    /** @brief Stands for an object that an app keeps as a member. Records when it is created and destroyed. */
     class RecordingMember final {
     public:
         explicit RecordingMember(std::vector<std::string> &calls)
@@ -162,7 +164,7 @@ namespace {
         RecordingMember mMember;
     };
 
-    /** @brief Writes down when it is attached, suspended, resumed and detached. */
+    /** @brief Records when it is attached, suspended, resumed and detached. */
     class NamedLayer : public Layer {
     public:
         NamedLayer(std::string name, std::vector<std::string> &calls)
@@ -199,7 +201,7 @@ namespace {
         using NamedLayer::NamedLayer;
     };
 
-    /** @brief Changes the application's other layers, one step in each frame, and then stops the engine. */
+    /** @brief Changes the other layers of the application, one step per frame, and then stops the engine. */
     class DirectorLayer final : public Layer {
     public:
         DirectorLayer(Application &application, std::vector<std::string> &calls)
@@ -212,7 +214,7 @@ namespace {
                 case 0:
                     mApplication.PushLayer<WorldLayer>("world", mCalls);
                     mApplication.PushOverlay<MenuOverlay>("menu", mCalls);
-                    // Nothing changes until the next frame.
+                    // Changes to the layers only take effect in the next frame.
                     mSawExpected = !mApplication.HasLayer<WorldLayer>() && nullptr == mApplication.GetLayer<MenuOverlay>();
                     break;
                 case 1:
@@ -220,7 +222,7 @@ namespace {
                     mApplication.SuspendLayer<WorldLayer>();
                     break;
                 case 2:
-                    // Suspended: still there, but not active.
+                    // The layer is suspended now. It is still in the stack, but it isn't active.
                     mSawExpected &= mApplication.HasLayer<WorldLayer>() && nullptr == mApplication.GetLayer<WorldLayer>();
                     mApplication.ResumeLayer<WorldLayer>();
                     mApplication.PopOverlay<MenuOverlay>();
@@ -244,7 +246,7 @@ namespace {
         bool mSawExpected = false;
     };
 
-    /** @brief Pushes a `DirectorLayer`, which gets the application itself. */
+    /** @brief Pushes a `DirectorLayer` and passes the application to it. */
     class DirectedApplication final : public Application {
     public:
         explicit DirectedApplication(std::vector<std::string> &calls) {
@@ -252,7 +254,7 @@ namespace {
         }
     };
 
-    /** @brief The functions that the tests below replace, and how often they were called. */
+    /** @brief The functions that the following tests replace, and how often they were called. */
     PFN_vkCreateSwapchainKHR sCreateSwapchain = nullptr;
     u32 sSwapchainCount = 0;
 
@@ -315,7 +317,8 @@ TEST_CASE("Engine - the app's own argument can change its settings and reach the
     std::string received;
     Extent2D dimensions{};
 
-    // Skips the test on a machine without a display or a GPU, which the run below can't.
+    // Run the engine once first. This skips the test on a machine without a display or a GPU, which the run below can't
+    // do.
     REQUIRE(StatusCode::Successful == runEngine([] { return makeApplication([](u32, Timestep) { Engine::GetSingleton().Stop(); }); }));
 
     sDescribe = [&](CommandLineArgs &commandLineArgs) {
@@ -376,7 +379,7 @@ TEST_CASE("Engine - everything works in the application's constructor", "[applic
         engine.CaptureMouseOnFocus(false);
         engine.SetVSync(true);
 
-        // The window can send events before there are layers to get them.
+        // The window can send events before there are any layers that could receive them.
         resizeFramebuffer();
 
         return makeApplication([](u32 update, Timestep) {
@@ -396,7 +399,7 @@ using Vulkyrie::Tests::ProfilerSession;
 
 namespace {
 
-    /** @brief Says that the window has changed, so the engine skips the frame. */
+    /** @brief Reports that the window has changed, so that the engine skips the frame. */
     VKAPI_ATTR VkResult VKAPI_CALL outOfDateAcquire(VkDevice, VkSwapchainKHR, u64, VkSemaphore, VkFence, u32 *) {
         return VK_ERROR_OUT_OF_DATE_KHR;
     }
@@ -404,7 +407,7 @@ namespace {
 } // namespace
 
 TEST_CASE("Engine - an application can turn measuring on in its constructor, and a layer can turn it off", "[application][engine][gpu][profiler]") {
-    // Off again at the end, also if the test fails.
+    // The session turns the profiler off at the end, even if the test fails.
     const ProfilerSession session;
     Profiler::SetEnabled(false);
 
@@ -422,7 +425,7 @@ TEST_CASE("Engine - an application can turn measuring on in its constructor, and
                 measured = Profiler::Frame().Total.Count();
 
                 for (const std::string_view name : { "Engine - Events", "Engine - Layers", "Renderer", "Test - Update" }) {
-                    // Once per frame, in every frame that was drawn.
+                    // Each row must have been measured exactly once in every frame that was drawn.
                     const ProfileRow *row = FindRow(name);
                     if (nullptr == row || 1 != row->Calls || measured != row->Cpu.Count()) missing.push_back(name);
                 }
@@ -437,7 +440,7 @@ TEST_CASE("Engine - an application can turn measuring on in its constructor, and
 
     REQUIRE(StatusCode::Successful == status);
 
-    // Not an exact number, because a hidden window may skip frames.
+    // The exact number of frames isn't known, because a hidden window may skip some.
     REQUIRE(measured > 0);
     REQUIRE(measured == measuredAfterStopping);
     REQUIRE(missing == std::vector<std::string_view>{});
@@ -452,7 +455,7 @@ TEST_CASE("Engine - no frame's time includes a skipped frame, or the wait after 
     bool wasSkippedCounted = false;
     std::vector<f32> excess;
 
-    // Skips the frames with even numbers.
+    // The frames with even numbers are skipped.
     const StatusCode status = runEngine([&] {
         return makeApplication([&](u32 update, Timestep) {
             const auto now = std::chrono::steady_clock::now();
@@ -464,7 +467,8 @@ TEST_CASE("Engine - no frame's time includes a skipped frame, or the wait after 
                 return;
             }
 
-            // Not in every round, because a hidden window may skip more frames.
+            // Only store a result if a frame was added, because a hidden window may skip more frames than this test
+            // does.
             if (times.Count() > count) excess.push_back(times.Latest() - std::chrono::duration<f32, std::milli>(now - start).count());
 
             count = times.Count();
@@ -478,7 +482,7 @@ TEST_CASE("Engine - no frame's time includes a skipped frame, or the wait after 
     REQUIRE_FALSE(wasSkippedCounted);
     REQUIRE_FALSE(excess.empty());
 
-    // The wait takes 10 ms. Only the best round counts, because other programs can slow any of them down.
+    // The wait takes 10 ms. Only the best round is checked, because other programs can slow down any of the others.
     REQUIRE(std::ranges::min(excess) < 5.0F);
 }
 
@@ -495,7 +499,7 @@ TEST_CASE("Engine - an application that stops in its constructor gets no frame",
         return application;
     });
 
-    // The layer was waiting for the first frame, so it was never attached.
+    // The layer was still waiting for the first frame, so it was never attached.
     REQUIRE(result == status);
     REQUIRE(calls ==
             std::vector<std::string>{ "app created, with window", "layer created, with window", "layer destroyed, with window", "app destroyed, with window" });
@@ -505,7 +509,7 @@ TEST_CASE("Engine - an application that can't be created ends the program", "[ap
     REQUIRE(StatusCode::InvalidApplication == runEngine([] { return nullptr; }));
     REQUIRE_FALSE(isGlfwRunning());
 
-    // The reason that the app gives comes first.
+    // If the app gives a reason, the engine returns that one.
     REQUIRE(StatusCode::ShaderNotFound == runEngine([] {
                 Engine::GetSingleton().Stop(StatusCode::ShaderNotFound);
                 return nullptr;
@@ -526,7 +530,7 @@ TEST_CASE("Engine - returns the first failure that Stop is given", "[application
 }
 
 TEST_CASE("Engine - creates no application without a GPU to run on", "[application][engine][gpu]") {
-    // The application's own setting reaches the renderer, and so does the argument that replaces it.
+    // Both the setting of the application and the argument that replaces it must reach the renderer.
     const bool isArgument = GENERATE(false, true);
     ApplicationSettings settings = makeSettings();
     std::vector<const char *> arguments{ "./tests" };
@@ -537,7 +541,8 @@ TEST_CASE("Engine - creates no application without a GPU to run on", "[applicati
         settings.GraphicsSettings.DeviceName = "no GPU has this name";
     }
 
-    // Without this, the name below couldn't be told from a machine without a GPU.
+    // Run the engine once first. Otherwise, this test couldn't distinguish the wrong name below from a machine without
+    // a GPU.
     REQUIRE(StatusCode::Successful == runEngine([] { return makeApplication([](u32, Timestep) { Engine::GetSingleton().Stop(); }); }));
 
     bool wasCreated = false;
@@ -557,7 +562,7 @@ TEST_CASE("Engine - creates no application without a GPU to run on", "[applicati
 }
 
 TEST_CASE("Engine - a lost GPU ends the program with a failure, and the layers can still save", "[application][engine][gpu]") {
-    /** @brief Loses the GPU in its second update, and writes down whether it was detached with a window. */
+    /** @brief Loses the GPU in its second update, and records whether the window still exists when it is detached. */
     class LosingLayer final : public Layer {
     public:
         LosingLayer(bool atSubmit, std::vector<std::string> &calls)
@@ -606,12 +611,13 @@ TEST_CASE("Engine - a lost GPU ends the program with a failure, and the layers c
     REQUIRE(StatusCode::GraphicsDeviceLost == status);
     REQUIRE(calls == std::vector<std::string>{ "update", "update", "detached, with window" });
 
-    // Nothing signals the semaphore that presenting waits for, so the real function could wait forever.
+    // Presenting waits for a semaphore that nothing signals in this case, so the real function could wait forever.
     REQUIRE(0 == sPresentCount);
 }
 
 TEST_CASE("Engine - closing the window ends the program unless a layer handles the event", "[application][engine][gpu]") {
-    /** @brief Closes the window in every update. Handles the event until the third. */
+    /** @brief Closes the window in every update. It handles the event in the first two updates, but not in the third.
+     */
     class ClosingLayer final : public Layer {
     public:
         explicit ClosingLayer(u32 &updates)
@@ -645,7 +651,7 @@ TEST_CASE("Engine - closing the window ends the program unless a layer handles t
 }
 
 TEST_CASE("Engine - a layer that handles every event can't keep the window's new size from the renderer", "[application][engine][gpu]") {
-    /** @brief Handles every event, and changes the window's size in its second update. */
+    /** @brief Handles every event, and resizes the window in its second update. */
     class GreedyLayer final : public Layer {
     public:
         void OnUpdate(Timestep) override {
@@ -688,7 +694,7 @@ TEST_CASE("Engine - the time that starting takes isn't part of the first update"
     f32 first = -1.0F;
 
     const StatusCode status = runEngine([&first] {
-        // Longer than the most that an update is ever told.
+        // Wait longer than the longest time that an update can ever receive.
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
 
         return makeApplication([&first](u32, Timestep deltaTime) {

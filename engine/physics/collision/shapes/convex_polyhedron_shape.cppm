@@ -15,17 +15,14 @@ import vulkyrie.physics.types.half_edge_mesh;
 
 export namespace Vulkyrie {
 
-    /** @brief The `ConvexPolyhedronShape` class represents a convex polyhedral collision shape, which is a type of convex shape defined by flat faces, straight
-     * edges, and sharp vertices. This class provides an interface for accessing the geometric properties of the convex polyhedron, such as its faces, vertices,
-     * and half edges. It is designed to be used in collision detection and physics simulations where accurate representation of complex convex shapes is
-     * required. */
+    /** @brief The base class of all convex shapes with flat faces and straight edges, such as boxes, triangles and
+     * convex meshes. It gives access to the faces, half-edges and vertices. */
     class ConvexPolyhedronShape : public ConvexShape {
     public:
-        /** @brief Construct a convex polyhedron shape with the specified name and margin.
-         * @param name The specific name of the convex polyhedron shape. This is used to identify the exact type of convex polyhedron shape.
-         * @param margin The margin to be applied to the convex polyhedron shape for collision detection purposes. This is an optional parameter that
-         * defaults to 0.0f if not provided. A positive margin can help improve collision detection stability by providing a small buffer around the shape.
-         * @param id The unique identifier of the convex polyhedron shape in the overlapping pair.
+        /** @brief Creates a convex polyhedron.
+         * @param name The specific name of the shape, such as Box or Triangle.
+         * @param margin The distance that is added around the shape on all sides.
+         * @param id The identifier of the shape within its overlapping pair.
          */
         explicit ConvexPolyhedronShape(CollisionShapeName name, f32 margin = 0.0f, u32 id = 0);
 
@@ -51,18 +48,15 @@ export namespace Vulkyrie {
          */
         virtual size_t GetHalfEdgesCount() const = 0;
 
-        /** @brief Get the position of a specific vertex of the convex polyhedron shape.
-         * @param vertexIndex The index of the vertex for which to retrieve the position. The valid range for this index is from 0 to GetVerticesCount()
-         * - 1.
-         * @returns The position of the specified vertex as a glm::vec3. The position is given in the local coordinate space of the shape, where the origin
-         * is typically at the centroid of the shape.
+        /** @brief Returns the position of a vertex.
+         * @param vertexIndex The index of the vertex, from 0 to GetVerticesCount() - 1.
+         * @returns The position of the vertex in the shape's local space.
          */
         virtual glm::vec3 GetVertexPosition(size_t vertexIndex) const = 0;
 
-        /** @brief Get the normal vector of a specific face of the convex polyhedron shape.
-         * @param faceIndex The index of the face for which to retrieve the normal vector. The valid range for this index is from 0 to GetFacesCount() - 1.
-         * @returns The normal vector of the specified face as a glm::vec3. The normal vector is a unit vector that is perpendicular to the face and points
-         * outward from the surface of the shape.
+        /** @brief Returns the normal of a face.
+         * @param faceIndex The index of the face, from 0 to GetFacesCount() - 1.
+         * @returns The unit vector that points outward from the face, in the shape's local space.
          */
         virtual glm::vec3 GetFaceNormal(size_t faceIndex) const = 0;
 
@@ -95,11 +89,10 @@ export namespace Vulkyrie {
          */
         virtual const HalfEdgeMesh::Vertex &GetVertex(size_t vertexIndex) const = 0;
 
-        /** @brief Find the index of the face whose outward normal is most anti-parallel to the given direction. This is used in collision detection algorithms
-         * (e.g., SAT, GJK/EPA) to quickly identify the face most likely to be the reference face for a contact manifold — i.e., the face pointing most
-         * directly against the query direction.
-         * @param direction The direction vector to test against each face normal. Does not need to be normalized.
-         * @returns The index of the face with the smallest dot product between its normal and `direction`.
+        /** @brief Finds the face whose normal points most directly against a direction. SAT clips this face against the
+         * reference face of the other shape to get the contact points.
+         * @param direction The direction in the shape's local space. It doesn't have to be normalized.
+         * @returns The index of the face whose normal has the smallest dot product with the direction.
          */
         [[nodiscard]] VE_INLINE size_t FindMostAntiParallelFaceIndex(const glm::vec3 &direction) const {
             f32 minDotProduct = std::numeric_limits<f32>::max();

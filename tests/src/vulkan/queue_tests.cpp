@@ -29,14 +29,14 @@ using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
 
-    // What a queue reserves space for. The larger counts make it grow.
+    // A queue reserves memory for this many elements. With the larger numbers below, its arrays must grow.
     constexpr usize kReservedLists = 128;
     constexpr usize kReservedSemaphores = 16;
     constexpr usize kManyLists = 400;
     constexpr usize kManySemaphores = 40;
     constexpr u64 kShortWaitNs = 20'000'000;
 
-    /** @brief A device without a window. Skips the test on a machine that can't have one. */
+    /** @brief A device without a window. Skips the test on a machine that can't create one. */
     class QueueTestDevice final {
     public:
         explicit QueueTestDevice(bool enableValidation = true) {
@@ -77,12 +77,12 @@ namespace {
             return *mContext;
         }
 
-        /** @brief Lets this test cause validation errors; any other test fails on one. */
+        /** @brief Allows validation errors in this test. Without this call, every validation error fails the test. */
         void ExpectValidationErrors() {
             mExpectsValidationErrors = true;
         }
 
-        /** @brief Creates a timeline semaphore at 0. */
+        /** @brief Creates a timeline semaphore that starts at 0. */
         [[nodiscard]] VkSemaphore CreateTimeline() {
             const VkSemaphoreTypeCreateInfo typeInfo{
                 .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
@@ -110,7 +110,7 @@ namespace {
             REQUIRE(VK_SUCCESS == vkSignalSemaphore(mContext->Device(), &info));
         }
 
-        /** @brief Waits at most `kShortWaitNs` for `queue` to reach `value`. */
+        /** @brief Waits until `queue` reaches `value`, but never longer than `kShortWaitNs`. */
         [[nodiscard]] VkResult WaitBriefly(const VulkanQueue &queue, u64 value) const {
             const VkSemaphore timeline = queue.Timeline();
             const VkSemaphoreWaitInfo info{
@@ -125,7 +125,7 @@ namespace {
             return vkWaitSemaphores(mContext->Device(), &info, kShortWaitNs);
         }
 
-        /** @brief Records a graphics list that sets one new event, so a test can see that the list ran. */
+        /** @brief Records a graphics list that sets a new event, so that a test can check whether the list ran. */
         [[nodiscard]] std::pair<const VulkanCommandList *, VkEvent> RecordListWithEvent() {
             if (!mPool.has_value()) {
                 auto pool = VulkanCommandPool::Create(&*mContext, QueueType::Graphics, kManyLists);
@@ -171,7 +171,7 @@ namespace {
         return std::ranges::any_of(layers, [](const VkLayerProperties &layer) { return std::string_view{ layer.layerName } == "VK_LAYER_KHRONOS_validation"; });
     }
 
-    /** @brief What the fake functions below return and see. */
+    /** @brief What the fake functions below return, and what they receive. */
     struct FakeCalls final {
         static inline VkResult sResult{ VK_SUCCESS };
         static inline u32 sTimeoutsLeft{ 0 };
@@ -186,7 +186,7 @@ namespace {
         return FakeCalls::sResult;
     }
 
-    /** @brief Times out `sTimeoutsLeft` times, then succeeds. */
+    /** @brief Acts as if the wait had timed out `sTimeoutsLeft` times, and then succeeds. */
     VKAPI_ATTR VkResult VKAPI_CALL slowWait(VkDevice, const VkSemaphoreWaitInfo *, u64 timeout) {
         FakeCalls::sWaitTimeouts.push_back(timeout);
 
@@ -310,7 +310,7 @@ TEST_CASE("VulkanQueue - waits for every semaphore, even more than it reserves s
         device.Signal(waits[i].Semaphore, 1);
     }
 
-    // CHECK, because leaving before the last signal would hang the cleanup.
+    // This is a CHECK and not a REQUIRE. If the test ended before the last signal, the cleanup would wait forever.
     CHECK(VK_TIMEOUT == device.WaitBriefly(queue, value));
 
     device.Signal(waits.back().Semaphore, 1);
@@ -353,7 +353,8 @@ TEST_CASE("VulkanQueue - a submit carries nothing over from the one before", "[g
     REQUIRE(VK_EVENT_SET == vkGetEventStatus(device.Context().Device(), firstEvent));
     REQUIRE(VK_SUCCESS == vkResetEvent(device.Context().Device(), firstEvent));
 
-    // Running the first list again would set its event again, and signalling 1 again is a validation error.
+    // If the first list ran again, it would set its event again. Signaling 1 a second time would also be a validation
+    // error.
     queue.WaitValue(queue.Submit({ &secondList, 1 }, {}, {}));
     REQUIRE(VK_EVENT_SET == vkGetEventStatus(device.Context().Device(), secondEvent));
     REQUIRE(VK_EVENT_RESET == vkGetEventStatus(device.Context().Device(), firstEvent));
@@ -375,7 +376,7 @@ TEST_CASE("VulkanQueue - asks the driver to wait only for values it hasn't seen 
                                     return sDriver(handle, info, timeout);
                                 } });
 
-    // 0 is the value the timeline starts at.
+    // The timeline starts at 0, so this value is always reached.
     queue.WaitValue(0);
     REQUIRE(sWaits.empty());
 
@@ -413,7 +414,8 @@ TEST_CASE("VulkanQueue - allocates nothing for a submit it reserved space for", 
         }
     };
 
-    // The driver allocates too, under the same tag, so the same submit made without VulkanQueue is the baseline.
+    // The driver also allocates memory, and it uses the same tag. To know how much that is, make the same submit
+    // without VulkanQueue.
     const VkSemaphore baselineTimeline = device.CreateTimeline();
     const auto submitDirectly = [&](u64 value) {
         const std::vector<const VulkanCommandList *> lists = recordLists();
@@ -479,7 +481,8 @@ TEST_CASE("VulkanQueue - WaitValue returns once the device is lost", "[gpu][vulk
 
     device.Context().MarkDeviceLost();
 
-    // Nothing signals this value, as after a failed submit. Without the check this never returns.
+    // Nothing will ever signal this value, as if a submit had failed. WaitValue must check whether the device is lost,
+    // or it would wait forever.
     queue.WaitValue(value + 1);
     REQUIRE(device.TimelineValue(queue.Timeline()) == value);
     REQUIRE(device.Context().DeviceLost());
@@ -524,7 +527,7 @@ TEST_CASE("VulkanQueue - WaitValue keeps waiting after a timeout", "[gpu][vulkan
     const FunctionOverride wait(vkWaitSemaphores, &slowWait);
     queue.WaitValue(value);
 
-    // Never an endless wait, which would hide a hung GPU.
+    // Each wait must have a time limit. An endless wait would hide that the GPU hangs.
     REQUIRE(FakeCalls::sWaitTimeouts == std::vector<u64>(3, 5'000'000'000));
     REQUIRE_FALSE(device.Context().DeviceLost());
 }
@@ -544,7 +547,8 @@ TEST_CASE("VulkanContext - every role submits on its own timeline, even when rol
 
     const std::array queues{ &context.GraphicsQueue(), &context.ComputeQueue(), &context.TransferQueue() };
 
-    // A different number of submits per role, so a shared timeline would end on the wrong value.
+    // Each role makes a different number of submits. If two of them shared a timeline, it would end with the wrong
+    // value.
     for (usize i = 0; i < queues.size(); ++i) {
         for (usize submit = 0; submit <= i; ++submit) {
             queues[i]->WaitValue(queues[i]->Submit({}, {}, {}));
@@ -564,7 +568,7 @@ TEST_CASE("VulkanContext - reports validation errors made after startup", "[gpu]
     device.ExpectValidationErrors();
     REQUIRE(device.Context().ValidationErrorCount() == 0);
 
-    // Wrong on purpose: the structure type belongs to another structure.
+    // This is wrong on purpose: the structure type belongs to another structure.
     const VkEventCreateInfo info{ .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pNext = nullptr, .flags = 0 };
     VkEvent event = VK_NULL_HANDLE;
     vkCreateEvent(device.Context().Device(), &info, nullptr, &event);
@@ -615,14 +619,14 @@ TEST_CASE("VulkanContext - a long name is cut off between two characters", "[gpu
         return names.Contains({ VK_OBJECT_TYPE_SEMAPHORE, semaphore, expected });
     };
 
-    // Part of a longer string, so there is no null where the name ends.
+    // The name is a part of a longer string, so there is no null character at its end.
     CHECK(arrivesAs(std::string_view{ "ShadowMapAtlas" }.substr(0, 9), "ShadowMap"));
     CHECK(arrivesAs("", ""));
 
     CHECK(arrivesAs(std::string(255, 'a'), std::string(255, 'a')));
     CHECK(arrivesAs(std::string(256, 'b'), std::string(255, 'b')));
 
-    // Characters of two and four bytes that end at the limit or cross it.
+    // These are characters with two and four bytes, which end exactly at the limit or cross it.
     const std::string twoBytes = "\xC3\xA9";
     const std::string fourBytes = "\xF0\x9F\x98\x80";
     CHECK(arrivesAs(std::string(253, 'c') + twoBytes, std::string(253, 'c') + twoBytes));
@@ -635,7 +639,7 @@ TEST_CASE("VulkanContext - naming does nothing on a machine that can't store nam
     QueueTestDevice device;
     const u64 semaphore = reinterpret_cast<u64>(device.CreateTimeline());
 
-    // How the function looks when the extension isn't available.
+    // Without the extension, this function pointer is null.
     const PFN_vkSetDebugUtilsObjectNameEXT driver = std::exchange(vkSetDebugUtilsObjectNameEXT, nullptr);
     const StatusCode status = device.Context().SetDebugName("TestSemaphore", VK_OBJECT_TYPE_SEMAPHORE, semaphore);
     vkSetDebugUtilsObjectNameEXT = driver;

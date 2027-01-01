@@ -1,7 +1,10 @@
-// What the scheduler costs and whether workers actually buy throughput. Three questions, in order:
-// what does one job cost when the job itself does nothing (the floor under every other number
-// here), what does a dependency edge add, and does the same fixed workload get faster as the pool
-// grows. Run in Release — a Debug number measures the unoptimized build, not the design.
+// Measures what the scheduler costs, and whether more workers really finish more work. The benchmarks answer three
+// questions, in this order:
+// - What does a job cost that does nothing? This is the minimum for every other result in this file.
+// - What does a dependency between two jobs add to that?
+// - Does the same amount of work finish faster with more workers?
+//
+// Run them in Release. A Debug build measures the unoptimized code and not the design.
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/benchmark/catch_chronometer.hpp>
@@ -17,8 +20,8 @@ using namespace Vulkyrie;
 
 namespace {
 
-    /** Batch sizes stay well inside the default 8192-slot pool: a benchmark that exhausts the pool
-     * would be measuring the exhaustion-recovery path instead of the scheduler. */
+    /** The batches are much smaller than the default pool of 8,192 slots. If a benchmark used up all slots, it would
+     * measure how the job system recovers from that, and not the scheduler. */
     constexpr u32 kBatchJobs = 1024;
     constexpr u32 kFanWidth = 256;
     constexpr u32 kChainLength = 256;
@@ -29,16 +32,17 @@ namespace {
 TEST_CASE("Job dispatch overhead", "[jobs]") {
     alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> sink{ 0 };
 
-    // Submit-to-completion latency for a single job: the round trip a caller pays when it cannot
-    // batch. Includes the wait-assist path, since the calling thread often runs the job itself.
+    // The time from submitting a single job until it is finished. This is what a caller pays that can't submit its jobs
+    // as a batch. It includes the part of Wait that runs other jobs, because the calling thread often runs the job
+    // itself.
     BENCHMARK("Run + Wait, one empty job") {
         const JobHandle handle = JobSystem::Run([&sink] { sink.fetch_add(1, std::memory_order_relaxed); });
         JobSystem::Wait(handle);
         return sink.load(std::memory_order_relaxed);
     };
 
-    // Throughput instead of latency: the whole batch is in flight before anything is waited on, so
-    // this is the number to divide by kBatchJobs for a per-job scheduling cost.
+    // This measures the throughput and not the latency, because all jobs are submitted before the first wait. Divide
+    // the result by kBatchJobs to get the cost of scheduling one job.
     BENCHMARK_ADVANCED("Run + Wait, 1024 empty jobs")(Catch::Benchmark::Chronometer meter) {
         std::vector<JobHandle> handles;
         handles.reserve(kBatchJobs);
@@ -62,8 +66,9 @@ TEST_CASE("Job dispatch overhead", "[jobs]") {
 TEST_CASE("Dependency graph shapes", "[jobs]") {
     alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> sink{ 0 };
 
-    // Fan-in: kFanWidth edges onto one join job. Against the equivalent row above, the difference
-    // is what AddDependency costs — an edge allocation plus the release cascade at completion.
+    // Fan-in: one job depends on kFanWidth other jobs. The difference between this row and the one above with the same
+    // number of jobs is the cost of AddDependency. It consists of allocating an edge, and of releasing the dependent
+    // job when the others finish.
     BENCHMARK_ADVANCED("Fan-out 256 + join")(Catch::Benchmark::Chronometer meter) {
         meter.measure([&sink] {
             const JobHandle join = JobSystem::Create([] {});
@@ -81,8 +86,8 @@ TEST_CASE("Dependency graph shapes", "[jobs]") {
         });
     };
 
-    // The opposite extreme: zero available parallelism, every link waiting on the previous one, so
-    // this measures the completion cascade end to end.
+    // The opposite extreme: each job waits for the previous one, so nothing can run in parallel. This measures how
+    // quickly a finished job releases the next one.
     BENCHMARK_ADVANCED("Chain of 256")(Catch::Benchmark::Chronometer meter) {
         std::vector<JobHandle> chain;
         chain.reserve(kChainLength);
@@ -98,7 +103,7 @@ TEST_CASE("Dependency graph shapes", "[jobs]") {
                 }
             }
 
-            // Tail first: nothing can run until the head is released.
+            // Schedule the last job first, so that nothing can run before the first job is scheduled.
             for (u32 i = kChainLength; i-- > 1;) {
                 JobSystem::Schedule(chain[i]);
             }
@@ -112,9 +117,9 @@ TEST_CASE("Dependency graph shapes", "[jobs]") {
 }
 
 TEST_CASE("Job throughput scales with worker count", "[jobs][scaling]") {
-    // The headline measurement: one fixed workload, run against pools from synchronous up to one
-    // worker per core. Ideal scaling halves the time at each doubling; where the curve flattens is
-    // where per-job overhead starts to dominate the per-job work.
+    // The most important measurement: a fixed amount of work, run with different pool sizes from no workers up to one
+    // per core. Ideally, each doubling of the workers halves the time. Where that stops, the overhead per job starts to
+    // outweigh the work per job.
     alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> sink{ 0 };
 
     for (const u32 workers : Bench::ScalingWorkerCounts()) {

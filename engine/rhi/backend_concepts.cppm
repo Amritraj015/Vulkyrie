@@ -87,9 +87,8 @@ namespace Vulkyrie {
             { c.CreateSampler(name, sd) } -> std::same_as<std::expected<typename B::Sampler, StatusCode>>;
             { c.CreateShaderModule(name, blob) } -> std::same_as<std::expected<typename B::ShaderModule, StatusCode>>;
 
-            /**
-             * Takes one module for each shader key that the description fills in, in the order it declares them. Several
-             * threads may call it at once.
+            /** Needs one shader module for each shader key that the descriptor fills in, in the order in which the
+             * descriptor declares those keys. Several threads may call this at the same time.
              */
             { c.CreateGraphicsPipeline(name, gpd, shaderModules) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
             { c.CreateComputePipeline(name, cpd, shaderModule) } -> std::same_as<std::expected<typename B::Pipeline, StatusCode>>;
@@ -100,29 +99,29 @@ namespace Vulkyrie {
             { c.DestroyShaderModule(shaderModule) } -> std::same_as<void>;
             { c.DestroyPipeline(pipeline) } -> std::same_as<void>;
 
-            /**
-             * How much memory an image needs, asked without creating one. The answer must come from the driver:
-             * if it is too small, two resources that share memory overwrite each other. Only a backend without
-             * `kHasMemoryAliasing` may estimate it.
+            /** Returns how much memory an image needs, without creating it. The answer must come from the driver. If it
+             * is too small, two resources that share memory overwrite each other. Only a backend without
+             * `kHasMemoryAliasing` may return an estimate.
              */
             { cb.GetImageMemoryRequirements(td) } -> std::same_as<ResourceMemoryRequirements>;
 
-            /** The same for a buffer. */
+            /** Returns how much memory a buffer needs, without creating it. The same rules apply as for images. */
             { cb.GetBufferMemoryRequirements(bd) } -> std::same_as<ResourceMemoryRequirements>;
 
-            /** Blocks until the GPU has finished everything. Only call it from the thread that created the queues. */
+            /** Blocks until the GPU has finished all work. Only the thread that created the queues may call it. */
             { cb.WaitIdle() } -> std::same_as<void>;
 
-            /** What the chosen GPU supports. */
+            /** Returns what the chosen GPU supports. */
             { cb.QueryCapabilities() } -> std::convertible_to<const DeviceCapabilities &>;
 
-            /** True once rendering must stop for good, after any failed submit, wait or recording. */
+            /** Returns true after any submit, wait or recording has failed. From then on, rendering must stop for good.
+             */
             { cb.DeviceLost() } -> std::same_as<bool>;
 
             /** Makes `DeviceLost` return true from now on. Any thread may call it. */
             { c.MarkDeviceLost() } -> std::same_as<void>;
 
-            /** True once `Initialize` has succeeded. */
+            /** Returns whether `Initialize` has succeeded. */
             { cb.ContextCreated() } -> std::same_as<bool>;
 
             // Several of these can use the same GPU queue, so only the thread that created them may use any of them.
@@ -146,18 +145,31 @@ namespace Vulkyrie {
                                                          u32 fv,
                                                          u32 fi,
                                                          StaticString ln) {
-            { cl.Begin() } -> std::same_as<void>;                // Opens the list for recording. If it was used before, its pool must have been reset since.
-            { cl.End() } -> std::same_as<void>;                  // Closes the list. Only closed lists can be submitted.
-            { cl.EmitBarriers(ibs, bbs) } -> std::same_as<void>; // Called at most once per pass, with every barrier the pass needs.
-            { cl.BeginRendering(ri) } -> std::same_as<void>;     // Every draw until `EndRendering` goes to these images. No barriers or copies in between.
-            { cl.EndRendering() } -> std::same_as<void>;         // Ends what `BeginRendering` started.
-            { cl.SetViewport(vr) } -> std::same_as<void>;        // Undefined in every new list, so set it before the first draw.
-            { cl.SetScissor(sr) } -> std::same_as<void>;         // The same.
-            { cl.BindPipeline(p) } -> std::same_as<void>;        // The next draws use it. Its formats must match the images of `BeginRendering`.
-            { cl.Draw(vc, ic, fv, fi) } -> std::same_as<void>;   // Vertex and instance count, first vertex and instance. Only while rendering.
-            { cl.BeginLabel(ln) } -> std::same_as<void>;         // Groups the commands until `EndLabel` under a name, for tools such as RenderDoc.
-            { cl.EndLabel() } -> std::same_as<void>;             // Ends the last label that began in the same list.
-            { ccl.Counts() } -> std::same_as<CommandCounts>;     // How much was recorded since the last `Begin`.
+            // Opens the list for recording. If the list was used before, its pool must have been reset since then.
+            { cl.Begin() } -> std::same_as<void>;
+            // Closes the list. Only closed lists can be submitted.
+            { cl.End() } -> std::same_as<void>;
+            // Records every barrier that a pass needs. It is called at most once per pass.
+            { cl.EmitBarriers(ibs, bbs) } -> std::same_as<void>;
+            // Starts drawing into the given images. Until `EndRendering`, no barriers or copies may be recorded.
+            { cl.BeginRendering(ri) } -> std::same_as<void>;
+            // Ends what `BeginRendering` started.
+            { cl.EndRendering() } -> std::same_as<void>;
+            // Sets the viewport. A new list has none, so this must be called before the first draw.
+            { cl.SetViewport(vr) } -> std::same_as<void>;
+            // Sets the scissor rectangle. A new list has none, so this must be called before the first draw.
+            { cl.SetScissor(sr) } -> std::same_as<void>;
+            // Sets the pipeline for the following draws. Its formats must match the images of `BeginRendering`.
+            { cl.BindPipeline(p) } -> std::same_as<void>;
+            // Draws. The parameters are the vertex count, the instance count, the first vertex and the first instance.
+            // It is only allowed between `BeginRendering` and `EndRendering`.
+            { cl.Draw(vc, ic, fv, fi) } -> std::same_as<void>;
+            // Groups all commands until `EndLabel` under a name, for tools such as RenderDoc.
+            { cl.BeginLabel(ln) } -> std::same_as<void>;
+            // Ends the last label that began in the same list.
+            { cl.EndLabel() } -> std::same_as<void>;
+            // Returns how much was recorded since the last `Begin`.
+            { ccl.Statistics() } -> std::same_as<CommandStatistics>;
         };
 
         /** @brief What a queue must do. Only the thread that created it may submit. */
@@ -168,13 +180,15 @@ namespace Vulkyrie {
                                                    std::span<const typename B::SemaphoreSubmit> waits,
                                                    std::span<const typename B::SemaphoreSubmit> signals,
                                                    u64 v) {
-            /** Runs the lists in order on the GPU. Returns the value that `WaitValue` takes to wait for them. */
+            /** Submits the lists to the GPU, which runs them in order. Returns a value that can be passed to
+             * `WaitValue` to wait for them. */
             { b.Submit(lists, waits, signals) } -> std::same_as<u64>;
 
-            /** The role the queue serves. */
+            /** Returns which type of queue this is. */
             { cb.Type() } noexcept -> std::same_as<QueueType>;
 
-            /** Blocks until the submit that returned `v` has finished. Must also return once the device is lost: a failed submit never finishes. */
+            /** Blocks until the submit that returned `v` has finished. It must also return if the device is lost,
+             * because a failed submit never finishes. */
             { b.WaitValue(v) } -> std::same_as<void>;
         };
 
@@ -184,10 +198,11 @@ namespace Vulkyrie {
             /** `capacity` is how many lists the pool can hand out between resets. */
             { B::CommandPool::Create(&context, queueType, capacity) } -> std::same_as<std::expected<typename B::CommandPool, StatusCode>>;
 
-            /** Hands out a list, which the pool still owns. Null if none is left or the driver fails. */
+            /** Returns a command list, which still belongs to the pool. Returns null if no list is left, or if the
+             * driver fails. */
             { pool.Acquire() } -> std::same_as<typename B::CommandList *>;
 
-            /** Takes every list back. The GPU must be finished with all of them. */
+            /** Takes all lists back. The GPU must be finished with them. */
             { pool.ResetAll() } -> std::same_as<void>;
         };
 
@@ -199,15 +214,13 @@ namespace Vulkyrie {
                                                        Extent2D extents,
                                                        bool vSync,
                                                        const typename B::Swapchain::AcquiredImage &image) {
-            /**
-             * `extents` is only a request; `GetExtents` has the real size, which is 0x0 while the window has no area. A window can
-             * have only one swapchain at a time.
+            /** Creates the swapchain. `extents` is only a request, and `GetExtents` returns the actual size. That size
+             * is 0x0 while the window has no area. A window can only have one swapchain at a time.
              */
             { B::Swapchain::Create(&context, extents, vSync) } -> std::same_as<std::expected<typename B::Swapchain, StatusCode>>;
 
-            /**
-             * Replaces the images, once the GPU has finished with the old ones. Returns `InvalidSizeForVulkanSwapchain` and
-             * keeps the old images while the window has no area, as when it is minimized.
+            /** Replaces the images once the GPU has finished with the old ones. While the window has no area, for
+             * example because it is minimized, this keeps the old images and returns `InvalidSizeForVulkanSwapchain`.
              */
             { s.Recreate(extents, vSync) } -> std::same_as<StatusCode>;
 
@@ -225,54 +238,60 @@ namespace Vulkyrie {
             { image.PresentSignal() } -> std::same_as<typename B::SemaphoreSubmit>;
         };
 
-        /** @brief What an image handle must do. `Valid` is false for a default-constructed handle, which names no image. */
+        /** @brief What an image handle must provide. `Valid` returns false for a default-constructed handle, which
+         * doesn't refer to an image. */
         template <typename B>
         concept RendererBackendImageOps = requires(const typename B::Image &c) {
             { c.Valid() } -> std::same_as<bool>;
             { c.Extents } -> std::same_as<const Extent3D &>; // The size of the largest mip, in pixels.
         };
 
-        /** @brief The same for a buffer handle. */
+        /** @brief What a buffer handle must provide. `Valid` works as in an image handle. */
         template <typename B>
         concept RendererBackendBufferOps = requires(const typename B::Buffer &c) {
             { c.Valid() } -> std::same_as<bool>;
         };
 
-        /** @brief The same for a sampler handle. */
+        /** @brief What a sampler handle must provide. `Valid` works as in an image handle. */
         template <typename B>
         concept RendererBackendSamplerOps = requires(const typename B::Sampler &c) {
             { c.Valid() } -> std::same_as<bool>;
         };
 
-        /** @brief The same for a pipeline handle. */
+        /** @brief What a pipeline handle must provide. `Valid` works as in an image handle. */
         template <typename B>
         concept RendererBackendPipelineOps = requires(const typename B::Pipeline &c) {
             { c.Valid() } -> std::same_as<bool>;
         };
 
-        /** @brief The same for a shader module handle. */
+        /** @brief What a shader module handle must provide. `Valid` works as in an image handle. */
         template <typename B>
         concept RendererBackendShaderModuleOps = requires(const typename B::ShaderModule &c) {
             { c.Valid() } -> std::same_as<bool>;
         };
 
 #if VE_PROFILING
-        /** @brief What the profiler needs to know how long the GPU takes: `TimestampPool`, for times that the GPU writes and the CPU reads, and a
-         * command that writes one. A default-constructed pool never has any times. */
+        /** @brief What the profiler needs to measure GPU time. A `TimestampPool` stores timestamps that the GPU writes
+         * and the CPU reads, and `WriteTimestamp` records the command that writes one. A default-constructed pool never
+         * contains any timestamps. */
         template <typename B>
         concept RendererBackendTimestampOps =
             std::default_initializable<typename B::TimestampPool> && std::movable<typename B::TimestampPool> &&
             requires(typename B::TimestampPool &pool, typename B::Context &context, QueueType queueType, u32 count, std::span<f32> milliseconds) {
-                /** Room for `count` times of this queue's lists. If the GPU can't write them, the pool never has any. */
+                /** Creates a pool with room for `count` timestamps from lists of the given queue type. If the GPU
+                 * doesn't support timestamps, the pool never contains any. */
                 { B::TimestampPool::Create(&context, queueType, count) } -> std::same_as<typename B::TimestampPool>;
 
-                /** Fills the span with the first times, each as the milliseconds since time 0. Never waits. False if one is missing. */
+                /** Fills the span with the first timestamps, in milliseconds relative to timestamp 0. It never waits,
+                 * and returns false if one of them isn't available yet. */
                 { pool.Read(milliseconds) } -> std::same_as<bool>;
 
-                /** Forgets the first `count` times, so they can be written again. The GPU must be finished with them. */
+                /** Resets the first `count` timestamps, so they can be written again. The GPU must be finished with
+                 * them. */
                 { pool.Reset(count) } -> std::same_as<void>;
             } && requires(typename B::CommandList &list, const typename B::TimestampPool &pool, u32 index) {
-                /** Stores when the GPU has finished everything before it in the list. Not if the pool has no times. */
+                /** Writes a timestamp once the GPU has finished all earlier commands in the list. It does nothing if
+                 * the pool has no room for timestamps. */
                 { list.WriteTimestamp(pool, index) } -> std::same_as<void>;
             };
 #endif
@@ -282,9 +301,9 @@ namespace Vulkyrie {
 
 export namespace Vulkyrie {
 
-    /** @brief Everything the renderer needs from a graphics API.
+    /** @brief Everything that the renderer needs from a graphics API.
      *
-     * Change it together with `VulkanBackend` and the mocks in `tests/support/mock_backend.cppm`. */
+     * If you change this concept, also change `VulkanBackend` and the mocks in `tests/support/mock_backend.cppm`. */
     template <typename B>
     concept RendererBackend = detail::RendererBackendTypes<B> && detail::RendererBackendHandlesArePOD<B> && detail::RendererBackendConstants<B> &&
 #if VE_PROFILING

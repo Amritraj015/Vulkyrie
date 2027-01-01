@@ -70,8 +70,8 @@ namespace Vulkyrie {
             return StatusCode::Successful;
         }
 
-        // The console sink formats each message into a fixed 2 KB stack buffer, so a capability
-        // dump goes out one line per call rather than as one message that would truncate.
+        // The console sink formats each message in a stack buffer of 2 KB. Log one line at a time, because a single
+        // message with everything would be cut off.
         [[maybe_unused]] void logCapabilities(const VulkanDeviceCapabilities &caps) {
             const std::string text = caps.ToString();
 
@@ -86,7 +86,8 @@ namespace Vulkyrie {
             return !std::ranges::search(text, part, {}, toLower, toLower).empty() || part.empty();
         }
 
-        // Adding a row both rejects devices without the feature and turns it on. Names are the Vulkan member names.
+        // Every feature in this table is required, so devices without it are rejected, and it is also turned on. The
+        // names are those of the Vulkan members.
         constexpr std::array kRequiredDeviceFeatures{
             RequiredDeviceFeature{ "samplerAnisotropy",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Features.SamplerAnisotropy; },
@@ -94,7 +95,7 @@ namespace Vulkyrie {
             RequiredDeviceFeature{ "imageCubeArray",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Features.ImageCubeArray; },
                                    [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Core.features.imageCubeArray; } },
-            // Slang emits SPIR-V's DrawParameters capability for SV_VertexID and SV_InstanceID.
+            // For SV_VertexID and SV_InstanceID, Slang generates SPIR-V that needs the DrawParameters capability.
             RequiredDeviceFeature{ "shaderDrawParameters",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Features.ShaderDrawParameters; },
                                    [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan11.shaderDrawParameters; } },
@@ -172,7 +173,8 @@ namespace Vulkyrie {
         queues.GraphicsFamily = preferred(graphicsAndPresent, firstFamily([](const Family &q) { return q.SupportsGraphics; }));
         queues.PresentFamily = preferred(graphicsAndPresent, firstFamily([](const Family &q) { return q.SupportsPresent; }));
 
-        // Dedicated families put async work on a different hardware queue than graphics.
+        // Prefer families that don't support graphics. Their work can then run on a different hardware queue, at the
+        // same time as graphics work.
         queues.ComputeFamily = preferred(dedicatedCompute, firstFamily([](const Family &q) { return q.SupportsCompute; }));
         queues.TransferFamily = preferred(dedicatedTransfer, firstFamily([](const Family &q) { return q.SupportsTransfer; }));
 
@@ -188,8 +190,8 @@ namespace Vulkyrie {
 
         VulkanDeviceCapabilities caps{};
 
-        // deviceName is a fixed 256-byte buffer and the destination is 255; copying it as a C
-        // string keeps the result terminated instead of carrying the source's tail padding.
+        // deviceName has 256 bytes and the destination has 255. Copying it as a C string makes sure that the result
+        // ends with a null character, and leaves out the unused bytes after the name.
         std::snprintf(caps.Identity.DeviceName,
                       sizeof(caps.Identity.DeviceName),
                       "%.*s",
@@ -204,8 +206,8 @@ namespace Vulkyrie {
         caps.Identity.DeviceType = toDeviceType(baseProperties.deviceType);
         std::ranges::copy(baseProperties.pipelineCacheUUID, caps.Identity.PipelineCacheUUID);
 
-        // The instance was created at 1.4, so nothing beyond that is reachable however high the
-        // device reports. Every version gate below keys off this, not the raw apiVersion.
+        // The instance was created with Vulkan 1.4, so nothing newer can be used, even if the device reports a higher
+        // version. All version checks below use this value and not apiVersion.
         caps.EffectiveApiVersion = std::min(VULKAN_API_VERSION, baseProperties.apiVersion);
 
         if (const StatusCode status = getSupportedDeviceExtensions(device, caps.Extensions); StatusCode::Successful != status) {
@@ -214,8 +216,8 @@ namespace Vulkyrie {
 
         const auto hasExtension = [&caps](const char *name) { return caps.HasExtension(name); };
 
-        // Below 1.3 the property and feature structures chained below are not valid to pass, and
-        // MissingRequirements rejects the device on its version alone. Record the identity and move on.
+        // Before Vulkan 1.3, the structures that are chained below must not be passed to the driver.
+        // MissingRequirements rejects such a device because of its version alone, so only its identity is needed.
         if (VK_API_VERSION_1_3 > caps.EffectiveApiVersion) {
             return caps;
         }
@@ -393,11 +395,11 @@ namespace Vulkyrie {
             r.ShaderGroupHandleAlignment = rayTracingProperties.shaderGroupHandleAlignment;
             r.ShaderGroupBaseAlignment = rayTracingProperties.shaderGroupBaseAlignment;
 
-            // VUID-vkCmdTraceRaysKHR-width-03641: width * height * depth.
+            // The limit for width * height * depth (VUID-vkCmdTraceRaysKHR-width-03641).
             r.MaxRayDispatchInvocations = rayTracingProperties.maxRayDispatchInvocationCount;
 
-            // VUID-vkCmdTraceRaysKHR-width/height/depth-03638/03639/03640: a
-            // separate per-axis cap that 03641 does not subsume.
+            // The separate limit for each dimension (VUID-vkCmdTraceRaysKHR-width/height/depth-03638/03639/03640). The
+            // limit above doesn't include it.
             for (u32 i = 0; i < 3; ++i) {
                 r.MaxRayDispatchDim[i] = static_cast<u64>(l.maxComputeWorkGroupCount[i]) * static_cast<u64>(l.maxComputeWorkGroupSize[i]);
             }
@@ -460,10 +462,10 @@ namespace Vulkyrie {
         const bool hasAccelerationStructureExtension = hasExtension(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
         const bool hasRayQueryExtension = hasExtension(VK_KHR_RAY_QUERY_EXTENSION_NAME);
         const bool hasExtendedDynamicState3Extension = hasExtension(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
-        // The EXT reuses VK_KHR_pipeline_library's linking machinery, so both have to be present.
+        // VK_EXT_graphics_pipeline_library builds on VK_KHR_pipeline_library, so both must be available.
         const bool hasGraphicsPipelineLibraryExtension =
             hasExtension(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) && hasExtension(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
-        // Both report the same feature through the same structure.
+        // Both extensions report the same feature through the same structure.
         const bool hasSwapchainMaintenanceExtension =
             hasExtension(VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME) || hasExtension(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
 
@@ -531,10 +533,9 @@ namespace Vulkyrie {
         caps.Features.SubgroupSizeControl = f13.subgroupSizeControl;
         caps.Features.ComputeFullSubgroups = f13.computeFullSubgroups;
 
-        // Vulkan12Features::descriptorIndexing only signals the promoted minimum,
-        // so each bit is recorded separately. Features.Bindless is the aggregate
-        // this engine's heap depends on; a caller wanting a narrower heap should
-        // test the individual bits instead.
+        // Vulkan12Features::descriptorIndexing only says that the minimum of the promoted feature is supported, so each
+        // feature is stored separately. Features.Bindless combines all those that the engine's descriptor heap needs.
+        // Code that needs fewer should check the single ones instead.
         VulkanDeviceDescriptorCapabilities &di = caps.Descriptors;
 
         di.DescriptorIndexing = f12.descriptorIndexing;
@@ -548,8 +549,8 @@ namespace Vulkyrie {
         di.UpdateAfterBindStorageBuffers = f12.descriptorBindingStorageBufferUpdateAfterBind;
         di.UpdateAfterBindUniformBuffers = f12.descriptorBindingUniformBufferUpdateAfterBind;
 
-        // Not a copy-paste of the line above: VK_DESCRIPTOR_TYPE_SAMPLER has no bit of its own,
-        // the spec gates it on descriptorBindingSampledImageUpdateAfterBind.
+        // This is deliberately the same value as for sampled images. VK_DESCRIPTOR_TYPE_SAMPLER has no feature of its
+        // own, and the specification uses descriptorBindingSampledImageUpdateAfterBind for it.
         di.UpdateAfterBindSamplers = f12.descriptorBindingSampledImageUpdateAfterBind;
 
         di.SampledImageNonUniformIndexing = f12.shaderSampledImageArrayNonUniformIndexing;
@@ -623,8 +624,8 @@ namespace Vulkyrie {
 
         caps.Memory.Types.resize(mem.memoryTypeCount);
 
-        // Several memory types share one heap. Accumulate per heap, not per type,
-        // or host-visible size is reported at 3-4x reality on most drivers.
+        // Several memory types can share one heap, so count each heap only once. Adding up the types would report 3 to
+        // 4 times the real size on most drivers.
         u32 hostVisibleHeapMask = 0;
 
         for (u32 i = 0; i < mem.memoryTypeCount; ++i) {
@@ -670,8 +671,7 @@ namespace Vulkyrie {
             dst.SupportsCompute = (flags & VK_QUEUE_COMPUTE_BIT) != 0;
             dst.SupportsSparseBinding = (flags & VK_QUEUE_SPARSE_BINDING_BIT) != 0;
 
-            // Graphics and compute families support transfer implicitly whether or
-            // not VK_QUEUE_TRANSFER_BIT is advertised.
+            // Graphics and compute families always support transfers, even if they don't report VK_QUEUE_TRANSFER_BIT.
             dst.SupportsTransfer = (flags & (VK_QUEUE_TRANSFER_BIT | VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) != 0;
 
             if (VK_NULL_HANDLE != surface) {
@@ -691,7 +691,8 @@ namespace Vulkyrie {
     RendererVector<std::string> MissingRequirements(const VulkanDeviceCapabilities &capabilities, const DeviceRequirements &requirements) {
         RendererVector<std::string> missing;
 
-        // QueryDevice reads nothing else from a device this old, so every other check would fail too.
+        // For a device with such an old version, QueryDevice only reads the identity. All other checks would therefore
+        // fail too.
         if (requirements.MinimumApiVersion > capabilities.EffectiveApiVersion) {
             missing.push_back(
                 std::format("Vulkan {}.{}", VK_API_VERSION_MAJOR(requirements.MinimumApiVersion), VK_API_VERSION_MINOR(requirements.MinimumApiVersion)));
@@ -790,7 +791,7 @@ namespace Vulkyrie {
         RendererVector<VkPhysicalDevice> devices(deviceCount);
         VE_VK_RETURN_UNEXPECTED_ON_FAILURE(vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data()), StatusCode::FailedToQueryVulkanPhysicalDevices);
 
-        // capabilities[i] describes candidates[i].
+        // capabilities[i] belongs to candidates[i].
         RendererVector<VkPhysicalDevice> candidates;
         RendererVector<VulkanDeviceCapabilities> capabilities;
         candidates.reserve(deviceCount);
@@ -799,7 +800,7 @@ namespace Vulkyrie {
         for (const VkPhysicalDevice device : devices) {
             std::expected<VulkanDeviceCapabilities, StatusCode> queried = QueryDevice(device, surface);
 
-            // One broken driver must not hide the working ones.
+            // If one driver is broken, the other devices must still be found.
             if (!queried.has_value()) {
                 VWARN("Skipping a physical device that can't be queried. Status code: {}", std::to_underlying(queried.error()));
 

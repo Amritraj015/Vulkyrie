@@ -18,21 +18,20 @@ int main(i32 argc, char **argv) {
     // Initialize the logger sub-system.
     VE_TERMINATE_ON_FAILURE(Vulkyrie::Logger::InitializeLogger(Vulkyrie::LoggerType::Console));
 
-    // Initialize the memory sub-system (attribution already works via static storage; this sets up
-    // reporting and, in later phases, budgets and third-party allocator hooks).
+    // Initialize the memory sub-system. Allocations are already counted before this. Later phases will also set up
+    // budgets and the allocator hooks of other libraries here.
     Vulkyrie::MemorySystem::Initialize();
 
-    // Initialize the job sub-system (worker pool + task graph). Must come after the memory
-    // sub-system so the pools are tracked, and shut down before it so workers are joined before
-    // the shutdown report is emitted.
+    // Initialize the job sub-system. This must come after the memory sub-system, so that its pools are tracked. It must
+    // also shut down before the memory sub-system, so that all workers have ended before the memory report is printed.
     VE_TERMINATE_ON_FAILURE(Vulkyrie::JobSystem::Initialize());
 
     const Vulkyrie::StatusCode statusCode = Vulkyrie::Engine::Run(std::span{ argv, static_cast<usize>(argc) });
 
-    // Join every worker before the memory report so no counter is read mid-flight.
+    // Join every worker before the memory report, so that no counter changes while it is read.
     Vulkyrie::JobSystem::Shutdown();
 
-    // Emit the per-subsystem memory report (and, in later phases, the leak check).
+    // Print the memory report of each sub-system. Later phases will also check for leaks here.
     Vulkyrie::MemorySystem::Shutdown();
 
     return std::to_underlying(statusCode);

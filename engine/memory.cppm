@@ -1,5 +1,5 @@
-// Apps and tests only: engine libraries don't link `Vulkyrie::Engine`.
-// Every public module under engine/memory/ is listed here.
+// Only apps and tests may import this module, because engine libraries don't link `Vulkyrie::Engine`. It must list
+// every public module under engine/memory/.
 export module vulkyrie.memory;
 
 export import vulkyrie.memory.allocators.arena_allocator;

@@ -57,8 +57,8 @@ namespace Vulkyrie {
         // This may cause the tree to rebalance if necessary.
         removeLeafNode(nodeIndex);
 
-        // Update the node's AABB to the new AABB, and inflate it by the specified percentage to
-        // create a "fat" AABB that can accommodate some movement without needing to be updated immediately.
+        // Store the new AABB and inflate it, so that the object can move a little before the tree has to be updated
+        // again.
         AABBTreeNode &node = _nodes[nodeIndex];
         node.AABB = newAABB;
         const glm::vec3 inflation(newAABB.GetExtents() * _inflationPercentage);
@@ -91,8 +91,7 @@ namespace Vulkyrie {
             const u32 currentNodeIndex = _queryNodesToVisit.back();
             _queryNodesToVisit.pop_back();
 
-            // If the current node index is AABB_TREE_NULL_NODE, it means we've reached a leaf node that
-            // has been removed from the tree, so we can skip it and continue with the next node in the list.
+            // An internal node always has two children, so this only guards against a damaged tree.
             if (currentNodeIndex == AABB_TREE_NULL_NODE) {
                 continue;
             }
@@ -103,13 +102,11 @@ namespace Vulkyrie {
             // If it does, we need to check if it's a leaf node or an internal node.
             if (queryAABB.CollidesWith(currentNode.AABB)) {
 
-                // If the current node is a leaf, it means it corresponds to an actual object in
-                // the world that overlaps with the query AABB, so we add its index to the results.
+                // A leaf is a real object, so it overlaps the query AABB. Add it to the results.
                 if (currentNode.IsLeaf()) {
                     outResults.emplace_back(currentNodeIndex);
                 } else {
-                    // If the current node is an internal node, it means it is used for spatial partitioning and does not correspond to a real
-                    // object, so we need to add its children to the list of nodes to visit so that we can check them for overlap as well.
+                    // An internal node only groups other nodes, so visit its two children next.
                     _queryNodesToVisit.emplace_back(currentNode.Children[0]);
                     _queryNodesToVisit.emplace_back(currentNode.Children[1]);
                 }
@@ -142,9 +139,8 @@ namespace Vulkyrie {
                 const u32 currentNodeIndex = _queryNodesToVisit.back();
                 _queryNodesToVisit.pop_back();
 
-                // Skip comparing the test node with itself, as we are only interested in finding pairs of distinct nodes that overlap.
-                // And, If the current node index is AABB_TREE_NULL_NODE, it means we've reached a leaf node that
-                // has been removed from the tree, so we can skip it and continue with the next node in the list.
+                // Skip the test node itself, because it always overlaps its own AABB. The second check only guards
+                // against a damaged tree, since an internal node always has two children.
                 if (testNodeIndex == currentNodeIndex || currentNodeIndex == AABB_TREE_NULL_NODE) {
                     continue;
                 }
@@ -155,8 +151,7 @@ namespace Vulkyrie {
                 // If it does, we need to check if it's a leaf node or an internal node.
                 if (testNodeAABB.CollidesWith(currentNode.AABB)) {
 
-                    // If the current node is a leaf, it means it corresponds to an actual object in the world that overlaps
-                    // with the test node's AABB, so we add the pair of indices (test node index, current node index) to the results.
+                    // A leaf is a real object, so it forms a pair with the test node.
                     if (currentNode.IsLeaf()) {
 
                         // To avoid adding both (A,B) and (B,A) in the results, enforce a consistent
@@ -170,8 +165,7 @@ namespace Vulkyrie {
                         }
                     } else {
 
-                        // If the current node is an internal node, it means it is used for spatial partitioning and does not correspond to a
-                        // real object, so we need to add its children to the list of nodes to visit so that we can check them for overlap as well.
+                        // An internal node only groups other nodes, so visit its two children next.
                         _queryNodesToVisit.emplace_back(currentNode.Children[0]);
                         _queryNodesToVisit.emplace_back(currentNode.Children[1]);
                     }
@@ -202,9 +196,8 @@ namespace Vulkyrie {
             siblingNodeIndex = _nodes[parentNodeIndex].Children[0];
         }
 
-        // If the parent of the node to remove is not the root,
-        // we need to update the grandparent to point to the sibling of the removed node,
-        // and then we can release the parent node back to the free list.
+        // Put the sibling in the place of the parent, which isn't needed anymore, and give the parent back to the free
+        // list.
         if (grandParentNodeIndex != AABB_TREE_NULL_NODE) {
             if (_nodes[grandParentNodeIndex].Children[0] == parentNodeIndex) {
                 _nodes[grandParentNodeIndex].Children[0] = siblingNodeIndex;
@@ -216,8 +209,8 @@ namespace Vulkyrie {
             _nodes[siblingNodeIndex].ParentNodeIndex = grandParentNodeIndex;
             releaseNode(parentNodeIndex);
 
-            // After removing a leaf node and replacing its parent with its sibling, we need to walk back up the tree from the grandparent node and update the
-            // AABBs and heights of all ancestor nodes, and perform any necessary balancing to maintain the properties of the tree.
+            // The subtree got smaller, so walk from the grandparent up to the root. Balance every node on the way and
+            // compute its AABB and height again.
             u32 currentNodeIndex = grandParentNodeIndex;
 
             while (currentNodeIndex != AABB_TREE_NULL_NODE) {
@@ -239,9 +232,7 @@ namespace Vulkyrie {
                 currentNodeIndex = _nodes[currentNodeIndex].ParentNodeIndex;
             }
         } else {
-            // If the parent node of the leaf being removed is the root node,
-            // we need to update the root node index to point to the sibling of the removed leaf,
-            // which will become the new root of the tree.
+            // The parent is the root, so the sibling becomes the new root.
             _rootNodeIndex = siblingNodeIndex;
             _nodes[siblingNodeIndex].ParentNodeIndex = AABB_TREE_NULL_NODE;
             releaseNode(parentNodeIndex);

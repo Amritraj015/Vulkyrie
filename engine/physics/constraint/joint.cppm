@@ -14,29 +14,26 @@ export namespace Vulkyrie {
     class RigidBody;
     class PhysicsWorld;
 
-    /** @brief Plain-data initialisation struct passed to the world when creating a joint.
-     *
-     * Callers fill in the two body pointers, select an optional position correction technique, and choose
-     * whether the two bodies are allowed to collide with each other. Concrete joint types derive their own
-     * `*Data` struct from this one to carry additional joint-specific parameters. */
+    /** @brief The data for creating a joint, which all types of joints have in common. Each type derives a struct of
+     * its own from it, such as HingeJointData. */
     struct JointData {
-        /** @brief Non-owning pointer to the first rigid body involved in the joint. */
+        /** @brief The first body. The data doesn't own it. */
         RigidBody *BodyOne;
 
-        /** @brief Non-owning pointer to the second rigid body involved in the joint. */
+        /** @brief The second body. The data doesn't own it. */
         RigidBody *BodyTwo;
 
-        /** @brief Discriminator identifying the concrete joint type. */
+        /** @brief The type of the joint. */
         JointType Type;
 
-        /** @brief Position correction technique used by the constraint solver. Defaults to NonLinearGaussSeidel. */
+        /** @brief How the solver brings the bodies back together when the joint has drifted apart. */
         JointsPositionCorrectionTechnique PositionCorrectionTechnique;
 
-        /** @brief Whether collision detection between the two constrained bodies is enabled. Defaults to true. */
+        /** @brief Whether the two bodies can collide with each other. */
         bool CollisionEnabled;
 
-        /** @brief Constructs a JointData for a joint type whose body pointers are assigned later.
-         * @param jointType The type of joint to create. */
+        /** @brief Creates the data without bodies. They must be set before the joint is created.
+         * @param jointType The type of the joint. */
         JointData(JointType jointType)
             : BodyOne(nullptr)
             , BodyTwo(nullptr)
@@ -45,10 +42,10 @@ export namespace Vulkyrie {
             , CollisionEnabled(true) {
         }
 
-        /** @brief Constructs a JointData with both body pointers set immediately.
-         * @param rigidBodyOne Non-owning pointer to the first body.
-         * @param rigidBodyTwo Non-owning pointer to the second body.
-         * @param constraintType The type of joint to create. */
+        /** @brief Creates the data with both bodies.
+         * @param rigidBodyOne The first body. The data doesn't own it.
+         * @param rigidBodyTwo The second body. The data doesn't own it.
+         * @param constraintType The type of the joint. */
         JointData(RigidBody *rigidBodyOne, RigidBody *rigidBodyTwo, JointType constraintType)
             : BodyOne(rigidBodyOne)
             , BodyTwo(rigidBodyTwo)
@@ -58,18 +55,16 @@ export namespace Vulkyrie {
         }
     };
 
-    /** @brief Abstract base class for all joint constraints between two rigid bodies.
+    /** @brief The base class of all joints. A joint connects two rigid bodies and restricts how they can move relative
+     * to each other.
      *
-     * A Joint binds two RigidBody instances together and enforces a set of positional and/or rotational
-     * constraints during each simulation step. Joint state is stored externally in the JointComponentStore
-     * owned by the PhysicsWorld; the Joint object itself is a lightweight handle that holds the entity ID
-     * and a reference to the world for store access. Derived classes implement the specific constraint
-     * logic and expose joint-specific parameters. */
+     * The data of a joint is in the component stores of the PhysicsWorld. The Joint object itself only holds its entity
+     * and a reference to the world, which it uses to find the data. */
     class Joint {
     public:
-        /** @brief Constructs a Joint handle for the given entity in the given physics world.
-         * @param entity The entity that identifies this joint in the component stores.
-         * @param physicsWorld Reference to the owning PhysicsWorld. */
+        /** @brief Creates the joint. Its data must already be in the component stores.
+         * @param entity The entity of the joint.
+         * @param physicsWorld The physics world that owns the joint. */
         Joint(Entity entity, PhysicsWorld &physicsWorld);
 
         VE_DELETE_MOVE_AND_COPY(Joint);
@@ -77,49 +72,48 @@ export namespace Vulkyrie {
         /** @brief Virtual destructor for Joint. */
         virtual ~Joint() = default;
 
-        /** @brief Returns the entity that identifies this joint in the component stores.
-         * @returns The entity ID of the joint. */
+        /** @brief Returns the entity of the joint, which identifies it in the component stores.
+         * @returns The entity of the joint. */
         [[nodiscard]] VE_INLINE Entity GetEntity() const {
             return _entity;
         }
 
-        /** @brief Returns a non-owning pointer to the first rigid body involved in this joint.
-         * @returns Pointer to body one. */
+        /** @brief Returns the first body.
+         * @returns A pointer to the first body. The physics world owns it. */
         RigidBody *GetBodyOne() const;
 
-        /** @brief Returns a non-owning pointer to the second rigid body involved in this joint.
-         * @returns Pointer to body two. */
+        /** @brief Returns the second body.
+         * @returns A pointer to the second body. The physics world owns it. */
         RigidBody *GetBodyTwo() const;
 
-        /** @brief Returns the concrete type of this joint.
-         * @returns The JointType discriminator stored in the JointComponentStore. */
+        /** @brief Returns the type of the joint.
+         * @returns The type of the joint. */
         JointType GetJointType() const;
 
-        /** @brief Returns whether collision detection between the two constrained bodies is enabled.
-         * @returns True if collision is enabled between the two bodies, false otherwise. */
+        /** @brief Checks whether the two bodies can collide with each other.
+         * @returns True if they can collide, false otherwise. */
         bool CollisionEnabled() const;
 
-        /** @brief Returns the reaction force (in Newtons) on body two required to satisfy this constraint.
-         * Computed as the accumulated constraint impulse divided by the timestep duration.
-         * @param timestep The duration of the current simulation step. Must be greater than VE_MACHINE_EPSILON.
-         * @returns The world-space reaction force vector in Newtons. */
+        /** @brief Returns the force that the joint applied to body two to hold the bodies together. It is computed by
+         * dividing the accumulated impulse by the duration of the step.
+         * @param timestep The duration of the last simulation step. It must be greater than VE_K_MACHINE_EPSILON.
+         * @returns The force in world space, in newtons. */
         virtual glm::vec3 GetReactionForce(Timestep timestep) const = 0;
 
-        /** @brief Returns the reaction torque (in Newton-metres) on body two required to satisfy this constraint.
-         * @param timestep The duration of the current simulation step. Must be greater than VE_MACHINE_EPSILON.
-         * @returns The world-space reaction torque vector in Newton-metres. */
+        /** @brief Returns the torque that the joint applied to body two to hold the bodies together.
+         * @param timestep The duration of the last simulation step. It must be greater than VE_K_MACHINE_EPSILON.
+         * @returns The torque in world space, in newton meters. */
         virtual glm::vec3 GetReactionTorque(Timestep timestep) const = 0;
 
     protected:
-        /** @brief Entity ID used to look up this joint's data in the component stores. */
+        /** @brief The entity of the joint, which identifies it in the component stores. */
         Entity _entity;
 
-        /** @brief Reference to the owning PhysicsWorld, used to access all component stores. */
+        /** @brief The physics world that owns the joint. */
         PhysicsWorld &_physicsWorld;
 
-        /** @brief Wakes both constrained bodies so the solver processes them on the next step.
-         * Should be called whenever joint parameters change mid-simulation (e.g. limit toggled,
-         * half-angle updated) to prevent the bodies from remaining asleep with stale impulse state. */
+        /** @brief Wakes both bodies. Call it after each change of the joint, because the solver doesn't process
+         * sleeping bodies. */
         void awakeBodies() const;
     };
 

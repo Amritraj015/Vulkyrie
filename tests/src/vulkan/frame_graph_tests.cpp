@@ -95,7 +95,7 @@ namespace {
         context.Commands.Draw(3, 1, 0, 0);
     }
 
-    /** @brief A device, two frames and a graph. Skips the test on a machine that can't have a device. */
+    /** @brief A device, two frames and a graph. Skips the test if the machine can't create a device. */
     class GraphTestDevice final {
     public:
         explicit GraphTestDevice() {
@@ -119,14 +119,15 @@ namespace {
         }
 
         /** @brief Runs one frame.
-         * @param addPasses Adds the frame's passes to the graph.
-         * @param inParallel Whether several threads record it, into several lists. */
+         * @param addPasses Adds the passes of the frame to the graph.
+         * @param inParallel Whether several threads record the frame into several lists. */
         void RunFrame(const std::function<void(Graph &)> &addPasses, bool inParallel = true) {
             const u32 slot = static_cast<u32>(mFrameIndex % VulkanBackend::kFramesInFlight);
             VulkanQueue &queue = Dev.GraphicsQueue();
             queue.WaitValue(mSlotTargets[slot]);
 
-            // As when a frame was skipped after its wait. Neither wait may hide anything from validation.
+            // Wait a second time, as if a frame had been skipped after its wait. Validation must still find every error
+            // after that.
             queue.WaitValue(mSlotTargets[slot]);
 
             Dev.GetDeletionQueue().BeginSlot(slot);
@@ -144,7 +145,7 @@ namespace {
             ++mFrameIndex;
         }
 
-        /** @brief Registers a texture that can be drawn into and copied. */
+        /** @brief Registers a texture that can be rendered into and copied. */
         [[nodiscard]] TransientTextureID RegisterTexture(Extent2D size) {
             return Dev.GetTransientRegistry().Register(TextureDescriptor{
                 .Extents = Extent3D{ size, 1 },
@@ -153,7 +154,8 @@ namespace {
             });
         }
 
-        /** @brief Adds three passes: one clears a texture, one copies it to another, and one draws over that copy. */
+        /** @brief Adds three passes. The first one clears a texture, the second one copies it to another texture, and
+         * the third one draws over the copy. */
         void AddClearCopyDraw(Graph &graph, TransientTextureID texture) {
             Handle cleared;
             Handle copied;
@@ -235,10 +237,10 @@ namespace {
         u64 mFrameIndex{ 0 };
     };
 
-    /** @brief Passes barriers on to the driver, after changing some of them. */
+    /** @brief Passes barriers on to the driver, but changes some of them. */
     struct BarrierSaboteur final {
-        /** @brief Changes one barrier in place.
-         * @returns Whether to keep it. */
+        /** @brief Changes one barrier.
+         * @returns Whether to keep the barrier. */
         static inline bool (*sChange)(VkImageMemoryBarrier2 &){ nullptr };
         static inline PFN_vkCmdPipelineBarrier2 sDriver{ nullptr };
         static inline std::atomic<u32> sChanged{ 0 };
@@ -257,7 +259,8 @@ namespace {
         }
     };
 
-    /** @brief Counts what the driver allocates while it submits. It uses the engine's allocator, so its memory has the engine's tag. */
+    /** @brief Counts what the driver allocates during a submit. The driver uses the allocator of the engine, so its
+     * memory has the tag of the engine. */
     struct SubmitAllocations final {
         static inline PFN_vkQueueSubmit2 sDriver{ nullptr };
         static inline i64 sBytes{ 0 };
@@ -271,7 +274,8 @@ namespace {
         }
     };
 
-    // The copy's source. Without it, the copy reads an image that is still being drawn into.
+    // Removes the barrier for the source of the copy. The copy then reads an image that the GPU is still rendering
+    // into.
     bool dropCopySource(VkImageMemoryBarrier2 &barrier) {
         const bool drop = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL == barrier.newLayout;
         BarrierSaboteur::sChanged += drop;
@@ -279,7 +283,8 @@ namespace {
         return !drop;
     }
 
-    // The same barrier, in the right layouts, but it waits for nothing. Only synchronization validation notices.
+    // Keeps the layouts of this barrier, but makes it wait for nothing. Only the validation of synchronization finds
+    // that.
     bool copyWaitsForNothing(VkImageMemoryBarrier2 &barrier) {
         if (VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL == barrier.newLayout) {
             barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
@@ -290,7 +295,7 @@ namespace {
         return true;
     }
 
-    // The first use of an image that the last frame used. Only validation of whole submits notices.
+    // Changes the barrier for an image that the previous frame used. Only validation across submits finds that.
     bool frameWaitsForNothing(VkImageMemoryBarrier2 &barrier) {
         if (VK_IMAGE_LAYOUT_UNDEFINED == barrier.oldLayout && VK_PIPELINE_STAGE_2_NONE != barrier.srcStageMask) {
             barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
@@ -315,7 +320,7 @@ TEST_CASE("FrameGraph on Vulkan - drawing, copying and drawing again needs no ba
     REQUIRE(device.ErrorCount() == 0);
     REQUIRE_FALSE(device.Dev.DeviceLost());
 
-    // Every frame uses the same two images again.
+    // Every frame must use the same two images again.
     REQUIRE(device.Dev.Transients().GetStatistics().ImageCount == 2);
 }
 
@@ -328,8 +333,8 @@ TEST_CASE("FrameGraph on Vulkan - validation notices each kind of missing barrie
     BarrierSaboteur::sDriver = vkCmdPipelineBarrier2;
     const FunctionOverride barrier(vkCmdPipelineBarrier2, &BarrierSaboteur::PipelineBarrier);
 
-    // Into one list. In several, the second kind is only found at the submit, like the third, and nothing shows that the check while
-    // recording works.
+    // Record into a single list. With several lists, the second kind of mistake would only be found during the submit,
+    // like the third one. The test then wouldn't show that the check also works while recording.
     for (u32 frame = 0; frame < 3; ++frame) {
         device.RunFrame([&](Graph &graph) { device.AddClearCopyDraw(graph, texture); }, false);
     }
@@ -344,7 +349,7 @@ TEST_CASE("FrameGraph on Vulkan - textures of different sizes can follow each ot
     const TransientTextureID large = device.RegisterTexture(Extent2D{ 256, 256 });
     const TransientTextureID small = device.RegisterTexture(Extent2D{ 32, 16 });
 
-    // The first three passes are done with the large textures before the others need the small ones.
+    // The first three passes don't need the large textures anymore when the other passes need the small ones.
     for (u32 frame = 0; frame < 5; ++frame) {
         device.RunFrame([&](Graph &graph) {
             device.AddClearCopyDraw(graph, large);

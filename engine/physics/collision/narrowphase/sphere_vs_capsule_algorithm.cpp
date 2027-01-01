@@ -80,7 +80,8 @@ namespace Vulkyrie {
                         contactPointSphereLocal = sphereToCapsuleLocalSpace.Inverse() * (sphereCenter + vectorBetweenSphereAndCapsule * sphereRadius);
                         contactPointCapsuleLocal = closestPointOnCapsuleSegment - vectorBetweenSphereAndCapsule * capsuleRadius;
 
-                        // Contact normal points from the capsule surface toward the sphere, in world space.
+                        // The vector points from the sphere to the capsule. The contact normal must point from shape
+                        // one to shape two, so turn it around if the sphere is shape two.
                         contactNormal = capsuleWorldTransform.Rotation * vectorBetweenSphereAndCapsule;
 
                         if (!isShapeOneSphere) {

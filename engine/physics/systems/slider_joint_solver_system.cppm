@@ -16,34 +16,33 @@ import vulkyrie.core.types;
 
 namespace Vulkyrie {
 
-    /** @brief Sequential-impulse solver for all active slider (prismatic) joints.
+    /** @brief Solves all enabled slider joints.
      *
-     * A slider joint constrains two bodies to translate relative to each other along a single fixed axis, like
-     * a piston or a drawer slide, while otherwise moving as one rigid body. It removes five of the six relative
-     * degrees of freedom via two coupled constraint groups: two translation constraints (the anchor points must
-     * stay aligned along the slider axis, spanned by the n1/n2 basis orthogonal to it) and three rotation
-     * constraints (the relative orientation must stay at the initial difference q0). The remaining
-     * translational degree of freedom along the slider axis can optionally be bounded by limits (one-sided
-     * constraints keeping the anchor separation within [lowerLimit, upperLimit]) and/or driven by a motor (a
-     * force-capped constraint pushing the relative linear speed along the axis toward a target). This system
-     * implements the standard solver pipeline: InitializeBeforeSolving() precomputes the per-joint constraint
-     * data once per step, WarmStart() re-applies the previous step's accumulated impulses,
-     * SolveVelocityConstraint() is iterated to enforce the velocity-level constraints, and
-     * SolvePositionConstraint() is iterated to correct residual position and orientation drift (Non-Linear
-     * Gauss-Seidel).
+     * A slider joint lets two bodies only move along a common axis, like a drawer. It has 2 translation constraints
+     * along n1 and n2, which are orthogonal to the slider axis, and 3 rotation constraints, which keep the relative
+     * orientation that the bodies had when the joint was created (q0).
      *
-     * The system holds references to the component stores owned by the PhysicsWorld and operates on the active
-     * components of the SliderJointComponentStore. It owns no state of its own; all per-joint solver data lives
-     * in the store. It is non-copyable and non-movable. */
+     * Two optional constraints act on the movement along the axis. The limits keep the translation between the lower
+     * and the upper limit. The motor drives the movement to a given speed, with a limited force.
+     *
+     * Usage in every step:
+     * 1. InitializeBeforeSolving() computes the data that stays the same during the step.
+     * 2. WarmStart() applies the impulses of the previous step again, which makes the solver converge faster.
+     * 3. SolveVelocityConstraint() is called several times. Each call corrects the velocities with impulses (sequential
+     *    impulses).
+     * 4. SolvePositionConstraint() is called several times. Each call moves the bodies to correct the remaining
+     *    position error (non-linear Gauss-Seidel).
+     *
+     * The data of each joint is in the SliderJointComponentStore. */
     class SliderJointSolverSystem final {
     public:
-        /** @brief Constructs the solver, binding it to the stores it operates on.
-         * @param rigidBodyStore The bodies the joints constrain.
-         * @param transformStore The transforms of those bodies.
-         * @param jointStore The two bodies and the settings of every joint.
-         * @param sliderJointStore The solver data of the joints this system solves.
-         * @param enableWarmStartup Reference to the world's warm-start toggle; when false, accumulated
-         *        impulses are reset each step instead of being carried over by WarmStart(). */
+        /** @brief Creates the solver. Everything that is passed in must outlive it.
+         * @param rigidBodyStore The bodies that the joints connect.
+         * @param transformStore The transforms of these bodies.
+         * @param jointStore The bodies and settings of every joint.
+         * @param sliderJointStore The solver data of the joints that this system solves.
+         * @param enableWarmStartup The setting of the world for warm starting. If it is false, every step starts with
+         * impulses of zero instead of those of the previous step. */
         explicit SliderJointSolverSystem(RigidBodyComponentStore &rigidBodyStore,
                                          TransformComponentStore &transformStore,
                                          JointComponentStore &jointStore,
@@ -54,75 +53,68 @@ namespace Vulkyrie {
 
         ~SliderJointSolverSystem() = default;
 
-        /** @brief Precomputes per-joint solver data for every active joint at the start of a simulation step.
+        /** @brief Computes the data that stays the same during the step, for every enabled joint. Call it once per
+         * step, before WarmStart().
          *
-         * Computes the world-space lever arms (r1, r2) and the anchor-point separation u, caches the world-space
-         * inverse inertia tensors, derives the world-space slider axis and its orthogonal n1/n2 basis, and builds
-         * and inverts the constraint mass matrices (K=JM^-1J^t): the 2x2 translation matrix, the 3x3 rotation
-         * matrix and, when a violated limit needs it, the shared 1x1 limit matrix (the motor's 1x1 mass matrix
-         * has no angular component, since sliding is a pure translation). Also evaluates the Baumgarte bias
-         * terms, re-evaluates the anchor separation along the slider axis to update the limit-violation states
-         * (resetting a limit's accumulated impulse when its violation state changes), and resets all
-         * accumulated impulses when warm-starting is disabled. Must be called once per step before WarmStart()
-         * and SolveVelocityConstraint().
-         * @param biasFactor The Baumgarte stabilization factor (BETA / timestep) scaling position error into
-         *        the velocity-constraint bias. */
+         * This is:
+         * - The vectors from the centers of mass to the anchor points (r1 and r2), the vector between the anchor points
+         *   (u), and the inverse inertia tensors in world space.
+         * - The slider axis in world space, and the two vectors n1 and n2 that are orthogonal to it.
+         * - The inverse mass matrices and the biases of the translation constraint and the rotation constraint.
+         * - The inverse masses of the limits and the motor. They differ, because the motor doesn't rotate the bodies.
+         * - Whether the current translation is beyond one of the limits. If this has changed, the accumulated impulse
+         *   of the limit is reset.
+         *
+         * It also resets all accumulated impulses if warm starting is disabled.
+         * @param biasFactor The Baumgarte factor (BETA / duration of the step). It is multiplied with the position
+         * error to get the bias of the velocity constraints. */
         void InitializeBeforeSolving(f32 biasFactor);
 
-        /** @brief Re-applies the previous step's accumulated impulses.
-         *
-         * Seeds the solver with the translation, rotation, limit and motor impulses retained from the prior
-         * step so the iterative solve converges faster. Has an effect only when warm-starting is enabled;
-         * otherwise the impulses were reset by InitializeBeforeSolving(). Must be called after
-         * InitializeBeforeSolving() and before SolveVelocityConstraint(). */
+        /** @brief Applies the impulses of the previous step again, so that the solver starts close to the solution and
+         * needs fewer iterations. It does nothing if warm starting is disabled. Call it after InitializeBeforeSolving()
+         * and before SolveVelocityConstraint(). */
         void WarmStart();
 
-        /** @brief Performs one velocity-constraint solver iteration over all active joints.
+        /** @brief Performs one iteration of the velocity solver for all enabled joints. It solves the limits, the
+         * motor, the rotation constraint and the translation constraint in this order. Each of them uses the velocities
+         * that result from the one before (Gauss-Seidel).
          *
-         * Solves the constraints in sequence - limits, motor, rotation, translation - with each block reusing
-         * the velocities updated by the previous one (Gauss-Seidel). The limit impulses are clamped to stay
-         * non-negative (one-sided constraints), the motor impulse is clamped to the per-step force budget
-         * maxMotorForce * timestep, and the rotation/translation impulses are unclamped equality constraints.
-         * Typically called multiple times per step by the constraint solver.
-         * @param timestep The duration of the current simulation step, used to convert the maximum motor
-         *        force into a per-step impulse budget. */
+         * The impulse of a limit can't be negative, because a limit only acts in one direction. The impulse of the
+         * motor is limited by maxMotorForce * timestep.
+         * @param timestep The duration of the step. */
         void SolveVelocityConstraint(Timestep timestep);
 
-        /** @brief Performs one position-constraint solver iteration over all active joints.
-         *
-         * Corrects residual drift using the Non-Linear Gauss-Seidel technique: recomputes the lever arms,
-         * inertia tensors, slider-axis basis and mass matrices from the current constrained state, then applies
-         * pseudo-velocities to nudge the bodies' positions/orientations toward satisfying the violated
-         * translation limits, the anchor-point alignment along the slider axis and the locked relative
-         * orientation. Skips joints not configured for Non-Linear Gauss-Seidel correction. */
+        /** @brief Performs one iteration of the position solver for all enabled joints. It moves and rotates the bodies
+         * so that the translation is within the limits, the anchor points are on the slider axis and the relative
+         * orientation is the initial one. Joints with another position correction technique are skipped. */
         void SolvePositionConstraint();
 
     private:
-        /** @brief Per-joint component indices resolved by InitializeBeforeSolving(). */
+        /** @brief The indices of a joint's components in the other stores. */
         struct JointIndices {
             size_t JointIndex;
             size_t BodyOneIndex;
             size_t BodyTwoIndex;
         };
 
-        /** @brief Per-joint component indices, parallel to the joint store's active components. Resolved once
-         * per step by InitializeBeforeSolving() and reused by the other phases, so the per-iteration solver
-         * loops avoid repeating the entity-to-index hash lookups. Only valid for the current step. */
+        /** @brief The component indices of every enabled joint, in the same order as in the joint store.
+         * InitializeBeforeSolving() looks them up once per step, so that the solver iterations don't have to. They are
+         * only valid during this step. */
         std::vector<JointIndices> _jointIndices;
 
-        /** @brief A reference to RigidBodyComponentStore. */
+        /** @brief The bodies that the joints connect. */
         RigidBodyComponentStore &_rigidBodyStore;
 
-        /** @brief A reference to TransformComponentStore. */
+        /** @brief The transforms of the bodies. */
         TransformComponentStore &_transformStore;
 
-        /** @brief A reference to JointComponentStore. */
+        /** @brief The bodies and settings of every joint. */
         JointComponentStore &_jointStore;
 
-        /** @brief A reference to SliderJointComponentStore. */
+        /** @brief The solver data of the joints that this system solves. */
         SliderJointComponentStore &_sliderJointStore;
 
-        /** @brief Reference to the world's warm-start toggle; when false, accumulated impulses are reset each step. */
+        /** @brief Whether warm starting is enabled. This setting belongs to the world. */
         bool &_enableWarmStartup;
     };
 

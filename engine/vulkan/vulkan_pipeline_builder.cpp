@@ -21,17 +21,17 @@ namespace Vulkyrie {
 
     namespace {
 
-        // The state every pipeline this builder produces leaves to the command buffer.
-        // Anything named here is ignored in the corresponding create-info field.
+        // The state that is set while recording, for every pipeline of this builder. Vulkan ignores the values for it
+        // in the create info.
         constexpr std::array<VkDynamicState, 3> kDynamicStates{
             VK_DYNAMIC_STATE_VIEWPORT,
             VK_DYNAMIC_STATE_SCISSOR,
             VK_DYNAMIC_STATE_BLEND_CONSTANTS,
         };
 
-        /** @brief Maps a single RHI shader stage to the Vulkan stage bit.
+        /** @brief Converts a single RHI shader stage to the Vulkan stage.
          * @param stage One stage, not a combination.
-         * @returns The matching bit; the vertex bit for anything that names no single stage. */
+         * @returns The matching stage. For anything that isn't a single stage, this returns the vertex stage. */
         [[nodiscard]] VkShaderStageFlagBits toVkStage(ShaderStage stage) noexcept {
             switch (stage) {
                 case ShaderStage::Vertex:
@@ -52,15 +52,15 @@ namespace Vulkyrie {
                     return VK_SHADER_STAGE_MESH_BIT_EXT;
                 case ShaderStage::RayTracing:
                     return VK_SHADER_STAGE_RAYGEN_BIT_KHR;
-                // ShaderStage is a bitmask; a combination has no single bit to name.
+                // ShaderStage is a bitmask, and a combination of stages has no single Vulkan flag.
                 default:
                     return VK_SHADER_STAGE_VERTEX_BIT;
             }
         }
 
-        /** @brief Expands an RGBA write mask into Vulkan colour component flags.
-         * @param mask One bit per channel, red in the low bit.
-         * @returns The matching component flags. */
+        /** @brief Converts an RGBA write mask to the Vulkan color components.
+         * @param mask One bit per channel. Red is the lowest bit.
+         * @returns The matching components. */
         [[nodiscard]] VkColorComponentFlags toVkWriteMask(u8 mask) noexcept {
             VkColorComponentFlags out = 0;
 
@@ -87,7 +87,8 @@ namespace Vulkyrie {
                                                                                            const std::span<const VulkanShaderModule> stages) {
         VASSERT(nullptr != pContext, "VulkanContext cannot be nullptr.");
 
-        // Declaration order is the contract: it decides which module in `stages` each filled key claims.
+        // Don't change this order. It must be the order in which the descriptor declares the keys, because the modules
+        // in `stages` are assigned to the keys in this order.
         struct StageSlot final {
             const ShaderKey *Key;
             ShaderStage Stage;
@@ -152,7 +153,7 @@ namespace Vulkyrie {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
             .pNext = VK_NULL_HANDLE,
             .flags = 0,
-            // Geometry is read through the descriptor heap, so there is nothing to bind.
+            // Shaders read the geometry through the descriptor heap, so there are no vertex buffers to bind.
             .vertexBindingDescriptionCount = 0,
             .pVertexBindingDescriptions = VK_NULL_HANDLE,
             .vertexAttributeDescriptionCount = 0,
@@ -171,7 +172,7 @@ namespace Vulkyrie {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
             .pNext = VK_NULL_HANDLE,
             .flags = 0,
-            // Counts still have to be right; the values themselves arrive as dynamic state.
+            // Only the counts are used here. The viewport and the scissor themselves are set while recording.
             .viewportCount = 1,
             .pViewports = VK_NULL_HANDLE,
             .scissorCount = 1,
@@ -212,8 +213,8 @@ namespace Vulkyrie {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
             .pNext = VK_NULL_HANDLE,
             .flags = 0,
-            // A depth test with no depth attachment is a validation error, so the
-            // layout has the final say over what the desc asked for.
+            // Vulkan doesn't allow a depth test without a depth attachment, so only enable it if the render target
+            // layout has a depth format.
             .depthTestEnable = (hasDepth && descriptor.DepthStencil.DepthTest) ? VK_TRUE : VK_FALSE,
             .depthWriteEnable = (hasDepth && descriptor.DepthStencil.DepthWrite) ? VK_TRUE : VK_FALSE,
             .depthCompareOp = ToVkCompareOp(descriptor.DepthStencil.DepthCompare),
@@ -269,8 +270,8 @@ namespace Vulkyrie {
             .pDynamicStates = kDynamicStates.data(),
         };
 
-        // Dynamic rendering: the attachment formats live here instead of in a
-        // VkRenderPass, which is why RenderTargetLayout is part of the cache key.
+        // With dynamic rendering, the formats of the attachments are set here and not in a VkRenderPass. That is why
+        // RenderTargetLayout is part of the key of the pipeline cache.
         const VkFormat depthFormat = hasDepth ? ToVkFormat(descriptor.RenderTargetLayout.DepthFormat) : VK_FORMAT_UNDEFINED;
         const VkPipelineRenderingCreateInfo rendering{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
@@ -279,8 +280,7 @@ namespace Vulkyrie {
             .colorAttachmentCount = descriptor.RenderTargetLayout.ColorCount,
             .pColorAttachmentFormats = colorFormats,
             .depthAttachmentFormat = depthFormat,
-            // Only when the format actually carries stencil; naming a stencil
-            // format the attachment does not have fails pipeline creation.
+            // Only set this if the format has a stencil aspect. Otherwise, creating the pipeline fails.
             .stencilAttachmentFormat = hasStencil ? depthFormat : VK_FORMAT_UNDEFINED,
         };
 
@@ -306,7 +306,7 @@ namespace Vulkyrie {
             .pColorBlendState = &colorBlend,
             .pDynamicState = &dynamic,
             .layout = *layout,
-            // No render pass: that is what VkPipelineRenderingCreateInfo replaces.
+            // There is no render pass, because VkPipelineRenderingCreateInfo replaces it.
             .renderPass = VK_NULL_HANDLE,
             .subpass = 0,
             .basePipelineHandle = VK_NULL_HANDLE,
@@ -402,7 +402,7 @@ namespace Vulkyrie {
             return std::unexpected(StatusCode::FailedToCreateVulkanPipelineLayoutPushConstantByteLimitExceeded);
         }
 
-        // Held until the new layout is stored, so that two threads never create the same one.
+        // Keep the lock until the new layout is stored, so that two threads never create the same layout.
         const std::lock_guard lock(mLayoutsMutex);
 
         for (const LayoutEntry &entry : mLayouts) {
@@ -412,15 +412,15 @@ namespace Vulkyrie {
         }
 
         const VkPushConstantRange range{
-            // Visible to every stage, so the layout depends on the block's size and nothing else.
+            // Make the push constants visible to every stage, so that the layout only depends on their size.
             .stageFlags = VK_SHADER_STAGE_ALL,
             .offset = 0,
             .size = pushConstantBytes,
         };
 
-        // A null entry in pSetLayouts holds set 0 open for a layout supplied at link time, which only
-        // the graphicsPipelineLibrary feature permits. Without it the set is dropped instead, leaving a
-        // layout that carries push constants alone.
+        // If there is no descriptor set layout yet, a null entry in pSetLayouts reserves set 0 for a layout that is
+        // provided when the pipeline is linked. Only the graphicsPipelineLibrary feature allows that. Without this
+        // feature, the set is left out, and the layout only contains the push constants.
         const VkDescriptorSetLayout descriptorSetLayout = pContext->Heap().Layout();
         const bool namesSetZero = VK_NULL_HANDLE != descriptorSetLayout || pContext->GetVulkanDeviceCapabilities().Features.GraphicsPipelineLibrary;
 

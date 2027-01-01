@@ -1,7 +1,9 @@
-// Whether ParallelFor is worth using, and at what grain. Every parallel row here is directly
-// comparable to the serial row above it: same items, same per-item work, same arithmetic — only
-// the dispatch differs. A parallel row slower than the serial one means the chunk overhead is
-// bigger than the chunk's work, which is exactly what the grain sweep is for.
+// Measures whether ParallelFor is worth using, and with which grain size. Each parallel row can be compared directly
+// with the serial row above it, because both do the same calculation for the same items. Only the way in which the work
+// is distributed is different.
+//
+// If a parallel row is slower than the serial one, managing the chunks costs more than the work in them. The rows with
+// different grain sizes show where that happens.
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -17,12 +19,12 @@ namespace {
 
     constexpr u32 kItems = 10000;
 
-    /** Grain sizes spanning the whole range of behaviour at kItems: 1 saturates the 1024-chunk cap
-     * (maximum parallelism, maximum overhead), 4096 collapses to three chunks. */
+    /** Grain sizes that cover the whole range for kItems. A grain size of 1 reaches the limit of 1,024 chunks, which
+     * means maximum parallelism and maximum overhead. With 4,096, only three chunks are left. */
     constexpr std::array<u32, 4> kGrainSizes{ 1U, 32U, 256U, 4096U };
 
-    /** @brief The workload every row in this file runs, as a plain serial loop.
-     * @returns The accumulated result, which the caller must consume.
+    /** @brief The work that every row of this file does, as a plain serial loop.
+     * @returns The sum. The caller must use it, so that the compiler doesn't remove the loop.
      */
     [[nodiscard]] u64 SerialWorkload() {
         u64 accumulator = 0;
@@ -34,11 +36,11 @@ namespace {
         return accumulator;
     }
 
-    /** @brief The same workload through ParallelForRange. Each chunk accumulates locally and folds
-     * once at the end, so the shared atomic is touched per chunk rather than per item — otherwise
-     * the benchmark would be measuring contention on the counter, not the loop.
-     * @param grainSize Target items per chunk.
-     * @returns The accumulated result, which the caller must consume.
+    /** @brief The same work with ParallelForRange. Each chunk calculates its own sum and only adds it to the shared
+     * atomic once, at the end. If every item changed the atomic, the benchmark would measure the contention on it and
+     * not the loop.
+     * @param grainSize The target number of items per chunk.
+     * @returns The sum. The caller must use it, so that the compiler doesn't remove the loop.
      */
     [[nodiscard]] u64 ParallelWorkload(u32 grainSize) {
         alignas(Bench::SHARED_ALIGNMENT) std::atomic<u64> accumulator{ 0 };
@@ -71,9 +73,9 @@ TEST_CASE("ParallelFor against a serial loop", "[jobs][parallel-for]") {
 }
 
 TEST_CASE("ParallelFor scales with worker count", "[jobs][parallel-for][scaling]") {
-    // Same workload, same grain, one row per pool size. The synchronous row is the serial baseline
-    // measured through the ParallelFor machinery, so the gap between it and the serial loop above
-    // is pure partitioning overhead.
+    // The same work and the same grain size, with one row per pool size. The synchronous row runs the loop through
+    // ParallelFor without any workers. The difference between that row and the serial loop above is the cost of
+    // dividing the work into chunks.
     constexpr u32 kGrain = 64;
 
     for (const u32 workers : Bench::ScalingWorkerCounts()) {

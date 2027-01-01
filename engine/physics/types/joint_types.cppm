@@ -4,10 +4,10 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie {
 
-    /** @brief Discriminator identifying which concrete joint type an entity represents. */
+    /** @brief The type of a joint. */
     enum class JointType : i32 { Fixed, Hinge, BallAndSocket, Slider };
 
-    /** @brief Technique used by the constraint solver to correct positional drift between the two constrained bodies. */
+    /** @brief How the solver brings two bodies back together when their joint has drifted apart. */
     enum class JointsPositionCorrectionTechnique : i32 { BaumgarteJoints, NonLinearGaussSeidel };
 
 } // namespace Vulkyrie

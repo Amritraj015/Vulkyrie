@@ -1,5 +1,5 @@
-// Apps and tests only: engine libraries don't link `Vulkyrie::Engine`.
-// Every public module under engine/physics/ is listed here.
+// Only apps and tests may import this module, because engine libraries don't link `Vulkyrie::Engine`. It must list
+// every public module under engine/physics/.
 export module vulkyrie.physics;
 
 export import vulkyrie.physics.collision.broadphase.dynamic_aabb_tree;

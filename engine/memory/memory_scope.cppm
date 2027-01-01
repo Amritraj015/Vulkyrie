@@ -7,21 +7,21 @@ export module vulkyrie.memory.memory_scope;
 import std;
 import vulkyrie.memory.memory_tag;
 
-// NOTE: Most engine files import this module (`VE_MEMORY_SCOPE` needs it), so it must stay lightweight: it imports
-// only `memory_tag`, and must NOT import `memory_tracker` or include `<atomic>` (the scope stack only tracks the
-// *current tag*, never the byte counters).
-// Not exported: importers can't name anything in here.
+// NOTE: Most engine files import this module, because `VE_MEMORY_SCOPE` needs it, so it must stay small. It may only
+// import `memory_tag`. It must not import `memory_tracker` or include `<atomic>`, because the stack of scopes only
+// stores tags and never touches the byte counters. Nothing in this namespace is exported, so importers can't use it.
 namespace Vulkyrie {
 
     namespace detail {
 
-        /** @brief Maximum nesting depth of `VE_MEMORY_SCOPE`s on a single thread. */
+        /** @brief The maximum nesting depth of `VE_MEMORY_SCOPE` on one thread. */
         inline constexpr std::size_t kMemoryScopeStackCapacity = 32;
 
-        /** @brief Per-thread stack of active memory tags. Trivially/constant-initialized so it is
-         * valid before any dynamic initialization runs (allocations from other globals' constructors
-         * are still attributable) and allocation-free (the global `operator new` reads it, so it must
-         * never itself allocate). */
+        /** @brief The stack of active memory tags of each thread.
+         *
+         * It must be constant-initialized, so that it is valid before any constructor of a global runs, because those
+         * constructors may already allocate memory. It must also never allocate memory itself, because the global
+         * `operator new` reads it. */
         struct MemoryScopeStack {
             MemoryTag Tags[kMemoryScopeStackCapacity];
             std::uint32_t Depth;
@@ -29,12 +29,13 @@ namespace Vulkyrie {
 
         inline thread_local constinit MemoryScopeStack tMemoryScopeStack{};
 
-        // Anchor forcing the `global_new_delete.cpp` translation unit to be linked even out of the
-        // `vulkyrie_memory` static library, which must hold both files. Every importer runs this module's
-        // initializer, which calls the function, so the linker must pull in the object file that defines it —
-        // which also carries the `operator new`/`delete` replacements. `extern "C++"` because that file is
-        // outside this module: without it the declaration belongs to the module, its symbol name changes, and
-        // the link fails.
+        // This declaration makes the linker include `global_new_delete.cpp`, even though that file is in the static
+        // library `vulkyrie_memory`, which must contain both files. Every importer runs the initializer of this module,
+        // which calls the function. The linker must therefore include the object file that defines it, and that file
+        // also contains the replacements of `operator new` and `delete`.
+        //
+        // `extern "C++"` is needed because that file doesn't belong to this module. Without it, the declaration would
+        // belong to the module and have a different symbol name, and linking would fail.
         extern "C++" int ForceLinkGlobalNewDelete();
         [[maybe_unused]] inline int gForceLinkGlobalNewDelete = ForceLinkGlobalNewDelete();
 
@@ -44,8 +45,8 @@ namespace Vulkyrie {
 
 export namespace Vulkyrie {
 
-    /** @brief Pushes a memory tag onto the calling thread's scope stack.
-     * @param tag The subsystem tag to attribute subsequent allocations to.
+    /** @brief Pushes a memory tag onto the scope stack of the calling thread.
+     * @param tag The subsystem that the following allocations count for.
      */
     inline void PushMemoryTag(MemoryTag tag) {
         auto &stack = detail::tMemoryScopeStack;
@@ -54,11 +55,11 @@ export namespace Vulkyrie {
             stack.Tags[stack.Depth] = tag;
         }
 
-        // Always increment (even past capacity) so the matching Pop stays balanced.
+        // Always increment, even if the stack is full, so that every push still has a matching pop.
         ++stack.Depth;
     }
 
-    /** @brief Pops the top memory tag off the calling thread's scope stack. */
+    /** @brief Removes the top memory tag from the scope stack of the calling thread. */
     inline void PopMemoryTag() {
         auto &stack = detail::tMemoryScopeStack;
 
@@ -67,8 +68,8 @@ export namespace Vulkyrie {
         }
     }
 
-    /** @brief Returns the memory tag currently in effect on the calling thread.
-     * @returns The innermost active tag, or `MemoryTag::Untagged` if no scope is active.
+    /** @brief Returns the memory tag that is currently active on the calling thread.
+     * @returns The innermost tag, or `MemoryTag::Untagged` if no scope is active.
      */
     [[nodiscard]] inline MemoryTag CurrentMemoryTag() {
         const auto &stack = detail::tMemoryScopeStack;
@@ -78,12 +79,12 @@ export namespace Vulkyrie {
         return effectiveDepth == 0 ? MemoryTag::Untagged : stack.Tags[effectiveDepth - 1];
     }
 
-    /** @brief RAII guard that attributes all allocations made within its lifetime to a subsystem.
-     * Prefer the `VE_MEMORY_SCOPE(tag)` macro over constructing this directly. */
+    /** @brief An RAII guard. All allocations of this thread during its lifetime count for one subsystem. Use the macro
+     * `VE_MEMORY_SCOPE(tag)` instead of creating a guard directly. */
     class MemoryScope {
     public:
-        /** @brief Pushes `tag` onto the current thread's scope stack.
-         * @param tag The subsystem tag to attribute allocations to for this scope's lifetime.
+        /** @brief Pushes `tag` onto the scope stack of the current thread.
+         * @param tag The subsystem that the allocations count for while this object exists.
          */
         VE_INLINE explicit MemoryScope(MemoryTag tag) {
             PushMemoryTag(tag);
@@ -93,7 +94,7 @@ export namespace Vulkyrie {
             PopMemoryTag();
         }
 
-        // Non-copyable and non-movable: the guard is strictly tied to its stack frame.
+        // The guard can't be copied or moved, because it belongs to the block in which it was created.
         VE_DELETE_MOVE_AND_COPY(MemoryScope);
     };
 

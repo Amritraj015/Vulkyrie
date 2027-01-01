@@ -19,9 +19,9 @@ import :internal.vulkan_types;
 
 namespace Vulkyrie {
 
-    /** @brief Hands out command lists for one queue, and takes them all back at once.
+    /** @brief Provides command lists for one queue, and takes all of them back at once.
      *
-     * Only one thread may use a pool, or record into any of its lists, at a time. */
+     * Only one thread at a time may use a pool or record into any of its lists. */
     class VulkanCommandPool final {
     public:
         VulkanCommandPool() = default;
@@ -31,56 +31,58 @@ namespace Vulkyrie {
         VulkanCommandPool(VulkanCommandPool &&) noexcept;
         VulkanCommandPool &operator=(VulkanCommandPool &&) noexcept;
 
-        /** @brief Frees the pool and every list it handed out. The GPU must be finished with all of them. */
+        /** @brief Destroys the pool and all of its lists. The GPU must be finished with them. */
         ~VulkanCommandPool();
 
         /** @brief Creates an empty pool.
-         * @param context Owner of the device; must be initialised, and must outlive the pool.
-         * @param queueType Which queue the lists will be submitted to.
-         * @param commandListCapacity How many lists the pool can hand out between resets.
+         * @param context The context that owns the device. It must be initialized and must outlive the pool.
+         * @param queueType The type of the queue that the lists are submitted to.
+         * @param commandListCapacity How many lists can be acquired between two resets.
          * @returns The pool, or `FailedToCreateCommandPool`. */
         [[nodiscard]] static std::expected<VulkanCommandPool, StatusCode> Create(VulkanContext *context, QueueType queueType, size_t commandListCapacity);
 
-        /** @brief Hands out a list that hasn't been begun. Lists are reused after a `ResetAll`.
-         * @returns The list, which the pool still owns. Null if the pool is at capacity, or if the driver fails, which also marks
-         * the device lost. */
+        /** @brief Returns a list that isn't open for recording yet. Lists are used again after `ResetAll`.
+         * @returns The list, which still belongs to the pool. It is null if no list is left or if the driver fails. A
+         * driver failure also marks the device as lost. */
         [[nodiscard]] VulkanCommandList *Acquire();
 
-        /** @brief Takes back every list and erases what was recorded. The GPU must be finished with all of them. If the driver
-         * fails, it marks the device lost and takes nothing back. */
+        /** @brief Takes all lists back and erases their commands. The GPU must be finished with them. If the driver
+         * fails, this marks the device as lost and the lists stay in use. */
         void ResetAll();
 
-        /** @brief Returns the Vulkan pool, null for a default-constructed or moved-from object. */
+        /** @brief Returns the Vulkan pool. It is null for an object that was default-constructed or moved from. */
         [[nodiscard]] VkCommandPool Handle() const noexcept {
             return mCommandPoolHandle;
         }
 
     private:
-        /** @brief Takes ownership of `pool` and reserves space for every list. */
+        /** @brief Takes ownership of `pool` and reserves memory for every list. */
         VulkanCommandPool(VulkanContext *context, VkCommandPool pool, QueueType queueType, u32 queueFamilyIndex, size_t commandListCapacity);
 
-        /** @brief Every list created so far. Must never grow past the space reserved for it: `Acquire` hands out pointers into it. */
+        /** @brief Every list that was created so far. This must never grow beyond its reserved capacity, because
+         * `Acquire` returns pointers to its elements. */
         RendererVector<VulkanCommandList> mCommandList;
 
-        /** @brief Owner of the device. Null in a default-constructed or moved-from pool. */
+        /** @brief The context that owns the device. It is null for a pool that was default-constructed or moved from.
+         */
         VulkanContext *pContext{ nullptr };
 
         /** @brief The Vulkan pool, which this object owns. */
         VkCommandPool mCommandPoolHandle{ VK_NULL_HANDLE };
 
-        /** @brief The most lists `mCommandList` may hold. */
+        /** @brief The maximum number of lists in `mCommandList`. */
         size_t mCapacity{ 0 };
 
         /** @brief The queue family the pool was created for. */
         u32 mQueueFamilyIndex{ kInvalidQueueFamilyIndex };
 
-        /** @brief Index of the next list to hand out. The ones before it are in use until `ResetAll`. */
+        /** @brief The index of the next list to return. The lists before it are in use until `ResetAll`. */
         u32 mNextFree{ 0 };
 
-        /** @brief Which queue the lists are for. */
+        /** @brief The type of the queue that the lists are submitted to. */
         QueueType mQueueType{ QueueType::Count };
 
-        /** @brief Empties a moved-from pool, so that its destructor frees nothing. */
+        /** @brief Empties a pool that was moved from, so that its destructor doesn't destroy anything. */
         void reset(VulkanCommandPool &pool);
     };
 

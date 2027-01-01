@@ -4,7 +4,7 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie {
 
-    /** @brief Body type classification used by rigid bodies. Mirrors the runtime Body semantics. */
+    /** @brief The type of a body, which decides how it moves. */
     enum class BodyType : i32 { Static, Kinematic, Dynamic };
 
 } // namespace Vulkyrie

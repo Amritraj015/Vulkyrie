@@ -8,22 +8,24 @@ export namespace Vulkyrie {
 
     /** @brief The folders a renderer uses. An empty path means that there is none. */
     struct DeviceDirectories final {
-        /** @brief Where compiled pipelines are saved. If empty, nothing is saved. */
+        /** @brief The folder in which compiled pipelines are saved. If it is empty, they aren't saved. */
         std::filesystem::path Cache{};
 
-        /** @brief Where compiled shaders are loaded from. If empty, none are. */
+        /** @brief The folder from which compiled shaders are loaded. If it is empty, no shaders are loaded. */
         std::filesystem::path Shaders{};
     };
 
-    /** @brief Everything a renderer needs to start. Set members by name; the defaults suit a normal application. */
+    /** @brief Everything that a renderer needs to start. Set the members by name. The default values suit a normal
+     * application. */
     struct DeviceCreationInfo final {
-        /** @brief The application's name and version, for the driver. */
+        /** @brief The name and the version of the application, which are passed to the driver. */
         Vulkyrie::ApplicationInfo ApplicationInfo{};
 
-        /** @brief The window to draw in. Required unless `Headless` is set. */
+        /** @brief The window to draw in. It is required unless `Headless` is set. */
         Vulkyrie::WindowHandle WindowHandle{};
 
-        /** @brief Only GPUs whose name contains this are used, ignoring case. Empty allows every GPU. */
+        /** @brief Only GPUs whose name contains this text are used, ignoring case. If it is empty, every GPU is
+         * allowed. */
         std::string DeviceName{};
 
         /** @brief Where files are loaded from and saved to. */
@@ -32,39 +34,43 @@ export namespace Vulkyrie {
         /** @brief The size to draw at, in pixels. */
         Extent2D FramebufferSize{};
 
-        /** @brief How many threads may record commands, including the main thread. Per-worker storage is sized from it. */
+        /** @brief How many threads may record commands, including the main thread. The renderer allocates its
+         * per-thread storage for this many threads. */
         u32 WorkerCount{ 1 };
 
         /** @brief Whether presenting waits for the display's refresh. */
         bool EnableVSync{ false };
 
-        /** @brief Draws into an image of `FramebufferSize` instead of a window, and presents nothing. Works without a display. */
+        /** @brief Whether to draw into an image of size `FramebufferSize` instead of a window. Nothing is presented
+         * then, so this works without a display. */
         bool Headless{ false };
 
         /** @brief Whether the graphics API checks the renderer's calls, and what it checks. */
         Vulkyrie::ValidationSettings ValidationSettings{};
 
-        /** @brief Whether the driver receives the names of GPU objects and passes, for tools such as RenderDoc. It always does while
-         * validation is on. The names of passes cost time in every frame, so they are left out unless the renderer finds such a tool when it
-         * starts. */
+        /** @brief Whether the driver receives the names of GPU objects and passes, for tools such as RenderDoc. It
+         * always receives them while validation is on.
+         *
+         * The names of passes cost time in every frame. They are therefore left out unless the renderer finds such a
+         * tool when it starts. */
         bool EnableDebugNames{ false };
 
-        /** @brief The most buffers that can exist at once. */
+        /** @brief The maximum number of buffers that can exist at once. */
         u32 MaxBuffers{ 65536 };
 
-        /** @brief The most buffers the frame graph can own at once. */
+        /** @brief The maximum number of buffers that the frame graph can own at once. */
         u32 MaxTransientBuffers{ 128 };
 
-        /** @brief The most textures that can exist at once. */
+        /** @brief The maximum number of textures that can exist at once. */
         u32 MaxTextures{ 262144 };
 
-        /** @brief The most textures the frame graph can own at once. */
+        /** @brief The maximum number of textures that the frame graph can own at once. */
         u32 MaxTransientTextures{ 128 };
 
-        /** @brief The most pipelines that can exist at once. */
+        /** @brief The maximum number of pipelines that can exist at once. */
         u32 MaxPipelines{ 16384 };
 
-        /** @brief The most samplers that can exist at once. */
+        /** @brief The maximum number of samplers that can exist at once. */
         u32 MaxSamplers{ 256 };
     };
 

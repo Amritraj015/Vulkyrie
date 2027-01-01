@@ -16,83 +16,65 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie {
 
-    /** @brief A node in the Dynamic AABB Tree. Each node contains an AABB that represents the spatial bounds of the node, as well as information about its
-     * children, parent, and height in the tree. Leaf nodes represent actual objects in the world and contain user-defined data, while internal nodes are
-     * used for spatial partitioning and do not contain user data. The structure is designed to be memory-efficient and to support fast queries for potential
-     * collisions between objects by organizing them hierarchically based on their AABBs. */
+    /** @brief A node of the dynamic AABB tree. A leaf represents an object in the world and holds the caller's data. An
+     * internal node has two children and only groups them for faster queries. */
     struct AABBTreeNode final {
-        /** @brief Default constructor for the AABBTreeNode struct. Initializes the AABB to a default state with zero size, sets the child indices to null,
-         * and marks the node as free by setting its height to -1. This constructor is used when creating new nodes in the tree, and the node will be
-         * properly initialized with valid data when it is allocated and added to the tree. */
+        /** @brief Creates a free node: its AABB has no size, it has no children, and its height is -1. */
         AABBTreeNode();
 
-        /** @brief The AABB that represents the spatial bounds of the node in the tree. For leaf nodes, this AABB is an inflated version of the
-         * original AABB of the object to allow for some movement without needing to update the tree immediately. For internal nodes, this AABB encompasses
-         * the AABBs of all descendant leaf nodes and is used for efficient spatial queries and collision detection. The AABB is a fundamental part of the
-         * tree's structure and is used to optimize various operations such as insertion, removal, and querying for overlaps. */
+        /** @brief The bounds of the node. In a leaf, this is the object's AABB after it was inflated. In an internal
+         * node, it encloses the AABBs of all leaves below it. */
         Vulkyrie::AABB AABB;
 
         union {
-            /** @brief The indices of the child nodes in the tree. For internal nodes, these indices point to the left and right child nodes that are
-             * used for spatial partitioning. For leaf nodes, these indices are not used and can be ignored. */
+            /** @brief The indices of the left and the right child of an internal node. A leaf has no children and uses
+             * this memory for its data. */
             u32 Children[2];
 
-            /** @brief The user-defined data associated with a leaf node. For internal nodes, this field is not used and can be ignored. The caller is
-             * responsible for ensuring that the data associated with leaf nodes remains valid for the duration of its use in the tree. */
+            /** @brief The data that the caller stored with a leaf. Internal nodes don't have it. */
             size_t Data;
 
-            /** @brief A pointer to user-defined data associated with a leaf node. This can be used as an alternative to the integer Data field for
-             * storing more complex information about the object represented by the leaf node. For internal nodes, this field is not used and can be
-             * ignored. The caller is responsible for ensuring that the data pointed to by DataPtr remains valid for the duration of its use in the
-             * tree. */
+            /** @brief The pointer that the caller stored with a leaf, as an alternative to Data. The object that it
+             * points to must live as long as the leaf is in the tree. Internal nodes don't have it. */
             void *DataPtr;
         };
 
         union {
-            /** @brief The index of the parent node in the tree. For the root node, this index is set to AABB_TREE_NULL_NODE to indicate
-             * that it has no parent. For all other nodes, this index points to the parent node that contains this node as one of its children. The
-             * parent node is used for navigating up the tree during operations such as insertion, removal, and balancing. */
+            /** @brief The index of the parent, or AABB_TREE_NULL_NODE in the root. */
             u32 ParentNodeIndex;
 
-            /** @brief The index of the next free node in the tree's node pool. This is used for efficient allocation and deallocation of nodes when
-             * adding or removing objects from the tree. When a node is allocated, it is removed from the free list, and when it is released, it is
-             * added back to the free list. This allows the tree to reuse nodes without needing to perform expensive dynamic memory allocations for each
-             * new node. */
+            /** @brief The index of the next node in the list of free nodes. Only free nodes use it, and the last one
+             * holds AABB_TREE_NULL_NODE. */
             u32 NextNodeIndex;
         };
 
-        /** @brief The height of the node in the tree. A leaf node has a height of 0, while internal nodes have a height greater than 0. The height is used
-         * to determine if a node is a leaf or an internal node, and it can also be used for balancing the tree during insertions and removals. A height of
-         * -1 indicates that the node is currently free and not part of the tree. */
+        /** @brief The height of the node. It is 0 in a leaf, greater than 0 in an internal node and -1 in a free node.
+         * The balancing compares the heights of sibling nodes. */
         i32 Height;
 
-        /** @brief Checks if this node is a leaf node in the AABB tree. A leaf node is defined as a node that has a height of 0, which means it does
-         * not have any child nodes and represents an actual object in the world. Internal nodes, on the other hand, have a height greater than 0
-         * and are used for spatial partitioning to optimize collision detection.
-         * @returns True if this node is a leaf node (height == 0), false otherwise. */
+        /** @brief Checks if this node is a leaf, which means that it represents an object in the world.
+         * @returns True if the height is 0, false otherwise. */
         [[nodiscard]] VE_INLINE bool IsLeaf() const {
             return Height == 0;
         }
     };
 
-    /** @brief A Dynamic AABB Tree is a spatial data structure used for efficient broad-phase collision detection in physics simulations. It organizes objects
-     * in a hierarchical manner based on their axis-aligned bounding boxes (AABBs), allowing for fast queries to find potential collisions between objects. The
-     * tree is "dynamic" because it can efficiently handle the insertion, removal, and movement of objects in the world without needing to rebuild the entire
-     * tree from scratch. This implementation of a Dynamic AABB Tree uses a "fat" AABB approach, where the AABBs of objects are inflated by a certain percentage
-     * to create a buffer zone that can accommodate some movement without needing to update the tree immediately. This helps reduce the frequency of tree
-     * updates when objects move slightly, which can improve performance in scenarios where objects are frequently moving but not necessarily colliding. The
-     * tree is implemented using a vector of nodes, where each node can either be a leaf node representing an actual object in the world or an internal node
-     * used for spatial partitioning. The tree supports efficient insertion and removal of objects, as well as querying for potential collisions by traversing
-     * the tree and checking for AABB overlaps. */
+    /** @brief A tree of axis-aligned bounding boxes (AABBs) for broad-phase collision detection. It finds the objects
+     * whose boxes overlap without comparing every object with every other one. Objects can be added, removed and moved
+     * at any time, and the tree is never rebuilt as a whole.
+     * Each leaf holds an object's AABB, and each internal node holds the AABB that encloses its two children. A query
+     * therefore skips a whole subtree if it doesn't overlap the subtree's AABB.
+     * The AABBs of the leaves are "fat", which means that they are slightly larger than the objects. The tree only has
+     * to change when an object leaves its fat AABB, so small movements cost almost nothing. In return, a query also
+     * reports some objects that are only close to each other. */
     class DynamicAABBTree final {
     public:
-        /** @brief Constructs a new DynamicAABBTree with the specified inflation percentage and initial node capacity. The inflation percentage
-         * determines how much larger the "fat" AABBs are compared to the original AABBs of the objects, which can help reduce the frequency of tree
-         * updates when objects move slightly. The initial node capacity is used to pre-allocate memory for the tree's nodes, which can improve
-         * performance by reducing the need for dynamic memory allocations as objects are added to the tree. If the tree needs to grow beyond the
-         * initial capacity, it will automatically resize itself to accommodate more nodes.
-         * @param inflationPercentage The percentage by which to inflate the AABBs of objects when they are added to the tree.
-         * @param initialNodeCapacity The initial number of nodes to pre-allocate for the tree. */
+        /** @brief Creates an empty tree.
+         * @param inflationPercentage How much larger the fat AABB of a leaf is than the AABB of its object. A larger
+         * value means fewer updates of the tree, but also more pairs that don't really overlap. With 0.1, every side
+         * moves outward by 10% of the box's length along that axis.
+         * @param initialNodeCapacity The number of nodes to allocate up front. The tree allocates more nodes when they
+         * are used up. */
         DynamicAABBTree(f32 inflationPercentage = AABB_TREE_DEFAULT_INFLATION_PERCENTAGE, size_t initialNodeCapacity = AABB_TREE_DEFAULT_INITIAL_NODE_CAPACITY);
 
         VE_DELETE_MOVE_AND_COPY(DynamicAABBTree);
@@ -100,23 +82,16 @@ export namespace Vulkyrie {
         /** @brief Destructor for the DynamicAABBTree class. */
         ~DynamicAABBTree() = default;
 
-        /** @brief Adds a new object to the tree with the specified AABB and associated data. The AABB will be inflated by the specified percentage
-         * to create a "fat" AABB that can accommodate some movement without needing to be updated immediately. The function returns the index of
-         * the newly added node in the tree, which can be used for future updates or removals. The caller is responsible for ensuring that the data
-         * associated with the node remains valid for the duration of its use in the tree.
-         * @param aabb The axis-aligned bounding box representing the spatial bounds of the object being added to the tree.
-         * @param data An integer value representing user-defined data associated with the object being added to the tree. This could be an ID, a
-         * type identifier, or any other integer value that helps identify or categorize the object. The caller is responsible for ensuring that
-         * this data remains valid for the duration of its use in the tree.
-         * @returns The index of the newly added node in the tree, which can be used for future updates or removals. */
+        /** @brief Adds an object to the tree. Its AABB is inflated by the tree's inflation percentage.
+         * @param aabb The AABB of the object.
+         * @param data The data to store with the object. GetNodeData() returns it.
+         * @returns The index of the object's leaf, which identifies the object in all other calls. */
         VE_INLINE u32 AddObject(const AABB &aabb, size_t data) {
-            // Allocate a new node from the pool of available nodes.
-            // This will give us an index into the _nodes vector where we can store the new node's data.
+            // Take a node from the free list.
             const u32 nodeIndex = allocateNode();
             const auto idx = static_cast<size_t>(nodeIndex);
 
-            // Inflate the AABB by the specified percentage to create a "fat" AABB that
-            // can accommodate some movement without needing to be updated immediately.
+            // Inflate the AABB, so that the object can move a little before the tree has to be updated.
             const glm::vec3 inflation(aabb.GetExtents() * _inflationPercentage);
             _nodes[idx].AABB.SetMinMax(aabb.GetMin() - inflation, aabb.GetMax() + inflation);
 
@@ -135,22 +110,17 @@ export namespace Vulkyrie {
             return nodeIndex;
         }
 
-        /** @brief Adds a new object to the tree with the specified AABB and associated data pointer. The AABB will be inflated by the specified
-         * percentage to create a "fat" AABB that can accommodate some movement without needing to be updated immediately. The function returns the
-         * index of the newly added node in the tree, which can be used for future updates or removals. The caller is responsible for ensuring that
-         * the data pointed to by dataPtr remains valid for the duration of its use in the tree.
-         * @param aabb The axis-aligned bounding box representing the spatial bounds of the object being added to the tree.
-         * @param dataPtr A void pointer to user-defined data associated with the object being added to the tree. The caller is responsible for
-         * ensuring that this pointer remains valid for the duration of its use in the tree and that it points to a valid memory location.
-         * @returns The index of the newly added node in the tree, which can be used for future updates or removals. */
+        /** @brief Adds an object to the tree. Its AABB is inflated by the tree's inflation percentage.
+         * @param aabb The AABB of the object.
+         * @param dataPtr The pointer to store with the object. GetNodeDataPointer() returns it. What it points to must
+         * live until the object is removed from the tree.
+         * @returns The index of the object's leaf, which identifies the object in all other calls. */
         VE_INLINE u32 AddObject(const AABB &aabb, void *dataPtr) {
-            // Allocate a new node from the pool of available nodes.
-            // This will give us an index into the _nodes vector where we can store the new node's data.
+            // Take a node from the free list.
             const u32 nodeIndex = allocateNode();
             const auto idx = static_cast<size_t>(nodeIndex);
 
-            // Inflate the AABB by the specified percentage to create a "fat" AABB that
-            // can accommodate some movement without needing to be updated immediately.
+            // Inflate the AABB, so that the object can move a little before the tree has to be updated.
             const glm::vec3 inflation(aabb.GetExtents() * _inflationPercentage);
             _nodes[idx].AABB.SetMinMax(aabb.GetMin() - inflation, aabb.GetMax() + inflation);
 
@@ -169,27 +139,18 @@ export namespace Vulkyrie {
             return nodeIndex;
         }
 
-        /** @brief Updates the AABB of an existing object in the tree. The node index must correspond to a valid leaf node in the tree, and the new AABB
-         * will be used to update the "fat" AABB stored for that node. If the new AABB is still contained within the existing fat AABB and we're not
-         * forcing a reinsert, the function will return false and the tree will not be updated. Otherwise, the node will be removed from the tree and
-         * reinserted with its updated AABB, which may cause the tree to rebalance if necessary. The function returns true if the tree was updated and
-         * may need to be re-queried for collisions, or false if no update was necessary.
-         * @param nodeIndex The index of the node to update in the tree. This must be a valid index for a leaf node.
-         * @param newAABB The new axis-aligned bounding box representing the spatial bounds of the object associated with the specified node index. This
-         * AABB will be used to update the "fat" AABB stored for that node in the tree.
-         * @param forceReinsert If true, forces the node to be removed and reinserted even if the new AABB is still contained within the existing fat
-         * AABB. This can be useful if you want to ensure that any changes to the object's position or size are reflected in the tree immediately, even
-         * if they don't require an update based on containment checks.
-         * @returns True if the tree was updated and may need to be re-queried for collisions, or false if no update was necessary because the new AABB
-         * is still contained within the existing fat AABB and we're not forcing a reinsert. */
+        /** @brief Tells the tree that an object has moved or changed its size. Nothing happens while the new AABB is
+         * still inside the object's fat AABB. Otherwise, the leaf is removed and inserted again with a new fat AABB.
+         * @param nodeIndex The index of the object's leaf.
+         * @param newAABB The new AABB of the object.
+         * @param forceReinsert True to insert the leaf again even if the new AABB is still inside the fat one.
+         * @returns True if the leaf was inserted again, so the object may overlap other objects now. False if the tree
+         * didn't change. */
         bool UpdateObject(u32 nodeIndex, const AABB &newAABB, bool forceReinsert);
 
-        /** @brief Removes the object corresponding to the specified node index from the tree. The node index must correspond to a valid leaf node
-         * in the tree, and after removal, the node will be released back to the free list for future use. The caller is responsible for ensuring
-         * that any data associated with the removed node is properly cleaned up or invalidated as needed, since the tree will no longer maintain
-         * any references to it after removal.
-         * @param nodeIndex The index of the node to remove from the tree. This must be a valid index into the _nodes vector and must correspond to
-         * a leaf node. */
+        /** @brief Removes an object from the tree. Its node returns to the free list, so its index may be given to an
+         * object that is added later. The tree doesn't free the data that the caller stored with the object.
+         * @param nodeIndex The index of the object's leaf. */
         VE_INLINE void RemoveObject(u32 nodeIndex) {
             VASSERT(nodeIndex < _nodes.size(), "Invalid node index.");
             VASSERT(_nodes[static_cast<size_t>(nodeIndex)].IsLeaf(), "Can only remove leaf nodes.");
@@ -201,22 +162,17 @@ export namespace Vulkyrie {
             releaseNode(nodeIndex);
         }
 
-        /** @brief Returns the AABB of the specified node index. The node index must correspond to a valid node in the tree, and the returned AABB
-         * will be the "fat" AABB that was stored for that node, which may be larger than the original AABB of the object to allow for some movement
-         * without needing immediate updates. This function is useful for retrieving the spatial bounds of a node for collision checks or other
-         * spatial queries. The caller is responsible for ensuring that the node index is valid and that the returned AABB is used safely within its
-         * intended context.
-         * @param nodeIndex The index of the node to retrieve the AABB from. This must be a valid index into the _nodes vector.
-         * @returns The AABB associated with the specified node index. */
+        /** @brief Returns the AABB of a node. For a leaf, this is the fat AABB, which is larger than the AABB of the
+         * object.
+         * @param nodeIndex The index of the node. It must be in use.
+         * @returns The AABB that the tree stores for this node. */
         [[nodiscard]] VE_INLINE const AABB &GetFatAABB(u32 nodeIndex) const {
             VASSERT(nodeIndex < _nodes.size(), "Invalid node index.");
 
             return _nodes[static_cast<size_t>(nodeIndex)].AABB;
         }
 
-        /** @brief Returns the AABB of the root node, which encompasses all objects in the tree. This is useful for quickly determining the overall
-         * bounds of the scene or for broad-phase culling before performing more detailed collision checks. If the tree is empty, this will assert
-         * since there is no valid root node. */
+        /** @brief Returns the AABB of the root, which encloses all objects in the tree. The tree must not be empty. */
         [[nodiscard]] VE_INLINE const AABB &GetRootNodeAABB() const {
             VASSERT(_rootNodeIndex != AABB_TREE_NULL_NODE, "Tree is empty.");
 
@@ -248,88 +204,62 @@ export namespace Vulkyrie {
             return _nodes[idx].DataPtr;
         }
 
-        /** @brief Queries the tree for all leaf nodes whose AABBs overlap with the specified query AABB. The results are returned as a vector of
-         * node indices, which can be used to retrieve the associated data for each overlapping node. This is useful for broad-phase collision
-         * detection, where you want to quickly find potential collisions before performing more detailed checks.
-         * @param queryAABB The AABB to query against. All leaf nodes whose AABBs overlap with this AABB will be included in the results.
-         * @param outResults A vector that will be populated with the indices of the overlapping leaf nodes. The caller is responsible for clearing
-         * this vector before calling the function if they want to avoid appending to existing results. */
+        /** @brief Finds all objects whose fat AABBs overlap an AABB.
+         * @param queryAABB The AABB to test the objects against.
+         * @param outResults Receives the indices of the overlapping leaves. They are added to what the vector already
+         * holds, so clear it first if it shouldn't keep that. */
         void QueryOverlaps(const AABB &queryAABB, std::vector<u32> &outResults);
 
-        /** @brief Queries the tree for all pairs of leaf nodes that overlap with each other among the specified node indices. This is useful for
-         * finding potential collisions between objects in the tree without needing to specify a separate query AABB, as it will check for overlaps
-         * between all pairs of nodes in the input vector. The results are returned as a vector of pairs of node indices, where each pair represents
-         * two overlapping nodes. To avoid duplicate pairs (e.g., both (A, B) and (B, A)), the function can enforce a consistent ordering of the
-         * indices in the pairs.
-         * @param nodeIndices A vector of node indices to check for overlaps. Each index must be a valid index into the _nodes vector and should
-         * correspond to a leaf node.
-         * @param outOverlappingPairs A vector that will be populated with pairs of indices representing overlapping nodes. The caller is
-         * responsible for clearing this vector before calling the function if they want to avoid appending to existing results. */
+        /** @brief Finds every pair of overlapping objects in which at least one object is in the given list. The
+         * smaller index always comes first in a pair. A pair appears twice if both of its objects are in the list.
+         * @param nodeIndices The indices of the leaves to test against the whole tree.
+         * @param outOverlappingPairs Receives the pairs of leaf indices. They are added to what the vector already
+         * holds, so clear it first if it shouldn't keep that. */
         void QueryOverlappingPairs(const std::vector<u32> &nodeIndices, std::vector<Pair<u32, u32>> &outOverlappingPairs);
 
     private:
-        /** @brief The vector of nodes in the dynamic AABB tree. Each node represents either a leaf (which corresponds to an actual object in the
-         * world) or an internal node (which is used for spatial partitioning and does not correspond to a real object). The tree is stored as a
-         * contiguous array of nodes, where the parent-child relationships are maintained through indices. The root node is at index _rootNodeIndex,
-         * and each node's Children[0] and Children[1] point to its left and right children in the vector. Leaf nodes have their Children[0] and
-         * Children[1] set to AABB_TREE_NULL_NODE. */
+        /** @brief All nodes of the tree and all free nodes. Nodes refer to each other by their index in this vector,
+         * because its memory moves when it grows. */
         std::vector<AABBTreeNode> _nodes;
 
-        // WARN: This is not thread-safe. If you need to perform queries from multiple threads,
-        // you should use a separate instance of this vector for each thread.
+        // WARN: The queries share this vector, so two threads must not query the same tree at the same time. Queries
+        // from several threads would need one vector per thread.
         std::vector<u32> _queryNodesToVisit;
 
-        /** @brief The index of the root node in the _nodes vector. This is used to quickly access the top-level AABB that encompasses all objects
-         * in the tree. If the tree is empty, this will be set to AABB_TREE_NULL_NODE. */
+        /** @brief The index of the root, or AABB_TREE_NULL_NODE if the tree is empty. */
         u32 _rootNodeIndex;
 
-        /** @brief The index of the first free node in the _nodes vector. This is used to efficiently manage the allocation and deallocation of
-         * nodes in the tree. When a new node is needed, it can be taken from the free list starting at this index, and when a node is removed, it
-         * can be added back to the free list. This helps to minimize memory fragmentation and improve performance by reusing existing nodes instead
-         * of constantly resizing the vector. */
+        /** @brief The index of the first node in the list of free nodes, or AABB_TREE_NULL_NODE if there is none.
+         * Adding an object takes nodes from this list, and removing one gives them back, so the vector rarely has to
+         * grow. */
         u32 _firstFreeNodeIndex;
 
-        /** @brief The percentage by which to inflate the AABBs of leaf nodes when they are inserted or updated. This creates "fat" AABBs that can
-         * accommodate some movement without needing to be updated immediately, which can improve performance by reducing the frequency of tree
-         * updates at the cost of potentially more false positives during collision queries. For example, an inflation percentage of 0.1 would
-         * inflate the AABB by 10% of its extents in each direction. */
+        /** @brief How much larger the fat AABB of a leaf is than the AABB of its object. With 0.1, every side moves
+         * outward by 10% of the box's length along that axis. */
         f32 _inflationPercentage;
 
-        /** @brief Removes a leaf node from the tree. This function is called when an object is removed from the tree, and it will update the tree structure
-         * accordingly to maintain the properties of the tree. The caller is responsible for ensuring that the specified node index corresponds to a valid
-         * leaf node in the tree, and after this function is called, the node will be removed from the tree and should not be used until it is reallocated
-         * and reinserted.
-         * @param leafNodeIndex The index of the leaf node to remove from the tree. This must be a valid index into the _nodes vector and must correspond to
-         * a leaf node. */
+        /** @brief Takes a leaf out of the tree and balances the nodes above it. The leaf keeps its node, so that it can
+         * be inserted again. Its parent goes back to the free list.
+         * @param leafNodeIndex The index of the leaf. */
         void removeLeafNode(u32 leafNodeIndex);
 
-        /** @brief Inserts a leaf node into the tree. This function is called when a new object is added to the tree, and it will find the appropriate
-         * location for the new leaf node based on its AABB and insert it into the tree structure. The function will also perform any necessary balancing of
-         * the tree after insertion to maintain its properties and ensure efficient queries. The caller is responsible for ensuring that the specified node
-         * index corresponds to a valid leaf node in the tree, and after this function is called, the node will be part of the tree and can be used for
-         * queries and updates.
-         * @param leafNodeIndex The index of the leaf node to insert into the tree. This must be a valid index into the _nodes vector and must correspond
-         * to a leaf node. */
+        /** @brief Puts a leaf into the tree, at the place where the volumes of the AABBs above it grow the least, and
+         * balances the nodes above it.
+         * @param leafNodeIndex The index of the leaf. Its AABB and height must be set. */
         void insertLeafNode(u32 leafNodeIndex);
 
-        /** @brief Releases a node back to the free list. This function is called when a node is removed from the tree, and it adds the node back to the
-         * free list so that it can be reused for future insertions.
-         * @param nodeIndex The index of the node to release back to the free list. This must be a valid index into the _nodes vector. */
+        /** @brief Gives a node back to the free list.
+         * @param nodeIndex The index of the node. It must not be part of the tree anymore. */
         void releaseNode(u32 nodeIndex);
 
-        /** @brief Balances the subtree rooted at the specified node index. This function is called after inserting or removing a leaf node to ensure that
-         * the tree remains balanced and efficient for queries. The balancing process may involve performing rotations on the subtree to maintain
-         * the properties of the tree, such as keeping the heights of child nodes within a certain range. The function returns the new index of the
-         * root of the balanced subtree, which may be different from the input node index if rotations were performed. The caller is responsible for
-         * updating any parent nodes accordingly after balancing.
-         * @param nodeIndex The index of the node at the root of the subtree to balance. This should be a valid index into the _nodes vector.
-         * @returns The new index of the root of the balanced subtree after performing any necessary rotations. */
+        /** @brief Rotates a subtree if one of its two sides is more than one level higher than the other one.
+         * @param nodeIndex The index of the subtree's root.
+         * @returns The index of the subtree's root after the balancing. A rotation changes it. */
         u32 balanceSubtree(u32 nodeIndex);
 
-        /** @brief Allocates a new node from the pool of available nodes. This function will check if there are any free nodes in the free list, and if
-         * so, it will return the index of the first free node and update the free list accordingly. If there are no free nodes available, it will
-         * resize the _nodes vector to create more nodes and then return the index of the newly allocated node. The caller is responsible for ensuring
-         * that the returned node index is used to properly initialize the node's data before inserting it into the tree. */
+        /** @brief Takes a node from the free list. If the list is empty, the vector grows first. References to nodes
+         * are invalid after that.
+         * @returns The index of the new node. The caller sets its data. */
         u32 allocateNode();
     };
 

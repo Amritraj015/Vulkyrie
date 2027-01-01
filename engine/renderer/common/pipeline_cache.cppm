@@ -17,26 +17,27 @@ import vulkyrie.rhi.shader_types;
 
 export namespace Vulkyrie {
 
-    /** @brief One pipeline for `PipelineCache::PreCompile` to build. */
+    /** @brief A pipeline that `PipelineCache::PreCompile` should build. */
     struct GraphicsPipelineRequest final {
-        /** @brief The name that debugging tools show. Must stay valid until `PreCompile` returns. */
+        /** @brief The name that debugging tools show. It must stay valid until `PreCompile` returns. */
         std::string_view DebugName;
 
-        /** @brief What to build. */
+        /** @brief The descriptor of the pipeline. */
         GraphicsPipelineDescriptor Descriptor{};
     };
 
-    /** @brief The pipelines created so far, found by what they were built from.
+    /** @brief All pipelines that were created so far. Each one is found by its descriptor.
      *
-     * Building a pipeline can take longer than a frame, so build them all before recording starts. While a frame is being recorded, any
-     * thread may call `Get`, as long as the pipeline exists. At any other time, only one thread may use the cache.
+     * Building a pipeline can take longer than a frame, so build all of them before recording starts. While a frame is
+     * being recorded, any thread may call `Get` for a pipeline that already exists. At any other time, only one thread
+     * may use the cache.
      * @tparam B The graphics API to use. */
     template <RendererBackend B> class PipelineCache {
     public:
-        /** @brief Creates an empty cache. Everything passed in must outlive it.
+        /** @brief Creates an empty cache. All parameters must outlive it.
          * @param context Creates the pipelines.
-         * @param shaderCache Finds the shaders that a description names.
-         * @param deletionQueue Frees the pipelines. */
+         * @param shaderCache Provides the shaders that a descriptor names.
+         * @param deletionQueue Destroys the pipelines once the GPU has finished with them. */
         explicit PipelineCache(B::Context &context, ShaderModuleCache<B> &shaderCache, DeletionQueue<B> &deletionQueue) noexcept
             : mContext(context)
             , mShaderCache(shaderCache)
@@ -45,7 +46,7 @@ export namespace Vulkyrie {
 
         VE_DELETE_MOVE_AND_COPY(PipelineCache);
 
-        /** @brief Hands every pipeline to the deletion queue. */
+        /** @brief Passes every pipeline to the deletion queue. */
         ~PipelineCache() {
             for (auto &[descriptor, pipeline] : mGraphicsPipelines) {
                 mDeletionQueue.Push(pipeline);
@@ -56,10 +57,11 @@ export namespace Vulkyrie {
             }
         }
 
-        /** @brief Returns a graphics pipeline, building it on the first call. A failure isn't stored, so the next call tries again.
-         * @param debugName The name that debugging tools show. Ignored if the pipeline exists.
-         * @param descriptor What to build.
-         * @returns The pipeline, `ShaderNotFound` if a shader isn't loaded, or why the backend couldn't build it. */
+        /** @brief Returns a graphics pipeline, and builds it if it doesn't exist yet. A failure isn't stored, so the
+         * next call tries again.
+         * @param debugName The name that debugging tools show. It is ignored if the pipeline already exists.
+         * @param descriptor The descriptor of the pipeline.
+         * @returns The pipeline, `ShaderNotFound` if a shader isn't loaded, or the backend's error. */
         [[nodiscard]] VE_INLINE std::expected<typename B::Pipeline, StatusCode> Get(std::string_view debugName, const GraphicsPipelineDescriptor &descriptor) {
             if (auto it = mGraphicsPipelines.find(descriptor); mGraphicsPipelines.end() != it) {
                 return it->second;
@@ -82,10 +84,11 @@ export namespace Vulkyrie {
             return pipeline;
         }
 
-        /** @brief Returns a compute pipeline, building it on the first call. A failure isn't stored, so the next call tries again.
-         * @param debugName The name that debugging tools show. Ignored if the pipeline exists.
-         * @param descriptor What to build.
-         * @returns The pipeline, `ShaderNotFound` if the shader isn't loaded, or why the backend couldn't build it. */
+        /** @brief Returns a compute pipeline, and builds it if it doesn't exist yet. A failure isn't stored, so the
+         * next call tries again.
+         * @param debugName The name that debugging tools show. It is ignored if the pipeline already exists.
+         * @param descriptor The descriptor of the pipeline.
+         * @returns The pipeline, `ShaderNotFound` if the shader isn't loaded, or the backend's error. */
         [[nodiscard]] VE_INLINE std::expected<typename B::Pipeline, StatusCode> Get(std::string_view debugName, const ComputePipelineDescriptor &descriptor) {
             if (auto it = mComputePipelines.find(descriptor); mComputePipelines.end() != it) {
                 return it->second;
@@ -108,8 +111,8 @@ export namespace Vulkyrie {
             return pipeline;
         }
 
-        /** @brief Builds many graphics pipelines at once, on every worker, and returns when all are done. Skips those that exist. One that
-         * fails is logged and doesn't stop the others.
+        /** @brief Builds several graphics pipelines in parallel on all workers, and returns when all of them are done.
+         * Pipelines that already exist are skipped. If one fails, this logs the error and continues with the others.
          * @param requests The pipelines to build.
          * @returns `Successful` if every pipeline now exists. Otherwise, the status code of one that failed. */
         [[nodiscard]] StatusCode PreCompile(std::span<const GraphicsPipelineRequest> requests) {
@@ -146,7 +149,7 @@ export namespace Vulkyrie {
                 builds.push_back(Build{ .Request = &request, .Modules = *modules, .Pipeline = {} });
             }
 
-            // Only the backend's call may run here. Neither cache takes a lock.
+            // Only the call into the backend may run here, because neither of the two caches has a lock.
             ParallelFor(static_cast<u32>(builds.size()), 1, [this, &builds](u32 index) {
                 Build &build = builds[index];
                 build.Pipeline = mContext.CreateGraphicsPipeline(build.Request->DebugName, build.Request->Descriptor, build.Modules.Used());
@@ -158,7 +161,7 @@ export namespace Vulkyrie {
                     continue;
                 }
 
-                // Two requests with the same description build two pipelines. Only the first is kept.
+                // If two requests have the same descriptor, two pipelines are built, but only the first one is kept.
                 if (!mGraphicsPipelines.emplace(build.Request->Descriptor, *build.Pipeline).second) {
                     mDeletionQueue.Push(*build.Pipeline);
                 }
@@ -167,13 +170,15 @@ export namespace Vulkyrie {
             return status;
         }
 
-        /** @brief Tells the cache whether a frame is being recorded. Until it ends, building a pipeline stops a Debug build.
-         * @param recording True just before recording starts, false once every thread has finished it. */
+        /** @brief Tells the cache whether a frame is being recorded. During that time, building a pipeline triggers an
+         * assert in Debug builds.
+         * @param recording Pass true just before recording starts, and false once every thread has finished recording.
+         */
         VE_INLINE void SetRecording(bool recording) noexcept {
             mRecording = recording;
         }
 
-        /** @brief Returns the number of pipelines, graphics and compute together. */
+        /** @brief Returns the number of graphics and compute pipelines. */
         [[nodiscard]] VE_INLINE usize Size() const noexcept {
             return mGraphicsPipelines.size() + mComputePipelines.size();
         }
@@ -181,13 +186,13 @@ export namespace Vulkyrie {
     private:
         /** @brief The shader modules of one graphics pipeline. */
         struct GraphicsModules final {
-            /** @brief One for each shader that a description can name. */
+            /** @brief The modules, with room for every shader that a descriptor can name. */
             std::array<typename B::ShaderModule, 6> Modules{};
 
-            /** @brief How many of them the description uses. They come first. */
+            /** @brief How many modules the descriptor uses. They are at the start of the array. */
             usize Count{ 0 };
 
-            /** @brief Returns the modules to pass to the backend. */
+            /** @brief Returns the modules in the form that the backend expects. */
             [[nodiscard]] std::span<const typename B::ShaderModule> Used() const noexcept {
                 return std::span{ Modules }.first(Count);
             }
@@ -196,26 +201,27 @@ export namespace Vulkyrie {
         /** @brief Creates the pipelines. */
         typename B::Context &mContext;
 
-        /** @brief Finds the shaders that a description names. */
+        /** @brief Provides the shaders that a descriptor names. */
         ShaderModuleCache<B> &mShaderCache;
 
-        /** @brief Frees the pipelines. */
+        /** @brief Destroys the pipelines. */
         DeletionQueue<B> &mDeletionQueue;
 
-        /** @brief The key is the whole description, so two with the same hash still get a pipeline each. */
+        /** @brief The graphics pipelines. The key is the whole descriptor, so two descriptors with the same hash still
+         * get separate pipelines. */
         std::unordered_map<GraphicsPipelineDescriptor, typename B::Pipeline, PipelineDescriptorHasher> mGraphicsPipelines;
 
-        /** @brief The compute pipelines, stored the same way. */
+        /** @brief The compute pipelines, which are stored in the same way. */
         std::unordered_map<ComputePipelineDescriptor, typename B::Pipeline, PipelineDescriptorHasher> mComputePipelines;
 
-        /** @brief What `SetRecording` was last given. */
+        /** @brief The value that was last passed to `SetRecording`. */
         bool mRecording{ false };
 
-        /** @brief Finds the module of every shader that a description names.
-         * @param descriptor The description.
-         * @returns The modules, or why one of them couldn't be created. */
+        /** @brief Finds the module of every shader that a descriptor names.
+         * @param descriptor The descriptor of the pipeline.
+         * @returns The modules, or the reason why one of them couldn't be created. */
         [[nodiscard]] std::expected<GraphicsModules, StatusCode> findModules(const GraphicsPipelineDescriptor &descriptor) {
-            // The backend tells the modules apart by this order alone.
+            // The backend only tells the modules apart by this order.
             const std::array keys{
                 &descriptor.TaskShader,
                 &descriptor.MeshShader,

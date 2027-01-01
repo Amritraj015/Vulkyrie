@@ -18,10 +18,10 @@ export namespace Vulkyrie {
 
     enum class LoggerType { Console, File };
 
-    /** @brief Strips the directory from a path, leaving just the file name.
+    /** @brief Removes the directory from a path, so that only the file name is left.
      *
-     * `consteval` so the scan happens entirely at compile time: `__FILE__` expands to whatever path the build
-     * system handed the compiler, which for this project is absolute, and no log call should pay to walk it. */
+     * It is `consteval`, so the search always happens at compile time. `__FILE__` is an absolute path in this project,
+     * and no log call should spend time on searching it. */
     [[nodiscard]] consteval std::string_view FileNameFromPath(std::string_view path) {
         const std::size_t separator = path.find_last_of("/\\");
 

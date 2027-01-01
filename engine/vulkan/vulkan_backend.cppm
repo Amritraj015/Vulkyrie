@@ -10,7 +10,8 @@ import vulkyrie.core.types;
 
 namespace Vulkyrie {
 
-    /** @brief Tells the renderer's templates which types to use for Vulkan, and what Vulkan can do. `RendererBackend` explains each. */
+    /** @brief Tells the renderer's templates which types to use for Vulkan, and what the Vulkan backend supports.
+     * `RendererBackend` explains each member. */
     struct VulkanBackend final {
         // Objects that do the work.
         using Context = VulkanContext;
@@ -29,7 +30,7 @@ namespace Vulkyrie {
         using Pipeline = VulkanPipeline;
         using ShaderModule = VulkanShaderModule;
 
-        // One semaphore for `Submit` to wait on or signal.
+        // One semaphore that `Submit` waits on or signals.
         using SemaphoreSubmit = VulkanSemaphoreSubmit;
 
         static constexpr StaticString kName = "Vulkan";

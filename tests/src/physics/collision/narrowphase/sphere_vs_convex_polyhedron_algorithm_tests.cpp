@@ -118,7 +118,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere deeply interpenetrating bo
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Sphere centre at (0,0.5,0): only 0.5 above top face, deep penetration triggers SAT.
+    // The center of the sphere is inside the box, so the penetration is deep and the algorithm uses SAT.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), sphere, box,
                              MakeTransform({0.0f, 0.5f, 0.0f}),
                              MakeTransform({0.0f, 0.0f, 0.0f}),
@@ -136,7 +136,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - sphere centre near box centre", "
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Sphere offset slightly from the box centre to avoid the degenerate exactly-coincident case.
+    // The sphere isn't exactly at the center of the box. GJK can't compute a direction if both origins are equal.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), sphere, box,
                              MakeTransform({0.0f, 0.3f, 0.0f}),
                              MakeTransform({0.0f, 0.0f, 0.0f}),
@@ -282,7 +282,7 @@ TEST_CASE("SphereVsConvexPolyhedronAlgorithm - tiny sphere inside large box", "[
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Sphere offset from box centre to avoid degenerate GJK simplex when both shapes share the exact same origin.
+    // The sphere isn't exactly at the center of the box. GJK can't compute a direction if both origins are equal.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), sphere, box,
                              MakeTransform({0.0f, 5.0f, 0.0f}),
                              MakeTransform({0.0f, 0.0f, 0.0f}),

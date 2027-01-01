@@ -6,11 +6,11 @@ import vulkyrie.rhi.barrier_types;
 
 export namespace Vulkyrie {
 
-    /** @brief The execution-order interval over which a transient resource is live, as positions in the order its
-     * producer walks. Two resources whose intervals are disjoint can share one underlying allocation.
+    /** @brief The time during which a transient resource is in use, as the positions of its first and last pass in the
+     * execution order. Two resources whose lifetimes don't overlap can share one allocation.
      *
-     * Shared between the frame graph, which derives the interval while compiling, and `TransientPool`, which uses
-     * it to decide whether an existing resource can be handed out again within the same frame. */
+     * The frame graph calculates it during compilation. `TransientPool` uses it to decide whether an existing resource
+     * can be used again in the same frame. */
     struct ResourceLifetime final {
         u32 FirstUse{ 0 };
         u32 LastUse{ 0 };
@@ -19,7 +19,7 @@ export namespace Vulkyrie {
             return LastUse >= FirstUse;
         }
 
-        /** @brief Whether this interval and `other` never overlap, so one resource can back both. */
+        /** @brief Returns whether the two lifetimes don't overlap, so that one resource can be used for both. */
         [[nodiscard]] constexpr bool DisjointFrom(ResourceLifetime other) const noexcept {
             return FirstUse > other.LastUse || LastUse < other.FirstUse;
         }
@@ -29,15 +29,17 @@ export namespace Vulkyrie {
 
     static_assert(std::is_trivially_copyable_v<ResourceLifetime>, "ResourceLifetime must be trivially copyable so it can be passed in registers.");
 
-    static_assert(ResourceLifetime{} == ResourceLifetime{}); // Needed because GCC 16 crashes without it.
+    // GCC 16 crashes without this line.
+    static_assert(ResourceLifetime{} == ResourceLifetime{});
 
-    /** @brief What the frame graph asks of `TransientPool` when it acquires a resource: when it's used, and how it's left. */
+    /** @brief What the frame graph tells `TransientPool` when it acquires a resource. */
     struct TransientRequest final {
-        /** @brief When the resource is used, which decides who can share it. */
+        /** @brief When the resource is in use. Two requests can only share a resource if their lifetimes don't overlap.
+         */
         ResourceLifetime Lifetime{};
 
-        /** @brief What its last pass in this frame does with it, which its next user waits for. Empty if no pass declares a
-         * usage. */
+        /** @brief How the last pass of this frame uses the resource. The next user must wait for it. It is empty if no
+         * pass declares a usage. */
         ResourceUsage FinalUsage{};
     };
 

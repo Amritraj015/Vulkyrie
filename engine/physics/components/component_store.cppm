@@ -13,10 +13,15 @@ import vulkyrie.core.types;
 
 namespace Vulkyrie {
 
-    /** @brief Base class for component stores that manage components associated with entities. The ComponentStore class provides common functionality for
-     * managing the active status of components, as well as efficient storage and lookup of components based on their associated entities. Derived classes are
-     * expected to implement the specific storage and management of their respective component types, while leveraging the common functionality provided by this
-     * base class to maintain a consistent and efficient approach to component management across different types of components in the ECS architecture. */
+    /** @brief The base class of all component stores. It keeps track of which entity has which component, and of which
+     * components are enabled.
+     *
+     * A store keeps its components in arrays without gaps. The enabled components come first, so that a loop over them
+     * doesn't have to skip the disabled ones. Adding, removing, enabling and disabling a component swaps it with
+     * another one to keep this order. An index is therefore only valid until the next of these calls.
+     *
+     * A derived class holds the arrays with the data. Its swapComponents() and removeLastComponentAndEntity() must
+     * treat all of its arrays in the same way. */
     class ComponentStore {
     protected:
         /** @brief Constructs an instance of ComponentStore. Initializes the active component count to zero. */
@@ -30,47 +35,36 @@ namespace Vulkyrie {
         /** @brief Initial reservation count for component storage vectors. */
         static constexpr u16 INITIAL_COMPONENT_RESERVATION_COUNT = 128;
 
-        /** @brief A parallel vector to _components that stores the corresponding entities for each component. The index of an entity in this
-         * vector corresponds to the index of its associated component in the component store vector. This allows for efficient lookup and management
-         * of components based on their associated entities while maintaining the dense packing of active components in memory. */
+        /** @brief The entity of each component, at the same index as the component. */
         std::vector<Entity> _entities;
 
         /** @brief Total count of active entities. */
         size_t _activeCount;
 
-        /** @brief A hash map that maps each entity to the index of its associated component in the component store vector. This allows for efficient
-         * lookup of components based on their associated entities, enabling quick access and management of components without needing to search through the
-         * entire component vector. The map is updated whenever components are added, removed, activated, or deactivated to ensure that it always reflects
-         * the current state of the component storage. */
+        /** @brief The index of each entity's component. */
         std::unordered_map<Entity, size_t> _entityToComponentIndex;
 
-        /** @brief Swaps the components at the specified indices in the component vector. This is used to maintain the dense packing of active components in
-         * memory when an entity becomes inactive or when components are removed. The method also updates the corresponding entries in the _entities vector
-         * and the _entityToComponentIndex map to ensure that they remain consistent with the new positions of the components after the swap.
-         * @param indexA The index of the first component to be swapped. Must be a valid index within the component vector.
-         * @param indexB The index of the second component to be swapped. Must be a valid index within the component vector.
+        /** @brief Swaps two components in all arrays, and updates _entities and _entityToComponentIndex.
+         * @param indexA The index of the first component.
+         * @param indexB The index of the second component.
          */
         virtual void swapComponents(size_t indexA, size_t indexB) = 0;
 
-        /** @brief Removes the last component from the component and entity vector. This is called after a component has been swapped to the end of the
-         * vector for removal. The method pops the last component off the vector and also removes the corresponding entity from the
-         * _entities vector. It is important that this method is called after any necessary swaps have been made to ensure that the correct component is
-         * removed and that the dense packing of active components is maintained.
+        /** @brief Removes the last component from all arrays, and its entity from _entities. RemoveComponent() swaps
+         * the component to remove to the end before it calls this.
          */
         virtual void removeLastComponentAndEntity() = 0;
 
     public:
-        /** @brief Sets the active status of the component associated with the specified entity. If the entity is being activated, its component is swapped
-         * into the active zone at the front of the vector. If the entity is being deactivated, its component is swapped out of the active zone to maintain
-         * dense packing of active components. The method updates the _activeCount accordingly to reflect the new count of active components.
-         * @param entity The entity whose component's active status is to be set. The entity must have a component associated with it.
-         * @param active True to activate the entity's component, false to deactivate it.
+        /** @brief Enables or disables the component of an entity by moving it into the enabled or the disabled part of
+         * the store.
+         * @param entity The entity. It must have a component.
+         * @param active True to enable the component, false to disable it.
          */
         void SetActiveStatus(Entity entity, bool active);
 
-        /** @brief Removes the component associated with the specified entity. If the entity's component is active, it is first swapped with the
-         * last active component to maintain the dense packing of active components. The component is then swapped to the end of the vector and popped off.
-         * @param entity The entity whose component is to be removed. The entity must have a component.
+        /** @brief Removes the component of an entity. Other components change their index, because they fill the gap.
+         * @param entity The entity. It must have a component.
          */
         void RemoveComponent(Entity entity);
 
@@ -126,20 +120,19 @@ namespace Vulkyrie {
             return { _entities.data(), _entities.size() };
         }
 
-        /** @brief Retrieves the entity associated with the component at the specified index in the component vector. The index must be a valid index within
-         * the component vector.
-         * @param index The index of the component whose associated entity is to be retrieved. Must be a valid index within the component vector.
-         * @returns The entity associated with the component at the specified index in the component vector. */
+        /** @brief Returns the entity that the component at an index belongs to.
+         * @param index The index of the component.
+         * @returns The entity of the component. */
         [[nodiscard]] VE_INLINE Entity GetEntityAtIndex(size_t index) const {
             VASSERT(index < _entities.size(), "Index out of bounds.");
 
             return _entities[index];
         }
 
-        /** @brief Retrieves the index of the component in the component vector associated with the specified entity. The entity must have a component
-         * associated with it.
-         * @param entity The entity whose component index is to be retrieved. The entity must have a component associated with it.
-         * @returns The index of the component associated with the specified entity in the component vector.
+        /** @brief Returns the index of an entity's component. It is valid until a component is added, removed, enabled
+         * or disabled.
+         * @param entity The entity. It must have a component.
+         * @returns The index of the component.
          */
         [[nodiscard]] VE_INLINE size_t GetEntityIndex(Entity entity) const {
             VASSERT(HasComponent(entity), "Entity does not have a component.");

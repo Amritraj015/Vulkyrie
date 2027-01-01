@@ -13,7 +13,7 @@ add_executable(benchmarks ${VULKYRIE_BENCHMARK_SOURCES})
 # ---------------------------
 target_compile_features(benchmarks PRIVATE cxx_std_26)
 
-# The libraries the benchmarks import, not Vulkyrie::Engine, which brings in every library there is.
+# Link only the libraries that the benchmarks import. Vulkyrie::Engine would add all the others too.
 target_link_libraries(benchmarks PRIVATE
     Catch2::Catch2WithMain
     Vulkyrie::Core
@@ -25,7 +25,7 @@ target_link_libraries(benchmarks PRIVATE
     Vulkyrie::Vulkan
     Vulkyrie::Physics
     vulkyrie_test_support
-    # For the Vulkan headers that src/vulkan/ includes.
+    # src/vulkan/ includes the Vulkan headers.
     vulkyrie_vulkan_sdk
 )
 
@@ -46,7 +46,7 @@ target_sources(benchmarks
 # ---------------------------
 vulkyrie_copy_shaders(benchmarks)
 
-# Lets the benchmarks that load shaders find them, whatever folder they are started from.
+# The benchmarks that load shaders use this path, so they can be started from any folder.
 set_source_files_properties(src/vulkan/renderer_benchmarks.cpp PROPERTIES
     COMPILE_DEFINITIONS "VULKYRIE_BENCHMARKS_DIRECTORY=\"$<TARGET_FILE_DIR:benchmarks>\""
 )
@@ -54,6 +54,5 @@ set_source_files_properties(src/vulkan/renderer_benchmarks.cpp PROPERTIES
 # ---------------------------
 # CTest Integration
 # ---------------------------
-# Deliberately none: benchmarks are a measuring tool, not a pass/fail gate, and registering them
-# with CTest would put multi-second timing runs on the path of every `ctest` invocation. Run the
-# binary directly - see benchmarks/README.md.
+# The benchmarks aren't registered with CTest. They measure times and can't pass or fail, and every run of `ctest`
+# would take much longer. Run the program directly, as benchmarks/README.md describes.

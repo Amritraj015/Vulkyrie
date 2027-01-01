@@ -12,17 +12,15 @@ import vulkyrie.core.types.static_string;
 
 export namespace Vulkyrie {
 
-    /** @brief Identifies the resource that a planned barrier is for. It's the frame graph's own number for the resource. A backend
-     * never sees it: `EmitBarriers` gets the real image or buffer, in an `ImageBarrier` or a `BufferBarrier`. */
+    /** @brief The frame graph's own index for the resource that a planned barrier is for. A backend never sees it,
+     * because `EmitBarriers` receives the real image or buffer in an `ImageBarrier` or a `BufferBarrier`. */
     using BarrierResourceID = Handle<struct BarrierResourceTag>;
 
-    /** @brief Pipeline stages an access can happen in.
+    /** @brief The pipeline stages in which a resource can be accessed.
      *
-     * Engine-side and backend-agnostic: these are the stages the engine models, not a mirror of any one API's bits.
-     * A backend maps them to its own - Vulkan to `VkPipelineStageFlags2`, which is 64 bits wide and sparsely
-     * populated, so a dense engine enum both compresses better and survives that API's next expansion. The
-     * underlying type is an implementation detail; widening it if the engine ever outgrows 32 stages changes no
-     * call site. */
+     * These are the engine's own stages and not a copy of the flags of one API. Each backend maps them to its own
+     * flags. Vulkan, for example, maps them to `VkPipelineStageFlags2`, which has 64 bits. If the engine ever needs
+     * more than 32 stages, the underlying type can be widened without changing any code that uses it. */
     enum class PipelineStage : u32 {
         None = 0,
         DrawIndirect = BIT(0),
@@ -65,8 +63,8 @@ export namespace Vulkyrie {
         return 0 != (static_cast<u32>(a) & static_cast<u32>(b));
     }
 
-    /** @brief How memory is touched in those stages. Separate from `PipelineStage` for the same reason the two are
-     * separate in every explicit API: the stage says when, the access says what kind of hazard it can form. */
+    /** @brief How memory is accessed in those stages. This is separate from `PipelineStage`, as in every explicit
+     * graphics API. The stage says when the access happens, and the access says which kind of hazard it can cause. */
     enum class AccessFlags : u32 {
         None = 0,
         IndirectCommandRead = BIT(0),
@@ -107,22 +105,26 @@ export namespace Vulkyrie {
         return 0 != (static_cast<u32>(a) & static_cast<u32>(b));
     }
 
-    /** @brief Every access that writes. A new flag that writes must be added here, or `IsWriteAccess` misses it. */
+    /** @brief Every access that writes. Add each new flag that writes here, because otherwise `IsWriteAccess` doesn't
+     * recognize it. */
     inline constexpr AccessFlags kWriteAccessFlags = AccessFlags::ShaderStorageWrite | AccessFlags::ColorAttachmentWrite |
                                                      AccessFlags::DepthStencilAttachmentWrite | AccessFlags::TransferWrite | AccessFlags::HostWrite |
                                                      AccessFlags::AccelerationStructureWrite | AccessFlags::MemoryWrite;
 
-    /** @brief Tells whether any of the accesses writes. The next access must wait for a write, even if it does exactly the same.
+    /** @brief Returns whether any of the accesses writes. The next access must wait for a write, even if it accesses
+     * the resource in exactly the same way.
      * @param access The accesses to check.
      * @returns True if at least one of them writes. */
     [[nodiscard]] VE_INLINE constexpr bool IsWriteAccess(AccessFlags access) noexcept {
         return HasFlag(access, kWriteAccessFlags);
     }
 
-    /** @brief The layout an image must be in for an access. Not a flag set - an image is in exactly one layout.
+    /** @brief The layout that an image must be in for an access. An image is always in exactly one layout, so these
+     * aren't flags.
      *
-     * `Undefined` doubles as "no layout requirement", which is what a buffer access and an unspecified usage both
-     * carry, and as the layout a discard transitions from. */
+     * `Undefined` has two meanings. In a usage, it says that no layout is required, which is the case for buffers and
+     * for a usage that wasn't specified. As the old layout of a transition, it says that the contents of the image may
+     * be discarded. */
     enum class ImageLayout : u8 {
         Undefined = 0,
         General,
@@ -135,22 +137,23 @@ export namespace Vulkyrie {
         Present,
     };
 
-    /** @brief How a pass touches a resource, in terms a backend can turn into a barrier. */
+    /** @brief How a pass accesses a resource. A backend can turn this into a barrier. */
     struct ResourceUsage {
     public:
-        /** @brief The stages that touch the resource. */
+        /** @brief The stages that access the resource. */
         PipelineStage Stages{ PipelineStage::None };
 
-        /** @brief The kinds of access those stages make. */
+        /** @brief The kinds of access that those stages perform. */
         AccessFlags Access{ AccessFlags::None };
 
-        /** @brief The layout an image must be in; `Undefined` for buffers and for an unspecified usage. */
+        /** @brief The layout that an image must be in. It is `Undefined` for buffers and for a usage that wasn't
+         * specified. */
         ImageLayout Layout{ ImageLayout::Undefined };
 
-        /** @brief The queue the access happens on.
+        /** @brief The queue that the access happens on.
          *
-         * Really a property of the pass rather than of one access - a pass runs on exactly one queue - which is why
-         * two accesses in a pass disagreeing about it is a mistake that the graph reports, rather than something to merge. */
+         * Each pass runs on exactly one queue. If two accesses in the same pass name different queues, the graph
+         * reports an error. */
         QueueType Queue{ QueueType::Graphics };
 
         friend constexpr bool operator==(const ResourceUsage &, const ResourceUsage &) = default;
@@ -159,25 +162,27 @@ export namespace Vulkyrie {
     static_assert(sizeof(ResourceUsage) == 12, "ResourceUsage is expected to pack into 12 bytes.");
     static_assert(std::is_trivially_copyable_v<ResourceUsage>, "ResourceUsage must be trivially copyable.");
 
-    // Uses the defaulted `operator==` here, so the module defines it: GCC 16 crashes when a plain file that imports this
-    // module is the first to need it.
+    // The defaulted `operator==` is used here so that this module defines it. GCC 16 crashes if a plain file that
+    // imports this module is the first one to need it.
     static_assert(ResourceUsage{} == ResourceUsage{});
 
-    /** @brief A single transition that the frame graph plans for a resource before a pass runs. Recording turns it into an
-     * `ImageBarrier` or a `BufferBarrier`, and makes one `EmitBarriers` call per pass rather than one per resource. */
+    /** @brief A transition that the frame graph plans for a resource before a pass runs. During recording, it becomes
+     * an `ImageBarrier` or a `BufferBarrier`. All barriers of a pass are then recorded with a single `EmitBarriers`
+     * call. */
     struct ResourceBarrier {
     public:
         BarrierResourceID Entry{};
 
-        /** @brief The usage the resource is currently in. If it takes over another resource's memory, this is instead
-         * every stage and access of the previous owners' last uses, with the layout `Undefined`. */
+        /** @brief The usage that the resource is currently in. If the resource takes over memory from other resources,
+         * this contains all stages and accesses of their last uses, and the layout is `Undefined`. */
         ResourceUsage Before{};
 
-        /** @brief The usage the upcoming pass requires. */
+        /** @brief The usage that the next pass needs. */
         ResourceUsage After{};
     };
 
-    /** @brief One image going from one use to the next. If `Before.Layout` is `Undefined`, its old contents don't matter.
+    /** @brief Moves an image from one usage to the next. If `Before.Layout` is `Undefined`, the old contents of the
+     * image may be discarded.
      * @tparam TImage The backend's image type. */
     template <typename TImage> struct ImageBarrier final {
         TImage Image{};
@@ -185,7 +190,7 @@ export namespace Vulkyrie {
         ResourceUsage After{};
     };
 
-    /** @brief One buffer going from one use to the next. A buffer has no layout, so both stay `Undefined`.
+    /** @brief Moves a buffer from one usage to the next. A buffer has no layout, so both layouts stay `Undefined`.
      * @tparam TBuffer The backend's buffer type. */
     template <typename TBuffer> struct BufferBarrier final {
         TBuffer Buffer{};

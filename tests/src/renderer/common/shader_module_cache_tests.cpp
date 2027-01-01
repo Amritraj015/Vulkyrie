@@ -16,7 +16,7 @@ using namespace Vulkyrie::RendererTests;
 
 namespace {
 
-    /** @brief A cache, and a library with a vertex and a fragment shader. */
+    /** @brief A cache, and a shader library with a vertex and a fragment shader. */
     struct Fixture final {
         Fixture() {
             LoadTestShaders(Library, { { kVertex, "vertexMain" }, { kFragment, "fragmentMain" } });
@@ -57,7 +57,7 @@ TEST_CASE("ShaderModuleCache::Get - creates each module once", "[renderer][shade
 
     CHECK(fixture.Cache->Size() == 2);
 
-    // Each was created from its own shader.
+    // Each module must be created from its own shader.
     REQUIRE(fixture.Context.CreatedShaderModules.size() == 2);
     CHECK(fixture.Context.CreatedShaderModules[0].Id == vertex->Id);
     CHECK(fixture.Context.CreatedShaderModules[0].Name == "vertexMain");
@@ -116,11 +116,11 @@ TEST_CASE("ShaderModuleCache::Clear - frees the modules through the deletion que
     fixture.Cache->Clear();
     CHECK(fixture.Cache->Size() == 0);
 
-    // The GPU may still be using them.
+    // The GPU may still use the modules, so they must not be destroyed yet.
     CHECK(fixture.Context.DestroyedShaderModules.empty());
     CHECK(fixture.Queue.PendingCount() == 2);
 
-    // Not one of those waiting to be freed.
+    // This must be a new module, and not one of those that are waiting to be destroyed.
     const auto vertexAgain = fixture.Cache->Get(fixture.Key("vertexMain"));
     REQUIRE(vertexAgain.has_value());
     CHECK(vertexAgain->Id != vertex->Id);

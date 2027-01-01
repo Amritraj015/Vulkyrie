@@ -14,10 +14,9 @@ import vulkyrie.physics.physics_constants;
 
 export namespace Vulkyrie {
 
-    /** @brief The `ConcaveShape` class serves as the base class for all concave collision shapes, such as triangle meshes and heightfields. Unlike convex
-     * shapes, concave shapes can represent complex geometry with inward-facing surfaces and are not closed under linear interpolation. They are typically used
-     * for static geometry (e.g., terrain, walls) since concave shapes do not support dynamic rigid body simulation directly. This class extends
-     * `CollisionShape` and adds support for non-uniform scaling and configurable raycast test sides for triangle-based queries. */
+    /** @brief The base class of all concave shapes, such as triangle meshes and height fields. A concave shape consists
+     * of triangles, and can be scaled by a different factor on each axis. It is meant for static geometry such as
+     * terrain and walls. */
     class ConcaveShape : public CollisionShape {
     public:
         /** @brief Construct a concave shape with the specified name and scale.
@@ -98,12 +97,13 @@ export namespace Vulkyrie {
          */
         [[nodiscard]] virtual f32 GetVolume() const override;
 
-        /** @brief Compute all triangles of the concave shape that overlap the given local-space AABB. This is the primary mechanism for broadphase and
-         * narrowphase collision queries against concave shapes — only the subset of triangles intersecting the query AABB need to be tested.
-         * @param localAABB The axis-aligned bounding box in the shape's local space used to cull triangles.
-         * @param triangleVertices Output list of triangle vertex positions (3 vertices per triangle, in order).
-         * @param triangleVerticesNormals Output list of per-vertex normals corresponding to each vertex in `triangleVertices`.
-         * @param shapeIds Output list of shape identifiers, one per triangle, used to identify individual sub-shapes or triangle indices.
+        /** @brief Finds all triangles that overlap a box, so that collision detection only has to test these triangles
+         * and not the whole shape.
+         * @param localAABB The box in the shape's local space.
+         * @param triangleVertices Receives three vertex positions for each triangle.
+         * @param triangleVerticesNormals Receives the normal of each vertex in `triangleVertices`.
+         * @param shapeIds Receives one identifier for each triangle, which tells it apart from the other triangles of
+         * the shape.
          */
         virtual void ComputeOverlappingTriangles(const AABB &localAABB,
                                                  std::vector<glm::vec3> &triangleVertices,

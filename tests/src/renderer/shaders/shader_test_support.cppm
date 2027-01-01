@@ -12,10 +12,10 @@ import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.renderer.shaders.shader_library;
 
-// Small valid shader files, so that a test needs no shader compiler.
+// Creates small valid shader files, so that the tests don't need a shader compiler.
 export namespace Vulkyrie::RendererTests {
 
-    // The numbers SPIR-V gives the stages (its "execution models").
+    // The numbers that SPIR-V uses for the stages, which it calls execution models.
     inline constexpr u32 kVertex = 0;
     inline constexpr u32 kTessellationControl = 1;
     inline constexpr u32 kTessellationEvaluation = 2;
@@ -29,14 +29,14 @@ export namespace Vulkyrie::RendererTests {
         std::string_view Name;
     };
 
-    /** @brief Returns the bytes of a small valid SPIR-V file. Its entry points all run one empty function.
-     * @param generator A number in the header that tools use to say who wrote the file. Any value is valid. */
+    /** @brief Returns the bytes of a small valid SPIR-V file. All of its entry points run the same empty function.
+     * @param generator A number in the header that identifies the tool that wrote the file. Any value is valid. */
     [[nodiscard]] std::vector<std::byte> CompiledShader(std::initializer_list<TestEntryPoint> entryPoints, u32 generator = 0) {
         // The header, `OpCapability Shader` and `OpMemoryModel Logical GLSL450`.
         std::vector<u32> words{ 0x07230203, 0x00010600, generator, 5, 0, 0x00020011, 1, 0x0003000E, 0, 1 };
 
         for (const TestEntryPoint &entryPoint : entryPoints) {
-            // The name, ending in at least one zero byte.
+            // The name must end with at least one zero byte.
             std::vector<u32> name(entryPoint.Name.size() / sizeof(u32) + 1);
             std::memcpy(name.data(), entryPoint.Name.data(), entryPoint.Name.size());
 
@@ -46,7 +46,7 @@ export namespace Vulkyrie::RendererTests {
             words.append_range(name);
         }
 
-        // `void` is 1, the function's type is 2, the function is 3 and its only block is 4.
+        // The ids are 1 for `void`, 2 for the type of the function, 3 for the function and 4 for its only block.
         words.append_range(std::array<u32, 14>{ 0x00020013, 1, 0x00030021, 2, 1, 0x00050036, 1, 3, 0, 2, 0x000200F8, 4, 0x000100FD, 0x00010038 });
 
         const std::span<const std::byte> bytes = std::as_bytes(std::span{ words });
@@ -54,7 +54,8 @@ export namespace Vulkyrie::RendererTests {
         return std::vector<std::byte>(bytes.begin(), bytes.end());
     }
 
-    /** @brief Loads one shader file, `test.spv`, with these entry points. `Find("test.<name>")` returns each of them.
+    /** @brief Loads a shader file named `test.spv` with these entry points. `Find("test.<name>")` then returns each of
+     * them.
      * @param library An empty library. */
     void LoadTestShaders(ShaderLibrary &library, std::initializer_list<TestEntryPoint> entryPoints) {
         const Tests::TemporaryDirectory directory;

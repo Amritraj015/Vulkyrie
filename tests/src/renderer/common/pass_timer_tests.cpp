@@ -24,15 +24,16 @@ namespace {
     using Names = std::vector<StaticString>;
     using Commands = std::vector<std::string>;
 
-    /** @brief A pass timer, and what the GPU answers. The profiler is on, and its first frame has started. */
+    /** @brief A pass timer, and the timestamps that the GPU returns. The profiler is on, and its first frame has
+     * started. */
     struct Fixture final {
         Fixture() {
             Profiler::EndFrame();
         }
 
-        /** @brief Records a frame into the current slot, which must be empty.
-         * @param names Its passes.
-         * @param listCount How many lists to split them into, evenly and in order. */
+        /** @brief Records a frame in the current slot, which must be empty.
+         * @param names The names of the passes.
+         * @param listCount How many lists the passes are divided into, in equal parts and in order. */
         void Record(const Names &names, u32 listCount = 1) {
             const u32 passCount = static_cast<u32>(names.size());
             Timer.BeginFrame(passCount, listCount, [&names](u32 index) { return names[index]; });
@@ -48,21 +49,23 @@ namespace {
             }
         }
 
-        /** @brief Makes the GPU finish a slot's frame, begins a new one in it, and ends the profiler's frame.
+        /** @brief Acts as if the GPU had finished the frame of a slot, starts a new frame in the slot, and ends the
+         * frame of the profiler.
          * @param slot The slot.
-         * @param timestamps What the GPU wrote, in milliseconds: when each list started, and after it when each of its passes ended. */
+         * @param timestamps What the GPU wrote, in milliseconds. For each list, this is the start of the list, followed
+         * by the end of each of its passes. */
         void Finish(u32 slot, std::vector<f32> timestamps) {
             Display.TimestampMs = std::move(timestamps);
             Timer.BeginSlot(slot);
             Profiler::EndFrame();
         }
 
-        /** @brief Returns a name's GPU times, oldest first. */
+        /** @brief Returns the GPU times of a name, with the oldest one first. */
         [[nodiscard]] static std::vector<f32> GpuTimesOf(std::string_view name) {
             return toVector(nullptr == FindRow(name) ? TimeHistory{} : GetRow(name).Gpu);
         }
 
-        /** @brief Returns the GPU times of whole frames, oldest first. */
+        /** @brief Returns the GPU times of whole frames, with the oldest one first. */
         [[nodiscard]] static std::vector<f32> GpuFrames() {
             return toVector(Profiler::Frame().Gpu);
         }
@@ -156,7 +159,7 @@ TEST_CASE("PassTimer - the time between two lists belongs to no pass, but to the
     Fixture fixture;
     fixture.Record({ "Shadows", "Opaque", "Bloom" }, 2);
 
-    // 0.5 ms between the first list, which has one pass, and the second.
+    // There are 0.5 ms between the first list, which contains one pass, and the second list. No pass may get that time.
     fixture.Finish(0, { 1.0F, 3.0F, 3.5F, 4.5F, 8.0F });
     REQUIRE(fixture.GpuTimesOf("Shadows") == Times{ 2.0F });
     REQUIRE(fixture.GpuTimesOf("Opaque") == Times{ 1.0F });
@@ -166,7 +169,7 @@ TEST_CASE("PassTimer - the time between two lists belongs to no pass, but to the
 }
 
 TEST_CASE("PassTimer - new passes get their rows in the order they run in", "[renderer][profiler]") {
-    // Names of no other test, because the profiler remembers them.
+    // No other test uses these names. The profiler remembers every name, so the rows would otherwise already exist.
     Fixture fixture;
     fixture.Record({ "PassTimer row 3", "PassTimer row 1", "PassTimer row 2" }, 3);
     fixture.Finish(0, { 0.0F, 1.0F, 1.0F, 2.0F, 2.0F, 3.0F });
@@ -177,7 +180,7 @@ TEST_CASE("PassTimer - new passes get their rows in the order they run in", "[re
 }
 
 TEST_CASE("PassTimer - passes with the same name share a row, which holds their sum", "[renderer][profiler]") {
-    // Equal text at two addresses.
+    // These two texts are equal but have different addresses.
     static constexpr char kFirst[] = "Blur";
     static constexpr char kSecond[] = "Blur";
 
@@ -245,7 +248,7 @@ TEST_CASE("PassTimer - keeps the slots apart, and empties each only after readin
     REQUIRE(fixture.GpuTimesOf("First") == Times{ 1.0F });
     REQUIRE(fixture.GpuTimesOf("Second").empty());
 
-    // Only what was written, because resetting more takes longer.
+    // Only the timestamps that were written are reset, because resetting more takes longer.
     REQUIRE(fixture.Display.TimestampResets == std::vector<u32>{ 2 });
 
     fixture.Finish(1, { 0.0F, 2.0F, 5.0F });
@@ -265,7 +268,7 @@ TEST_CASE("PassTimer - without timestamps, there are only the CPU's times", "[re
     REQUIRE(GetRow("Opaque").Gpu.Count() == 0);
     REQUIRE(GetRow("Opaque").Cpu.Count() == 1);
 
-    // The pool is emptied all the same, or the next frame would write to used entries.
+    // The pool must still be reset. Otherwise, the next frame would write to timestamps that are already used.
     REQUIRE(fixture.Display.TimestampResets == std::vector<u32>{ 2 });
 }
 
@@ -283,10 +286,11 @@ TEST_CASE("PassTimer - measures how long passes took to record", "[renderer][pro
         }
     }
 
-    // In the frame that they were recorded in, not when the GPU has finished.
+    // The CPU times belong to the frame in which the passes were recorded, and not to the one in which the GPU has
+    // finished.
     Profiler::EndFrame();
 
-    // Sleeping may take longer than asked for, but never less. The margin is for rounding.
+    // Sleeping may take longer than requested, but never less. The tolerance is for rounding.
     REQUIRE(GetRow("Slow").Calls == 2);
     REQUIRE(GetRow("Slow").Cpu.Count() == 1);
     REQUIRE(GetRow("Slow").Cpu.Latest() >= 25.0F - 0.01F);
@@ -342,11 +346,11 @@ TEST_CASE("PassTimer - a frame that was recorded before measuring stopped or sta
 
     fixture.Finish(0, { 0.0F, 5.0F, 10.0F });
 
-    // While it's off, the times so far stay. Turning it on forgets them.
+    // While the profiler is off, it keeps its times. Turning it on deletes them.
     REQUIRE(fixture.GpuFrames() == (startsAgain ? Times{} : Times{ 2.0F }));
     REQUIRE(fixture.GpuTimesOf("Opaque") == (startsAgain ? Times{} : Times{ 1.0F }));
 
-    // The pool is emptied before it's used again, and is still large enough.
+    // The pool must be reset before it is used again, and it is still large enough.
     REQUIRE(fixture.Display.TimestampResets == std::vector<u32>{ 3, 3 });
 
     Profiler::SetEnabled(true);
@@ -385,7 +389,7 @@ TEST_CASE("PassTimer - several threads can each measure a list", "[renderer][pro
             }
         }
 
-        // Every index once, in order.
+        // Each index must be written once, and in order.
         Commands expected;
 
         for (u32 i = 0; i < kPassCount + kListCount; ++i) {

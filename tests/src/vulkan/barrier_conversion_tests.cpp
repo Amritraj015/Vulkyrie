@@ -43,7 +43,7 @@ TEST_CASE("ToVkPipelineStages - combines stages and adds none", "[vulkan][barrie
     CHECK(ToVkPipelineStages(PipelineStage::EarlyFragmentTests | PipelineStage::LateFragmentTests) ==
           (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT));
 
-    // The first and the last bit, with a gap between them.
+    // Combine the first and the last bit, with others between them that aren't set.
     CHECK(ToVkPipelineStages(PipelineStage::DrawIndirect | PipelineStage::ComputeShader | PipelineStage::AllCommands) ==
           (VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT));
 }
@@ -76,7 +76,7 @@ TEST_CASE("ToVkAccessFlags - combines accesses and adds none", "[vulkan][barrier
     CHECK(ToVkAccessFlags(AccessFlags::ColorAttachmentRead | AccessFlags::ColorAttachmentWrite) ==
           (VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT));
 
-    // The first and the last bit, with a gap between them.
+    // Combine the first and the last bit, with others between them that aren't set.
     CHECK(ToVkAccessFlags(AccessFlags::IndirectCommandRead | AccessFlags::TransferWrite | AccessFlags::MemoryWrite) ==
           (VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT));
 }
@@ -98,7 +98,8 @@ TEST_CASE("ToVkImageAspect - names exactly what each format has", "[vulkan][barr
         const auto format = static_cast<Format>(i);
         CAPTURE(i);
 
-        // The RHI's own answer, so a depth format added later can't be treated as colour.
+        // This asks the RHI whether it is a depth format. If a depth format is added later, this test therefore fails
+        // as long as the conversion treats it as color.
         VkImageAspectFlags expected = IsDepthFormat(format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
         if (IsStencilFormat(format)) {
             expected |= VK_IMAGE_ASPECT_STENCIL_BIT;

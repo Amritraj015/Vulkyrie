@@ -10,73 +10,63 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie {
 
-    /** @brief The Material class represents the physical properties of a material, including its friction coefficient, restitution coefficient, and density.
-     * The friction coefficient determines how much resistance there is to sliding motion between two surfaces in contact, while the restitution coefficient
-     * determines how much kinetic energy is conserved during a collision. The density is a measure of how much mass is contained in a given volume of the
-     * material. These properties are crucial for accurate physics simulations, as they affect how objects interact with each other and respond to forces. The
-     * Material class provides getter and setter methods for each of these properties, allowing for dynamic adjustments during runtime. */
+    /** @brief The surface of a collider (friction and restitution) and its density, from which the mass is computed. */
     class Material final {
     public:
-        /** @brief Constructs a Material with the specified friction coefficient, restitution coefficient, and density.
-         * @param frictionCoefficient The friction coefficient of the material, which determines how much resistance there is to sliding motion between two
-         * surfaces in contact. Must be a non-negative value.
-         * @param restitutionCoefficient The restitution coefficient of the material, which determines how much kinetic energy is conserved during a
-         * collision. It is a value between 0 and 1, where 0 represents a perfectly inelastic collision and 1 represents a perfectly elastic collision.
-         * @param density The density of the material, which is a measure of how much mass is contained in a given volume of the material. Must be a
-         * positive value. */
+        /** @brief Creates a material.
+         * @param frictionCoefficient The resistance to sliding. It can't be negative.
+         * @param restitutionCoefficient The part of the speed that is left after a bounce, between 0 (no bounce) and 1
+         * (perfectly elastic).
+         * @param density The mass per volume. It must be greater than 0. */
         Material(f32 frictionCoefficient, f32 restitutionCoefficient, f32 density = 1.0f);
 
-        /** @brief Destructor for the Material class. */
+        /** @brief Destroys the material. */
         ~Material() = default;
 
-        /** @brief Gets the square root of the friction coefficient of the material. Storing the square root allows for more efficient calculations during
-         * collision response, as it avoids the need to compute square roots repeatedly when calculating friction forces. */
+        /** @brief Returns the square root of the friction coefficient. The contact solver multiplies the square roots
+         * of two materials to get the friction between them, so storing it saves a square root for each contact.
+         * @returns The square root of the friction coefficient. */
         [[nodiscard]] VE_INLINE f32 GetFrictionCoefficientSquareRoot() const {
             return _frictionCoefficientSquareRoot;
         }
 
-        /** @brief Gets the friction coefficient of the material. The friction coefficient determines how much resistance there is to sliding motion between
-         * two surfaces in contact. The friction coefficient must be a non-negative value, as negative friction does not make physical sense. This property
-         * is crucial for accurate physics simulations, as it affects how objects interact with each other and respond to forces. */
+        /** @brief Returns the friction coefficient, which is the resistance to sliding.
+         * @returns The friction coefficient. */
         [[nodiscard]] VE_INLINE f32 GetFrictionCoefficient() const {
             return _frictionCoefficientSquareRoot * _frictionCoefficientSquareRoot;
         }
 
-        /** @brief Sets the friction coefficient of the material. The friction coefficient determines how much resistance there is to sliding motion between
-         * two surfaces in contact. The friction coefficient must be a non-negative value, as negative friction does not make physical sense. This property
-         * is crucial for accurate physics simulations, as it affects how objects interact with each other and respond to forces. */
+        /** @brief Sets the friction coefficient, which is the resistance to sliding.
+         * @param frictionCoefficient The new value. It can't be negative. */
         VE_INLINE void SetFrictionCoefficient(f32 frictionCoefficient) {
             VASSERT(frictionCoefficient >= 0.0f, "Friction coefficient must be non-negative.");
 
             _frictionCoefficientSquareRoot = std::sqrt(frictionCoefficient);
         }
 
-        /** @brief Gets the restitution coefficient of the material. The restitution coefficient determines how much kinetic energy is conserved during a
-         * collision. It is a value between 0 and 1, where 0 represents a perfectly inelastic collision and 1 represents a perfectly elastic collision. The
-         * restitution coefficient is used to calculate the resulting velocities of colliding bodies based on their masses and initial velocities. */
+        /** @brief Returns the restitution coefficient, which is the part of the speed that is left after a bounce.
+         * @returns The value between 0 (no bounce) and 1 (perfectly elastic). */
         [[nodiscard]] VE_INLINE f32 GetRestitutionCoefficient() const {
             return _restitutionCoefficient;
         }
 
-        /** @brief Sets the restitution coefficient of the material. The restitution coefficient determines how much kinetic energy is conserved during a
-         * collision. It is a value between 0 and 1, where 0 represents a perfectly inelastic collision and 1 represents a perfectly elastic
-         * collision. The restitution coefficient is used to calculate the resulting velocities of colliding bodies based on their masses and
-         * initial velocities. */
+        /** @brief Sets the restitution coefficient, which is the part of the speed that is left after a bounce.
+         * @param restitutionCoefficient The new value between 0 (no bounce) and 1 (perfectly elastic). */
         VE_INLINE void SetRestitutionCoefficient(f32 restitutionCoefficient) {
             VASSERT(restitutionCoefficient >= 0.0f && restitutionCoefficient <= 1.0f, "Restitution coefficient must be in the range [0, 1].");
 
             _restitutionCoefficient = restitutionCoefficient;
         }
 
-        /** @brief Gets the density of the material. The density is a measure of how much mass is contained in a given volume of the material.
-         * A higher density indicates a heavier material, while a lower density indicates a lighter material. */
+        /** @brief Returns the density, which is the mass per volume.
+         * @returns The density. */
         [[nodiscard]] VE_INLINE f32 GetDensity() const {
             return _density;
         }
 
-        /** @brief Sets the density of the material. The density must be a positive value, as it represents the mass per unit volume of the material. A
-         * higher density indicates a heavier material, while a lower density indicates a lighter material. This property is crucial for accurate physics
-         * simulations, as it affects how objects interact with each other and respond to forces. */
+        /** @brief Sets the density, which is the mass per volume. The mass of bodies that already use this material
+         * doesn't change until it is computed again.
+         * @param density The new value. It must be greater than 0. */
         VE_INLINE void SetDensity(f32 density) {
             VASSERT(density > 0.0f, "Density must be a positive value.");
 
@@ -84,17 +74,13 @@ export namespace Vulkyrie {
         }
 
     private:
-        /** @brief The square root of the friction coefficient of the material. Storing the square root allows for more efficient calculations during
-         * collision response, as it avoids the need to compute square roots repeatedly when calculating friction forces. */
+        /** @brief The square root of the friction coefficient, see GetFrictionCoefficientSquareRoot(). */
         f32 _frictionCoefficientSquareRoot;
 
-        /** @brief The restitution coefficient of the material, which determines the elasticity of collisions.
-         * It is a value between 0 and 1, where 0 represents a perfectly inelastic collision and 1 represents a perfectly elastic
-         * collision. The restitution coefficient is used to calculate the resulting velocities of colliding bodies based on their
-         * masses and initial velocities. */
+        /** @brief The part of the speed that is left after a bounce, between 0 and 1. */
         f32 _restitutionCoefficient;
 
-        /** @brief The density of the material. */
+        /** @brief The mass per volume. */
         f32 _density;
     };
 

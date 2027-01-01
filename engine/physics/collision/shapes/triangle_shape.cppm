@@ -20,16 +20,8 @@ import vulkyrie.physics.types.half_edge_mesh;
 
 export namespace Vulkyrie {
 
-    /** @brief Enumeration for specifying which side of a triangle to consider during raycasting. This is used in ray-triangle intersection tests to determine
-     * whether the ray should be tested against the front face, back face, or both faces of the triangle. The options are as follows:
-     * - Front: Only consider the front face of the triangle for raycasting. The front face is typically defined by the winding order of the triangle's vertices
-     * (e.g., counter-clockwise order).
-     * - Back: Only consider the back face of the triangle for raycasting. The back face is typically defined as the opposite of the front face (e.g., clockwise
-     * order).
-     * - FrontAndBack: Consider both the front and back faces of the triangle for raycasting. This means that the ray will be tested against both sides of the
-     * triangle, and an intersection will be reported if the ray intersects either face. This option is useful when you want to detect intersections with the
-     * triangle regardless of which side is hit, such as in cases where the triangle is double-sided or when you want to allow for backface hits in your
-     * raycasting logic. */
+    /** @brief Decides which sides of a triangle a ray can hit. The front side is the one from which the vertices appear
+     * in counter-clockwise order. */
     enum class TriangleRaycastSide : i32 {
         /** @brief Raycast against front triangle. */
         Front,
@@ -41,32 +33,34 @@ export namespace Vulkyrie {
         FrontAndBack
     };
 
-    /** @brief Triangle collision shape used internally by ConcaveMeshShape and HeightFieldShape to represent a single triangle within a concave mesh.
-     * Instances are never created directly by the user — they are constructed by the owning concave shape during collision queries.
+    /** @brief A single triangle of a concave mesh or a height field. Only ConcaveMeshShape and HeightFieldShape create
+     * these shapes, for the triangles that a collision query has to test.
      *
-     * Each triangle stores its three vertex positions, per-vertex smooth normals (for smooth mesh contact resolution), and a reference to the shared
-     * HalfEdgeMesh that provides the topological data (faces, edges, vertices) common to all triangles of the parent mesh.
+     * A triangle stores the positions of its three vertices, a smooth normal for each vertex, and a reference to a
+     * HalfEdgeMesh that all triangles of the mesh share.
      *
-     * TriangleShape implements ConvexPolyhedronShape so that GJK/EPA can operate on it directly. It reports 2 faces (front and back), 3 vertices, and
-     * 6 half-edges. Its collision margin is always 0 and its volume is always 0. */
+     * It is a ConvexPolyhedronShape, so the collision algorithms can use it directly. It has 2 faces (front and back),
+     * 3 vertices and 6 half-edges. Its margin and its volume are always 0. */
     class TriangleShape : public ConvexPolyhedronShape {
     public:
-        /** @brief Constructs a TriangleShape from three vertex positions, per-vertex smooth normals, a shape identifier, and a shared half-edge structure.
-         * @param vertices Array of exactly three vertex positions in local space. Must not form a degenerate (zero-area) triangle.
-         * @param vertexNormals Array of exactly three pre-computed smooth normals, one per vertex, used for smooth mesh contact resolution.
-         * @param shapeID Identifier reserved for temporal coherence in collision detection; currently unused by this engine.
-         * @param halfEdgeStructure Reference to the shared HalfEdgeMesh that provides topological data for this triangle. Stored as a reference — the
-         * caller must ensure the structure outlives this shape.
+        /** @brief Creates a triangle for collision detection.
+         * @param vertices The positions of the three vertices in local space. The triangle must have an area greater
+         * than zero.
+         * @param vertexNormals The smooth normals of the three vertices.
+         * @param shapeID An identifier that could tell the triangles of a mesh apart from one frame to the next. The
+         * engine doesn't use it yet.
+         * @param halfEdgeStructure The faces, edges and vertices that all triangles share. The shape keeps a reference
+         * to it, so it must outlive the shape.
          */
         explicit TriangleShape(const glm::vec3 vertices[3], const glm::vec3 vertexNormals[3], u32 shapeID, HalfEdgeMesh &halfEdgeStructure);
 
-        /** @brief Constructs a raycasting-only TriangleShape from three vertex positions without smooth normals.
-         * The face normal and vertex normals are initialised to zero, so this constructor must only be used for raycasting — calling any method that
-         * requires a valid normal (e.g. GetFaceNormal, computeSmoothLocalContactNormalForTriangle) will trigger an assertion.
-         * @param vertices Array of exactly three vertex positions in local space.
-         * @param shapeID Identifier reserved for temporal coherence in collision detection; currently unused by this engine.
-         * @param halfEdgeStructure Reference to the shared HalfEdgeMesh that provides topological data for this triangle. Stored as a reference — the
-         * caller must ensure the structure outlives this shape.
+        /** @brief Creates a triangle for raycasting only. All of its normals are zero, so calling a method that needs a
+         * normal, such as GetFaceNormal(), triggers an assertion.
+         * @param vertices The positions of the three vertices in local space.
+         * @param shapeID An identifier that could tell the triangles of a mesh apart from one frame to the next. The
+         * engine doesn't use it yet.
+         * @param halfEdgeStructure The faces, edges and vertices that all triangles share. The shape keeps a reference
+         * to it, so it must outlive the shape.
          */
         explicit TriangleShape(const glm::vec3 vertices[3], u32 shapeID, HalfEdgeMesh &halfEdgeStructure);
 
@@ -75,18 +69,26 @@ export namespace Vulkyrie {
         /** @brief Default destructor for TriangleShape. */
         virtual ~TriangleShape() override = default;
 
-        /** @brief Applies smooth triangle mesh contact resolution to a contact between two shapes. Does nothing when neither is a TriangleShape.
-         * Implements the technique from "Game Physics Pearls" (van den Bergen & Gregorius, ch. 5) to eliminate the internal-edge artefact that occurs
-         * when a convex shape slides across adjacent triangles of a concave mesh: the raw triangle edge normal is replaced by the barycentric-interpolated
-         * smooth normal at the contact point, and the contact point on the other shape is re-projected to stay aligned with the new normal.
-         * @param shapeOne First collision shape in the contact pair. Must not be a TriangleShape if shapeTwo is.
-         * @param shapeTwo Second collision shape in the contact pair. Must not be a TriangleShape if shapeOne is.
-         * @param localContactPointShapeOne Local-space contact point on shapeOne. Updated in-place when shapeTwo is the triangle.
-         * @param localContactPointShapeTwo Local-space contact point on shapeTwo. Updated in-place when shapeOne is the triangle.
-         * @param shapeOneToWorld World-space transform of shapeOne.
-         * @param shapeTwoToWorld World-space transform of shapeTwo.
-         * @param penetrationDepth Penetration depth, used to re-project the contact point on the non-triangle shape.
-         * @param outSmoothVertexNormal Input: raw world-space contact normal. Output: smoothed world-space contact normal directed from shape 1 to shape 2.
+        /** @brief Makes the contact between a triangle and another shape smooth. It does nothing if neither of the two
+         * shapes is a triangle.
+         *
+         * Without it, a shape that slides across a mesh bumps into the edges between two triangles, although the
+         * surface is smooth there. To avoid this, the contact normal is replaced by the smooth normal of the mesh at
+         * the contact point, which is interpolated between the normals of the three vertices. The contact point on the
+         * other shape is then moved to match the new normal. The technique is described in "Game Physics Pearls" (van
+         * den Bergen & Gregorius, ch. 5).
+         *
+         * @param shapeOne The first shape of the pair. Only one of the two shapes may be a triangle.
+         * @param shapeTwo The second shape of the pair.
+         * @param localContactPointShapeOne The contact point in the local space of shapeOne. It is changed if shapeTwo
+         * is the triangle.
+         * @param localContactPointShapeTwo The contact point in the local space of shapeTwo. It is changed if shapeOne
+         * is the triangle.
+         * @param shapeOneToWorld The world transform of shapeOne.
+         * @param shapeTwoToWorld The world transform of shapeTwo.
+         * @param penetrationDepth The penetration depth of the contact.
+         * @param outSmoothVertexNormal The contact normal in world space, pointing from shape one to shape two. It is
+         * replaced by the smooth normal.
          */
         VE_INLINE static void ComputeSmoothTriangleMeshContact(const CollisionShape *shapeOne,
                                                                const CollisionShape *shapeTwo,
@@ -164,9 +166,10 @@ export namespace Vulkyrie {
             return _vertices[vertexIndex];
         }
 
-        /** @brief Returns the outward-pointing unit normal of a triangle face. Face 0 is the front face; face 1 is the back face (negated normal).
-         * @param faceIndex Index of the face (0 for front, 1 for back).
-         * @returns The unit normal of the specified face in local space.
+        /** @brief Returns the unit normal of one of the two faces, in local space.
+         * @param faceIndex The index of the face. 0 is the front face and 1 is the back face, whose normal points in
+         * the opposite direction.
+         * @returns The unit vector that points outward from the face.
          */
         [[nodiscard]] VE_INLINE virtual glm::vec3 GetFaceNormal(size_t faceIndex) const override {
             VASSERT(faceIndex < 2, "Face index out of bounds for triangle shape. A triangle shape only has 2 faces (front and back).");
@@ -249,17 +252,14 @@ export namespace Vulkyrie {
             return _halfEdgeStructure.GetHalfEdges();
         }
 
-        /** @brief Returns the local-space support point in the given direction, ignoring the collision margin.
-         * The support point is the vertex with the largest projection onto the direction vector.
-         * @param direction The query direction in local space. Does not need to be normalized.
-         * @returns The vertex position furthest along the given direction.
+        /** @brief Returns the vertex that lies farthest in a direction, without the margin.
+         * @param direction The direction in local space. It doesn't have to be normalized.
+         * @returns The position of this vertex in local space.
          */
         [[nodiscard]] VE_INLINE virtual glm::vec3 GetLocalSupportPointWithoutMargin(const glm::vec3 &direction) const override {
             glm::vec3 dotProducts = glm::vec3(glm::dot(direction, _vertices[0]), glm::dot(direction, _vertices[1]), glm::dot(direction, _vertices[2]));
 
-            // The support point in a given direction is the vertex that has the largest dot product with that direction vector.
-            // This is because the dot product measures how much one vector extends in the direction of another vector,
-            // so the vertex with the largest dot product will be the furthest point in that direction.
+            // The vertex that lies farthest in the direction is the one with the largest dot product.
             if (dotProducts.x > dotProducts.y) {
                 if (dotProducts.x > dotProducts.z) {
                     return _vertices[0];
@@ -280,9 +280,7 @@ export namespace Vulkyrie {
          * @returns false.
          */
         [[nodiscard]] VE_INLINE constexpr virtual bool ContainsPoint([[maybe_unused]] const glm::vec3 &point) const override {
-            // A triangle is a 2D shape in 3D space, so it does not contain any points in its local space.
-            // It only contains points that lie on the plane of the triangle and within the triangle's boundaries,
-            // but since the triangle has no thickness, it cannot contain any points in its local space.
+            // A triangle has no thickness, so it has no inside that could contain a point.
             return false;
         }
 
@@ -304,13 +302,12 @@ export namespace Vulkyrie {
         /** @brief The three vertex positions of the triangle in local space. */
         glm::vec3 _vertices[3];
 
-        /** @brief Per-vertex smooth normals in local space, pre-computed from the parent mesh topology. Used by computeSmoothLocalContactNormalForTriangle
-         * to interpolate a smooth contact normal at edge and vertex contacts, avoiding the internal-edge artefact. Zero-initialised when the triangle is
-         * constructed for raycasting only. */
+        /** @brief The smooth normals of the three vertices in local space, which come from the mesh. Contacts on an
+         * edge or a vertex interpolate them. They are zero if the triangle was created for raycasting only. */
         glm::vec3 _vertexNormals[3];
 
-        /** @brief The unit face normal of the triangle in local space, computed from the cross product of the two edge vectors during construction.
-         * Zero-initialised when the triangle is constructed for raycasting only (the raycasting constructor does not require a valid normal). */
+        /** @brief The unit normal of the front face in local space. It is zero if the triangle was created for
+         * raycasting only. */
         glm::vec3 _normal;
 
         /** @brief Specifies which face(s) are tested during ray intersection queries (front, back, or both). Defaults to Front. */
@@ -320,11 +317,10 @@ export namespace Vulkyrie {
          * triangles of the parent concave mesh, so stored as a reference rather than a copy to avoid redundant allocations. */
         HalfEdgeMesh &_halfEdgeStructure;
 
-        /** @brief Computes the smooth contact normal at the given local contact point using barycentric interpolation of the stored vertex normals.
-         * Returns the flat face normal directly when the contact point lies strictly inside the triangle. If the interpolated result is shorter than
-         * sqrt(MACHINE_EPSILON) (vertex normals cancel), the flat face normal is returned as a fallback to avoid normalising a near-zero vector.
+        /** @brief Computes the smooth normal of the mesh at a contact point. Inside the triangle, this is the normal of
+         * its face. On an edge or a vertex, it is interpolated between the normals of the vertices.
          * @param localContactPoint The contact point in the triangle's local space.
-         * @returns The smooth contact normal in local space (unit length).
+         * @returns The normal in local space. It has a length of 1.
          */
         [[nodiscard]] VE_INLINE glm::vec3 computeSmoothLocalContactNormalForTriangle(const glm::vec3 &localContactPoint) const {
             VASSERT(glm::length2(_normal) > 0.0f, "Normal vector of the triangle shape should not be a zero vector.");
@@ -355,10 +351,9 @@ export namespace Vulkyrie {
             // Interpolate the vertex normals using the barycentric coordinates to get a smooth normal at the contact point.
             const glm::vec3 smoothNormal = u * _vertexNormals[0] + v * _vertexNormals[1] + w * _vertexNormals[2];
 
-            // Guard against a degenerate interpolated normal (e.g. vertex normals cancel). Comparing the squared
-            // length against MACHINE_EPSILON (not MACHINE_EPSILON²) means we reject any vector shorter than
-            // sqrt(MACHINE_EPSILON) ≈ 3.4e-4 — the threshold below which normalization amplifies floating-point
-            // noise enough to produce a meaningless direction. Fall back to the flat triangle normal.
+            // The normals of the vertices can cancel each other out. If the sum is shorter than sqrt(MACHINE_EPSILON) ≈
+            // 3.4e-4, its direction consists mostly of rounding errors, and normalizing it would only amplify them. Use
+            // the normal of the face instead.
             if (glm::length2(smoothNormal) < VE_K_MACHINE_EPSILON) {
                 return _normal;
             }
@@ -366,14 +361,15 @@ export namespace Vulkyrie {
             return glm::normalize(smoothNormal);
         }
 
-        /** @brief Re-computes the smooth world contact normal and the local contact point on the other shape for a triangle mesh contact.
+        /** @brief Computes the smooth contact normal and the matching contact point on the other shape.
          * @param localContactPointTriangle The contact point in this triangle's local space.
-         * @param triangleShapeToWorldTransform The world-space transform of this triangle.
-         * @param worldToOtherShapeTransform The inverse world-space transform of the other shape (world-to-local).
+         * @param triangleShapeToWorldTransform The world transform of this triangle.
+         * @param worldToOtherShapeTransform The transform from world space to the local space of the other shape.
          * @param penetrationDepth The penetration depth of the contact.
-         * @param isTriangleShape1 True if this triangle is shape 1 in the contact pair; false if it is shape 2.
-         * @param outNewLocalContactPointOtherShape Output: the re-projected contact point in the other shape's local space.
-         * @param outSmoothWorldContactTriangleNormal Input/output: world-space contact normal, updated to the smooth value on output.
+         * @param isTriangleShape1 True if this triangle is shape one of the pair, false if it is shape two.
+         * @param outNewLocalContactPointOtherShape Receives the new contact point in the other shape's local space.
+         * @param outSmoothWorldContactTriangleNormal The contact normal in world space, pointing from shape one to
+         * shape two. It is replaced by the smooth normal.
          */
         void computeSmoothMeshContact(glm::vec3 localContactPointTriangle,
                                       const TransformComponent &triangleShapeToWorldTransform,

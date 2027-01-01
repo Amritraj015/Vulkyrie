@@ -18,7 +18,7 @@ option(VULKYRIE_EXPORT_COMPILE_COMMANDS "Export compile_commands.json" ON)
 option(VULKYRIE_UNOPTIMIZED_SHADERS "Compile shaders without optimization, to step through them" OFF)
 option(VE_PROFILING "Build the profiler into the engine" ON)
 
-# As in the presets: everything in Debug, otherwise only errors.
+# The presets use the same values: all messages in Debug, and only errors in the other configurations.
 set(VE_LOG_LEVEL "$<IF:$<CONFIG:Debug>,5,1>" CACHE STRING "Most detailed log messages to build in: 1 errors, 2 warnings, 3 info, 4 debug, 5 trace")
 
 # -------------------------------------
@@ -86,8 +86,8 @@ endif()
 # -------------------------------------
 # Build benchmarks
 # -------------------------------------
-# Off by default: benchmarks only mean anything in a Release build, so paying for them in every
-# Debug configure would be pure friction. The `benchmarks-*` and `all-*` presets turn them on.
+# This option is off by default, because the results of a Debug build say nothing about the speed of the engine.
+# The `benchmarks-*` and `all-*` presets turn it on.
 if(VULKYRIE_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
 endif()

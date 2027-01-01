@@ -20,7 +20,7 @@ import vulkyrie.renderer.common.resource_lifetime;
 
 export namespace Vulkyrie {
 
-    /** @brief The arena block a resource owns: its descriptor followed by the resource object. */
+    /** @brief What a resource stores in the arena: its descriptor, followed by the resource object. */
     template <typename T> struct FrameGraphResourceStorage final {
     public:
         FrameGraphResourceStorage(const typename T::Descriptor &descriptor, T &&resource)
@@ -32,47 +32,47 @@ export namespace Vulkyrie {
         T Resource;
     };
 
-    /** @brief The backing store for one resource: the type-erased resource object and the trampolines that reach
-     * it. Several `ResourceNode` versions can point at a single entry, and the entry's compile-time state -
-     * lifetime, alias placement, whether it's imported - lives beside it in `detail::EntryState`.
+    /** @brief Stores a resource without its type: a pointer to the object, and the functions that work with it. Several
+     * `ResourceNode` versions can refer to the same entry. What `Compile` knows about the resource, such as its
+     * lifetime and its place in the aliasing plan, is in `detail::EntryState`.
      *
-     * Type erasure is by function pointer rather than by virtual dispatch: the storage lives in the frame arena and
-     * the entry holds trampolines for it. Optional hooks are null when the resource type does not implement them.
+     * It uses function pointers instead of virtual functions. The object itself is in the frame arena. The pointer to
+     * an optional function is null if the resource type doesn't have that function.
      *
-     * @tparam B The renderer backend resources are acquired against. */
+     * @tparam B The renderer backend that resources are acquired from. */
     template <RendererBackend B> class ResourceEntry final {
         template <RendererBackend> friend class FrameGraph;
         template <RendererBackend> friend class FrameGraphResources;
 
     public:
-        /** @brief Takes the resource from the transient pool, or binds it to the storage the aliasing plan gave it. */
+        /** @brief Acquires the resource, either from the transient pool or in the memory that the aliasing plan gave
+         * it. */
         using AcquireFn = void (*)(void *storage, const TransientRequest &request, ResourcePlacement placement, const FrameGraphContext<B> &context);
 
-        /** @brief Adds the resource's image or buffer to a pass's barriers. */
+        /** @brief Adds the resource's image or buffer to the barriers of a pass. */
         using AppendBarrierFn = void (*)(void *storage, const ResourceBarrier &barrier, BarrierBatch<B> &batch);
 
-        /** @brief Runs the storage block's destructor; null when it is trivially destructible. */
+        /** @brief Calls the destructor of the stored object. It is null if the object doesn't need one. */
         using DestructStorageFn = void (*)(void *storage);
 
         ResourceEntry() = default;
 
         /** @brief Returns the stored resource object.
          *
-         * Const only, and deliberately so. `Acquire` is a non-const member of the resource type, so a pass body holding
-         * one of these cannot acquire a resource behind the graph's back - the lifetime is the graph's to manage, and
-         * the compiler enforces that rather than a comment asking nicely.
+         * It is deliberately always const. `Acquire` is a non-const function of the resource type, so an execute
+         * function can't call it, and only the graph decides when a resource is acquired.
          *
-         * @tparam T The type the resource was created with. Naming a different type is a programming error; it is
-         * caught by an assertion in Debug and is undefined behavior in Release, which is why callers should come
-         * through a typed `FrameGraphHandle<T>` rather than a raw id. */
+         * @tparam T The type that the resource was created with. Any other type triggers an assert in Debug and is
+         * undefined behavior in Release. Callers should therefore use a `FrameGraphHandle<T>`, which has the right
+         * type, instead of a plain id. */
         template <FrameGraphResourceType<B> T> [[nodiscard]] const T &GetResource() const {
             VASSERT(mResourceTypeID == FrameGraphTypeID<T>(), "Frame graph resource accessed as the wrong resource type.");
 
             return static_cast<const FrameGraphResourceStorage<T> *>(pStorage)->Resource;
         }
 
-        /** @brief Returns the descriptor the resource was created with.
-         * @tparam T The type the resource was created with. */
+        /** @brief Returns the descriptor that the resource was created with.
+         * @tparam T The type that the resource was created with. */
         template <FrameGraphResourceType<B> T> [[nodiscard]] const typename T::Descriptor &GetDescriptor() const {
             VASSERT(mResourceTypeID == FrameGraphTypeID<T>(), "Frame graph resource accessed as the wrong resource type.");
 
@@ -80,8 +80,8 @@ export namespace Vulkyrie {
         }
 
     private:
-        /** @brief Wires an entry to an arena-constructed storage block of a concrete resource type.
-         * @param storage The arena block holding the descriptor and resource object. */
+        /** @brief Creates an entry for an object that was already constructed in the arena.
+         * @param storage The object in the arena, which contains the descriptor and the resource. */
         template <FrameGraphResourceType<B> T> [[nodiscard]] static ResourceEntry create(FrameGraphResourceStorage<T> *storage) {
             using Storage = FrameGraphResourceStorage<T>;
 
@@ -100,7 +100,7 @@ export namespace Vulkyrie {
                 }
             };
 
-            // Null rather than an empty body, so a type without the hook costs no indirect call.
+            // This stays null if the type doesn't have the function, so that no empty function is called.
             if constexpr (HasAppendBarrier<T, B>) {
                 entry.mAppendBarrierFn = [](void *s, const ResourceBarrier &barrier, BarrierBatch<B> &batch) {
                     static_cast<Storage *>(s)->Resource.AppendBarrier(barrier, batch);
@@ -114,19 +114,20 @@ export namespace Vulkyrie {
             return entry;
         }
 
-        /** @brief Takes the resource from the pool.
-         * @param request When the resource is used and how it's left, for the pool.
-         * @param placement Where the byte-packing plan put it, if anywhere.
+        /** @brief Acquires the resource.
+         * @param request When the resource is in use, and how its last pass uses it.
+         * @param placement The place that the aliasing plan gave it, if it has one.
          * @param context The device and the frame. */
         VE_INLINE void acquireResource(const TransientRequest &request, ResourcePlacement placement, const FrameGraphContext<B> &context) {
             mAcquireFn(pStorage, request, placement, context);
         }
 
-        /** @brief Adds the resource's image or buffer to a pass's barriers, if the type implements the hook. On a backend with
-         * explicit barriers the type must: without the hook the barrier is lost.
+        /** @brief Adds the resource's image or buffer to the barriers of a pass, if its type has a function for that.
+         * If the backend needs explicit barriers, the type must have this function, because otherwise the barrier is
+         * lost.
          * @param barrier The planned barrier.
-         * @param batch Receives the barrier.
-         * @returns False if the barrier was needed and is lost. */
+         * @param batch The barrier is added to this batch.
+         * @returns False if the barrier was needed but is lost. */
         [[nodiscard]] VE_INLINE bool appendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) {
             if (nullptr == mAppendBarrierFn) {
                 return !B::kHasExplicitBarriers;
@@ -137,25 +138,25 @@ export namespace Vulkyrie {
             return true;
         }
 
-        /** @brief Runs the storage block's destructor if it has one. The arena releases the storage itself. */
+        /** @brief Calls the destructor of the stored object, if it has one. The arena frees the memory itself. */
         VE_INLINE void destructStorage() {
             if (nullptr != mDestructStorageFn) {
                 mDestructStorageFn(pStorage);
             }
         }
 
-        /** @brief Arena block holding `{ Descriptor, T }`. Not owned - the arena owns it. */
+        /** @brief The object in the arena, which contains the descriptor and the resource. The arena owns it. */
         void *pStorage = nullptr;
 
         AcquireFn mAcquireFn = nullptr;
 
-        /** @brief Barrier hook, or null when the resource type does not implement one. */
+        /** @brief The function that adds the barrier. It is null if the resource type doesn't have one. */
         AppendBarrierFn mAppendBarrierFn = nullptr;
 
-        /** @brief Storage destructor, or null when the storage block is trivially destructible. */
+        /** @brief The function that calls the destructor. It is null if the object doesn't need one. */
         DestructStorageFn mDestructStorageFn = nullptr;
 
-        /** @brief Resource type id, used to validate `GetResource<T>()` in Debug builds. */
+        /** @brief The id of the resource type, which `GetResource<T>()` checks in Debug builds. */
         u16 mResourceTypeID = 0;
     };
 

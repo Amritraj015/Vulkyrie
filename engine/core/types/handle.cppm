@@ -29,12 +29,12 @@ export namespace Vulkyrie {
             return mValue;
         }
 
-        /** @brief Returns the raw value, for use as an array subscript. */
+        /** @brief Returns the raw value, for use as an array index. */
         [[nodiscard]] VE_INLINE constexpr u32 Get() const noexcept {
             return mValue;
         }
 
-        /** @brief Checks whether the index refers to an element rather than being the invalid sentinel. */
+        /** @brief Returns whether the index refers to an element. It doesn't if it has the reserved invalid value. */
         [[nodiscard]] VE_INLINE constexpr bool IsValid() const noexcept {
             return mValue != INVALID_INDEX;
         }

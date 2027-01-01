@@ -35,8 +35,8 @@ namespace Vulkyrie {
         RigidBody &rigidBodyOne = _physicsWorld.GetRigidBody(bodyOneEntity);
         RigidBody &rigidBodyTwo = _physicsWorld.GetRigidBody(bodyTwoEntity);
 
-        // Waking the bodies ensures the solver picks them up on the next step even if they were
-        // put to sleep before this joint parameter change took effect.
+        // A sleeping body isn't part of the simulation, so a changed joint only has an effect when its bodies are
+        // awake.
         rigidBodyOne.SetIsSleeping(false);
         rigidBodyTwo.SetIsSleeping(false);
     }

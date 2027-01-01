@@ -9,15 +9,15 @@ import :internal.vulkan_types;
 
 namespace Vulkyrie {
 
-    /** @brief The wanted instance layers, split by whether they are installed. */
+    /** @brief The requested instance layers, separated into installed and missing ones. */
     struct InstanceLayerSelection final {
         RendererVector<const char *> Enabled;
         RendererVector<const char *> Missing;
     };
 
-    /** @brief Splits the wanted layers into the ones to enable and the ones that aren't installed.
-     * @param wanted The layer names to look for. The result points at these strings.
-     * @param available The layers the loader found.
+    /** @brief Separates the requested layers into those that can be enabled and those that aren't installed.
+     * @param wanted The names of the requested layers. The result points to these strings.
+     * @param available The layers that are installed.
      * @returns Both lists, in the order of `wanted`. */
     [[nodiscard]] InstanceLayerSelection SelectInstanceLayers(std::span<const char *const> wanted, std::span<const VkLayerProperties> available) {
         InstanceLayerSelection selection;

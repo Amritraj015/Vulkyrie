@@ -22,18 +22,20 @@ using Vulkyrie::detail::ThreadTimes;
 
 namespace {
 
-    /** @brief The text of a name. A `StaticString` only takes literals, so the compiler has to write them. */
+    /** @brief The text of a name. A `StaticString` only accepts text that is known at compile time, so the names are
+     * generated there. */
     template <usize Index>
     constexpr char kText[]{ 'N', 'a', 'm', 'e', '0' + Index / 1000, '0' + Index / 100 % 10, '0' + Index / 10 % 10, '0' + Index % 10, '\0' };
 
-    /** @brief Returns `Name0000`, `Name0001` and so on. */
+    /** @brief Returns the names `Name0000`, `Name0001` and so on. */
     template <usize Count> [[nodiscard]] constexpr std::array<StaticString, Count> makeNames() {
         return []<usize... Index>(std::index_sequence<Index...>) {
             return std::array<StaticString, Count>{ StaticString{ kText<Index> }... };
         }(std::make_index_sequence<Count>{});
     }
 
-    /** @brief A profiler whose ticks are milliseconds, and the table of one thread. The first frame starts at tick 1,000. */
+    /** @brief A profiler for which one tick is a millisecond, and the table of one thread. The first frame starts at
+     * tick 1,000. */
     struct Fixture final {
         Fixture() {
             Core.Restart(500, 1.0);
@@ -41,18 +43,19 @@ namespace {
         }
 
         /** @brief Ends a frame on the main thread.
-         * @param length How long it took. */
+         * @param length How long the frame took. */
         void EndFrame(u64 length = 100) {
             Now += length;
             Core.EndFrame(Now, Main);
         }
 
-        /** @brief Adds one call on the main thread. */
+        /** @brief Adds one call of a scope on the main thread. */
         void Add(StaticString name, u64 ticks) {
             Main.Add(Core.RowOf(name, false), ticks);
         }
 
-        /** @brief Returns the rows as text: the name, the calls in the last frame, and all times of the CPU and the GPU. */
+        /** @brief Returns the rows as text. Each contains the name, the number of calls in the last frame, and all CPU
+         * and GPU times. */
         [[nodiscard]] std::vector<std::string> Rows() {
             const auto toText = [](const TimeHistory &history) {
                 std::string text;
@@ -73,7 +76,7 @@ namespace {
             return rows;
         }
 
-        // On the heap, because it takes 4 MB.
+        // This is on the heap, because it takes 4 MB.
         Scope<ProfilerCore> Owner = CreateScope<ProfilerCore>();
         ProfilerCore &Core = *Owner;
         ThreadTimes &Main = Core.ClaimThread();
@@ -89,7 +92,7 @@ namespace {
 // ===================================================================================================
 
 TEST_CASE("ProfilerCore - a name has one row, wherever its text is", "[core][profiler]") {
-    // Equal text at two addresses.
+    // These two texts are equal but have different addresses.
     static constexpr char kFirst[] = "Physics";
     static constexpr char kSecond[] = "Physics";
     REQUIRE(static_cast<const void *>(kFirst) != static_cast<const void *>(kSecond));
@@ -123,13 +126,13 @@ TEST_CASE("ProfilerCore - part of a name, or a longer one, is another name", "[c
 }
 
 TEST_CASE("ProfilerCore - names that don't fit any more share the last row", "[core][profiler]") {
-    // More than there are rows, and more than the table of known texts has room for.
+    // This is more than the number of rows, and also more than the table of known texts can hold.
     static constexpr auto kNames = makeNames<2'200>();
     constexpr u32 kOwnRows = kMaxProfileRows - 2;
 
     Fixture fixture;
 
-    // The second time, each text has been looked up before.
+    // In the second round, each text was already looked up before.
     for (u32 repeat = 0; repeat < 2; ++repeat) {
         for (u32 i = 0; i < kNames.size(); ++i) {
             CAPTURE(repeat, i);
@@ -205,7 +208,7 @@ TEST_CASE("ProfilerCore - a row adds up every call of a frame, on all threads", 
     fixture.EndFrame();
     REQUIRE(fixture.Rows() == Rows{ "Physics x3 CPU 27 GPU" });
 
-    // Only what is new since then.
+    // This frame must only contain what was added since the last one.
     other.Add(row, 5);
     fixture.EndFrame();
     REQUIRE(fixture.Rows() == Rows{ "Physics x1 CPU 27 5 GPU" });
@@ -241,7 +244,7 @@ TEST_CASE("ProfilerCore - what doesn't run in a frame gets 0, and what is new ha
 TEST_CASE("ProfilerCore - the rows are in the order they first ran", "[core][profiler]") {
     Fixture fixture;
 
-    // Known, but never ran, so it has no row.
+    // These names are known, but nothing was measured for them, so they don't have a row.
     (void)fixture.Core.RowOf("Audio", false);
     (void)fixture.Core.RowOf("Animation", false);
 
@@ -267,14 +270,14 @@ TEST_CASE("ProfilerCore - the first frame starts after Restart, and nothing from
     ThreadTimes &thread = core->ClaimThread();
     const u32 row = core->RowOf("Physics", false);
 
-    // While the profiler was off.
+    // This was measured while the profiler was off, so it must not be counted.
     thread.Add(row, 1'000);
     REQUIRE(core->FrameStart() == 0);
 
     core->Restart(40, 1.0);
     REQUIRE(core->FrameStart() == 0);
 
-    // The rest of the frame that it was turned on in.
+    // This belongs to the rest of the frame in which the profiler was turned on, so it must not be counted.
     thread.Add(row, 2'000);
     core->EndFrame(50, thread);
     REQUIRE(core->FrameStart() == 50);
@@ -315,7 +318,7 @@ TEST_CASE("ProfilerCore - Restart forgets the times, but not the names", "[core]
     fixture.EndFrame();
     REQUIRE(fixture.Rows() == Rows{ "Animation x1 CPU 5 GPU" });
 
-    // It ran in an earlier frame, but not since.
+    // `Animation` ran in an earlier frame, but not in this one.
     fixture.Add("Physics", 6);
     fixture.EndFrame();
     REQUIRE(fixture.Rows() == Rows{ "Animation x0 CPU 5 0 GPU", "Physics x1 CPU 6 GPU" });
@@ -327,7 +330,7 @@ TEST_CASE("ProfilerCore - only the waits of the main thread aren't work", "[core
 
     const u32 wait = fixture.Core.RowOf("Wait", true);
 
-    // The first call for the name decided.
+    // The first call with a name decides whether it is a wait.
     REQUIRE(fixture.Core.RowOf("Wait", false) == wait);
 
     fixture.Main.Add(wait, 30);
@@ -342,7 +345,7 @@ TEST_CASE("ProfilerCore - only the waits of the main thread aren't work", "[core
     REQUIRE(fixture.Core.Frame().Total.Latest() == 100.0F);
     REQUIRE(fixture.Core.Frame().Cpu.Latest() == 100.0F);
 
-    // It started before the frame did.
+    // The wait started before the frame did, so it is longer than the frame.
     fixture.Main.Add(wait, 150);
     fixture.EndFrame(100);
     REQUIRE(fixture.Core.Frame().Cpu.Latest() == 0.0F);
@@ -386,7 +389,7 @@ TEST_CASE("ProfilerCore - GPU times count for the frame that ends next", "[core]
     fixture.EndFrame();
     REQUIRE(fixture.Core.Frame().Gpu.Count() == 0);
 
-    // Two parts with the same row are added up.
+    // `Blur` occurs twice with the same row, so its times are added up.
     fixture.Add("Shadows", 1);
     fixture.Core.AddGpuFrame(fixture.Now,
                              std::array{ GpuTime{ .Row = blur, .Milliseconds = 1.0F },
@@ -401,13 +404,13 @@ TEST_CASE("ProfilerCore - GPU times count for the frame that ends next", "[core]
     REQUIRE(fixture.Core.Frame().Gpu.Count() == 1);
     REQUIRE(fixture.Core.Frame().Gpu.Latest() == 4.0F);
 
-    // No times arrived, which isn't the same as 0.
+    // There were no GPU times in this frame. That isn't the same as a time of 0, so the rows don't get a new one.
     fixture.Add("Shadows", 1);
     fixture.EndFrame();
     REQUIRE(fixture.Rows() == Rows{ "Shadows x1 CPU 1 1 1 GPU 2", "Blur x0 CPU GPU 1.5" });
     REQUIRE(fixture.Core.Frame().Gpu.Count() == 1);
 
-    // They arrived, and `Shadows` wasn't among them.
+    // This time there are GPU times, but not for `Shadows`. Its row gets a 0.
     fixture.Core.AddGpuFrame(fixture.Now, std::array{ GpuTime{ .Row = blur, .Milliseconds = 3.0F } }, 3.0F);
     fixture.EndFrame();
     REQUIRE(fixture.Rows() == Rows{ "Shadows x0 CPU 1 1 1 0 GPU 2 0", "Blur x0 CPU GPU 1.5 3" });
@@ -425,7 +428,7 @@ TEST_CASE("ProfilerCore - a GPU frame from before Restart is ignored", "[core][p
     REQUIRE(fixture.Core.Frame().Gpu.Count() == 0);
     REQUIRE(fixture.Core.Rows().empty());
 
-    // Recorded right when measuring started, before the first whole frame.
+    // This frame was recorded right after the profiler was turned on, before the first whole frame.
     fixture.Core.AddGpuFrame(5'000, times, 2.0F);
     fixture.EndFrame();
     REQUIRE(fixture.Core.Frame().Gpu.Count() == 1);
@@ -440,7 +443,8 @@ TEST_CASE("ProfilerCore - keeps the last 1,000 frames, also while new names appe
     static constexpr auto kNames = makeNames<300>();
     constexpr u32 kFrames = 2'600;
 
-    /** @brief Returns how many names have run until a frame. The room for them is made in steps. */
+    /** @brief Returns how many names have run until a frame. The memory for the names grows in steps, and these numbers
+     * reach each of them. */
     const auto nameCountIn = [](u32 frame) { return frame < 500 ? 10U : frame < 1'500 ? 63U : frame < 2'300 ? 64U : 300U; };
     const auto timeOf = [](u32 frame, u32 name) { return (frame * 7 + name * 13) % 1'000; };
 
@@ -453,7 +457,7 @@ TEST_CASE("ProfilerCore - keeps the last 1,000 frames, also while new names appe
 
         fixture.EndFrame(1 + frame % 50);
 
-        // Looking in between changes nothing.
+        // Calling `Rows` between two frames must not change the result.
         if (0 == frame % 700) REQUIRE(fixture.Core.Rows().size() == nameCountIn(frame));
     }
 
@@ -499,7 +503,7 @@ TEST_CASE("ProfilerCore - a frame can hold a million calls, and sums may start o
     }
 
     SECTION("ticks") {
-        // The most that fits, so the sum starts over in every frame but the first.
+        // This is the largest time that fits. The sum overflows in every frame except the first.
         constexpr u64 kMostTicks = (u64{ 1 } << (64 - kProfileCallBits)) - 1;
 
         for (u32 frame = 0; frame < 5; ++frame) {
@@ -526,7 +530,7 @@ TEST_CASE("ProfilerCore - every thread gets a table of its own until there is no
         REQUIRE(threads.back() != &core->UnseenThread());
     }
 
-    // What these measure is never seen.
+    // All tables are in use, so these calls get the shared table. Its times never appear in any row.
     for (u32 repeat = 0; repeat < 3; ++repeat) {
         REQUIRE(&core->ClaimThread() == &core->UnseenThread());
     }
@@ -543,7 +547,7 @@ TEST_CASE("ProfilerCore - every thread gets a table of its own until there is no
     REQUIRE(core->Rows()[0].Calls == 2);
     REQUIRE(core->Rows()[0].Cpu.Latest() == 3.0F);
 
-    // Giving the shared one back doesn't give it to anybody.
+    // Releasing the shared table must not make it available as a normal one.
     core->ReleaseThread(core->UnseenThread());
     REQUIRE(&core->ClaimThread() == &core->UnseenThread());
 
@@ -560,7 +564,7 @@ TEST_CASE("ProfilerCore - what a thread measured right before it ended still cou
     first.Add(row, 5);
     fixture.Core.ReleaseThread(first);
 
-    // The next thread goes on with the same table.
+    // The next thread gets the same table and continues with it.
     ThreadTimes &second = fixture.Core.ClaimThread();
     REQUIRE(&second == &first);
     second.Add(row, 7);
@@ -585,7 +589,8 @@ TEST_CASE("ProfilerCore - frames that end while other threads measure lose nothi
     for (u32 thread = 0; thread < kThreadCount; ++thread) {
         threads.emplace_back([&, thread] {
             for (u32 part = 0; part < 4; ++part) {
-                // As if it ended and another one started, which then gets a table that was used before.
+                // Claim a table again in each round, as if the thread had ended and a new one had started. The new one
+                // gets a table that was used before.
                 ThreadTimes &times = fixture.Core.ClaimThread();
 
                 for (u32 call = 0; call < kCallsPerThread / 4; ++call) {
@@ -603,7 +608,7 @@ TEST_CASE("ProfilerCore - frames that end while other threads measure lose nothi
     f64 ticks = 0.0;
     u32 frames = 0;
 
-    // Once more after the last thread has finished.
+    // End one more frame after the last thread has finished.
     for (bool isLast = false; !isLast;) {
         isLast = 0 == running;
         fixture.EndFrame();

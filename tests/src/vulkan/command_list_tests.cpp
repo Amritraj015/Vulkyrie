@@ -64,7 +64,7 @@ namespace {
         ++sEndRenderingCalls;
     }
 
-    /** @brief An image that can be an attachment, whose view has the given handle. */
+    /** @brief Returns an image that can be an attachment, and whose view has the given handle. */
     [[nodiscard]] VulkanImage attachmentImage(u64 view) {
         return { .ImageViewHandle = reinterpret_cast<VkImageView>(view), .Mips = 1, .Layers = 1 };
     }
@@ -97,7 +97,8 @@ namespace {
         sLabels.emplace_back("End");
     }
 
-    /** @brief One call to `vkCmdPipelineBarrier2`, with copies of its arrays: the real ones are gone when it returns. */
+    /** @brief One call to `vkCmdPipelineBarrier2`. Its arrays are copied, because the originals don't exist anymore
+     * after the call. */
     struct BarrierCall final {
         VkDependencyInfo Info{};
         std::vector<VkImageMemoryBarrier2> Images;
@@ -114,7 +115,7 @@ namespace {
         });
     }
 
-    /** @brief Barriers for `count` images, whose handles are 1, 2, 3 and so on. */
+    /** @brief Returns barriers for `count` images with the handles 1, 2, 3 and so on. */
     [[nodiscard]] std::vector<ImageBarrier<VulkanImage>> imageBarriers(usize count) {
         std::vector<ImageBarrier<VulkanImage>> barriers(count);
 
@@ -126,7 +127,7 @@ namespace {
         return barriers;
     }
 
-    /** @brief Barriers for `count` buffers, whose handles are 1, 2, 3 and so on. */
+    /** @brief Returns barriers for `count` buffers with the handles 1, 2, 3 and so on. */
     [[nodiscard]] std::vector<BufferBarrier<VulkanBuffer>> bufferBarriers(usize count) {
         std::vector<BufferBarrier<VulkanBuffer>> barriers(count);
 
@@ -138,7 +139,7 @@ namespace {
         return barriers;
     }
 
-    /** @brief How many image and buffer barriers each recorded call had. */
+    /** @brief Returns how many image barriers and buffer barriers each recorded call had. */
     [[nodiscard]] std::vector<std::pair<usize, usize>> callSizes() {
         std::vector<std::pair<usize, usize>> sizes;
 
@@ -162,7 +163,7 @@ TEST_CASE("VulkanCommandList::SetViewport - flips Y and stays inside the given a
     CHECK(sViewportCalls[0].First == 0);
     REQUIRE(sViewportCalls[0].Viewports.size() == 1);
 
-    // With a negative height, y is the bottom edge.
+    // The height is negative, so y is the bottom edge.
     const VkViewport &viewport = sViewportCalls[0].Viewports[0];
     CHECK(viewport.x == 10.0F);
     CHECK(viewport.y == 220.0F);
@@ -297,38 +298,38 @@ TEST_CASE("VulkanCommandList::Draw - passes its counts on in order", "[vulkan][c
     CHECK(sDraws == std::vector<std::array<u32, 4>>{ { 3, 4, 5, 6 } });
 }
 
-TEST_CASE("VulkanCommandList::Counts - counts draws, pipeline binds and barrier batches since Begin", "[vulkan][commandlist]") {
+TEST_CASE("VulkanCommandList::Statistics - counts draws, pipeline binds and barrier batches since Begin", "[vulkan][commandlist]") {
     const FunctionOverride begin(vkBeginCommandBuffer, &beginSuccessfully);
     const FunctionOverride bindPipeline(vkCmdBindPipeline, &recordBindPipeline);
     const FunctionOverride draw(vkCmdDraw, &recordDraw);
     const FunctionOverride pipelineBarrier(vkCmdPipelineBarrier2, &recordPipelineBarrier);
 
     VulkanCommandList list;
-    CHECK(list.Counts() == CommandCounts{});
+    CHECK(list.Statistics() == CommandStatistics{});
 
-    // One command, however many instances it draws.
+    // This counts as one draw call, no matter how many instances it draws.
     list.Draw(3, 1000, 0, 0);
-    CHECK(list.Counts() == CommandCounts{ .DrawCalls = 1 });
+    CHECK(list.Statistics() == CommandStatistics{ .DrawCalls = 1 });
 
     list.BindPipeline({});
     list.BindPipeline({ .IsCompute = true });
-    CHECK(list.Counts() == CommandCounts{ .DrawCalls = 1, .PipelineBinds = 2 });
+    CHECK(list.Statistics() == CommandStatistics{ .DrawCalls = 1, .PipelineBinds = 2 });
 
     list.EmitBarriers({}, {});
-    CHECK(list.Counts() == CommandCounts{ .DrawCalls = 1, .PipelineBinds = 2 });
+    CHECK(list.Statistics() == CommandStatistics{ .DrawCalls = 1, .PipelineBinds = 2 });
 
     list.EmitBarriers(imageBarriers(1), {});
     list.EmitBarriers({}, bufferBarriers(1));
-    CHECK(list.Counts() == CommandCounts{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 2 });
+    CHECK(list.Statistics() == CommandStatistics{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 2 });
 
-    // Three calls to the driver, but the GPU waits for all of them in one place.
+    // These are three calls to the driver, but the GPU waits for all of them together.
     sBarrierCalls.clear();
     list.EmitBarriers(imageBarriers(65), bufferBarriers(129));
     CHECK(sBarrierCalls.size() == 3);
-    CHECK(list.Counts() == CommandCounts{ .DrawCalls = 1, .BarrierBatches = 3, .PipelineBinds = 2 });
+    CHECK(list.Statistics() == CommandStatistics{ .DrawCalls = 1, .BarrierBatches = 3, .PipelineBinds = 2 });
 
     list.Begin();
-    CHECK(list.Counts() == CommandCounts{});
+    CHECK(list.Statistics() == CommandStatistics{});
 }
 
 TEST_CASE("VulkanCommandList::EmitBarriers - sends up to 64 of each kind per call", "[vulkan][commandlist]") {
@@ -362,7 +363,7 @@ TEST_CASE("VulkanCommandList::EmitBarriers - sends up to 64 of each kind per cal
 
         CHECK(callSizes() == expected.Calls);
 
-        // Every barrier is sent once and in order, also across calls.
+        // Every barrier must be sent exactly once and in order, even if several calls are needed.
         u64 nextImage = 1;
         u64 nextBuffer = 1;
         for (const BarrierCall &call : sBarrierCalls) {
@@ -427,7 +428,7 @@ TEST_CASE("VulkanCommandList::EmitBarriers - a discarded image starts from an un
     sBarrierCalls.clear();
     const FunctionOverride pipelineBarrier(vkCmdPipelineBarrier2, &recordPipelineBarrier);
 
-    // The stages stay: the new use still waits for whoever had the memory before.
+    // The stages must stay the same, because the new use must still wait for the previous user of the memory.
     const ImageBarrier<VulkanImage> discard{
         .Image = { .Format = VK_FORMAT_D32_SFLOAT },
         .Before = { .Stages = PipelineStage::LateFragmentTests, .Access = AccessFlags::DepthStencilAttachmentWrite, .Layout = ImageLayout::Undefined },
@@ -516,7 +517,8 @@ TEST_CASE("VulkanCommandList - leaves labels out when the driver can't begin one
     sLabels.clear();
     const FunctionOverride begin(vkCmdBeginDebugUtilsLabelEXT, PFN_vkCmdBeginDebugUtilsLabelEXT{ nullptr });
 
-    // An end without a begin is invalid, even if the driver has the function for it.
+    // Ending a label that was never begun is invalid, so this must not reach the driver, even if the driver has the
+    // function.
     const FunctionOverride end(vkCmdEndDebugUtilsLabelEXT, GENERATE(as<PFN_vkCmdEndDebugUtilsLabelEXT>{}, nullptr, &recordEndLabel));
 
     VulkanCommandList list;

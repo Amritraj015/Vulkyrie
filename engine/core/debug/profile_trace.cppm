@@ -12,10 +12,11 @@ import vulkyrie.core.types;
 
 namespace Vulkyrie::detail {
 
-    /** @brief Writes down when each measured scope started and ended, and turns that into a file that shows it as a timeline. */
+    /** @brief Records when each measured scope started and ended, and writes that as a timeline. */
     class ProfileTrace final {
     public:
-        /** @brief How many scopes are kept per thread. They take 24 MB, but only what is used of it. */
+        /** @brief How many scopes are kept per thread. They need 24 MB of address space, but only the part that is used
+         * takes memory. */
         static constexpr u32 kMaxEventsPerThread = 1'000'000;
 
         ProfileTrace() = default;
@@ -24,31 +25,33 @@ namespace Vulkyrie::detail {
 
         ~ProfileTrace() = default;
 
-        /** @brief Returns whether scopes are written down. */
+        /** @brief Returns whether scopes are being recorded. */
         [[nodiscard]] VE_INLINE bool Active() const noexcept {
             return 0 != mIsActive.load(std::memory_order_relaxed);
         }
 
-        /** @brief Starts writing down. What was written down before and never saved is dropped.
-         * @param now The time, from which the timeline counts. */
+        /** @brief Starts recording. Scopes that were recorded before and never saved are dropped.
+         * @param now The current time, at which the timeline starts. */
         void Begin(u64 now);
 
-        /** @brief Writes down one scope. Does nothing if it started before `Begin`, or if its thread has no room left. Any thread may call it.
-         * @param thread The number of the thread's table.
-         * @param row What was measured.
-         * @param start When it started.
-         * @param end When it ended. */
+        /** @brief Records one scope. It does nothing if the scope started before `Begin`, or if its thread has no room
+         * left. Any thread may call it.
+         * @param thread The index of the thread's table.
+         * @param row The row of the measured name.
+         * @param start When the scope started.
+         * @param end When the scope ended. */
         void Add(u32 thread, u32 row, u64 start, u64 end);
 
-        /** @brief Sets what the timeline calls a thread. Any thread may call it.
-         * @param thread The number of the thread's table.
-         * @param name The name, of which the first 15 characters count. */
+        /** @brief Sets the name of a thread in the timeline. Any thread may call it.
+         * @param thread The index of the thread's table.
+         * @param name The name. Only its first 15 characters are used. */
         void NameThread(u32 thread, std::string_view name);
 
-        /** @brief Stops writing down, and writes everything as JSON, in the format that ui.perfetto.dev and chrome://tracing read.
+        /** @brief Stops recording and writes everything as JSON, in the format that ui.perfetto.dev and
+         * chrome://tracing read.
          * @param out Where to write it.
-         * @param microsecondsPerTick How long a tick is.
-         * @param core What knows the names of the rows. */
+         * @param microsecondsPerTick The length of a tick.
+         * @param core Knows the names of the rows. */
         void End(std::ostream &out, f64 microsecondsPerTick, const ProfilerCore &core);
 
     private:
@@ -59,25 +62,26 @@ namespace Vulkyrie::detail {
             u32 Row;
         };
 
-        /** @brief What one thread wrote down. */
+        /** @brief Everything that one thread recorded. */
         struct alignas(kThreadAlignment) Thread final {
-            /** @brief Only `Begin` and `End` ever make the thread wait. */
+            /** @brief Protects `Scopes`. A thread only ever has to wait for `Begin` and `End`. */
             std::mutex Mutex;
 
-            /** @brief The scopes, in the order they ended. */
+            /** @brief The scopes, in the order in which they ended. */
             std::vector<Event> Events;
 
-            /** @brief The thread's name, which ends with a 0. */
+            /** @brief The name of the thread, with a null terminator. */
             std::array<char, 16> Name{};
         };
 
-        /** @brief Whether scopes are written down. A number, because GCC's library inlines the read of one even in Debug. */
+        /** @brief Whether scopes are being recorded. It is a number, because GCC's library inlines loading an atomic
+         * number even in Debug, but not loading an atomic `bool`. */
         std::atomic<u32> mIsActive{ 0 };
 
-        /** @brief When `Begin` was called. Changes only while every `Mutex` is free of scopes to write down. */
+        /** @brief When `Begin` was called. It only changes while `Begin` holds every `Mutex`. */
         std::atomic<u64> mStart{ 0 };
 
-        /** @brief One per table of `ProfilerCore`. */
+        /** @brief One element for each table of `ProfilerCore`. */
         std::array<Thread, kMaxProfiledThreads + 1> mThreads{};
     };
 

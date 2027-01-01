@@ -21,7 +21,7 @@ namespace Vulkyrie::detail {
 
     namespace {
 
-        /** @brief Sentinel for "this pass/resource has no position in the execution order". */
+        /** @brief The value for a pass or resource that has no position in the execution order. */
         constexpr u32 UNORDERED = std::numeric_limits<u32>::max();
 
         /** @brief Rounds an offset up to the next multiple of a power-of-two alignment. */
@@ -38,9 +38,9 @@ namespace Vulkyrie::detail {
     FrameGraphCore::FrameGraphCore(const FrameGraphConfig &config) {
         VE_MEMORY_SCOPE(MemoryTag::Rendering);
 
-        // Reserve everything up front so a graph rebuilt every frame stops allocating after frame one. The
-        // multipliers are rough shapes of a real graph: most resources are read by more than one pass, and most
-        // passes write fewer resources than they read.
+        // Reserve all memory now, so that a graph that is rebuilt in every frame stops allocating after the first one.
+        // The factors are estimates: most resources are read by more than one pass, and most passes write fewer
+        // resources than they read.
         mPassNodes.reserve(config.ExpectedPasses);
         mPassNames.reserve(config.ExpectedPasses);
         mResourceNodes.reserve(config.ExpectedResources);
@@ -65,19 +65,19 @@ namespace Vulkyrie::detail {
     }
 
     void FrameGraphCore::Reset() {
-        // Past every number of this frame, so that no handle stays valid. Starting over long before the numbers run out keeps 0
-        // unused, and only a handle that is two billion passes old could match again.
+        // Continue with a number that this frame didn't use, so that none of its handles stay valid. The numbers start
+        // again at 1 long before they run out, so 0 is never used. A handle could only become valid again after about
+        // two billion passes.
         mImportNumber += static_cast<u32>(mPassNodes.size()) + 1;
 
         if (mImportNumber > std::numeric_limits<u32>::max() / 2) {
             mImportNumber = 1;
         }
 
-        // Clear statistics.
+        // Clear the statistics.
         mStats = {};
 
-        // clear() rather than shrinking: every buffer keeps its capacity, which is what makes the next frame
-        // allocation-free.
+        // clear() keeps the capacity of every vector, so the next frame doesn't allocate.
         mPassNodes.clear();
         mPassNames.clear();
         mResourceNodes.clear();
@@ -166,8 +166,8 @@ namespace Vulkyrie::detail {
     }
 
     void FrameGraphCore::AssertContiguousRanges([[maybe_unused]] const PassNode &passNode) const {
-        // Each pass's accesses must be one contiguous run in each graph-level array. They are, because a pass's
-        // setup runs to completion before the next begins - this asserts that invariant rather than assuming it.
+        // All accesses of a pass must be next to each other in these arrays. That is always the case if the setup
+        // function of one pass ends before the next one starts, which this checks.
         VASSERT(passNode.mCreateBegin + passNode.mCreateCount == mCreates.size(), "Frame graph create range is not contiguous; was AddPass re-entered?");
         VASSERT(passNode.mReadBegin + passNode.mReadCount == mReads.size(), "Frame graph read range is not contiguous; was AddPass re-entered?");
         VASSERT(passNode.mWriteBegin + passNode.mWriteCount == mWrites.size(), "Frame graph write range is not contiguous; was AddPass re-entered?");
@@ -238,7 +238,7 @@ namespace Vulkyrie::detail {
         const StaticString name = mResourceNames[resourceID.Get()];
         const FrameGraphResourceEntryID entryID = mResourceNodes[resourceID.Get()].mResourceEntryID;
 
-        // Every version shares the original's name.
+        // Every version has the same name.
         return createResourceNode(name, entryID, producer);
     }
 
@@ -250,8 +250,8 @@ namespace Vulkyrie::detail {
             return false;
         }
 
-        // The latest node for an entry is by definition its current version, so a handle naming any earlier node
-        // is stale. `createResourceNode` keeps this up to date for every entry it touches.
+        // Only the latest version of a resource may be used, so a handle to any earlier one is stale.
+        // `createResourceNode` updates the latest version.
         if (mLatestVersionOfEntry[GetEntryID(handle.ID).Get()] != handle.ID) [[unlikely]] {
             ReportInvalid(std::format("The pass \"{}\" reads or writes an old version of the resource \"{}\". Another pass has written it since, so use the "
                                       "handle that this `Write` returned.",
@@ -265,7 +265,7 @@ namespace Vulkyrie::detail {
     }
 
     void FrameGraphCore::mergeUsage(FrameGraphPassID passID, FrameGraphResourceID resourceID, ResourceUsage &target, const ResourceUsage &addition) const {
-        // An empty usage says nothing, not even which queue, so it can't contradict the other one.
+        // An empty usage doesn't specify anything, not even a queue, so it can't contradict the other usage.
         if (ResourceUsage{} == addition) {
             return;
         }
@@ -293,7 +293,7 @@ namespace Vulkyrie::detail {
     }
 
     bool FrameGraphCore::passCreatesResource(const PassNode &passNode, FrameGraphResourceID resourceID) const {
-        // Usually another pass produced it, and then nothing is searched.
+        // Usually, another pass produced the resource, and no search is needed.
         if (mResourceNodes[resourceID.Get()].mProducer != passNode.mPassID) {
             return false;
         }
@@ -331,7 +331,7 @@ namespace Vulkyrie::detail {
         const u32 passNumber = GetPassNumber(passNode.mPassID.Get());
 
         if (!mEntryStates[GetEntryID(handle.ID).Get()].IsTransient) {
-            // An imported resource is observable outside the graph, so writing one is a side effect by definition.
+            // Code outside of the graph can see an imported resource, so writing one is always a side effect.
             passNode.MarkSideEffect();
         }
 
@@ -339,9 +339,9 @@ namespace Vulkyrie::detail {
             return { .ID = RegisterWrite(passNode, handle.ID, usage), .DeclaredBy = passNumber };
         }
 
-        // Writing a resource the pass did not create renames it: the pass consumes the current version and
-        // produces the next one. That is what forces two passes modifying the same resource into a defined order
-        // and makes a stale handle detectable.
+        // The pass didn't create this resource, so the write reads the current version and produces a new one. That
+        // puts all passes that modify the same resource in a fixed order, and makes it possible to detect a stale
+        // handle.
         const FrameGraphResourceID previous = registerRead(passNode, handle.ID, ResourceUsage{});
 
         return { .ID = RegisterWrite(passNode, createNextVersion(previous, passNode.GetPassID()), usage), .DeclaredBy = passNumber };
@@ -354,7 +354,7 @@ namespace Vulkyrie::detail {
     void FrameGraphCore::ReportInvalid(std::string_view message) const {
         VASSERT(false, "Invalid frame graph: {}", message);
 
-        // The next frame usually repeats the mistake, and one mistake often causes others.
+        // Only log the first mistake, because one mistake often causes others, and the next frame usually repeats it.
         if (!mIsInvalid.exchange(true, std::memory_order_relaxed) && !mWasInvalid) {
             VERROR("Invalid frame graph: {} No pass is recorded until this is fixed.", message);
         }
@@ -401,8 +401,8 @@ namespace Vulkyrie::detail {
 
         computeResourceLifetimes();
 
-        // Aliasing before barriers, not after: a transient that inherits another's bytes needs a discard at its
-        // first use, and only the plan knows which resources those are.
+        // Build the aliasing plan before the barriers. If a transient resource takes over memory from another one, its
+        // first use must discard the old contents, and only the plan knows which resources do that.
         buildAliasingPlan();
         buildBarriers();
 
@@ -411,8 +411,9 @@ namespace Vulkyrie::detail {
 
     void FrameGraphCore::computeReferenceCounts() {
         for (PassNode &pass : mPassNodes) {
-            // Creating a resource registers a write for it, so the write list already holds each distinct output
-            // exactly once. Counting creates as well would seed 2 for a single output, and the pass could never be culled.
+            // Creating a resource also registers a write, so the list of writes already contains each output exactly
+            // once. If created resources were counted as well, a single output would count twice, and the pass could
+            // never be culled.
             pass.mLiveOutputCount = pass.mWriteCount;
 
             for (u32 i = 0; i < pass.mReadCount; ++i) {
@@ -434,7 +435,7 @@ namespace Vulkyrie::detail {
 
             const FrameGraphPassID producerID = mResourceNodes[resourceID.Get()].mProducer;
 
-            // Imported resources have no producer in the graph.
+            // An imported resource has no producer in the graph.
             if (!producerID.IsValid()) {
                 continue;
             }
@@ -447,8 +448,8 @@ namespace Vulkyrie::detail {
 
             VASSERT(producer.mLiveOutputCount >= 1, "Pass producer has no live outputs left to decrement.");
 
-            // Release-safe floor: the assertion above compiles out, and an unguarded decrement would wrap to
-            // 0xFFFFFFFF and resurrect the pass instead of trapping.
+            // The assert above doesn't exist in Release. Without this check, the decrement would wrap around to
+            // 0xFFFFFFFF, and the pass would count as used.
             if (producer.mLiveOutputCount == 0) {
                 continue;
             }
@@ -466,8 +467,9 @@ namespace Vulkyrie::detail {
     }
 
     void FrameGraphCore::buildExecutionOrder() {
-        // The order of adding needs no sort, because it fits every dependency. A pass can only read what an earlier one wrote, since it needs
-        // the handle that this pass got. And it can't read what an earlier one has overwritten, because `checkUsable` rejects the old handle.
+        // No sort is needed, because the order in which the passes were added already satisfies every dependency. A
+        // pass can only read what an earlier pass wrote, because it needs the handle that the earlier pass returned. It
+        // can't read a version that has been overwritten since, because `checkUsable` rejects the old handle.
         for (PassNode &pass : mPassNodes) {
             if (pass.ShouldExecute()) {
                 pass.mExecutionIndex = static_cast<u32>(mExecutionOrder.size());
@@ -505,12 +507,12 @@ namespace Vulkyrie::detail {
     }
 
     void FrameGraphCore::buildAliasingPlan() {
-        // Empty on a backend that doesn't share memory.
+        // This is empty if the backend doesn't support memory aliasing.
         if (mAliasCandidates.empty()) {
             return;
         }
 
-        // A resource that no surviving pass uses takes no memory.
+        // A resource that isn't used by any remaining pass needs no memory.
         std::erase_if(mAliasCandidates, [this](const AliasCandidate &candidate) { return mEntryStates[candidate.EntryIndex].FirstUse == UNORDERED; });
 
         for (AliasCandidate &candidate : mAliasCandidates) {
@@ -522,19 +524,17 @@ namespace Vulkyrie::detail {
         mAliasPredecessorBegin.assign(mEntryStates.size(), 0);
         mAliasPredecessorCount.assign(mEntryStates.size(), 0);
 
-        // Grouped by memory-type mask first, then largest-first within a group.
+        // Sort by the mask of memory types first, and then from the largest to the smallest resource.
         //
-        // The grouping is what keeps the plan sound: a block is one allocation, made from one memory type, so two
-        // resources whose masks differ cannot share bytes however disjoint their lifetimes are. Bucketing by the
-        // exact mask is conservative - a resource compatible with two buckets is packed into only one - but it
-        // never places a resource somewhere it could not be bound, which the alternative of ignoring the masks
-        // does routinely, e.g. a device-local render target over a host-visible readback buffer.
+        // Each block is one allocation from a single memory type, so resources that need different memory types can't
+        // share memory. Every distinct mask therefore gets its own block. This can waste some memory, because a
+        // resource that fits into two blocks is only put into one. But it never puts a resource into memory that it
+        // can't use, such as a render target in device-local memory into the block of a host-visible readback buffer.
         //
-        // Largest-first inside a group because every transient is placed at an offset into that group's block, so
-        // a big resource laid down early leaves gaps beside it that the smaller ones can then fill. The
-        // alternative - walking candidates by first use and handing each a region reused whole - sizes every
-        // region to the largest thing that ever occupies it, which on a frame mixing 32 MB targets with 4 KB
-        // scratch costs multiples of the peak demand.
+        // Placing the largest resources first leaves gaps that smaller ones can fill later. The alternative would be to
+        // go through the resources by first use and give each one a whole region that is free again. Each region would
+        // then be as large as the largest resource that ever uses it. In a frame with both 32 MB render targets and 4
+        // KB buffers, that would need several times as much memory.
         std::ranges::sort(mAliasCandidates, [](const AliasCandidate &lhs, const AliasCandidate &rhs) {
             if (lhs.MemoryTypeBits != rhs.MemoryTypeBits) {
                 return lhs.MemoryTypeBits < rhs.MemoryTypeBits;
@@ -544,7 +544,8 @@ namespace Vulkyrie::detail {
                 return lhs.Size > rhs.Size;
             }
 
-            // First use, then entry index, break ties so the plan does not depend on the sort's stability.
+            // If two resources are equal so far, compare their first use and then their index, so that the plan is
+            // always the same.
             return lhs.FirstUse != rhs.FirstUse ? lhs.FirstUse < rhs.FirstUse : lhs.EntryIndex < rhs.EntryIndex;
         });
 
@@ -564,7 +565,7 @@ namespace Vulkyrie::detail {
                 ++blockEnd;
             }
 
-            // Offsets are per block, so the placement list starts empty for each one.
+            // Offsets are relative to the block, so each block starts with an empty list.
             mAliasPlacements.clear();
 
             u64 highWater = 0;
@@ -573,20 +574,19 @@ namespace Vulkyrie::detail {
                 AliasCandidate &candidate = mAliasCandidates[index];
                 u64 offset = 0;
 
-                // Sweep the placements in offset order, pushing past everything whose lifetime overlaps this
-                // candidate until a wide enough gap opens up. Because they are ordered, the first such gap is the
-                // lowest one, and anything at a higher offset than the end of it cannot conflict - hence the early
-                // exit.
+                // Go through the resources that were already placed, in the order of their offsets. Move past each one
+                // whose lifetime overlaps with this candidate, until there is a gap that is large enough. Because of
+                // the order, the first such gap is also the lowest one.
                 for (const u32 placedIndex : mAliasPlacements) {
                     const AliasCandidate &placed = mAliasCandidates[placedIndex];
 
-                    // Tested before the lifetime check, not after: everything from here on sits at this offset or
-                    // higher, so nothing left can reach back into the gap and the answer is already settled.
+                    // Check this before the lifetimes. All remaining resources start at this offset or later, so none
+                    // of them can reach into the gap, and the search is done.
                     if (placed.Offset >= offset + candidate.Size) {
                         break;
                     }
 
-                    // Disjoint lifetimes may share bytes, which is the whole point of the plan.
+                    // Their lifetimes don't overlap, so they may share memory.
                     if (placed.LastUse < candidate.FirstUse || candidate.LastUse < placed.FirstUse) {
                         continue;
                     }
@@ -602,8 +602,9 @@ namespace Vulkyrie::detail {
                 mAliasPlacements.insert(position, index);
             }
 
-            // Peak live bytes for this block, as a running sum over a per-position delta: the floor its high water
-            // is measured against. Summed across blocks, because bytes in one block can never cover the other.
+            // Calculate the peak number of live bytes in this block, by adding up how the number changes at each
+            // position in the execution order. The block can't be smaller than that. The peaks of all blocks are added
+            // up, because one block can't use the memory of another one.
             mAliasLiveDelta.assign(mExecutionOrder.size() + 1, 0);
 
             for (u32 index = blockBegin; index < blockEnd; ++index) {
@@ -630,20 +631,18 @@ namespace Vulkyrie::detail {
 
             peakLiveBytes += blockPeak;
 
-            // Record, for every candidate, the earlier occupants of the bytes it is taking over, so `buildBarriers`
-            // can source its discard from all of them. Every one is needed, not just the most recent: when a large
-            // resource takes over the space of several smaller ones that never overlapped each other, nothing has
-            // ordered those smaller ones against one another, so naming only the last of them leaves the rest
-            // without a source scope.
+            // For each candidate, store all resources that used the same memory before it, so that `buildBarriers` can
+            // wait for all of them. The most recent one isn't enough. If a large resource takes over the memory of
+            // several smaller ones, nothing orders those smaller ones relative to each other, so the GPU may still be
+            // using any of them.
             for (u32 index = blockBegin; index < blockEnd; ++index) {
                 const AliasCandidate &candidate = mAliasCandidates[index];
 
                 const auto begin = static_cast<u32>(mAliasPredecessors.size());
                 const u64 candidateEnd = candidate.Offset + candidate.Size;
 
-                // Walked through the offset-ordered placement list rather than the size-ordered candidate list, so
-                // the scan stops at the first placement starting past this candidate's last byte instead of
-                // running to the end every time.
+                // Search the list that is sorted by offset and not the one that is sorted by size. The search can then
+                // stop at the first resource that starts after the end of this candidate.
                 for (const u32 placedIndex : mAliasPlacements) {
                     const AliasCandidate &other = mAliasCandidates[placedIndex];
 
@@ -651,8 +650,7 @@ namespace Vulkyrie::detail {
                         break;
                     }
 
-                    // A candidate never matches itself: it shares all its own bytes, but its own last use is never
-                    // before its own first use.
+                    // A candidate never finds itself here, because its last use is never before its first use.
                     if (candidate.Offset < other.Offset + other.Size && other.LastUse < candidate.FirstUse) {
                         mAliasPredecessors.push_back(FrameGraphResourceEntryID{ other.EntryIndex });
                     }
@@ -688,9 +686,9 @@ namespace Vulkyrie::detail {
             ResourceUsage before = current;
             bool aliasing = false;
 
-            // The first declared use of a transient that inherited another's bytes has to discard them. Only the stage
-            // and access masks are carried over - they are what the discard must wait on - while the layout stays
-            // zero, because the contents being replaced were never this resource's to transition from.
+            // This transient resource takes over memory from others, so its first declared use must discard the old
+            // contents. The barrier has to wait for the stages and accesses of all previous users. Its old layout stays
+            // `Undefined`, because the old contents belonged to other resources.
             if (!mAliasPredecessors.empty() && mAliasPredecessorCount[entryIndex] > 0) {
                 const u32 begin = mAliasPredecessorBegin[entryIndex];
 
@@ -701,13 +699,14 @@ namespace Vulkyrie::detail {
                     before.Access |= predecessor.Access;
                 }
 
-                // Consumed, so every later access to this resource is an ordinary transition.
+                // Only the first use needs this. After that, the resource has ordinary transitions.
                 mAliasPredecessorCount[entryIndex] = 0;
                 aliasing = true;
             }
 
-            // Repeating a read needs no barrier. Repeating a write does, or the second write can overtake the first. A discard
-            // is emitted regardless: "these bytes now hold something else" is not something the backend can derive.
+            // Repeating the same read needs no barrier. Repeating the same write does, because otherwise the second
+            // write could overtake the first one. If the memory belonged to another resource before, a barrier is
+            // always needed, because the backend can't know that the contents have changed.
             if (!aliasing && current == desired && !IsWriteAccess(desired.Access)) {
                 return;
             }
@@ -718,8 +717,9 @@ namespace Vulkyrie::detail {
         };
 
         const auto addUsage = [this](FrameGraphPassID passID, const ResourceAccess &access) {
-            // Nothing declared, so nothing to wait for. This is every access in a graph without usages, and the read that
-            // `Write` registers only for its order. A barrier for one would move the image to `Undefined` and lose its contents.
+            // Without a declared usage, there is nothing to wait for. This is the case for every access in a graph
+            // without usages, and for the read that `Write` only adds for the order. A barrier for it would move the
+            // image to `Undefined`, and its contents would be lost.
             if (ResourceUsage{} == access.Usage) {
                 return;
             }
@@ -738,7 +738,8 @@ namespace Vulkyrie::detail {
             PassNode &pass = mPassNodes[passIndex];
             pass.mBarrierBegin = static_cast<u32>(mBarriers.size());
 
-            // All of the pass's accesses first, then one barrier per entry: two barriers in one batch have no order between them.
+            // Collect all accesses of the pass first, and then add one barrier per resource, because two barriers in
+            // the same batch have no defined order.
             mPassUsages.clear();
 
             for (u32 i = 0; i < pass.mReadCount; ++i) {
@@ -807,7 +808,8 @@ namespace Vulkyrie::detail {
             for (u32 i = 0; i < pass.mWriteCount; ++i) {
                 const FrameGraphResourceID written = mWrites[pass.mWriteBegin + i].Resource;
 
-                // A created resource already has a dashed "create" arrow; the implied write would duplicate it.
+                // A created resource already has a dashed "create" arrow, so don't draw another one for the write that
+                // belongs to it.
                 if (!passCreatesResource(pass, written)) {
                     out << "    P" << pass.mPassID.Get() << " -> R" << written.Get() << " [label=\"write\"];\n";
                 }

@@ -13,34 +13,37 @@ import vulkyrie.memory.memory_tag;
 
 export namespace Vulkyrie {
 
-    /** @brief A position in a `StackAllocator`, taken before a batch of allocations and used to release all of
-     * them at once. Opaque; only meaningful to the allocator that produced it. */
+    /** @brief A position in a `StackAllocator`. Take one before a group of allocations, and use it to free all of them
+     * at once. It only has a meaning for the allocator that created it. */
     struct StackMarker {
     public:
-        size_t Chunk = 0;  ///< Index of the chunk that was current.
-        size_t Offset = 0; ///< Bump offset within that chunk.
-        size_t Used = 0;   ///< Total bytes outstanding at the time the marker was taken.
+        /** @brief @brief The index of the chunk that was in use. */
+        size_t Chunk = 0;
+        /** @brief @brief The offset in that chunk. */
+        size_t Offset = 0;
+        /** @brief @brief The number of bytes in use when the marker was taken. */
+        size_t Used = 0;
     };
 
-    /** @brief A bump allocator that can also unwind, in LIFO order.
+    /** @brief A bump allocator that can also free allocations in reverse order.
      *
-     * The difference from `ArenaAllocator` is the middle ground it offers: an arena can only release everything,
-     * a general allocator can release anything, and a stack releases everything back to a marker. That fits
-     * scoped scratch work - a subsystem takes a marker on entry, allocates freely, and rewinds on exit without
-     * having to track individual allocations.
+     * An arena can only free everything, and a general-purpose allocator can free anything. A stack can free everything
+     * that was allocated since a marker. This suits temporary memory: a function takes a marker, allocates whatever it
+     * needs, and frees all of it at the end, without tracking single allocations.
      *
-     * Storage grows by chunking rather than failing, and chunks are retained across a rewind, so a stack that
-     * reaches its high-water mark stops allocating. Markers survive growth: they name a chunk and an offset within
-     * it, not a raw pointer.
+     * If the stack runs out of room, it adds a chunk instead of failing. The chunks are kept when allocations are
+     * freed, so the stack stops allocating once it has reached its high-water mark. Markers stay valid when the stack
+     * grows, because they store a chunk and an offset instead of a pointer.
      *
-     * Backing chunks are taken untracked and reported through `MemoryTracker`'s reserved-pool channel.
+     * The chunks are allocated untracked and reported to `MemoryTracker` as a reserved pool.
      *
-     * Not thread-safe: one stack belongs to one thread (or is externally synchronized). */
+     * The stack isn't thread-safe. Only one thread may use it, unless the caller synchronizes the access. */
     class StackAllocator final {
     public:
-        /** @brief Constructs a stack with an initial chunk.
-         * @param capacityBytes Size of the first chunk in bytes; rounded up to at least `MIN_CHUNK_BYTES`.
-         * @param tag Subsystem the reservation is attributed to; required, see `ArenaAllocator`. */
+        /** @brief Creates a stack with a first chunk.
+         * @param capacityBytes The size of the first chunk in bytes. It is rounded up to at least `MIN_CHUNK_BYTES`.
+         * @param tag The subsystem that the memory counts for. `ArenaAllocator` explains why it has no default value.
+         */
         StackAllocator(size_t capacityBytes, MemoryTag tag);
 
         ~StackAllocator();
@@ -50,30 +53,33 @@ export namespace Vulkyrie {
         StackAllocator(StackAllocator &&other) noexcept;
         StackAllocator &operator=(StackAllocator &&other) noexcept;
 
-        /** @brief Carves an aligned block off the top of the stack.
-         * @param size Bytes to allocate.
-         * @param alignment Required alignment in bytes; must be a power of two.
-         * @returns Pointer to uninitialized storage, valid until the stack is rewound past it. */
+        /** @brief Allocates an aligned block at the top of the stack.
+         * @param size The size in bytes.
+         * @param alignment The alignment in bytes, which must be a power of two.
+         * @returns A pointer to uninitialized storage. It is valid until an earlier marker is freed or the stack is
+         * reset. */
         [[nodiscard]] void *Allocate(size_t size, size_t alignment);
 
-        /** @brief Carves storage for `count` objects of type `T`, correctly aligned but not constructed.
-         * @tparam T The object type; only its size and alignment are used.
-         * @param count Number of objects; defaults to one.
-         * @returns Pointer to uninitialized storage, valid until the stack is rewound past it. */
+        /** @brief Allocates aligned storage for `count` objects of type `T`, without constructing them.
+         * @tparam T The object type. Only its size and alignment are used.
+         * @param count The number of objects.
+         * @returns A pointer to uninitialized storage. It is valid until an earlier marker is freed or the stack is
+         * reset. */
         template <typename T> [[nodiscard]] T *AllocateArray(size_t count = 1) {
             VASSERT(count <= SIZE_MAX / sizeof(T), "Stack allocator array allocation overflows size_t.");
 
             return static_cast<T *>(Allocate(sizeof(T) * count, alignof(T)));
         }
 
-        /** @brief Carves storage for one `T` and constructs it in place.
-         * @tparam T The object type.
-         * @tparam TArgs Constructor argument types.
-         * @param args Arguments forwarded to `T`'s constructor.
-         * @returns Pointer to the constructed object, valid until the stack is rewound past it.
+        /** @brief Allocates storage for one `T` and constructs it there.
          *
-         * Nothing here runs the destructor: `FreeToMarker` and `Reset` rewind without destroying, so a
-         * non-trivially-destructible `T` has to be destroyed by whoever emplaced it. */
+         * The stack never calls the destructor, because `FreeToMarker` and `Reset` only move the top of the stack. If
+         * `T` isn't trivially destructible, the caller must destroy the object.
+         * @tparam T The object type.
+         * @tparam TArgs The types of the constructor arguments.
+         * @param args The arguments for the constructor of `T`.
+         * @returns A pointer to the constructed object. It is valid until an earlier marker is freed or the stack is
+         * reset. */
         template <typename T, typename... TArgs> [[nodiscard]] T *Emplace(TArgs &&...args) {
             return std::construct_at(AllocateArray<T>(), std::forward<TArgs>(args)...);
         }
@@ -81,15 +87,15 @@ export namespace Vulkyrie {
         /** @brief Returns the current top of the stack, for a later `FreeToMarker`. */
         [[nodiscard]] StackMarker GetMarker() const;
 
-        /** @brief Releases everything allocated since a marker was taken. Does not run destructors - the caller
-         * owns the lifetime of anything non-trivial it built in the released region.
-         * @param marker A marker previously returned by `GetMarker` on this allocator. */
+        /** @brief Frees everything that was allocated since a marker was taken. Destructors aren't called, so the
+         * caller must destroy every non-trivial object in that memory first.
+         * @param marker A marker from `GetMarker` of this allocator. */
         void FreeToMarker(const StackMarker &marker);
 
-        /** @brief Releases everything, keeping the chunks. */
+        /** @brief Frees everything and keeps the chunks. */
         void Reset();
 
-        /** @brief Returns the bytes currently outstanding. */
+        /** @brief Returns the number of bytes that are currently in use. */
         [[nodiscard]] VE_INLINE size_t Used() const {
             return _used;
         }
@@ -99,7 +105,7 @@ export namespace Vulkyrie {
             return _capacity;
         }
 
-        /** @brief Returns the largest `Used()` ever reached. */
+        /** @brief Returns the highest value that `Used()` has ever reached. */
         [[nodiscard]] VE_INLINE size_t HighWaterMark() const {
             return _highWaterMark;
         }
@@ -111,52 +117,51 @@ export namespace Vulkyrie {
 
 
     private:
-        /** @brief Smallest chunk the stack will reserve. */
+        /** @brief The minimum size of a chunk. */
         static constexpr size_t MIN_CHUNK_BYTES = 4096;
 
-        /** @brief One contiguous span of stack storage. */
+        /** @brief One contiguous block of stack memory. */
         struct Chunk {
         public:
             std::byte *Memory = nullptr;
             size_t Capacity = 0;
         };
 
-        /** @brief Appends a chunk able to satisfy `minimumBytes`. */
+        /** @brief Adds a chunk with room for at least `minimumBytes`. */
         void addChunk(size_t minimumBytes);
 
         /** @brief Frees every chunk. */
         void releaseChunks();
 
-        /** @brief Retained storage, in allocation order. */
+        /** @brief The chunks, in the order in which they were allocated. */
         std::vector<Chunk> _chunks;
 
-        /** @brief Index of the chunk currently being bumped. */
+        /** @brief The index of the chunk that allocations currently come from. */
         size_t _currentChunk = 0;
 
         /** @brief Bytes used within the current chunk. */
         size_t _chunkOffset = 0;
 
-        /** @brief Bytes outstanding across all chunks. */
+        /** @brief The number of bytes in use in all chunks. */
         size_t _used = 0;
 
         /** @brief Total bytes across all retained chunks. */
         size_t _capacity = 0;
 
-        /** @brief Largest `_used` ever observed. */
+        /** @brief The highest value that `_used` has ever reached. */
         size_t _highWaterMark = 0;
 
-        /** @brief Memory tag the chunks are attributed to. */
+        /** @brief The subsystem that the chunks count for. */
         MemoryTag _tag;
     };
 
-    /** @brief RAII rewind: takes a marker on construction and returns the stack to it on destruction.
-     *
-     * Written as a guard rather than a trailing `FreeToMarker` call so an early return or a throw cannot leave the
-     * stack permanently grown. */
+    /** @brief An RAII guard that takes a marker when it is constructed, and frees everything up to that marker when it
+     * is destroyed. This also works for an early return or an exception, where a `FreeToMarker` call at the end of a
+     * function would be skipped. */
     class StackAllocatorScope final {
     public:
         /** @brief Takes a marker on `allocator`.
-         * @param allocator The stack to rewind on destruction. */
+         * @param allocator The stack whose allocations are freed by the destructor. */
         explicit StackAllocatorScope(StackAllocator &allocator)
             : _allocator{ allocator }
             , _marker{ allocator.GetMarker() } {

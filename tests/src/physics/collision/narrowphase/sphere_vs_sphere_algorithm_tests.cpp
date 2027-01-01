@@ -34,7 +34,7 @@ TEST_CASE("SphereVsSphere - separated spheres do not collide", "[physics][narrow
     LastFrameCollisionData lastFrame;
     SphereShape s1(1.0f), s2(1.0f);
 
-    // Centers are 5 units apart, radii sum to 2 — clearly separated.
+    // The centers are 5 apart and the sum of the radii is 2, so the spheres are separated.
     AddPair(batch, lastFrame, s1, MakeTransform({0.0f, 0.0f, 0.0f}),
                               s2, MakeTransform({5.0f, 0.0f, 0.0f}));
 
@@ -67,7 +67,7 @@ TEST_CASE("SphereVsSphere - overlapping spheres are detected as colliding", "[ph
     LastFrameCollisionData lastFrame;
     SphereShape s1(1.0f), s2(1.0f);
 
-    // Distance = 1.5, radius sum = 2.0 → overlap of 0.5.
+    // The distance is 1.5 and the sum of the radii is 2.0, so the spheres overlap by 0.5.
     AddPair(batch, lastFrame, s1, MakeTransform({0.0f, 0.0f, 0.0f}),
                               s2, MakeTransform({1.5f, 0.0f, 0.0f}));
 
@@ -82,7 +82,7 @@ TEST_CASE("SphereVsSphere - penetration depth is correct", "[physics][narrowphas
     LastFrameCollisionData lastFrame;
     SphereShape s1(1.0f), s2(1.0f);
 
-    // Distance = 1.5, radius sum = 2.0 → penetrationDepth = 0.5.
+    // The distance is 1.5 and the sum of the radii is 2.0, so the penetration depth is 0.5.
     AddPair(batch, lastFrame, s1, MakeTransform({0.0f, 0.0f, 0.0f}),
                               s2, MakeTransform({1.5f, 0.0f, 0.0f}));
 
@@ -115,7 +115,7 @@ TEST_CASE("SphereVsSphere - asymmetric radii, penetration depth is correct", "[p
     LastFrameCollisionData lastFrame;
     SphereShape s1(0.5f), s2(2.0f);
 
-    // radius sum = 2.5, distance = 2.0 → penetrationDepth = 0.5.
+    // The distance is 2.0 and the sum of the radii is 2.5, so the penetration depth is 0.5.
     AddPair(batch, lastFrame, s1, MakeTransform({0.0f, 0.0f, 0.0f}),
                               s2, MakeTransform({2.0f, 0.0f, 0.0f}));
 
@@ -154,7 +154,7 @@ TEST_CASE("SphereVsSphere - coincident centers use world-up as contact normal", 
     LastFrameCollisionData lastFrame;
     SphereShape s1(1.0f), s2(1.0f);
 
-    // Both spheres at the same position — degenerate, fall back to (0, 1, 0).
+    // Both spheres are at the same position, so there is no direction between them. The algorithm then uses (0, 1, 0).
     AddPair(batch, lastFrame, s1, MakeTransform({0.0f, 0.0f, 0.0f}),
                               s2, MakeTransform({0.0f, 0.0f, 0.0f}));
 
@@ -207,19 +207,19 @@ TEST_CASE("SphereVsSphere - processing a sub-range of the batch", "[physics][nar
     LastFrameCollisionData lf0, lf1;
     SphereShape sA(1.0f), sB(1.0f), sC(1.0f), sD(1.0f);
 
-    // Pair 0: overlapping — but outside the processed range.
+    // Pair 0 overlaps, but it isn't in the range that is processed.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), sA, sB,
                              MakeTransform({0.0f, 0.0f, 0.0f}),
                              MakeTransform({1.5f, 0.0f, 0.0f}),
                              true, lf0);
 
-    // Pair 1: separated — the only pair in the processed range.
+    // Pair 1 is separated. It is the only pair in the range that is processed.
     batch.AddNarrowPhaseData(1, Entity(2, 0), Entity(3, 0), sC, sD,
                              MakeTransform({0.0f, 0.0f, 0.0f}),
                              MakeTransform({10.0f, 0.0f, 0.0f}),
                              true, lf1);
 
-    // Process only pair 1 — should return false (no collision in that range).
+    // Process only pair 1, which doesn't collide.
     REQUIRE_FALSE(algo.PerformCollisionCheck(batch, 1, 1));
     REQUIRE_FALSE(batch.Data[0].IsColliding); // untouched
     REQUIRE_FALSE(batch.Data[1].IsColliding);

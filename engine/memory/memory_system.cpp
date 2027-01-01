@@ -21,8 +21,8 @@ namespace Vulkyrie {
     void MemorySystem::Shutdown() {
         MemoryTracker::ReportToLog();
 
-        // TODO: Runs before static destruction, so what is still outstanding here includes every global that has not
-        // been torn down yet. Informational rather than a leak gate; see ReportOutstandingToLog.
+        // TODO: This runs before static destruction, so the report still includes every global that hasn't been
+        // destroyed yet. It is therefore only information and not a list of leaks (see ReportOutstandingToLog).
         if constexpr (MemoryTracker::DeepTrackingEnabled()) {
             MemoryTracker::ReportOutstandingToLog();
         }

@@ -14,7 +14,8 @@ using namespace Vulkyrie::Tests;
 
 namespace {
 
-    /** @brief A picture whose pixels are all different, and that isn't square, so that mixed-up rows or channels show. */
+    /** @brief An image that isn't square and whose pixels are all different. This shows if rows or channels are mixed
+     * up. */
     [[nodiscard]] CapturedImage testImage() {
         CapturedImage image{ .Extents = Extent2D{ 7, 5 }, .Pixels = {} };
 

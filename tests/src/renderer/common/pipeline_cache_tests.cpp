@@ -21,7 +21,7 @@ using namespace Vulkyrie::RendererTests;
 
 namespace {
 
-    /** @brief A cache, and a library with one shader for every stage that a pipeline can have. */
+    /** @brief A cache, and a shader library with one shader for every stage that a pipeline can have. */
     struct Fixture final {
         Fixture() {
             LoadTestShaders(Library,
@@ -43,7 +43,7 @@ namespace {
             return shader->Key;
         }
 
-        /** @brief Returns the id of a shader's module, creating it if there is none. */
+        /** @brief Returns the id of the module of a shader, and creates the module if it doesn't exist. */
         [[nodiscard]] u32 ModuleId(const std::string &entryPoint) {
             const auto shaderModule = Shaders.Get(Key(entryPoint));
             REQUIRE(shaderModule.has_value());
@@ -51,8 +51,8 @@ namespace {
             return shaderModule->Id;
         }
 
-        /** @brief A pipeline with a vertex and a fragment shader.
-         * @param pushConstantBytes Only tells one description from another. */
+        /** @brief Returns a pipeline with a vertex and a fragment shader.
+         * @param pushConstantBytes Makes a descriptor different from others. */
         [[nodiscard]] GraphicsPipelineDescriptor Graphics(u32 pushConstantBytes = 0) const {
             GraphicsPipelineDescriptor descriptor{};
             descriptor.VertexShader = Key("vertex");
@@ -62,8 +62,8 @@ namespace {
             return descriptor;
         }
 
-        /** @brief A compute pipeline.
-         * @param pushConstantBytes Only tells one description from another. */
+        /** @brief Returns a compute pipeline.
+         * @param pushConstantBytes Makes a descriptor different from others. */
         [[nodiscard]] ComputePipelineDescriptor Compute(u32 pushConstantBytes = 0) const {
             return ComputePipelineDescriptor{ .ComputeShader = Key("compute"), .PushConstantBytes = pushConstantBytes };
         }
@@ -88,7 +88,7 @@ TEST_CASE("PipelineCache::Get - builds each graphics pipeline once", "[renderer]
     REQUIRE(second.has_value());
     CHECK(first->Id != second->Id);
 
-    // The name doesn't tell pipelines apart.
+    // The name isn't part of the key, so another name must return the same pipeline.
     const auto firstAgain = fixture.Cache->Get("Renamed", fixture.Graphics(0));
     const auto secondAgain = fixture.Cache->Get("Second", fixture.Graphics(16));
     REQUIRE(firstAgain.has_value());
@@ -114,7 +114,7 @@ TEST_CASE("PipelineCache::Get - builds each compute pipeline once", "[renderer][
     CHECK(first->Id != second->Id);
     CHECK(firstAgain->Id == first->Id);
 
-    // Counted together with the graphics pipelines.
+    // Compute and graphics pipelines are counted together.
     REQUIRE(fixture.Cache->Get("Graphics", fixture.Graphics()).has_value());
     CHECK(fixture.Cache->Size() == 3);
 
@@ -126,11 +126,12 @@ TEST_CASE("PipelineCache::Get - builds each compute pipeline once", "[renderer][
 TEST_CASE("PipelineCache::Get - gives two descriptions with the same hash a pipeline each", "[renderer][pipelinecache]") {
     Fixture fixture;
 
-    // Found by trying every value of `DepthBiasConstant`. Neither has a shader, because the hash also covers the shaders' keys.
+    // These two descriptors have the same hash. They were found by trying every value of `DepthBiasConstant`. They have
+    // no shaders, because the hash also contains the keys of the shaders.
     const GraphicsPipelineDescriptor first{};
     const GraphicsPipelineDescriptor second{ .Raster = RasterState{ .DepthBiasConstant = -0x1.67883ep-33f, .DepthBiasSlope = -0x1.a4336p-88f } };
 
-    // If this fails, `HashDescriptor` has changed, and the test needs two new descriptions.
+    // If this fails, `HashDescriptor` has changed, and this test needs another pair of descriptors.
     REQUIRE(HashDescriptor(first) == HashDescriptor(second));
 
     const auto firstPipeline = fixture.Cache->Get("First", first);
@@ -155,7 +156,7 @@ TEST_CASE("PipelineCache::Get - passes the modules in the order the backend expe
     everyStage.MeshShader = fixture.Key("mesh");
     everyStage.TaskShader = fixture.Key("task");
 
-    // The stages in the middle are empty.
+    // The stages between mesh and fragment are empty.
     GraphicsPipelineDescriptor meshAndFragment{};
     meshAndFragment.MeshShader = fixture.Key("mesh");
     meshAndFragment.FragmentShader = fixture.Key("fragment");
@@ -172,7 +173,7 @@ TEST_CASE("PipelineCache::Get - passes the modules in the order the backend expe
                                                                                  fixture.ModuleId("fragment") });
     CHECK(fixture.Context.CreatedPipelines[1].ShaderModules == std::vector<u32>{ fixture.ModuleId("mesh"), fixture.ModuleId("fragment") });
 
-    // Both pipelines used the same modules.
+    // Both pipelines must use the same shader modules.
     CHECK(fixture.Shaders.Size() == 6);
 }
 
@@ -257,7 +258,7 @@ TEST_CASE("PipelineCache::Get - finds existing pipelines while a frame is record
     CHECK(graphicsAgain->Id == graphics->Id);
     CHECK(computeAgain->Id == compute->Id);
 
-    // Building works again once recording has ended.
+    // After the recording has ended, pipelines can be built again.
     CHECK(fixture.Cache->Get("Graphics", fixture.Graphics(16)).has_value());
 }
 
@@ -269,7 +270,7 @@ TEST_CASE("PipelineCache - frees its pipelines through the deletion queue when i
     REQUIRE(graphics.has_value());
     REQUIRE(compute.has_value());
 
-    // The GPU may still be using them.
+    // The GPU may still use the pipelines, so they must not be destroyed yet.
     fixture.Cache.reset();
     CHECK(fixture.Context.DestroyedPipelines.empty());
     CHECK(fixture.Queue.PendingCount() == 2);
@@ -278,7 +279,7 @@ TEST_CASE("PipelineCache - frees its pipelines through the deletion queue when i
     std::ranges::sort(fixture.Context.DestroyedPipelines);
     CHECK(fixture.Context.DestroyedPipelines == std::vector<u32>{ graphics->Id, compute->Id });
 
-    // The modules belong to the other cache.
+    // The shader modules belong to another cache, so this cache must not destroy them.
     CHECK(fixture.Context.DestroyedShaderModules.empty());
 }
 
@@ -317,7 +318,7 @@ TEST_CASE("PipelineCache::PreCompile - builds every pipeline with any number of 
         nameOfId.emplace(created.Id, created.Name);
     }
 
-    // Every description got its own pipeline, and `Get` builds nothing more.
+    // Each descriptor must have its own pipeline, and `Get` must not build any more.
     for (const GraphicsPipelineRequest &request : requests) {
         const auto pipeline = fixture.Cache->Get(request.DebugName, request.Descriptor);
         REQUIRE(pipeline.has_value());
@@ -343,7 +344,7 @@ TEST_CASE("PipelineCache::PreCompile - skips the pipelines that exist", "[render
     CHECK(fixture.Cache->Size() == 2);
     CHECK(fixture.Cache->Get("Existing", fixture.Graphics(0))->Id == existing->Id);
 
-    // A second call has nothing left to do.
+    // A second call must not build anything.
     REQUIRE(fixture.Cache->PreCompile(requests) == StatusCode::Successful);
     CHECK(fixture.Context.CreatedPipelines.size() == 2);
 }
@@ -362,7 +363,7 @@ TEST_CASE("PipelineCache::PreCompile - keeps one pipeline for a description list
     const auto kept = fixture.Cache->Get("First", fixture.Graphics());
     REQUIRE(kept.has_value());
 
-    // Any other pipeline that was built is freed.
+    // If several threads built the same pipeline, only one is kept. All others must be freed.
     fixture.Queue.Flush();
     CHECK(fixture.Context.DestroyedPipelines.size() + 1 == fixture.Context.CreatedPipelines.size());
     CHECK_FALSE(std::ranges::contains(fixture.Context.DestroyedPipelines, kept->Id));
@@ -394,7 +395,7 @@ TEST_CASE("PipelineCache::PreCompile - one failure doesn't stop the others", "[r
     CHECK(fixture.Cache->Size() == 2);
     CHECK(fixture.Context.CreatedPipelines.size() == 2);
 
-    // The failure wasn't stored: asking again tries again.
+    // A failure isn't stored, so the next call must try again.
     const auto retried = fixture.Cache->Get("Broken", broken);
     REQUIRE_FALSE(retried.has_value());
     CHECK(retried.error() == expected);

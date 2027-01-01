@@ -33,14 +33,14 @@ namespace Vulkyrie {
         _contactPairIndices.reserve(_contactPairs.size());
         _lostContactPairIndices.reserve(_lostContactPairs.size());
 
-        // Filter the contact pairs to only keep the contact events (not the overlap/trigger events)
+        // Only keep the pairs without a trigger. The others are reported as overlaps.
         for (size_t i = 0; i < _contactPairs.size(); ++i) {
             if (!_contactPairs[i].IsTrigger) {
                 _contactPairIndices.push_back(i);
             }
         }
 
-        // Filter the lost contact pairs to only keep the contact events (not the overlap/trigger events)
+        // Do the same for the lost pairs.
         for (size_t i = 0; i < _lostContactPairs.size(); ++i) {
             if (!_lostContactPairs[i].IsTrigger) {
                 _lostContactPairIndices.push_back(i);

@@ -16,10 +16,12 @@ export namespace Vulkyrie {
     /** Base class for all collision shapes. */
     class CollisionShape {
     public:
-        /** @brief Construct a collision shape with the specified type and name.
-         * @param type The type of the collision shape (e.g., Sphere, Capsule, ConvexPolyhedron, Concave).
-         * @param name The specific name of the collision shape (e.g., Triangle, Sphere
-         * @param id The unique identifier of the collision shape in the overlapping pair.
+        /** @brief Creates a collision shape.
+         * @param type The general type of the shape, such as Sphere, Capsule or ConvexPolyhedron. It selects the
+         * collision algorithm.
+         * @param name The specific name of the shape, such as Triangle or Sphere.
+         * @param id The identifier of the shape within its overlapping pair. It tells the triangles of a concave shape
+         * apart.
          */
         explicit CollisionShape(CollisionShapeType type, CollisionShapeName name, u32 id = 0);
 

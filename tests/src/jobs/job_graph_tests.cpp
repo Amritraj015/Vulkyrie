@@ -9,7 +9,7 @@ using namespace Vulkyrie;
 
 namespace {
 
-    /** Ticket dispenser: each graph node records the order it executed in. */
+    /** @brief Records the order in which the jobs of a graph ran. Each job takes the next ticket. */
     struct ExecutionOrder {
     public:
         std::atomic<u32> NextTicket{ 0 };
@@ -36,7 +36,7 @@ TEST_CASE("A chain A->B->C executes in dependency order even when scheduled in r
     JobSystem::AddDependency(b, a);
     JobSystem::AddDependency(c, b);
 
-    // Scheduling order must not matter — only the edges do.
+    // The order of these calls must not matter. Only the dependencies decide which job runs first.
     JobSystem::Schedule(c);
     JobSystem::Schedule(b);
     JobSystem::Schedule(a);
@@ -98,7 +98,7 @@ TEST_CASE("A job with an unmet dependency never runs early", "[jobs]") {
     JobSystem::AddDependency(b, a);
     JobSystem::Schedule(b);
 
-    // A is created but deliberately not scheduled yet: B must stay pending.
+    // A was created but isn't scheduled yet, so B must wait.
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     REQUIRE_FALSE(JobSystem::IsComplete(b));
     REQUIRE_FALSE(aRan.load(std::memory_order_relaxed));
@@ -134,10 +134,9 @@ TEST_CASE("Two edges between the same pair must both be released before the succ
         bRuns.fetch_add(1, std::memory_order_relaxed);
     });
 
-    // The same dependency declared twice — what a graph builder that does not deduplicate its
-    // edges produces. B's pending count is 3 (two edges plus Create's own +1) and A's successor
-    // list holds two entries pointing at B, so the count and the list have to agree: the first
-    // release must not dispatch B, and the second must dispatch it exactly once.
+    // Declare the same dependency twice. A graph builder that doesn't remove duplicate edges produces this. B then
+    // waits for 3 events: both edges, and its own Schedule call. The list of successors of A contains B twice. The
+    // first release must not start B, and the second one must start it exactly once.
     JobSystem::AddDependency(b, a);
     JobSystem::AddDependency(b, a);
 
@@ -153,7 +152,7 @@ TEST_CASE("Two edges between the same pair must both be released before the succ
 TEST_CASE("Fan-in and fan-out edges all resolve", "[jobs]") {
     constexpr u32 kFan = 64;
 
-    // Fan-in: kFan predecessors gate a single join job.
+    // Fan-in: one job depends on kFan others.
     std::atomic<u32> predecessorsDone{ 0 };
     std::atomic<u32> violations{ 0 };
 
@@ -175,7 +174,7 @@ TEST_CASE("Fan-in and fan-out edges all resolve", "[jobs]") {
     REQUIRE(violations.load(std::memory_order_relaxed) == 0);
     REQUIRE(predecessorsDone.load(std::memory_order_relaxed) == kFan);
 
-    // Fan-out: a single root gates kFan successors.
+    // Fan-out: kFan jobs depend on the same one.
     std::atomic<bool> rootDone{ false };
     std::atomic<u32> successorsDone{ 0 };
 

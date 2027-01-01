@@ -28,10 +28,12 @@ using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
 
-    /** @brief A label's text, or `End`, and the list it was recorded into. */
+    /** @brief The list that a label was recorded into, and the text of the label. For the end of a label, the text is
+     * `End`. */
     using LabelCall = std::pair<VkCommandBuffer, std::string>;
 
-    /** @brief Writes down every label on its way to the driver. Create it after the device, which loads the functions it replaces. */
+    /** @brief Records every label that the driver receives. Create it after the device, because creating the device
+     * loads the functions that this replaces. */
     class LabelRecorder final {
     public:
         LabelRecorder() {
@@ -69,7 +71,8 @@ namespace {
         static inline std::vector<LabelCall> sCalls{};
     };
 
-    /** @brief Returns whether a tool that reads labels is attached to the instance that was created last, as when the tests run in RenderDoc. */
+    /** @brief Returns whether a tool that reads labels is attached to the newest instance. This is the case if the
+     * tests run in RenderDoc. */
     [[nodiscard]] bool isToolAttached() {
         u32 count = 1;
         VkPhysicalDevice device = VK_NULL_HANDLE;
@@ -90,7 +93,8 @@ TEST_CASE("Headless renderer - labels each pass while validation or another tool
     HeadlessRenderer renderer(Extent2D{ 64, 48 }, options);
 
     if (!options.Validation && !isToolAttached()) {
-        // The names of objects reach the driver all the same: they cost nothing once the object exists.
+        // The names of objects must still reach the driver, because they don't cost anything after the object was
+        // created.
         REQUIRE(nullptr != vkSetDebugUtilsObjectNameEXT);
         REQUIRE(nullptr == vkCmdBeginDebugUtilsLabelEXT);
         REQUIRE(nullptr == vkCmdEndDebugUtilsLabelEXT);
@@ -143,7 +147,7 @@ TEST_CASE("VulkanContext - naming an object without the extension is not a failu
 TEST_CASE("Headless renderer - draws on a driver without the extension for names", "[gpu][vulkan][headless][labels]") {
     HeadlessRenderer renderer(Extent2D{ 64, 48 }, { .Validation = true, .DebugNames = true });
 
-    // As if the driver had never had them.
+    // Act as if the driver didn't have these functions.
     const FunctionOverride setName(vkSetDebugUtilsObjectNameEXT, PFN_vkSetDebugUtilsObjectNameEXT{ nullptr });
     const FunctionOverride begin(vkCmdBeginDebugUtilsLabelEXT, PFN_vkCmdBeginDebugUtilsLabelEXT{ nullptr });
     const FunctionOverride end(vkCmdEndDebugUtilsLabelEXT, PFN_vkCmdEndDebugUtilsLabelEXT{ nullptr });

@@ -1,4 +1,5 @@
-// What measuring costs. A scope runs thousands of times per frame, and the end of a frame once, so the scope is what has to be cheap.
+// Measures what the profiler itself costs. The cost of a scope matters most, because scopes run thousands of times in a
+// frame, while a frame only ends once.
 
 #include "vulkyrie_macros.hpp"
 
@@ -14,7 +15,7 @@ import vulkyrie.core.types.static_string;
 import vulkyrie.jobs.job_system;
 import vulkyrie.jobs.parallel_for;
 
-// A build without the profiler has nothing to measure.
+// Without the profiler in the build, there is nothing to measure.
 #if VE_PROFILING
 
 using namespace Vulkyrie;
@@ -22,15 +23,16 @@ using Vulkyrie::Tests::ProfilerSession;
 
 namespace {
 
-    /** @brief The text of a name. A `StaticString` only takes literals, so the compiler has to write them. */
+    /** @brief The text of a name. A `StaticString` only accepts text that is known at compile time, so the names are
+     * generated there. */
     template <usize Index> constexpr char kText[]{ 'N', 'a', 'm', 'e', ' ', '0' + Index / 100, '0' + Index / 10 % 10, '0' + Index % 10, '\0' };
 
-    /** @brief A hundred names, which is about what a whole engine measures. */
+    /** @brief A hundred names, which is roughly how many the whole engine will measure. */
     constexpr std::array kNames = []<usize... Index>(std::index_sequence<Index...>) {
         return std::array{ StaticString{ kText<Index> }... };
     }(std::make_index_sequence<100>{});
 
-    /** @brief Runs a thousand scopes around nothing. */
+    /** @brief Runs 1,000 scopes that don't contain any work. */
     [[nodiscard]] u32 runScopes() {
         u32 count = 0;
 
@@ -42,7 +44,7 @@ namespace {
         return count;
     }
 
-    /** @brief Runs one scope for each of the first names. */
+    /** @brief Runs one scope for each of the first `count` names. */
     void runNames(usize count) {
         for (const StaticString name : std::span{ kNames }.first(count)) {
             const ProfileScope scope(name);
@@ -80,19 +82,20 @@ TEST_CASE("Profiler - what a scope costs", "[core][profiler]") {
         };
 
         BENCHMARK_ADVANCED("1,000 scopes, profiler on, recording a timeline")(Catch::Benchmark::Chronometer meter) {
-            // Starts over, because a thread has room for only a million scopes.
+            // Start a new timeline for each sample, because a thread can only record a million scopes in one.
             Profiler::BeginTrace();
             meter.measure([] { return runScopes(); });
         };
 
-        // Recording only stops by saving.
+        // Recording only stops when the timeline is saved.
         const std::filesystem::path file = std::filesystem::temp_directory_path() / "vulkyrie_profiler_benchmark.json";
         REQUIRE(Profiler::EndTrace(file));
         std::filesystem::remove(file);
     }
 }
 
-// No two threads write to the same cache line, so a scope may only cost more here because each core runs two of them.
+// Two threads never write to the same cache line. If a scope costs more here than on a single thread, the only reason
+// should be that two threads share each core.
 TEST_CASE("Profiler - what a scope costs on many threads at once", "[core][profiler]") {
     const u32 threadCount = JobSystem::WorkerCount();
     const ProfilerSession session;
@@ -136,7 +139,7 @@ TEST_CASE("Profiler - what the end of a frame costs", "[core][profiler]") {
     const u32 workerCount = JobSystem::WorkerCount();
     const ProfilerSession session;
 
-    // From here on, every row looks through all names, whoever runs them.
+    // Run every name once. EndFrame then goes through all names in every row, no matter how many of them run.
     runNames(kNames.size());
 
     std::println("\n{:<58}{:>10}{:>10}{:>10}", "Profiler::EndFrame, microseconds", "median", "99%", "worst");
@@ -170,7 +173,7 @@ TEST_CASE("Profiler - what looking at the times costs", "[core][profiler]") {
     f32 sum = 0.0F;
 
     for (u32 i = 0; i < 200; ++i) {
-        // Until the next frame ends, the rows are ready.
+        // End a frame first. Otherwise, the rows of the last call are still valid, and Rows() has nothing to do.
         Profiler::EndFrame();
         gather.push_back(timeOf([] { (void)Profiler::Rows(); }));
         summarize.push_back(timeOf([&sum] {

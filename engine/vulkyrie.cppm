@@ -1,4 +1,4 @@
-// Apps and tests only: engine libraries don't link `Vulkyrie::Engine`.
+// Only apps and tests may import this module, because engine libraries don't link `Vulkyrie::Engine`.
 export module vulkyrie;
 
 // TODO: Remove this.

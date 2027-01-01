@@ -23,7 +23,7 @@ namespace Vulkyrie {
         constinit detail::ProfilerCore gCore;
         constinit detail::ProfileTrace gTrace;
 
-        /** @brief One moment on both clocks. */
+        /** @brief The same moment on both clocks. */
         struct ClockStart final {
             u64 Ticks{ Profiler::Now() };
             std::chrono::steady_clock::time_point Time{ std::chrono::steady_clock::now() };
@@ -32,20 +32,22 @@ namespace Vulkyrie {
         /** @brief When the program started. */
         const ClockStart gClockStart;
 
-        /** @brief Returns how long a tick is. More exact the longer the program runs, and off by less than 1 in 10,000 after a millisecond. */
+        /** @brief Returns the length of a tick. It gets more exact the longer the program runs. After a millisecond,
+         * the error is less than 1 in 10,000. */
         [[nodiscard]] f64 millisecondsPerTick() {
             const std::chrono::duration<f64, std::milli> time = std::chrono::steady_clock::now() - gClockStart.Time;
 
             return time.count() / static_cast<f64>(Profiler::Now() - gClockStart.Ticks);
         }
 
-        /** @brief The calling thread's table. Null until it measures something. */
+        /** @brief The table of the calling thread. It is null until the thread measures something. */
         thread_local constinit detail::ThreadTimes *tThread = nullptr;
 
-        /** @brief Gives the calling thread's table back when the thread ends. */
+        /** @brief Gives the table of the calling thread back when the thread ends. */
         struct ThreadEnd final {
             ~ThreadEnd() {
-                // Other destructors may still measure something. That must not claim another table, which nobody would give back.
+                // Other destructors may still measure something after this one. They must not claim another table,
+                // because nobody would give it back.
                 gCore.ReleaseThread(*std::exchange(tThread, &gCore.UnseenThread()));
             }
         };
@@ -118,7 +120,7 @@ namespace Vulkyrie {
     bool Profiler::EndTrace(const std::filesystem::path &file) {
         std::ofstream out(file);
 
-        // Even if the file couldn't be opened: nothing may be written down any more.
+        // This also runs if the file couldn't be opened, because the recording must end in any case.
         gTrace.End(out, 1'000.0 * millisecondsPerTick(), gCore);
         out.close();
 

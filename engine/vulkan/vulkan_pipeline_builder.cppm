@@ -17,29 +17,30 @@ namespace Vulkyrie {
 
     class VulkanContext;
 
-    /** @brief Turns an RHI pipeline descriptor and its compiled shader modules into a `VkPipeline`.
+    /** @brief Creates a `VkPipeline` from an RHI pipeline descriptor and its compiled shader modules.
      *
-     * The builder owns no pipelines: each `Build*` call hands its result to the caller, who is responsible for
-     * destroying it. It does own the pipeline layouts, which are shared between every pipeline that agrees on
-     * push-constant size and live until the builder does.
+     * The caller owns each pipeline that a `Build*` function returns and must destroy it. The builder only owns the
+     * pipeline layouts. All pipelines with the same push constant size share a layout, which exists as long as the
+     * builder does.
      *
-     * Pipelines are always built for dynamic rendering, never a render pass, so the attachment formats come from the
-     * descriptor's `RenderTargetLayout`. Vertex input is always empty: shaders read their geometry through the
-     * context's descriptor heap rather than through vertex buffers. Viewport, scissor and blend constants are dynamic
-     * and must be set on the command buffer.
+     * All pipelines use dynamic rendering and never a render pass, so the formats of the attachments come from the
+     * descriptor's `RenderTargetLayout`. The vertex input is always empty, because shaders read their geometry through
+     * the descriptor heap and not from vertex buffers. The viewport, the scissor and the blend constants are dynamic
+     * state and must be set on the command buffer.
      *
-     * Several threads may call `Build*` at once, but not while another calls `Destroy`.
+     * Several threads may call `Build*` at the same time, but not while another thread calls `Destroy`.
      *
-     * Non-copyable, non-movable, and destroyed against the `VulkanContext` it was built from, which must outlive it. */
+     * A builder can't be copied or moved. The `VulkanContext` that it was created with must outlive it. */
     class VulkanPipelineBuilder final {
     public:
-        /** @brief Constructs a builder bound to no device; only assignment from a constructed one makes it usable. */
+        /** @brief Creates a builder without a device. It can't be used until another builder is assigned to it. */
         VulkanPipelineBuilder() = default;
 
         VE_DELETE_MOVE_AND_COPY(VulkanPipelineBuilder);
 
-        /** @brief Binds the builder to the device it creates pipelines on.
-         * @param context Owner of the device, pipeline cache and descriptor heap; must outlive the builder.
+        /** @brief Creates a builder for a device.
+         * @param context The context that owns the device, the pipeline cache and the descriptor heap. It must outlive
+         * the builder.
          */
         explicit VulkanPipelineBuilder(VulkanContext *context) noexcept;
 
@@ -48,36 +49,37 @@ namespace Vulkyrie {
 
         /** @brief Creates a graphics pipeline for dynamic rendering.
          *
-         * `stages` pairs positionally with the shader keys the descriptor fills in, skipping the empty ones, in the
-         * order the descriptor declares them: task, mesh, vertex, tessellation control, tessellation evaluation,
-         * fragment. Supplying a different number of modules than there are filled keys fails the call rather than
-         * producing a partial pipeline.
+         * Pass one module in `stages` for each shader key that the descriptor sets, in the order in which the
+         * descriptor declares them: task, mesh, vertex, tessellation control, tessellation evaluation, fragment. If the
+         * number of modules doesn't match the number of keys, the call fails.
          *
-         * Descriptor state that the render target layout contradicts is dropped rather than passed on: depth test and
-         * write need a depth format, and the stencil test needs a format that carries stencil.
+         * State that doesn't fit the render target layout is ignored. Depth test and depth write need a depth format,
+         * and the stencil test needs a format with a stencil aspect.
          *
          * @param descriptor The pipeline state to create.
-         * @param stages One compiled module per filled shader key, in descriptor order.
-         * @returns The pipeline, `FailedToCreateVulkanGraphicsPipeline`, or the status code of a layout that couldn't be created. */
+         * @param stages One compiled module for each shader key that is set, in the order of the descriptor.
+         * @returns The pipeline, or an error: `FailedToCreateVulkanGraphicsPipeline`, or the status code of the
+         * pipeline layout if that couldn't be created. */
         [[nodiscard]] std::expected<VulkanPipeline, StatusCode> BuildGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor,
                                                                                       const std::span<const VulkanShaderModule> stages);
 
         /** @brief Creates a compute pipeline.
          * @param descriptor The pipeline state to create.
          * @param stage The compiled compute module.
-         * @returns The pipeline, `FailedToCreateVulkanComputePipeline`, or the status code of a layout that couldn't be created. */
+         * @returns The pipeline, or an error: `FailedToCreateVulkanComputePipeline`, or the status code of the pipeline
+         * layout if that couldn't be created. */
         [[nodiscard]] std::expected<VulkanPipeline, StatusCode> BuildComputePipeline(const ComputePipelineDescriptor &descriptor,
                                                                                      const VulkanShaderModule &stage);
 
-        /** @brief Destroys every pipeline layout this builder handed out.
+        /** @brief Destroys every pipeline layout of this builder.
          *
-         * Safe to call more than once, and safe on a builder that was never bound to a device. Pipelines already
-         * built are not touched: their layout handles dangle from here on, so this is only called once nothing is
-         * still using them. The builder stays usable and creates layouts again on the next `Build*` call. */
+         * This may be called more than once, and also on a builder without a device. Existing pipelines aren't
+         * destroyed, but their layouts are no longer valid, so only call this when nothing uses those pipelines
+         * anymore. The builder can still be used afterwards, and creates new layouts in the next `Build*` call. */
         void Destroy();
 
     private:
-        /** @brief One cached pipeline layout and the push-constant size it was created for. */
+        /** @brief A pipeline layout and the push constant size that it was created for. */
         struct LayoutEntry final {
             VkPipelineLayout Layout{ VK_NULL_HANDLE };
             u32 PushConstantBytes{ 0 };
@@ -88,24 +90,25 @@ namespace Vulkyrie {
             }
         };
 
-        /** @brief Layouts are keyed on push-constant size alone, so a handful covers a whole frame. */
+        /** @brief How many layouts to reserve memory for. A layout only depends on the push constant size, so a few are
+         * enough. */
         static constexpr usize kExpectedLayoutCount = 8;
 
-        /** @brief A pointer to the Vulkan context. */
+        /** @brief The Vulkan context. */
         VulkanContext *pContext{ nullptr };
 
-        /** @brief The list of created pipeline layouts and the push-constant size it was created for. */
+        /** @brief The pipeline layouts that were created so far. */
         RendererVector<LayoutEntry> mLayouts;
 
-        /** @brief Guards `mLayouts`, because several threads can build pipelines at once. */
+        /** @brief Protects `mLayouts`, because several threads can build pipelines at the same time. */
         std::mutex mLayoutsMutex;
 
-        /** @brief Returns the layout for a push-constant size, creating and caching it on first use.
+        /** @brief Returns the layout for a push constant size, and creates it if it doesn't exist yet.
          *
-         * Every layout names the context's one descriptor set layout and a single push-constant range visible to all
-         * stages, so the size is the whole key. The returned handle stays owned by the builder.
+         * Every layout contains the descriptor set layout of the context and a single push constant range that is
+         * visible to all stages, so layouts only differ in this size. The builder still owns the returned layout.
          *
-         * @param pushConstantBytes Size of the pipeline's push-constant block; 0 for no push constants.
+         * @param pushConstantBytes The size of the push constants of the pipeline, or 0 if there are none.
          * @returns The layout, or the status code of the failure. */
         [[nodiscard]] std::expected<VkPipelineLayout, StatusCode> getOrCreateLayout(u32 pushConstantBytes);
     };

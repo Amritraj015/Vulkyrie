@@ -33,9 +33,8 @@ export namespace Vulkyrie {
             return _seconds * 1000.0f;
         }
 
-        /** @brief Orders two timesteps by duration. Yields `std::partial_ordering` because the
-         * underlying duration is floating point, so a NaN duration compares as unordered against
-         * everything (including itself) rather than silently ordering.
+        /** @brief Orders two timesteps by duration. It returns a `std::partial_ordering`, because a floating-point
+         * duration can be NaN, which compares as unordered with everything, including itself.
          * @param other The timestep to compare this one against.
          * @returns The three-way comparison result of the two durations.
          */

@@ -20,14 +20,14 @@ export namespace Vulkyrie {
         /** @brief Default destructor. */
         ~ConvexPolyhedronVsConvexPolyhedronAlgorithm() = default;
 
-        /** @brief Performs narrow phase collision detection for a batch of convex polyhedron pairs.
-         * For each pair, checks if the shapes are intersecting and, if so, computes contact information.
-         * @param batch Batch of narrow phase data for collision pairs.
-         * @param batchStartIndex Index of the first pair in the batch.
-         * @param batchItemsCount Number of pairs to process in the batch.
-         * @param clipWithPreviousAxisIfStillColliding If true, performs additional clipping against the previous separating axis if the initial check still
-         * detects a collision. This can help reduce false positives in certain edge cases.
-         * @returns True if any collision is detected in the batch, false otherwise.
+        /** @brief Checks a range of convex polyhedron pairs for collisions, and computes the contacts of those that
+         * collide.
+         * @param batch The pairs to check. The results are written into the same batch.
+         * @param batchStartIndex The index of the first pair to check.
+         * @param batchItemsCount The number of pairs to check.
+         * @param clipWithPreviousAxisIfStillColliding True to compute the contacts on the separating axis of the last
+         * frame as long as the shapes still overlap on it, instead of testing all axes again.
+         * @returns True if at least one pair collides, false otherwise.
          */
         bool PerformCollisionCheck(NarrowPhaseDataBatch &batch, size_t batchStartIndex, size_t batchItemsCount, bool clipWithPreviousAxisIfStillColliding);
     };

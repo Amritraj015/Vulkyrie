@@ -1,39 +1,40 @@
 #pragma once
 
-// Shared by heap_allocator.cpp and global_new_delete.cpp. Include it after their imports: it uses `std` and the engine
-// modules, and can't import them itself.
+// heap_allocator.cpp and global_new_delete.cpp share this file. Include it after their imports, because it uses `std`
+// and the engine modules but can't import them itself.
 
 namespace Vulkyrie::detail {
 
-    /** @brief Which of the two raw heap paths took a block. Checked on the way back so a pointer freed through
-     * the wrong one is caught rather than silently wrecking the other's counters. Debug builds only. */
+    /** @brief Which of the two raw heap paths allocated a block. It is checked when the block is freed. Without this
+     * check, freeing a pointer through the wrong path would silently corrupt the counters of the other path. Debug
+     * builds only. */
     enum class BlockOwner : u32 { GlobalNew, HeapAllocator };
 
-    /** @brief Written immediately below every payload the engine's two raw heap paths hand out - the replaced
-     * global `operator new` and `HeapAllocator`.
+    /** @brief The header in front of every payload from the engine's two raw heap paths, which are the replaced global
+     * `operator new` and `HeapAllocator`.
      *
-     * Both are given nothing but a pointer on the way back and need the same three answers from it: where the
-     * heap's own pointer is, how many bytes the caller asked for, and which subsystem to credit the free to.
+     * Both only receive a pointer when memory is freed. The header then tells them where the heap's own pointer is, how
+     * many bytes the caller asked for, and which subsystem the memory belongs to.
      *
-     * `alignas` rounds the whole thing to a multiple of the heap's alignment, which is what lets an allocation
-     * asking for no more than fundamental alignment reserve no padding at all: `std::malloc` already returns a
-     * suitably aligned pointer and stepping over a whole number of alignment units keeps it that way. */
+     * `alignas` rounds the size of the header up to a multiple of the heap's alignment. `std::malloc` already returns
+     * an aligned pointer, so the payload after the header is aligned too, and an allocation with the default alignment
+     * needs no padding. */
     struct alignas(std::max_align_t) AllocationBlockHeader {
-        /** @brief Payload bytes the caller asked for, rather than what was reserved. */
+        /** @brief How many bytes the caller asked for, which can be less than what was reserved. */
         size_t Size = 0;
 
-        /** @brief Distance from the heap's pointer to the payload. Recorded as an offset rather than as the
-         * pointer itself so the header still fits in a single alignment unit. */
+        /** @brief The distance from the heap's pointer to the payload. It is stored as an offset instead of a pointer,
+         * so that the header fits into a single alignment unit. */
         u32 BaseOffset = 0;
 
-        /** @brief Subsystem the bytes are attributed to. */
+        /** @brief The subsystem that the memory counts for. */
         MemoryTag Tag = MemoryTag::Untagged;
 
 #if defined(VE_DEBUG)
-        /** @brief Catches a foreign or corrupted pointer reaching the free path. */
+        /** @brief A known value that detects a foreign or corrupted pointer when it is freed. */
         u32 Magic = 0;
 
-        /** @brief The path that took the block, and the only one allowed to give it back. */
+        /** @brief The path that allocated the block. Only this path may free it. */
         BlockOwner Owner = BlockOwner::GlobalNew;
 #endif
     };
@@ -44,7 +45,7 @@ namespace Vulkyrie::detail {
     inline constexpr u32 kAllocationBlockMagic = 0x564C4B59U; // "VLKY"
 #endif
 
-    /** @brief Returns the header belonging to a payload pointer. */
+    /** @brief Returns the header of a payload pointer. */
     [[nodiscard]] VE_INLINE AllocationBlockHeader *HeaderOf(void *payload) {
         return reinterpret_cast<AllocationBlockHeader *>(static_cast<std::byte *>(payload) - sizeof(AllocationBlockHeader));
     }
@@ -53,16 +54,16 @@ namespace Vulkyrie::detail {
         return reinterpret_cast<const AllocationBlockHeader *>(static_cast<const std::byte *>(payload) - sizeof(AllocationBlockHeader));
     }
 
-    /** @brief Takes a headered block from the process heap and reports it to the tracker.
-     * @param size Payload bytes; recorded and reported exactly as given.
-     * @param alignment Required payload alignment; must be a power of two.
-     * @param tag Subsystem the bytes are attributed to.
-     * @param owner The path taking the block, which is the only one that may release it.
-     * @returns The payload pointer, or nullptr when the heap cannot satisfy the request. */
+    /** @brief Allocates a block with a header from the process heap, and reports it to the tracker.
+     * @param size The payload size in bytes. It is recorded and reported exactly as given.
+     * @param alignment The alignment of the payload, which must be a power of two.
+     * @param tag The subsystem that the memory counts for.
+     * @param owner The path that allocates the block. Only this path may free it.
+     * @returns The payload pointer, or nullptr if the heap has no memory left. */
     [[nodiscard]] VE_INLINE void *AllocateBlock(size_t size, size_t alignment, MemoryTag tag, [[maybe_unused]] BlockOwner owner) {
         VASSERT(alignment > 0 && (alignment & (alignment - 1)) == 0, "Allocation alignment must be a power of two.");
 
-        // The header sits directly below the payload, so the payload can be no less aligned than the header is.
+        // The header is directly in front of the payload, so the payload needs at least the alignment of the header.
         const size_t effectiveAlignment = std::max(alignment, alignof(AllocationBlockHeader));
         const size_t padding = effectiveAlignment - alignof(AllocationBlockHeader);
 
@@ -70,7 +71,7 @@ namespace Vulkyrie::detail {
             return nullptr;
         }
 
-        // Untracked on purpose: reported below against `tag`, which is the whole point of the header.
+        // This allocation is deliberately untracked, because the block is reported below under `tag`.
         void *base = std::malloc(size + padding + sizeof(AllocationBlockHeader));
 
         if (nullptr == base) {
@@ -99,10 +100,10 @@ namespace Vulkyrie::detail {
         return payload;
     }
 
-    /** @brief Returns a block to the process heap and reports the free to the tracker.
-     * @param payload A pointer previously returned by `AllocateBlock`; must not be nullptr.
-     * @param owner The path releasing the block, which must be the one that took it.
-     * @returns The payload size that was recorded for it, which callers keeping their own counters need. */
+    /** @brief Frees a block to the process heap, and reports that to the tracker.
+     * @param payload A pointer from `AllocateBlock`. It must not be nullptr.
+     * @param owner The path that frees the block. It must be the one that allocated it.
+     * @returns The recorded payload size, for callers that keep their own counters. */
     VE_INLINE size_t ReleaseBlock(void *payload, [[maybe_unused]] BlockOwner owner) noexcept {
         AllocationBlockHeader *header = HeaderOf(payload);
 
@@ -116,7 +117,7 @@ namespace Vulkyrie::detail {
         void *base = static_cast<std::byte *>(payload) - header->BaseOffset;
 
 #if VE_MEMORY_DEEP_TRACKING
-        // Before the free, while the pointer is still the one the table was keyed on.
+        // Report this before the block is freed. Afterwards, another thread could receive the same address.
         MemoryTracker::OnFreeDeep(payload);
 #endif
 
@@ -128,8 +129,8 @@ namespace Vulkyrie::detail {
         return size;
     }
 
-    /** @brief Returns the payload size recorded for a block.
-     * @param payload A pointer previously returned by `AllocateBlock`; must not be nullptr. */
+    /** @brief Returns the recorded payload size of a block.
+     * @param payload A pointer from `AllocateBlock`. It must not be nullptr. */
     [[nodiscard]] VE_INLINE size_t BlockSize(const void *payload) {
 #if defined(VE_DEBUG)
         VASSERT(HeaderOf(payload)->Magic == kAllocationBlockMagic, "Asked for the size of a pointer the engine did not allocate.");

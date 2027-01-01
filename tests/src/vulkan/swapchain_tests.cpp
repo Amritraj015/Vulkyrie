@@ -27,16 +27,17 @@ using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
 
-    // So that a test fails instead of hanging when no image becomes free.
+    // With this limit, a test fails if no image becomes available, and doesn't hang.
     constexpr u64 kAcquireTimeoutNs = 5'000'000'000;
 
-    // More than any test here submits.
+    // This is more than any of these tests submits.
     constexpr usize kMaxLists = 512;
 
-    // A hidden window never has this size, so the window system always overrides it.
+    // A hidden window never has this size, so the window system always chooses another one.
     constexpr Extent2D kAskedFor{ 0, 0 };
 
-    /** @brief A device on a hidden window that has no swapchain yet. Skips the test on a machine that can't have one. */
+    /** @brief A device for a hidden window that doesn't have a swapchain yet. Skips the test on a machine that can't
+     * create one. */
     class SwapchainTestDevice final {
     public:
         explicit SwapchainTestDevice(bool enableValidation = true) {
@@ -74,7 +75,7 @@ namespace {
             return *mContext;
         }
 
-        /** @brief Returns a pool of graphics lists, which outlives the GPU's use of them. */
+        /** @brief Returns a pool of graphics lists. It exists until the GPU has finished with them. */
         [[nodiscard]] VulkanCommandPool &CommandPool() {
             if (!mPool.has_value()) {
                 auto pool = VulkanCommandPool::Create(&*mContext, QueueType::Graphics, kMaxLists);
@@ -85,7 +86,7 @@ namespace {
             return *mPool;
         }
 
-        /** @brief Lets this test lose the device; any other test fails if it does. */
+        /** @brief Allows this test to lose the device. Without this call, a lost device fails the test. */
         void ExpectDeviceLost() {
             mExpectsDeviceLost = true;
         }
@@ -96,12 +97,12 @@ namespace {
             glfwPollEvents();
         }
 
-        /** @brief Returns the size the window system gives a swapchain that asks for `kAskedFor`. */
+        /** @brief Returns the size that the window system gives to a swapchain that requests `kAskedFor`. */
         [[nodiscard]] Extent2D ExpectedSize() const {
             VkSurfaceCapabilitiesKHR capabilities{};
             REQUIRE(VK_SUCCESS == vkGetPhysicalDeviceSurfaceCapabilitiesKHR(mContext->PhysicalDevice(), mContext->Surface(), &capabilities));
 
-            // The window system may leave the size to the application, within limits. Wayland does.
+            // Some window systems, such as Wayland, let the application choose the size within limits.
             const bool applicationChooses = std::numeric_limits<u32>::max() == capabilities.currentExtent.width;
             const VkExtent2D size = applicationChooses ? capabilities.minImageExtent : capabilities.currentExtent;
 
@@ -115,7 +116,7 @@ namespace {
         bool mExpectsDeviceLost{ false };
     };
 
-    /** @brief Checks that both the swapchain and an image acquired from it have `expected` as their size. */
+    /** @brief Checks that the swapchain and an image acquired from it both have the size `expected`. */
     void requireSize(VulkanSwapchain &swapchain, Extent2D expected) {
         REQUIRE(swapchain.GetExtents().Width == expected.Width);
         REQUIRE(swapchain.GetExtents().Height == expected.Height);
@@ -127,7 +128,7 @@ namespace {
         REQUIRE(acquired.Image.Extents.Depth == 1);
     }
 
-    /** @brief Records the one thing an image needs before it can be presented. */
+    /** @brief Records the layout transition that an image needs before it can be presented. */
     void recordTransitionToPresent(VulkanCommandList &list, VkImage image) {
         const VkImageMemoryBarrier2 barrier{
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -154,8 +155,8 @@ namespace {
         list.End();
     }
 
-    /** @brief Submits the least that `image` needs, then presents it.
-     * @returns What `Present` returned. */
+    /** @brief Submits the commands that `image` needs, and then presents it.
+     * @returns The result of `Present`. */
     [[nodiscard]] bool
     submitAndPresent(VulkanContext &context, VulkanSwapchain &swapchain, VulkanCommandPool &pool, const VulkanSwapchain::AcquiredImage &image) {
         VulkanCommandList *list = pool.Acquire();
@@ -167,20 +168,21 @@ namespace {
         const std::array signals{ image.PresentSignal() };
         const u64 submitted = context.GraphicsQueue().Submit(lists, waits, signals);
 
-        // Two frames in flight, as in the renderer. Without a limit, an acquire semaphore would be reused too early.
+        // Keep at most two frames in flight, as the renderer does. Otherwise, an acquire semaphore would be used again
+        // too early.
         context.GraphicsQueue().WaitValue(submitted - 1);
 
         return swapchain.Present(image);
     }
 
-    /** @brief Acquires an image and presents it, and checks that both work. */
+    /** @brief Acquires an image, presents it, and checks that both succeed. */
     void requirePresentsFrame(VulkanContext &context, VulkanSwapchain &swapchain, VulkanCommandPool &pool) {
         const VulkanSwapchain::AcquiredImage acquired = swapchain.Acquire(kAcquireTimeoutNs);
         REQUIRE(acquired.Valid());
         REQUIRE(submitAndPresent(context, swapchain, pool, acquired));
     }
 
-    /** @brief The driver's functions, for the fakes below to call, and what the fakes return and see. */
+    /** @brief The functions of the driver, which the fakes below call, and what the fakes return and receive. */
     struct Driver final {
         static inline PFN_vkAcquireNextImageKHR sAcquire{ nullptr };
         static inline PFN_vkQueuePresentKHR sPresent{ nullptr };
@@ -192,26 +194,26 @@ namespace {
         static inline PFN_vkDeviceWaitIdle sWaitIdle{ nullptr };
         static inline PFN_vkWaitForFences sWaitForFences{ nullptr };
 
-        /** @brief What a failing fake returns. */
+        /** @brief What a fake function returns if it fails. */
         static inline VkResult sResult{ VK_SUCCESS };
 
-        /** @brief What was waited for and destroyed, in order. */
+        /** @brief What was waited for and what was destroyed, in order. */
         static inline std::vector<std::string> sCalls{};
 
-        /** @brief How many waits for a fence ran out of time. */
+        /** @brief How many times waiting for a fence timed out. */
         static inline u32 sFenceTimeouts{ 0 };
 
-        /** @brief `oldSwapchain` of the last swapchain created. */
+        /** @brief The `oldSwapchain` of the swapchain that was created last. */
         static inline VkSwapchainKHR sOldSwapchain{ VK_NULL_HANDLE };
 
-        /** @brief The fence of every present, null for one without. */
+        /** @brief The fence of every present. It is null for a present without a fence. */
         static inline std::vector<VkFence> sPresentFences{};
 
-        /** @brief The device to ask about the fences. */
+        /** @brief The device that the fences belong to. */
         static inline VkDevice sDevice{ VK_NULL_HANDLE };
 
-        /** @brief Remembers the driver's functions and forgets everything seen. Call it after creating the device and before replacing
-         * any function. */
+        /** @brief Stores the functions of the driver and clears everything that was recorded. Call it after the device
+         * was created and before a function is replaced. */
         static void Reset(const VulkanContext &context) {
             sAcquire = vkAcquireNextImageKHR;
             sPresent = vkQueuePresentKHR;
@@ -235,14 +237,14 @@ namespace {
         return Driver::sResult;
     }
 
-    /** @brief Acquires an image, but says that it no longer fits the window. */
+    /** @brief Acquires an image, but reports that it doesn't match the window exactly anymore. */
     VKAPI_ATTR VkResult VKAPI_CALL suboptimalAcquire(VkDevice device, VkSwapchainKHR swapchain, u64 timeout, VkSemaphore semaphore, VkFence fence, u32 *index) {
         const VkResult result = Driver::sAcquire(device, swapchain, timeout, semaphore, fence, index);
 
         return VK_SUCCESS == result ? VK_SUBOPTIMAL_KHR : result;
     }
 
-    /** @brief Fails as the driver does: with some results the present is still queued. */
+    /** @brief Fails in the same way as the driver. With some results, the present is still queued. */
     VKAPI_ATTR VkResult VKAPI_CALL failingPresent(VkQueue queue, const VkPresentInfoKHR *info) {
         const std::array queued{ VK_SUBOPTIMAL_KHR, VK_ERROR_OUT_OF_DATE_KHR, VK_ERROR_SURFACE_LOST_KHR };
 
@@ -253,7 +255,7 @@ namespace {
         return Driver::sResult;
     }
 
-    /** @brief Records the present's fence, which must not be signalled yet. */
+    /** @brief Records the fence of the present, which must not be signaled yet. */
     VKAPI_ATTR VkResult VKAPI_CALL recordingPresent(VkQueue queue, const VkPresentInfoKHR *info) {
         VkFence fence = VK_NULL_HANDLE;
 
@@ -274,7 +276,7 @@ namespace {
         return Driver::sResult;
     }
 
-    /** @brief Answers as a minimised window does. */
+    /** @brief Acts as if the window was minimized. */
     VKAPI_ATTR VkResult VKAPI_CALL hiddenGetCapabilities(VkPhysicalDevice device, VkSurfaceKHR surface, VkSurfaceCapabilitiesKHR *capabilities) {
         const VkResult result = Driver::sGetCapabilities(device, surface, capabilities);
         capabilities->currentExtent = { .width = 0, .height = 0 };
@@ -329,14 +331,14 @@ namespace {
         Driver::sDestroySurface(instance, surface, allocator);
     }
 
-    /** @brief What must happen after a call returns `Result`. */
+    /** @brief What must happen after a call has returned `Result`. */
     struct ErrorCase final {
         VkResult Result;
         bool LosesDevice;
         bool ReplacesSurface;
     };
 
-    // The lost device comes last, because nothing recovers from it.
+    // The lost device must be the last one, because nothing works after that.
     constexpr std::array kErrorCases{
         ErrorCase{ VK_ERROR_OUT_OF_DATE_KHR, false, false },
         ErrorCase{ VK_ERROR_SURFACE_LOST_KHR, false, true },
@@ -349,7 +351,8 @@ namespace {
         ErrorCase{ VK_ERROR_DEVICE_LOST, true, false },
     };
 
-    /** @brief Recreates the swapchain after an error, and checks that it works, without waiting for a present that never happened. */
+    /** @brief Recreates the swapchain after an error, and checks that it works. It must not wait for a present that
+     * never happened. */
     void requireRecovers(SwapchainTestDevice &device, VulkanSwapchain &swapchain, VulkanCommandPool &pool, bool replacesSurface) {
         Driver::sCalls.clear();
         Driver::sFenceTimeouts = 0;
@@ -433,7 +436,7 @@ TEST_CASE("VulkanSwapchain - a moved one keeps working", "[gpu][vulkan][vulkansw
     auto created = VulkanSwapchain::Create(&device.Context(), kAskedFor, false);
     REQUIRE(created.has_value());
 
-    // How RendererImpl stores it.
+    // RendererImpl stores its swapchain in the same way.
     std::optional<VulkanSwapchain> swapchain;
     swapchain = std::move(*created);
 
@@ -470,7 +473,7 @@ TEST_CASE("VulkanSwapchain - presents every frame, and reuses an acquire semapho
 
         acquireSemaphores.push_back(acquired.AcquireSemaphore);
 
-        // An image keeps its present semaphore, because the window system may still be waiting on it.
+        // Each image must keep its present semaphore, because the window system may still be waiting for it.
         REQUIRE(presentSemaphores.try_emplace(acquired.Index, acquired.PresentSemaphore).first->second == acquired.PresentSemaphore);
 
         VulkanCommandList *list = pool->Acquire();
@@ -524,7 +527,7 @@ TEST_CASE("VulkanSwapchain - only a lost device stops rendering, whichever call 
             const FunctionOverride create(vkCreateSwapchainKHR, &failingCreateSwapchain);
             REQUIRE(StatusCode::FailedToCreateVulkanSwapchain == swapchain->Recreate(kAskedFor, false));
 
-            // Vulkan has retired the old one, so nothing may use it again.
+            // Vulkan has retired the old swapchain, so nothing may use it again.
             REQUIRE(swapchain->ImageCount() == 0);
             REQUIRE_FALSE(swapchain->Acquire().Valid());
         }
@@ -560,7 +563,7 @@ TEST_CASE("VulkanSwapchain - acquiring too early isn't an error", "[gpu][vulkan]
             REQUIRE_FALSE(swapchain->Acquire().Valid());
         }
 
-        // The swapchain is still good.
+        // The swapchain must still work.
         requirePresentsFrame(context, *swapchain, pool);
     }
 }
@@ -738,7 +741,8 @@ TEST_CASE("VulkanSwapchain - destroys a swapchain after its presents are done an
 }
 
 TEST_CASE("VulkanSwapchain - presents and can be recreated without fences", "[gpu][vulkan][vulkanswapchain]") {
-    // The validation layer objects to recreating without fences where the device has them, which only this test does.
+    // If the device supports present fences, the validation layer reports an error for recreating a swapchain without
+    // them. Only this test does that.
     SwapchainTestDevice device{ false };
     VulkanContext &context = device.Context();
     Driver::Reset(context);
@@ -788,7 +792,7 @@ TEST_CASE("VulkanSwapchain - survives 100 resizes with frames still on their way
         for (u32 frame = 0; frame < kFramesPerResize; ++frame) {
             const VulkanSwapchain::AcquiredImage acquired = swapchain->Acquire(kAcquireTimeoutNs);
 
-            // The window system may apply the new size late.
+            // The window system may apply the new size with a delay.
             if (!acquired.Valid()) break;
 
             (void)submitAndPresent(context, *swapchain, pool, acquired);

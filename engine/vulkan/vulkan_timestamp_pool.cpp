@@ -24,7 +24,7 @@ namespace Vulkyrie {
     }
 
     VulkanTimestampPool &VulkanTimestampPool::operator=(VulkanTimestampPool &&other) noexcept {
-        // The other pool destroys what this one held.
+        // After the swap, the other pool destroys what this one owned.
         std::swap(pContext, other.pContext);
         std::swap(mQueryPool, other.mQueryPool);
         std::swap(mTicks, other.mTicks);
@@ -77,7 +77,7 @@ namespace Vulkyrie {
         pool.mValidBits = family->TimestampValidBits;
         pool.mPeriodNs = capabilities.Limits.TimestampPeriodNs;
 
-        // Writing or reading a time that was never reset is invalid.
+        // A timestamp must be reset before it is written or read for the first time.
         pool.Reset(capacity);
 
         return pool;
@@ -96,8 +96,8 @@ namespace Vulkyrie {
         const usize count = milliseconds.size();
         VASSERT(VK_NULL_HANDLE == mQueryPool || count <= mTicks.size(), "A pool of {} GPU timestamps can't return {}.", mTicks.size(), count);
 
-        // Vulkan doesn't allow a count of 0 here either. Without the wait flag, a missing time returns VK_NOT_READY. That and every error
-        // only mean that there are no times.
+        // Vulkan doesn't allow a count of 0 here either. Without the wait flag, the result is VK_NOT_READY if a
+        // timestamp isn't available yet. Any error also only means that there are no timestamps.
         if (VK_NULL_HANDLE == mQueryPool || 0 == count ||
             VK_SUCCESS !=
                 vkGetQueryPoolResults(

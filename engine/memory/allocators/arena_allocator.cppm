@@ -13,33 +13,30 @@ import vulkyrie.memory.memory_tag;
 
 export namespace Vulkyrie {
 
-    /** @brief A bump allocator: allocation is a pointer advance, and the whole arena is freed at once by `Reset`.
-     * Individual allocations are never released.
+    /** @brief A bump allocator. An allocation only advances a pointer, and `Reset` frees the whole arena at once.
+     * Single allocations can't be freed.
      *
-     * Storage is a list of chunks rather than one block, so running out of room widens the arena instead of
-     * failing. `Reset` keeps every chunk and rewinds to the first, so a caller that repeatedly fills and resets
-     * stops allocating once it reaches its high-water mark: the first cycle grows, every later one reuses.
+     * The memory is a list of chunks. If the arena runs out of room, it adds a chunk instead of failing. `Reset` keeps
+     * all chunks and goes back to the first one, so a caller that repeatedly fills and resets the arena stops
+     * allocating once it has reached its high-water mark.
      *
-     * Chunked storage also means allocated pointers stay valid until `Reset` - unlike a `std::vector` arena, a
-     * growth does not relocate what was already handed out.
+     * Pointers stay valid until `Reset`, because the arena never moves existing allocations when it grows. An arena
+     * based on a `std::vector` would move them.
      *
-     * Backing chunks are taken untracked and reported to `MemoryTracker` through the reserved-pool channel, so an
-     * arena's reservation shows up as memory a subsystem is holding rather than as memory it has handed out. Bytes
-     * served from within the arena are reported as pool usage on every allocation, so `PoolUsedBytes` is always
-     * live - the same contract every allocator in the toolkit honours.
+     * The chunks are allocated untracked and reported to `MemoryTracker` as a reserved pool. The report therefore shows
+     * them as memory that the subsystem holds, separate from the memory that it uses. As in all allocators of this
+     * library, every allocation is also reported as pool usage, so `PoolUsedBytes` is always up to date.
      *
-     * That reporting is the dominant per-allocation cost here, since the allocation itself is only a pointer bump.
-     * It is a deliberate trade: uniform, always-accurate accounting across the toolkit is worth more than shaving
-     * an atomic off an operation that is already close to free.
+     * That report is the largest part of an allocation's cost, because the allocation itself only advances a pointer.
+     * This is a deliberate choice: exact numbers for every allocator matter more than saving one atomic operation.
      *
-     * Not thread-safe: one arena belongs to one thread (or is externally synchronized). */
+     * The arena isn't thread-safe. Only one thread may use it, unless the caller synchronizes the access. */
     class ArenaAllocator final {
     public:
-        /** @brief Constructs an arena with an initial chunk of the requested size.
-         * @param capacityBytes Size of the first chunk in bytes; rounded up to at least `MIN_CHUNK_BYTES`.
-         * @param tag Subsystem the reservation is attributed to. Required rather than defaulted: an untagged
-         * pool is invisible in the memory report, which is the one question this whole subsystem exists to
-         * answer. */
+        /** @brief Creates an arena with a first chunk of the requested size.
+         * @param capacityBytes The size of the first chunk in bytes. It is rounded up to at least `MIN_CHUNK_BYTES`.
+         * @param tag The subsystem that the memory counts for. It has no default value, because the memory report can't
+         * tell who owns an untagged pool. */
         ArenaAllocator(size_t capacityBytes, MemoryTag tag);
 
         ~ArenaAllocator();
@@ -49,38 +46,38 @@ export namespace Vulkyrie {
         ArenaAllocator(ArenaAllocator &&other) noexcept;
         ArenaAllocator &operator=(ArenaAllocator &&other) noexcept;
 
-        /** @brief Carves an aligned block out of the arena, growing it with a new chunk if the current one is full.
-         * @param size Bytes to allocate. Zero returns a non-null, non-dereferenceable pointer.
-         * @param alignment Required alignment in bytes; must be a power of two.
-         * @returns Pointer to uninitialized storage, valid until the next `Reset`. */
+        /** @brief Allocates an aligned block. If the current chunk is full, the arena grows by a new chunk.
+         * @param size The size in bytes. For 0, the result isn't null, but must not be dereferenced.
+         * @param alignment The alignment in bytes, which must be a power of two.
+         * @returns A pointer to uninitialized storage, valid until the next `Reset`. */
         [[nodiscard]] void *Allocate(size_t size, size_t alignment);
 
-        /** @brief Carves storage for `count` objects of type `T`, correctly aligned but not constructed.
-         * @tparam T The object type; only its size and alignment are used.
-         * @param count Number of objects; defaults to one.
-         * @returns Pointer to uninitialized storage, valid until the next `Reset`. */
+        /** @brief Allocates aligned storage for `count` objects of type `T`, without constructing them.
+         * @tparam T The object type. Only its size and alignment are used.
+         * @param count The number of objects.
+         * @returns A pointer to uninitialized storage, valid until the next `Reset`. */
         template <typename T> [[nodiscard]] T *AllocateArray(size_t count = 1) {
             VASSERT(count <= SIZE_MAX / sizeof(T), "Arena allocator array allocation overflows size_t.");
 
             return static_cast<T *>(Allocate(sizeof(T) * count, alignof(T)));
         }
 
-        /** @brief Carves storage for one `T` and constructs it in place.
+        /** @brief Allocates storage for one `T` and constructs it there.
+         *
+         * The arena never calls the destructor, because `Reset` only moves back to the first chunk. If `T` isn't
+         * trivially destructible, the caller must destroy the object. The frame graph, for example, destroys the pass
+         * payloads in its arena through a stored function pointer.
          * @tparam T The object type.
-         * @tparam TArgs Constructor argument types.
-         * @param args Arguments forwarded to `T`'s constructor.
-         * @returns Pointer to the constructed object, valid until the next `Reset`.         *
-         * Nothing here runs the destructor: `Reset` rewinds without destroying, so a non-trivially-destructible `T`
-         * has to be destroyed by whoever emplaced it. That is a deliberate cost of a bump allocator, not an
-         * oversight - the frame graph, for instance, destroys its arena-held pass payloads through a stored
-         * function pointer. */
+         * @tparam TArgs The types of the constructor arguments.
+         * @param args The arguments for the constructor of `T`.
+         * @returns A pointer to the constructed object, valid until the next `Reset`. */
         template <typename T, typename... TArgs> [[nodiscard]] T *Emplace(TArgs &&...args) {
             return std::construct_at(AllocateArray<T>(), std::forward<TArgs>(args)...);
         }
 
-        /** @brief Releases every allocation at once by rewinding to the first chunk. Chunks are retained, so this
-         * performs no deallocation and the next cycle reuses the same memory. Does not run destructors - the caller
-         * is responsible for destroying non-trivial objects it constructed in the arena. */
+        /** @brief Frees all allocations at once by going back to the first chunk. The chunks are kept, so the next
+         * cycle uses the same memory again. Destructors aren't called, so the caller must destroy every non-trivial
+         * object in the arena first. */
         void Reset();
 
         /** @brief Returns the bytes handed out since the last `Reset`. */
@@ -93,41 +90,43 @@ export namespace Vulkyrie {
             return _capacity;
         }
 
-        /** @brief Returns the largest `Used()` ever reached, i.e. the size a single chunk would have needed. */
+        /** @brief Returns the highest value that `Used()` has ever reached. A single chunk of this size would have been
+         * enough. */
         [[nodiscard]] VE_INLINE size_t HighWaterMark() const {
             return _highWaterMark;
         }
 
-        /** @brief Returns the number of chunks currently retained. More than one means some cycle outgrew the
-         * initial capacity; the arena is allocation-free again once it stops growing. */
+        /** @brief Returns the number of chunks. If there is more than one, some cycle needed more than the initial
+         * capacity. Once the arena stops growing, it no longer allocates. */
         [[nodiscard]] VE_INLINE size_t ChunkCount() const {
             return _chunks.size();
         }
 
 
     private:
-        /** @brief Smallest chunk the arena will allocate, so a tiny requested capacity does not degrade into a
-         * chunk per allocation. */
+        /** @brief The minimum size of a chunk. Without it, an arena with a tiny capacity would allocate a chunk for
+         * almost every allocation. */
         static constexpr size_t MIN_CHUNK_BYTES = 4096;
 
-        /** @brief One contiguous span of arena storage. */
+        /** @brief One contiguous block of arena memory. */
         struct Chunk {
         public:
             std::byte *Memory = nullptr;
             size_t Capacity = 0;
         };
 
-        /** @brief Appends a chunk of at least `minimumBytes`, doubling the last chunk's size to amortize growth.
-         * @param minimumBytes The allocation that did not fit, which the new chunk must be able to satisfy. */
+        /** @brief Adds a chunk of at least `minimumBytes`. It is twice as large as the last one, so the arena doesn't
+         * have to grow often.
+         * @param minimumBytes The size of the allocation that didn't fit. The new chunk must have room for it. */
         void addChunk(size_t minimumBytes);
 
         /** @brief Frees every chunk. */
         void releaseChunks();
 
-        /** @brief Retained storage, in allocation order. */
+        /** @brief The chunks, in the order in which they were allocated. */
         std::vector<Chunk> _chunks;
 
-        /** @brief Index of the chunk currently being bumped. */
+        /** @brief The index of the chunk that allocations currently come from. */
         size_t _currentChunk = 0;
 
         /** @brief Bytes used within the current chunk. */
@@ -139,10 +138,10 @@ export namespace Vulkyrie {
         /** @brief Total bytes across all retained chunks. */
         size_t _capacity = 0;
 
-        /** @brief Largest `_used` ever observed. */
+        /** @brief The highest value that `_used` has ever reached. */
         size_t _highWaterMark = 0;
 
-        /** @brief Memory tag the chunks are attributed to. */
+        /** @brief The subsystem that the chunks count for. */
         MemoryTag _tag;
     };
 

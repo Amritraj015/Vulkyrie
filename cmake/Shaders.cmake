@@ -1,10 +1,10 @@
-# Checks the compiled shaders. Optional: the Vulkan SDK has it, vcpkg's Slang doesn't.
+# spirv-val checks the compiled shaders. It is optional, because it is part of the Vulkan SDK but not of vcpkg's Slang.
 find_program(VULKYRIE_SPIRV_VAL spirv-val)
 
 # vulkyrie_add_shaders(<target> SOURCES <file.slang>...)
 #
-# Compiles each file, with all its entry points, to shaders/<name>.spv beside <target>'s binary. Editing a file that a
-# shader imports recompiles it too, and a shader that doesn't compile stops the build.
+# Compiles each file with all its entry points to shaders/<name>.spv in the build folder of <target>. A shader is also
+# compiled again after a change to a file that it imports. An error in a shader stops the build.
 function(vulkyrie_add_shaders target)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES")
 
@@ -25,7 +25,7 @@ function(vulkyrie_add_shaders target)
             set(validate COMMAND ${VULKYRIE_SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout ${output})
         endif()
 
-        # COMMAND_EXPAND_LISTS drops the empty argument that `$<CONFIG:Debug>` leaves in Release, which crashes slangc.
+        # In Release, `$<CONFIG:Debug>` leaves an empty argument, which crashes slangc. COMMAND_EXPAND_LISTS removes it.
         add_custom_command(
             OUTPUT ${output}
             BYPRODUCTS ${output}.json
@@ -54,12 +54,14 @@ endfunction()
 
 # vulkyrie_copy_shaders(<app>)
 #
-# Copies the engine's compiled shaders to assets/shaders/ beside <app>'s binary, where the engine looks for them.
+# Copies the compiled shaders of the engine to assets/shaders/ in the build folder of <app>, where the engine looks for
+# them.
 function(vulkyrie_copy_shaders app)
     get_target_property(shaders vulkyrie_renderer_shaders VULKYRIE_SHADERS)
     set(copies "")
 
-    # Not a POST_BUILD step of <app>: that runs only when <app> is linked, so editing a shader would change nothing.
+    # This can't be a POST_BUILD step of <app>. Such a step only runs when <app> is linked, so a changed shader alone
+    # wouldn't be copied.
     foreach(shader IN LISTS shaders)
         cmake_path(GET shader FILENAME name)
         set(copy ${CMAKE_CURRENT_BINARY_DIR}/assets/shaders/${name})

@@ -16,9 +16,9 @@ namespace Vulkyrie {
      * @tparam B The renderer backend.
      * @param graph The graph to add the pass to.
      * @param target The image to draw into.
-     * @param depth The registered description of the depth texture, which must be as large as the image.
-     * @param pipeline The triangle's pipeline, built for the image's format.
-     * @returns The image with the triangle, for the next pass that uses it. */
+     * @param depth The id of the registered depth texture descriptor. The texture must have the same size as the image.
+     * @param pipeline The triangle's pipeline, which must be built for the format of the image.
+     * @returns The handle to the image with the triangle, for the next pass that uses it. */
     template <RendererBackend B>
     [[nodiscard]] FrameGraphHandle<FrameGraphTexture<B>>
     AddTrianglePass(FrameGraph<B> &graph, FrameGraphHandle<FrameGraphTexture<B>> target, TransientTextureID depth, const typename B::Pipeline &pipeline) {

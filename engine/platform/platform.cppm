@@ -13,7 +13,7 @@ import vulkyrie.core.types.static_string;
 
 export import :input.inputs;
 
-// Private: nothing in these is exported.
+// These modules are private. Nothing in them is exported.
 export import :internal.input.input_window;
 
 export namespace Vulkyrie {
@@ -49,17 +49,17 @@ export namespace Vulkyrie {
         void PollEvents() const;
 
         /** @brief Waits for events.
-         * @param timeoutSeconds timeout in seconds to wait for.
+         * @param timeoutSeconds The maximum time to wait, in seconds.
          */
         void WaitForEvents(f32 timeoutSeconds);
 
         /** @brief Gets the size of the window.
-         * @returns The size in screen coordinates, or the requested size before `CreateWindow`.
+         * @returns The size in screen coordinates. Before `CreateWindow`, this is the requested size.
          */
         [[nodiscard]] Extent2D GetWindowSize() const;
 
         /** @brief Gets the size of the current frame buffer.
-         * @returns The size of the current frame buffer represented as `Extend2D`.
+         * @returns The size of the current frame buffer in pixels.
          */
         [[nodiscard]] Extent2D GetFrameBufferSize() const;
 
@@ -73,13 +73,14 @@ export namespace Vulkyrie {
          */
         void CaptureMouseOnFocus(bool enable);
 
-        /** @brief Gets the folder that holds the running program, wherever it was started from. Asks the OS only once.
-         * @returns The folder, or an empty path if the OS can't say.
+        /** @brief Gets the folder that contains the running program, no matter where it was started from. It only asks
+         * the operating system once.
+         * @returns The folder, or an empty path if the operating system can't provide it.
          */
         [[nodiscard]] static const std::filesystem::path &GetExecutableDirectory();
 
     protected:
-        /** Handle for the window. */
+        /** @brief The native handle of the window. */
         void *pWindow;
 
         /** @brief The properties of the window. */

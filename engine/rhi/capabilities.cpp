@@ -9,13 +9,13 @@ namespace Vulkyrie {
 
     namespace {
 
-        // Vulkan packs a version as variant:3 | major:7 | minor:10 | patch:12.
+        // Vulkan packs a version into 32 bits: variant (3 bits), major (7 bits), minor (10 bits) and patch (12 bits).
         std::string formatApiVersion(u32 version) {
             return std::format("{}.{}.{}", (version >> 22) & 0x7Fu, (version >> 12) & 0x3FFu, version & 0xFFFu);
         }
 
-        // Driver versions only follow the API packing by convention. NVIDIA publishes its own
-        // layout, so a driver reported as "570.86.16" reads as "2.63.234" without this case.
+        // Drivers don't have to pack their version like the API version. NVIDIA uses its own layout. Without this case,
+        // driver "570.86.16" would be shown as "2.63.234".
         std::string formatDriverVersion(u32 version, VendorID vendor) {
             if (VendorID::NVIDIA == vendor) {
                 return std::format("{}.{}.{}.{}", (version >> 22) & 0x3FFu, (version >> 14) & 0xFFu, (version >> 6) & 0xFFu, version & 0x3Fu);
@@ -69,8 +69,8 @@ namespace Vulkyrie {
     std::string DeviceIdentity::ToString() const {
         std::string text;
 
-        // DeviceName/DriverInfo are fixed-size buffers; std::string_view over the C string keeps
-        // the trailing padding out of the log.
+        // DeviceName and DriverInfo are buffers of a fixed size. Creating the std::string_view from the C string keeps
+        // the unused bytes at the end out of the log.
         text += std::format("Name           : {}\n", static_cast<const char *>(DeviceName));
         text += std::format("Type           : {}\n", DeviceTypeName(DeviceType));
         text += std::format("Vendor         : {}\n", VendorName(VendorID));

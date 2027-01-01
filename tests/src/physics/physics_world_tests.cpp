@@ -56,6 +56,34 @@ namespace {
         return pairs;
     }
 
+    /** @brief Two bodies on the X axis, joined by a hinge that turns around this axis. The motor of the hinge is on, and
+     * it has no limits. The centers of both bodies are on the hinge axis, so the motor only rotates them. Both bodies
+     * have an inertia of 1. */
+    struct MotorizedHinge final {
+        SphereShape Shape{ 0.5f };
+        PhysicsWorld World{ PhysicsWorldSettings("test_world") };
+        RigidBody &One = addFloatingBody(World, Shape, 0.0f);
+        RigidBody &Two = addFloatingBody(World, Shape, 2.0f);
+        HingeJoint &Hinge = static_cast<HingeJoint &>(World.CreateJoint(HingeJointData(&One, &Two, glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f))));
+
+        MotorizedHinge(f32 motorSpeed, f32 maxMotorTorque) {
+            Hinge.SetMotorSpeed(motorSpeed);
+            Hinge.SetMaxMotorTorque(maxMotorTorque);
+            Hinge.EnableOrDisableMotor(true);
+        }
+
+        void Step(u32 count) {
+            for (u32 i = 0; i < count; ++i) {
+                World.Update(Timestep(STEP));
+            }
+        }
+
+        /** @brief Returns how fast body two turns around the hinge axis, as seen from body one. */
+        [[nodiscard]] f32 GetSpeed() const {
+            return Two.GetAngularVelocity().x - One.GetAngularVelocity().x;
+        }
+    };
+
     class RecordingCallback final : public CollisionCallback {
     public:
         std::vector<ReportedPair> Pairs;
@@ -225,6 +253,45 @@ TEST_CASE("PhysicsWorld - Picks up a resized shape", "[physics][world]") {
     world.Update(Timestep(STEP));
 
     REQUIRE(world.GetContactPairCount() == 1);
+}
+
+TEST_CASE("PhysicsWorld - A hinge motor reaches its speed and keeps it", "[physics][world][joint]") {
+    constexpr f32 MAX_TORQUE = 1000.0f;
+
+    for (const f32 speed : { 2.0f, -2.0f }) {
+        INFO("Motor speed " << speed);
+        MotorizedHinge scene(speed, MAX_TORQUE);
+
+        // The torque is large enough to reach the speed in one step.
+        scene.Step(1);
+        REQUIRE_THAT(scene.GetSpeed(), WithinAbs(speed, 1.0e-4));
+
+        scene.Step(20);
+        REQUIRE_THAT(scene.GetSpeed(), WithinAbs(speed, 1.0e-4));
+
+        // The bodies have the same inertia, so each of them gets half of the speed.
+        REQUIRE_THAT(scene.One.GetAngularVelocity().x, WithinAbs(-0.5f * speed, 1.0e-4));
+        REQUIRE_THAT(scene.Two.GetAngularVelocity().x, WithinAbs(0.5f * speed, 1.0e-4));
+
+        // GetAngle() measures the same rotation as the motor, so the angle has to grow in the direction of the speed.
+        REQUIRE(scene.Hinge.GetAngle() * speed > 0.0f);
+    }
+}
+
+TEST_CASE("PhysicsWorld - The maximum torque limits how fast a hinge motor accelerates", "[physics][world][joint]") {
+    constexpr f32 MAX_TORQUE = 3.0f;
+    constexpr u32 STEPS = 5;
+
+    for (const f32 speed : { 10.0f, -10.0f }) {
+        INFO("Motor speed " << speed);
+        MotorizedHinge scene(speed, MAX_TORQUE);
+        scene.Step(STEPS);
+
+        // The torque turns both bodies in opposite directions, so the speed between them changes by 2 * torque * time.
+        const f32 torque = std::copysign(MAX_TORQUE, speed);
+        REQUIRE_THAT(scene.GetSpeed(), WithinAbs(2.0f * torque * STEP * static_cast<f32>(STEPS), 1.0e-4));
+        REQUIRE_THAT(scene.Hinge.GetMotorTorque(Timestep(STEP)), WithinAbs(torque, 1.0e-3));
+    }
 }
 
 TEST_CASE("PhysicsWorld - The mixed scene ends at the recorded positions", "[physics][world]") {

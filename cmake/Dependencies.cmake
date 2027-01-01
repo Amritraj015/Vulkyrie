@@ -17,13 +17,14 @@ find_package(slang CONFIG REQUIRED)
 find_path(STB_INCLUDE_DIRS "stb_image.h")
 # find_package(Stb REQUIRED)
 
-# Catch2 (test framework, and the harness the benchmarks are written against)
+# Catch2, which the tests and the benchmarks use.
 if(VULKYRIE_BUILD_TESTS OR VULKYRIE_BUILD_BENCHMARKS)
     find_package(Catch2 CONFIG REQUIRED)
 endif()
 
-# glm's own module, `import glm;`. Nothing in the project includes a glm header: a module that includes glm while
-# importing another that does merges the two copies, which cost 15-30 s per file.
+# Builds glm as a module, for `import glm;`. No file of this project may include a glm header. If a module includes glm
+# and imports another module that also includes it, the compiler has to merge both copies, which takes 15 to 30 seconds
+# per file.
 add_library(glm_module STATIC)
 target_sources(glm_module
     PUBLIC
@@ -32,8 +33,8 @@ target_sources(glm_module
         FILES ${GLM_MODULE_DIR}/glm/glm.cppm
 )
 target_link_libraries(glm_module PUBLIC glm::glm)
-# The inline namespaces export the gtc and gtx extensions (`length2`, `to_string`) as `glm::` rather than
-# `glm::gtx::`, as glm's headers declare them.
+# With inline namespaces, the functions of the gtc and gtx extensions are in `glm::`, such as `glm::length2`. glm's
+# headers declare them there too. Without these definitions, the module exports them in `glm::gtc::` and `glm::gtx::`.
 target_compile_definitions(glm_module
     PUBLIC
         GLM_ENABLE_EXPERIMENTAL
@@ -41,12 +42,13 @@ target_compile_definitions(glm_module
         GLM_GTX_INLINE_NAMESPACE
 )
 
-# GLFW without the Vulkan header it otherwise includes, which must not come before volk.
+# GLFW includes the Vulkan header by default. That must not happen before volk is included, so turn it off.
 add_library(vulkyrie_glfw INTERFACE)
 target_link_libraries(vulkyrie_glfw INTERFACE glfw)
 target_compile_definitions(vulkyrie_glfw INTERFACE GLFW_INCLUDE_NONE)
 
-# volk and VMA. volk loads every Vulkan function at run time, so no file may declare the Vulkan prototypes.
+# volk and the Vulkan Memory Allocator (VMA). volk loads all Vulkan functions at run time and declares them itself, so
+# the Vulkan headers must not declare them (VK_NO_PROTOTYPES).
 add_library(vulkyrie_vulkan_sdk INTERFACE)
 target_link_libraries(vulkyrie_vulkan_sdk
     INTERFACE

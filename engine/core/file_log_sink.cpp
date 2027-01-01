@@ -44,34 +44,34 @@ namespace Vulkyrie {
         char *out = buffer.data();
         char *end = buffer.data() + buffer.size();
 
-        // Reserve space for newline
+        // Leave room for the newline.
         const size_t writableSpace = buffer.size() > 1 ? buffer.size() - 1 : 0;
 
-        // Copy prefix
+        // Copy the prefix.
         const size_t prefixSize = std::min(prefix.size(), writableSpace);
 
         std::memcpy(out, prefix.data(), prefixSize);
         out += prefixSize;
 
-        // Remaining writable space excluding newline
+        // The space that is left, without the newline.
         const auto remaining = static_cast<size_t>(end - out);
         size_t available = remaining > 1 ? remaining - 1 : 0;
 
-        // "<file> (<line>): ", then the message. Both go straight into the remaining buffer space
-        // (truncating if needed) so logging never heap-allocates.
+        // Write "<file> (<line>): " and then the message straight into the rest of the buffer, and cut off what doesn't
+        // fit. This way, logging never allocates heap memory.
         const size_t siteSize = FormatSiteToBuffer(out, available, site.FileName, site.Line);
         out += siteSize;
         available -= siteSize;
 
         out += FormatToBuffer(out, available, fmt, args);
 
-        // Append newline
+        // Append the newline.
         if (out < end) {
             *out++ = '\n';
         }
 
-        // Formatting above used only this call's stack buffer; the lock guards `_logFile`'s
-        // lifetime and keeps concurrent worker-thread messages from interleaving.
+        // The formatting above only used this call's own stack buffer. The lock makes sure that `_logFile` stays open
+        // during the write, and that messages from different worker threads never mix.
         const std::lock_guard<std::mutex> lock(_mutex);
         if (nullptr == _logFile) {
             return;

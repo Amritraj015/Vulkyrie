@@ -11,7 +11,7 @@ export namespace Vulkyrie {
             : mEvent(event) {
         }
 
-        /** Dispatches the event to the provided function if the event type matches.
+        /** @brief Dispatches the event to the provided function if the event type matches.
          * @tparam T The type of the event to dispatch.
          * @tparam F The type of the function to call if the event type matches.
          * @param[in] func The function to call if the event type matches.

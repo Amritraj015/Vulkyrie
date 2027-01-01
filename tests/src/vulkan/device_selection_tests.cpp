@@ -42,11 +42,13 @@ namespace {
     constexpr VkQueueFlags kCompute = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
     constexpr VkQueueFlags kTransfer = VK_QUEUE_TRANSFER_BIT;
 
-    /** @brief What the driver answers when it's asked for the tools that are attached: the purposes of each, or an error. */
+    /** @brief What the driver returns if it is asked for the attached tools. It contains the purposes of each tool, or
+     * an error. */
     struct FakeTools final {
         static inline std::vector<VkToolPurposeFlags> sPurposes{};
 
-        /** @brief What the call that only counts returns, and the one that fills in the tools. */
+        /** @brief The results of the two calls. The first call only returns the number of tools, and the second one
+         * returns the tools themselves. */
         static inline VkResult sCountResult{ VK_SUCCESS };
         static inline VkResult sFillResult{ VK_SUCCESS };
 
@@ -57,7 +59,7 @@ namespace {
             }
 
             for (u32 i = 0; i < *count; ++i) {
-                // A driver may ignore a structure without its type.
+                // A driver may ignore a structure whose type isn't set.
                 if (VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TOOL_PROPERTIES == tools[i].sType && nullptr == tools[i].pNext) tools[i].purposes = sPurposes[i];
             }
 
@@ -65,7 +67,8 @@ namespace {
         }
     };
 
-    // Written out rather than built from RequiredDeviceFeatures(), so a wrong row in that table fails a test.
+    // This list is written out and not generated from RequiredDeviceFeatures(). If a row of that table is wrong, a test
+    // therefore fails.
     struct FeatureCase final {
         std::string_view Name;
         void (*Remove)(VulkanDeviceCapabilities &);
@@ -457,7 +460,8 @@ TEST_CASE("HasLabelReader - needs a tool that says it reads labels", "[vulkan][d
                                         Case{ { kOthers }, VK_SUCCESS, VK_SUCCESS, false },
                                         Case{ { kLabels }, VK_SUCCESS, VK_SUCCESS, true },
                                         Case{ { kOthers, 0, kOthers | kLabels }, VK_SUCCESS, VK_SUCCESS, true },
-                                        // Nobody knows, so the labels stay.
+                                        // If the driver returns an error, nobody knows which tools are attached, so the
+                                        // labels must stay.
                                         Case{ {}, VK_ERROR_OUT_OF_HOST_MEMORY, VK_SUCCESS, true },
                                         Case{ { kOthers }, VK_SUCCESS, VK_ERROR_OUT_OF_HOST_MEMORY, true },
                                         Case{ { kOthers }, VK_SUCCESS, VK_INCOMPLETE, true });

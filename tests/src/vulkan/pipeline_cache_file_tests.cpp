@@ -27,7 +27,7 @@ using Vulkyrie::Tests::MakeTestDeviceInfo;
 using Vulkyrie::Tests::SkipWithoutGpu;
 using Vulkyrie::Tests::TemporaryDirectory;
 
-// What the Vulkan specification says the header takes up in the file.
+// The Vulkan specification requires this size for the header in the file.
 static_assert(sizeof(VkPipelineCacheHeaderVersionOne) == 32);
 
 namespace {
@@ -37,7 +37,7 @@ namespace {
     using Bytes = std::vector<std::byte>;
     using Names = std::vector<std::string>;
 
-    /** @brief A GPU whose vendor the engine has no name for, like most. */
+    /** @brief Returns the identity of a GPU from a vendor that the engine has no name for. */
     [[nodiscard]] VulkanDeviceIdentity testIdentity() {
         VulkanDeviceIdentity identity{};
         identity.RawVendorID = 0x10005;
@@ -47,7 +47,7 @@ namespace {
         return identity;
     }
 
-    /** @brief The header of a file that `testIdentity` saved. */
+    /** @brief Returns the header of a file that was saved with `testIdentity`. */
     [[nodiscard]] VkPipelineCacheHeaderVersionOne testHeader() {
         const VulkanDeviceIdentity identity = testIdentity();
 
@@ -67,8 +67,8 @@ namespace {
         return { bytes.begin(), bytes.end() };
     }
 
-    /** @brief Starts Vulkan without a window. Skips the test on a machine that can't.
-     * @param cacheDirectory The cache folder. Empty for none. */
+    /** @brief Initializes Vulkan without a window. Skips the test on a machine that can't do that.
+     * @param cacheDirectory The cache folder. If it is empty, there is none. */
     [[nodiscard]] Scope<VulkanContext> start(const std::filesystem::path &cacheDirectory) {
         DeviceCreationInfo info = MakeTestDeviceInfo();
         info.Headless = true;
@@ -89,7 +89,7 @@ namespace {
         context.reset();
     }
 
-    /** @brief Builds a pipeline, so that the cache holds something to save. */
+    /** @brief Builds a pipeline, so that the cache contains something to save. */
     void buildPipeline(VulkanContext &context) {
         const std::expected<VulkanShaderModule, StatusCode> shaderModule = context.CreateShaderModule(
             "TestShaderModule", ShaderBlob{ .Bytes = std::as_bytes(std::span{ kShaderCode }), .Stage = ShaderStage::Compute, .EntryPoint = "computeMain" });
@@ -105,13 +105,14 @@ namespace {
         context.DestroyPipeline(*pipeline);
     }
 
-    /** @brief Skips the test on Mesa's software driver, which never saves a pipeline: it only ever returns the file's header. It asks for
-     * the driver's id, not whether the cache grew, so that an engine that builds pipelines without the cache still fails. */
+    /** @brief Skips the test with the software driver of Mesa. That driver never saves a pipeline and only returns the
+     * header of the file. This checks the id of the driver and not whether the cache has grown. Otherwise, the test
+     * would also be skipped if the engine built its pipelines without the cache. */
     void skipIfDriverSavesNoPipelines(const VulkanContext &context) {
         if (VK_DRIVER_ID_MESA_LLVMPIPE == context.GetVulkanDeviceCapabilities().Identity.DriverID) SKIP("The software driver saves no pipelines.");
     }
 
-    /** @brief Returns how many bytes the driver would save now. */
+    /** @brief Returns how many bytes the driver would save at the moment. */
     [[nodiscard]] usize cacheSize(const VulkanContext &context) {
         usize size = 0;
         REQUIRE(VK_SUCCESS == vkGetPipelineCacheData(context.Device(), context.PipelineCache(), &size, nullptr));
@@ -119,7 +120,7 @@ namespace {
         return size;
     }
 
-    /** @brief Returns what the last start saved. */
+    /** @brief Returns the contents of the saved file. */
     [[nodiscard]] Bytes savedFile(const std::filesystem::path &directory) {
         std::optional<Bytes> bytes = ReadBytesFromFile(directory / kFileName);
         REQUIRE(bytes.has_value());
@@ -127,7 +128,7 @@ namespace {
         return std::move(*bytes);
     }
 
-    /** @brief Returns the names of everything directly in a folder, sorted. */
+    /** @brief Returns the sorted names of all files and folders that are directly in a folder. */
     [[nodiscard]] Names namesIn(const std::filesystem::path &directory) {
         Names names;
 
@@ -140,7 +141,7 @@ namespace {
         return names;
     }
 
-    /** @brief A driver that can't return the cache's data. */
+    /** @brief Acts like a driver that can't return the data of the cache. */
     struct FailingRead final {
         static inline VkResult sSizeResult{ VK_SUCCESS };
         static inline VkResult sDataResult{ VK_SUCCESS };
@@ -245,7 +246,7 @@ TEST_CASE("VulkanContext - the first start creates the cache folder and saves a 
     buildPipeline(*context);
     stop(context);
 
-    // No temporary file is left either.
+    // The temporary file must be gone too.
     REQUIRE(namesIn(cacheDirectory) == Names{ std::string{ kFileName } });
     REQUIRE(PipelineCacheValid(savedFile(cacheDirectory), identity));
 }
@@ -262,7 +263,7 @@ TEST_CASE("VulkanContext - the second start loads the first one's pipelines", "[
     const usize savedSize = savedFile(directory.Path()).size();
     REQUIRE(savedSize > sizeAtStart);
 
-    // It doesn't build the pipeline, so only the file can have put it in the cache.
+    // This start doesn't build the pipeline, so it can only be in the cache because of the file.
     Scope<VulkanContext> second = start(directory.Path());
     CHECK(cacheSize(*second) == savedSize);
     stop(second);
@@ -275,7 +276,7 @@ TEST_CASE("VulkanContext - writes the cache file only when the cache has changed
     Scope<VulkanContext> first = start(directory.Path());
     stop(first);
 
-    // Any write would change this.
+    // Set an old time. If the file is written again, its time changes.
     const std::filesystem::file_time_type longAgo = std::filesystem::last_write_time(file) - std::chrono::hours{ 24 };
     std::filesystem::last_write_time(file, longAgo);
     const usize firstSize = savedFile(directory.Path()).size();
@@ -334,7 +335,7 @@ TEST_CASE("VulkanContext - shuts down normally if the cache folder can't be crea
     const TemporaryDirectory directory;
     directory.Write("file", {});
 
-    // A file can't hold a folder.
+    // The path contains a file where a folder is needed, so the cache folder can't be created.
     Scope<VulkanContext> context = start(directory.Path() / "file" / "cache");
     REQUIRE(VK_NULL_HANDLE != context->PipelineCache());
     buildPipeline(*context);
@@ -347,7 +348,7 @@ TEST_CASE("VulkanContext - deletes its temporary file if it can't replace the ca
     const TemporaryDirectory directory;
     Scope<VulkanContext> context = start(directory.Path());
 
-    // A file can't replace a folder.
+    // There is a folder with the name of the cache file, so the file can't be written.
     std::filesystem::create_directory(directory.Path() / kFileName);
     stop(context);
 

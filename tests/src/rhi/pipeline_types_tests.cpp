@@ -11,7 +11,8 @@ using namespace Vulkyrie;
 
 namespace {
 
-    /** @brief Checks that each change makes a description that equals neither the default one nor any other, and has its own hash. */
+    /** @brief Checks that each change results in a descriptor that differs from the default one and from all others,
+     * and that it also has a different hash. */
     template <typename TDescriptor> void checkEveryChange(std::span<void (*const)(TDescriptor &)> changes) {
         std::vector<TDescriptor> descriptors{ TDescriptor{} };
 
@@ -28,7 +29,7 @@ namespace {
         }
     }
 
-    /** @brief Changes one field of one shader key.
+    /** @brief Changes one field of the key of a shader.
      * @tparam Shader The key to change. */
     template <auto Shader> void changeSource(auto &descriptor) {
         (descriptor.*Shader).SourceHash = 1;
@@ -91,7 +92,7 @@ TEST_CASE("GraphicsPipelineDescriptor - every field tells two descriptions apart
         [](D &d) { d.RenderTargetLayout.ColorFormats[kMaxColorAttachments - 1] = Format::RGBA8Unorm; },
     };
 
-    // The first and the last attachment, so that a loop that stops early is caught.
+    // Change the first and the last attachment. This detects a loop that stops too early.
     changes.append_range(std::array<void (*)(D &), 16>{
         [](D &d) { d.Blends[0].Enable = true; },
         [](D &d) { d.Blends[0].SrcColor = BlendFactor::SrcAlpha; },

@@ -5,38 +5,27 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie {
 
-    /**
-     * @brief Stores intermediate collision data for an overlapping pair after narrow-phase detection.
+    /** @brief A potential contact manifold of an overlapping pair, before the collision system reduces its contact
+     * points.
      *
-     * Holds a set of potential contact point indices into the narrow-phase contact point buffer,
-     * generated during narrow-phase detection for a given pair. These are candidates for manifold
-     * reduction, which selects up to MAX_CONTACT_POINTS_IN_MANIFOLD representative points to build
-     * the final ContactManifold used for constraint solving. Associated with a specific overlapping
-     * pair via its PairID.
+     * It holds the indices of its potential contact points in the buffer that the narrow phase filled. If there are
+     * more than MAX_CONTACT_POINTS_IN_MANIFOLD, the collision system keeps only the ones that represent the contact
+     * area best. The remaining ones become a ContactManifold.
      */
     struct ContactManifoldData {
-        /**
-         * @brief The unique identifier for the overlapping pair to which this contact manifold data belongs.
-         * Used to associate this manifold with a specific pair of potentially colliding objects.
-         */
+        /** @brief The ID of the overlapping pair that the manifold belongs to. */
         u64 PairID;
 
-        /**
-         * @brief Indices into the narrow-phase contact point buffer for all potential contact points in this manifold.
-         * Each index refers to a contact point currently considered for collision response.
-         * The array size is defined by MAX_CONTACT_POINTS_IN_POTENTIAL_MANIFOLD.
+        /** @brief The indices of the potential contact points in the buffer that the narrow phase filled. Only the
+         * first entries are valid, see the count below.
          */
         u32 PotentialContactPointsIndices[MAX_CONTACT_POINTS_IN_POTENTIAL_MANIFOLD];
 
-        /**
-         * @brief The number of potential contact points identified during narrow-phase collision detection for this pair.
-         * Indicates how many entries in PotentialContactPointsIndices are valid.
-         */
+        /** @brief The number of valid entries in PotentialContactPointsIndices. */
         u8 TotalPotentialContactPoints;
 
-        /**
-         * @brief Constructor. Initializes the manifold for a given pair ID, zeroes the contact indices, and sets the count to zero.
-         * @param pairID The unique identifier for the overlapping pair.
+        /** @brief Creates a manifold without contact points.
+         * @param pairID The ID of the overlapping pair that the manifold belongs to.
          */
         ContactManifoldData(u64 pairID)
             : PairID(pairID)

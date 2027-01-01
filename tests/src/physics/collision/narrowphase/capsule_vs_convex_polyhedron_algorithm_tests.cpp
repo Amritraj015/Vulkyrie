@@ -32,7 +32,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - upright capsule clearly above bo
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Capsule at (0,5,0): bottom of capsule at y=3, box top at y=1 → gap = 2-0.5 = 1.5.
+    // The bottom of the capsule is at y=3.5 and the top of the box is at y=1, so they are 2.5 apart.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), capsule, box,
                              MakeTransform({0.0f, 5.0f, 0.0f}),
                              MakeTransform({0.0f, 0.0f, 0.0f}),
@@ -120,7 +120,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule near box centre (deeply 
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Slight offset from box centre to avoid the degenerate GJK coincident-origin case.
+    // The capsule isn't exactly at the center of the box. GJK can't compute a direction if both origins are equal.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), capsule, box,
                              MakeTransform({0.0f, 0.5f, 0.0f}),
                              MakeTransform({0.0f, 0.0f, 0.0f}),
@@ -137,7 +137,8 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - capsule colliding on lateral fac
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Capsule approaching from the X+ side: centre at (1.3,0,0), radius 0.5 → penetration 0.2.
+    // The capsule touches the box from the +X side. Its center is at x=1.3 and its radius is 0.5, so the penetration
+    // depth is 0.2.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), capsule, box,
                              MakeTransform({1.3f, 0.0f, 0.0f}),
                              MakeTransform({0.0f, 0.0f, 0.0f}),
@@ -158,7 +159,7 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - horizontal capsule above box, se
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Capsule lying along X, centre at (0,3,0) — clearly above box.
+    // The capsule points along X. Its center is at (0,3,0), far above the box.
     glm::quat rot90z = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), capsule, box,
                              MakeTransform({0.0f, 3.0f, 0.0f}, rot90z),
@@ -176,7 +177,8 @@ TEST_CASE("CapsuleVsConvexPolyhedronAlgorithm - horizontal capsule penetrating b
     LastFrameCollisionData lastFrame;
 
     NarrowPhaseDataBatch batch;
-    // Capsule lying along X, centre at (0,1.3,0): bottom surface at y=0.8, inside top face (y=1).
+    // The capsule points along X and its center is at (0,1.3,0). Its bottom is at y=0.8, below the top of the box at
+    // y=1.
     glm::quat rot90z = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), capsule, box,
                              MakeTransform({0.0f, 1.3f, 0.0f}, rot90z),

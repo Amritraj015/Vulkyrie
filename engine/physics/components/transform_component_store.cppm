@@ -15,9 +15,10 @@ import vulkyrie.physics.components.transform_component;
 
 namespace Vulkyrie {
 
-    /** @brief The TransformComponentStore is responsible for managing TransformComponents associated with entities. It maintains a dense packing of active
-     * components at the front of the storage vector for efficient iteration, while allowing for dynamic addition, removal, activation, and deactivation of
-     * components without fragmentation. The manager uses a mapping from entities to component indices to enable fast lookups and updates. */
+    /** @brief Holds the position and rotation of all entities that take part in the physics simulation.
+     *
+     * The components of the enabled entities come first, in the indices [0, _activeCount). Those of the disabled ones,
+     * such as sleeping bodies, follow in [_activeCount, size). The simulation only goes through the first part. */
     class TransformComponentStore final : public ComponentStore {
     public:
         /** @brief Constructs an instance of TransformComponentStore. */
@@ -28,18 +29,16 @@ namespace Vulkyrie {
         /** @brief Destructor for TransformComponentStore. */
         ~TransformComponentStore() override = default;
 
-        /** @brief Adds a TransformComponent to the specified entity. Active components are stored at the front of the vector and inactive ones at
-         * the back to maintain dense packing for efficient iteration.
-         * @param entity The entity to which the TransformComponent will be added. Must not already have a TransformComponent.
-         * @param transformComponent The TransformComponent to be added to the entity.
-         * @param active Whether the entity is currently active.
+        /** @brief Adds the transform of an entity.
+         * @param entity The entity. It must not have a TransformComponent yet.
+         * @param transformComponent The transform to copy into the store.
+         * @param active True to add the entity to the enabled part of the store, false to add it to the disabled part.
          */
         void AddComponent(Entity entity, const TransformComponent &transformComponent, bool active);
 
-        /** @brief Sets the TransformComponent for the specified entity. The entity must already have a TransformComponent associated with it, and this
-         * function will update the existing component with the new values provided.
-         * @param entity The entity whose TransformComponent is to be updated. The entity must have a TransformComponent.
-         * @param transformComponent The new TransformComponent values to be set for the specified entity.
+        /** @brief Replaces the transform of an entity.
+         * @param entity The entity. It must have a TransformComponent.
+         * @param transformComponent The new transform.
          */
         VE_INLINE void SetTransform(const Entity entity, const TransformComponent &transformComponent) {
             VASSERT(HasComponent(entity), "Entity does not have a TransformComponent.");
@@ -69,10 +68,7 @@ namespace Vulkyrie {
         void removeLastComponentAndEntity() override;
 
     private:
-        /** @brief A vector that stores the TransformComponents for all entities. The components are densely packed in memory, with active components stored
-         * at the beginning of the vector and inactive components stored at the end. This allows for efficient iteration over active components while still
-         * supporting inactive entities without fragmentation in memory. The index of a component in this vector corresponds to the index of its associated
-         * entity in the _entities vector, allowing for efficient lookup and management of components based on their associated entities. */
+        /** @brief The transforms of all entities. The entity of a transform is at the same index in _entities. */
         std::vector<TransformComponent> _transforms;
     };
 

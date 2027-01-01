@@ -12,33 +12,27 @@ import vulkyrie.physics.collision.narrowphase.narrow_phase_data_batch;
 
 namespace Vulkyrie {
 
-    /**
-     * @brief GJK (Gilbert-Johnson-Keerthi) Algorithm for narrow-phase collision detection.
+    /** @brief The GJK (Gilbert-Johnson-Keerthi) algorithm for narrow-phase collision detection. It finds out whether
+     * two convex shapes overlap, and computes the contact if only their margins do.
      *
-     * This class implements the GJK algorithm, which is used to determine if two convex shapes
-     * intersect and compute contact information. The algorithm works by constructing a simplex
-     * in Minkowski difference space (A - B) and iteratively refining it to find the closest
-     * point to the origin.
+     * The algorithm looks for the point of the Minkowski difference (A - B) that is closest to the origin. Its distance
+     * to the origin is the distance between the two shapes. A simplex of up to 4 points is moved closer to the origin
+     * step by step:
+     * 1. Start with any search direction.
+     * 2. Find the support point of each shape in that direction, which is the point that lies farthest in it.
+     * 3. Add the difference of the two support points to the simplex.
+     * 4. Find the point of the simplex that is closest to the origin. It gives the next search direction.
+     * 5. Repeat until the closest point stops moving closer.
      *
-     * ## Algorithm Overview:
-     * 1. Start with an initial search direction
-     * 2. Compute support points on both shapes in that direction
-     * 3. Add the Minkowski difference support point to the simplex
-     * 4. Find the point on the simplex closest to the origin
-     * 5. Repeat with the new search direction until convergence
+     * The shapes are tested without their margins, which gives one of three results:
+     * - Separated: The shapes don't overlap, not even with their margins.
+     * - CollideInMargin: Only the margins overlap. The algorithm computes the contact.
+     * - Interpenetrate: The shapes overlap even without their margins. The contact must be computed with EPA or SAT.
      *
-     * ## Hybrid Technique:
-     * - Runs GJK on shapes WITHOUT margins first
-     * - If shapes are separated: returns SEPARATED
-     * - If shapes overlap only in margins: computes shallow contact (COLLIDE_IN_MARGIN)
-     * - If shapes deeply interpenetrate: returns INTERPENETRATE (requires EPA/SAT)
+     * The separating axis of each pair is kept for the next frame. The search starts with it, so it needs fewer steps
+     * for shapes that hardly moved.
      *
-     * ## Optimizations:
-     * - Frame coherence: Caches separating axis from previous frame
-     * - Early termination: Multiple convergence checks to avoid unnecessary iterations
-     * - Batch processing: Processes multiple collision pairs efficiently
-     *
-     * @note This implementation is based on ReactPhysics3D's GJK implementation
+     * @note This implementation is based on the one in ReactPhysics3D.
      * @see https://en.wikipedia.org/wiki/Gilbert%E2%80%93Johnson%E2%80%93Keerthi_distance_algorithm
      */
     class GJKAlgorithm final {
@@ -60,37 +54,19 @@ namespace Vulkyrie {
         /** @brief Default destructor. */
         ~GJKAlgorithm() = default;
 
-        /**
-         * @brief Performs narrow-phase collision detection on a batch of shape pairs using GJK.
+        /** @brief Runs GJK on a range of shape pairs. See the class for the algorithm and the meaning of the results.
          *
-         * This method processes multiple collision pairs using the GJK (Gilbert-Johnson-Keerthi)
-         * algorithm to determine if they are separated, touching in their margins, or deeply
-         * interpenetrating.
+         * @param batch The pairs to check. Contact points are written into the same batch.
+         * @param batchStartIndex The index of the first pair to check.
+         * @param totalBatchItems The number of pairs to check.
+         * @param gjkResults Receives one GJKResult for each pair.
          *
-         * ## Hybrid Technique Implementation:
-         * - First, GJK runs on original shapes WITHOUT margins
-         * - If shapes are separated: returns SEPARATED
-         * - If shapes overlap only in margins: computes shallow penetration (COLLIDE_IN_MARGIN)
-         * - If original shapes (without margin) deeply intersect: returns INTERPENETRATE
+         * @pre All shapes are convex and have a positive margin. Both are asserted.
+         * @pre gjkResults.size() equals batchStartIndex.
          *
-         * ## Frame Coherence Optimization:
-         * The algorithm caches the separating axis from the previous frame to accelerate
-         * convergence for objects in close proximity across multiple frames.
+         * @post A pair whose result is CollideInMargin has a contact point in the batch if its ReportContacts is true.
          *
-         * @param batch Batch of narrow-phase collision data containing shape pairs and transforms
-         * @param batchStartIndex Starting index in the batch to begin processing
-         * @param totalBatchItems Number of items to process from the batch
-         * @param gjkResults Output vector that stores the GJKResult for each processed pair
-         *
-         * @pre All shapes must be convex (enforced by assertion)
-         * @pre Shape margins must be positive (enforced by assertion)
-         * @pre gjkResults.size() must equal batchStartIndex before each result is added
-         *
-         * @post gjkResults contains one result per processed collision pair
-         * @post Contact points are added to the batch if ReportContacts is true and collision occurs
-         *
-         * @note The algorithm operates in the local space of the first shape for numerical stability
-         * @note Frame coherence is used when available to accelerate convergence
+         * @note The algorithm works in the local space of the first shape for numerical stability.
          */
         void PerformCollisionCheck(NarrowPhaseDataBatch &batch, size_t batchStartIndex, size_t totalBatchItems, std::vector<GJKResult> &gjkResults);
     };

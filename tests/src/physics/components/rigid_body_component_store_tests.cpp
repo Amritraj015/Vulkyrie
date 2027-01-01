@@ -1148,7 +1148,7 @@ TEST_CASE("RigidBodyComponentStore - Quaternion normalization is caller's respon
     Entity e = em.CreateEntity();
     store.AddComponent(e, makeRigidBodyComp(), true);
 
-    // Store doesn't normalize quaternions - caller must ensure they're valid
+    // The store doesn't normalize quaternions. The caller must do that.
     glm::quat unnormalized(2.0f, 0.0f, 0.0f, 0.0f);
     store.SetConstrainedOrientation(e, unnormalized);
     REQUIRE(store.GetConstrainedOrientation(e) == unnormalized);
@@ -1162,9 +1162,9 @@ TEST_CASE("RigidBodyComponentStore - Joint removal from body with no joints does
     Entity joint = em.CreateEntity();
     store.AddComponent(body, makeRigidBodyComp(), true);
 
-    // This should trigger an assertion in debug builds, but we can't test that directly
-    // In release, it will search and not find the joint
-    // store.RemoveJointFromBody(body, joint); // Would assert
+    // The call below stops a Debug build with an assertion, which a test can't check. A Release build finds no joint and
+    // does nothing.
+    // store.RemoveJointFromBody(body, joint);
 }
 
 TEST_CASE("RigidBodyComponentStore - All BodyType values are supported", "[ecs][rigidbody]") {

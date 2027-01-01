@@ -44,7 +44,7 @@ TEST_CASE("StackAllocator - Typed Allocate and Emplace", "[memory][allocator][st
     i64 *value = stack.Emplace<i64>(-42);
     REQUIRE(*value == -42);
 
-    // Both went through the same bump path, so a rewind reclaims them together.
+    // Both allocations come from the same stack, so going back to the marker frees both.
     stack.FreeToMarker(marker);
     REQUIRE(stack.Used() == 0);
 }
@@ -64,7 +64,7 @@ TEST_CASE("StackAllocator - FreeToMarker unwinds to a saved position", "[memory]
 
     REQUIRE(stack.Used() == usedAtMarker);
 
-    // The rewound space is handed out again; what was allocated before the marker is untouched.
+    // The memory after the marker is used again. What was allocated before the marker must stay unchanged.
     REQUIRE(stack.Allocate(256, 16) == scratch);
     REQUIRE(kept != scratch);
 }
@@ -100,7 +100,7 @@ TEST_CASE("StackAllocator - Scope guard rewinds on exit", "[memory][allocator][s
         REQUIRE(stack.Used() > baseline);
     }
 
-    // The guard exists so an early return cannot leave the stack grown.
+    // The guard restores the stack, even if the scope is left early.
     REQUIRE(stack.Used() == baseline);
 }
 
@@ -110,7 +110,7 @@ TEST_CASE("StackAllocator - Growth keeps markers valid across chunks", "[memory]
     const StackMarker marker = stack.GetMarker();
     std::vector<u64 *> pointers;
 
-    // Comfortably past the initial chunk, so the stack has to append storage.
+    // This is much more than the first chunk can hold, so the stack must add more chunks.
     for (u64 i = 0; i < 4096; ++i) {
         auto *value = static_cast<u64 *>(stack.Allocate(sizeof(u64), alignof(u64)));
         *value = i;
@@ -119,7 +119,7 @@ TEST_CASE("StackAllocator - Growth keeps markers valid across chunks", "[memory]
 
     REQUIRE(stack.ChunkCount() > 1);
 
-    // Markers name a chunk and an offset, not a raw pointer, so growth does not invalidate them.
+    // A marker contains a chunk and an offset and not a pointer, so it stays valid when the stack grows.
     for (u64 i = 0; i < pointers.size(); ++i) {
         REQUIRE(*pointers[i] == i);
     }
@@ -127,7 +127,7 @@ TEST_CASE("StackAllocator - Growth keeps markers valid across chunks", "[memory]
     stack.FreeToMarker(marker);
 
     REQUIRE(stack.Used() == 0);
-    REQUIRE(stack.ChunkCount() > 1); // Chunks are retained for the next round.
+    REQUIRE(stack.ChunkCount() > 1); // The stack keeps its chunks.
     REQUIRE(stack.HighWaterMark() >= 4096 * sizeof(u64));
 }
 

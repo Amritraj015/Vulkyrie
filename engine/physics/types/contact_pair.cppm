@@ -11,15 +11,12 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie {
 
-    /**
-     * @brief Represents a confirmed collision between two colliders and all associated contact data.
+    /** @brief Two colliders whose collision was confirmed by the narrow phase, with the contact data that belongs to
+     * them.
      *
-     * Produced after narrow-phase detection confirms a collision between an overlapping pair.
-     * Tracks the contact manifolds and contact points generated for the pair, references into
-     * the global manifold and contact point buffers, and state needed by the constraint solver
-     * (island membership, trigger classification, and previous-frame collision status for
-     * enter/stay/exit event dispatch). Potential manifold indices accumulate during the
-     * collision pipeline and can be removed via RemovePotentialManifoldAtIndex.
+     * The contact manifolds and contact points are in buffers that all pairs share. A pair only stores the index of its
+     * first entry and the number of its entries. The pair also records whether it is part of an island, whether it
+     * contains a trigger, and whether it collided in the previous frame.
      */
     struct ContactPair {
         /** @brief The unique identifier of the broad-phase overlapping pair this contact belongs to. */
@@ -55,30 +52,30 @@ export namespace Vulkyrie {
         /** @brief The number of valid entries in PotentialContactManifoldIndices. */
         u8 PotentialContactManifoldsCount{};
 
-        /** @brief Whether this contact pair has already been added to a simulation island during constraint solving. */
+        /** @brief Whether this pair was already added to an island in this step. An island is a group of bodies that
+         * are connected by contacts or joints. */
         bool IsAlreadyInIsland{};
 
-        /** @brief Whether the two colliders were colliding during the previous simulation frame.
-         * Used to dispatch collision enter/stay/exit events. */
+        /** @brief Whether the two colliders also collided in the previous frame. It tells a collision that has just
+         * started from one that continues. */
         bool CollidingInPreviousFrame;
 
-        /** @brief Whether this contact pair involves at least one trigger collider.
-         * Trigger contacts generate collision events but do not produce constraint impulses. */
+        /** @brief Whether at least one of the colliders is a trigger. Such a pair is reported, but the solver doesn't
+         * push the bodies apart. */
         bool IsTrigger;
 
-        /** @brief Indices into the global contact manifold buffer for all potential manifolds accumulated during the
-         * collision pipeline for this pair. Valid entries are in the range [0, PotentialContactManifoldsCount). */
+        /** @brief The indices of this pair's potential manifolds in the buffer of all potential manifolds. The valid
+         * entries are in the range [0, PotentialContactManifoldsCount). */
         u32 PotentialContactManifoldIndices[MAX_POTENTIAL_CONTACT_MANIFOLDS]{};
 
-        /**
-         * @brief Constructs a ContactPair for the given overlapping pair and collider entities.
-         * @param pairId The unique identifier of the broad-phase overlapping pair.
-         * @param bodyOneEntity The first rigid body entity.
-         * @param bodyTwoEntity The second rigid body entity.
-         * @param colliderOneEntity The first collider entity.
-         * @param colliderTwoEntity The second collider entity.
-         * @param contactPairIndex The index of this pair in the global contact pair buffer.
-         * @param collidingInPreviousFrame Whether the pair was colliding in the previous simulation frame.
+        /** @brief Creates a contact pair without contact manifolds.
+         * @param pairId The ID of the overlapping pair that the broad phase found.
+         * @param bodyOneEntity The entity of the first body.
+         * @param bodyTwoEntity The entity of the second body.
+         * @param colliderOneEntity The entity of the first collider.
+         * @param colliderTwoEntity The entity of the second collider.
+         * @param contactPairIndex The index of this pair in the buffer of all contact pairs.
+         * @param collidingInPreviousFrame Whether the pair also collided in the previous frame.
          * @param isTrigger Whether at least one of the colliders is a trigger.
          */
         ContactPair(u64 pairId,
@@ -104,12 +101,10 @@ export namespace Vulkyrie {
         ContactPair(ContactPair &&) = default;
         ContactPair &operator=(ContactPair &&) = delete;
 
-        /**
-         * @brief Removes the potential manifold index at the given position using a swap-with-last strategy.
-         *
-         * Overwrites the entry at @p index with the last valid entry and decrements
-         * PotentialContactManifoldsCount, avoiding any shifts. Order is not preserved.
-         * @param index The position in PotentialContactManifoldIndices to remove. Must be less than PotentialContactManifoldsCount.
+        /** @brief Removes a potential manifold from this pair. The last entry takes its place, so the order of the
+         * entries changes.
+         * @param index The position in PotentialContactManifoldIndices. It must be less than
+         * PotentialContactManifoldsCount.
          */
         VE_INLINE void RemovePotentialManifoldAtIndex(u32 index) {
             VASSERT(index < PotentialContactManifoldsCount, "Index out of bounds when trying to remove potential manifold index.");

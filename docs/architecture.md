@@ -1,37 +1,58 @@
-# Engine architecture
+# The architecture of the engine
 
-How the engine is divided into libraries, the rules that keep that division sound, and where each kind of code goes.
-This document covers structure only. The job system, the frame graph and the profiler describe their behavior in their
-own documents: [`jobs/job_system.md`](jobs/job_system.md),
-[`renderer/frame_graph/frame_graph.md`](renderer/frame_graph/frame_graph.md) and [`core/profiler.md`](core/profiler.md).
+The engine consists of several libraries. This document explains what each library contains, which library may use
+which, where new code belongs, and how a program starts. The end contains step-by-step lists for common tasks, such as
+adding a library.
 
-## Libraries
+Some parts of the engine have a document of their own:
 
-Each folder under `engine/` builds one static library, `vulkyrie_<folder>`, which other targets name by the alias in
-the table. Everything links statically. A library lists every engine library it imports. Every library also links
-`Vulkyrie::Core` PUBLIC, which carries the global compile definitions ([Third-party code](#third-party-code)).
+- [The job system](jobs/job_system.md) explains how work is spread over the cores of the processor.
+- [The frame graph](renderer/frame_graph/frame_graph.md) explains how a frame is drawn.
+- [The profiler](core/profiler.md) explains how to measure the time that your code takes.
 
-| Folder          | Alias                   | Holds                                                                                                                             | PUBLIC deps                                                               | PRIVATE deps              | Third-party                                        |
-| --------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------- | -------------------------------------------------- |
-| `core/`         | `Vulkyrie::Core`        | The vocabulary types (`vulkyrie.core.types`), `vulkyrie_macros.hpp`, logging, profiling, utilities, the engine version            | —                                                                         | —                         | `Threads::Threads`, `glm_module` (both PUBLIC)     |
-| `memory/`       | `Vulkyrie::Memory`      | Allocators, memory tags and scopes, allocation tracking, the global `operator new`/`delete` replacements                          | Core                                                                      | —                         | —                                                  |
-| `jobs/`         | `Vulkyrie::Jobs`        | The job system: work-stealing workers, job dependencies, `ParallelFor`                                                            | Core, Memory                                                              | —                         | —                                                  |
-| `ecs/`          | `Vulkyrie::ECS`         | `Entity` and `EntityManager`                                                                                                      | Core                                                                      | —                         | —                                                  |
-| `platform/`     | `Vulkyrie::Platform`    | The window, OS events, input polling                                                                                              | Core                                                                      | —                         | `vulkyrie_glfw`                                    |
-| `rhi/`          | `Vulkyrie::RHI`         | Backend-neutral rendering types (handles, formats, resources, pipelines, attachments, barriers) and the `RendererBackend` concept | Core                                                                      | —                         | —                                                  |
-| `renderer/`     | `Vulkyrie::Renderer`    | `Renderer`, `RendererImpl<B>`, `Device<B>` with its caches and pools, the frame graph and its passes, shader library, materials   | Core, Memory, Jobs, RHI                                                   | —                         | stb, `unofficial::spirv-reflect`, `assimp::assimp` |
-| `vulkan/`       | `Vulkyrie::Vulkan`      | The Vulkan backend and its factory, `CreateVulkanRenderer`                                                                        | Core, RHI, Renderer                                                       | Memory                    | `vulkyrie_vulkan_sdk`, `vulkyrie_glfw`             |
-| `physics/`      | `Vulkyrie::Physics`     | `PhysicsWorld`: collision detection, islands, constraint solvers, integration                                                     | Core, ECS                                                                 | Memory                    | —                                                  |
-| `audio/`        | `Vulkyrie::Audio`       | Audio clips and sources, the audio system                                                                                         | Core                                                                      | Memory                    | `OpenAL::OpenAL`                                   |
-| `networking/`   | `Vulkyrie::Networking`  | Client and server                                                                                                                 | Core                                                                      | —                         | —                                                  |
-| `scene/`        | `Vulkyrie::Scene`       | The camera                                                                                                                        | Core, Platform                                                            | —                         | —                                                  |
-| `application/`  | `Vulkyrie::Application` | `Engine`, `Application`, layers and the layer stack, command line arguments, the choice of renderer backend                       | Core, Platform, Renderer                                                  | Jobs, RHI, Vulkan         | —                                                  |
-| `main/`         | `Vulkyrie::Main`        | The program's `main`                                                                                                              | Core                                                                      | Memory, Jobs, Application | —                                                  |
-| `engine/*.cppm` | `Vulkyrie::Engine`      | The umbrella modules                                                                                                              | The twelve libraries the umbrellas re-export: all but `vulkan` and `main` | —                         | —                                                  |
+## Contents
 
-Third-party libraries are linked PRIVATE unless marked. stb is an include folder, not a target.
+- [The libraries](#the-libraries)
+- [Which library may use which](#which-library-may-use-which)
+- [Modules and their names](#modules-and-their-names)
+- [Libraries from other projects](#libraries-from-other-projects)
+- [The renderer and the graphics API](#the-renderer-and-the-graphics-api)
+- [How a program starts and ends](#how-a-program-starts-and-ends)
+- [Step-by-step lists](#step-by-step-lists)
+- [Keeping the build fast](#keeping-the-build-fast)
 
-The graph leaves out edges that other edges imply (`renderer` → `core`, `application` → `renderer`, …):
+## The libraries
+
+Each folder in `engine/` is one static library. In CMake, its name is `Vulkyrie::` followed by the name of the folder
+with capital letters, such as `Vulkyrie::Memory`. The libraries `ecs` and `rhi` are called `Vulkyrie::ECS` and
+`Vulkyrie::RHI`.
+
+The last two columns say which engine libraries a library uses. A public dependency is visible to everyone who uses the
+library, because its modules appear in the public part. A private dependency is only used inside. Every library also
+uses `core`, so the table leaves it out.
+
+| Folder | What it contains | Public dependencies | Private dependencies |
+| --- | --- | --- | --- |
+| `core` | The basic types such as `u32`, the macros, logging, the profiler and small helper functions | | |
+| `memory` | The allocators, and the system that counts how much memory each part of the engine uses. It replaces `operator new` in the whole program | | |
+| `jobs` | The job system, which runs work on several threads | `memory` | |
+| `ecs` | The entities and the class that creates and destroys them | | |
+| `platform` | The window, its events, and the state of keyboard and mouse | | |
+| `rhi` | The types that describe graphics work without naming a graphics API, such as texture formats and barriers | | |
+| `renderer` | The renderer, the frame graph with its passes, the shaders and the materials | `memory`, `jobs`, `rhi` | |
+| `vulkan` | The implementation of the renderer's graphics work with Vulkan | `rhi`, `renderer` | `memory` |
+| `physics` | The physics engine for rigid bodies | `ecs` | `memory` |
+| `audio` | Sounds and the system that plays them | | `memory` |
+| `networking` | A client and a server | | |
+| `scene` | The camera | `platform` | |
+| `application` | The engine's main loop, the base class of an app, its layers, and the command line arguments | `platform`, `renderer` | `jobs`, `rhi`, `vulkan` |
+| `main` | The `main` function of every app | | `memory`, `jobs`, `application` |
+
+There is one more library, `Vulkyrie::Engine`. It contains the modules that apps import, such as `vulkyrie` and
+`vulkyrie.physics`. Each of them exports all public modules of one library, or of all of them.
+
+This picture shows the same dependencies. An arrow points from a library to one that it uses. Arrows that follow from
+others are left out. For example, `renderer` uses `core` too, but there is already a path through `rhi`.
 
 ```mermaid
 graph BT
@@ -53,245 +74,235 @@ graph BT
     main --> application
 ```
 
-## Dependency rules
+## Which library may use which
 
-- **The graph has no cycles, and a library imports only what it lists.** List every engine library whose modules
-  the library's files import, even one that another dependency already brings in. The dependency is PUBLIC when a
-  public `.cppm` imports it, and PRIVATE when only `.cpp` files and private `.cppm` files do.
-- **CMake enforces the direction.** A target's build learns only the modules of the targets it links and of
-  everything those link, PRIVATE dependencies included: its collate step depends on "the collate results of any
-  dependent targets which provide C++ modules"
-  ([cmake-cxxmodules(7), Generate](https://cmake.org/cmake/help/v4.5/manual/cmake-cxxmodules.7.html#generate)). An
-  import from any other library fails the build, because the compiler can't find the module. The listing rule above
-  is not checked: a module that arrives through another library's dependency compiles, so review catches it.
-- **To add a dependency,** add the library to `PUBLIC_DEPS` or `PRIVATE_DEPS` in `engine/<lib>/CMakeLists.txt`, and
-  update the table and graph above. Add it only if the graph stays acyclic and keeps its layering: platform code
-  doesn't depend on the renderer, the renderer doesn't depend on a backend.
-- **When the graph forbids a dependency, the code is in the wrong place.** Move it down to a library both sides can
-  use, or invert the dependency so the higher library hands the lower one what it needs:
-  - the platform gives the input functions their window through `BindInputWindow`
-    (`platform/input/input_window.cppm`), so input never asks the application for it;
-  - each backend exports its own factory, and `Engine` chooses between them, so the renderer never depends
-    on a backend ([The renderer seam](#the-renderer-seam)).
+**There are no circular dependencies.** The arrows in the picture must not form a circle. Some directions are also
+excluded on purpose: the platform code doesn't know the renderer, and the renderer doesn't know Vulkan.
 
-  Never link a library the graph forbids, and never declare a function `extern "C++"` to reach code in a library you
-  don't link: the link then works only by accident of library order, and CMake can't see the dependency.
+**A library lists every engine library that it imports.** The list is in the library's `CMakeLists.txt`. If a public
+module of the library imports the other library, it belongs in `PUBLIC_DEPS`. Otherwise, it belongs in `PRIVATE_DEPS`.
 
-## Folders and module names
+**CMake only finds some of the mistakes.** If nothing connects the two libraries, the import fails to compile. If
+another library in the list already uses the missing one, the import compiles without a message. You have to look for
+that yourself.
 
-- **A module is named after its path under `engine/`:** `vulkyrie.`, then the path with `/` as `.` and no extension.
-  `engine/jobs/job_system.cppm` is `vulkyrie.jobs.job_system`. The one exception is `engine/vulkyrie.cppm`, which is
-  `vulkyrie`.
-- **An interface sits next to its implementation:** `jobs/job_system.cppm` declares the module, and
-  `jobs/job_system.cpp` implements it (`module vulkyrie.jobs.job_system;`). A `.cpp` with no `.cppm` of the same name
-  implements the module its first lines name, or is a plain file: `main/main.cpp`,
-  `memory/global_new_delete.cpp`, `renderer/stb_image.cpp` and `vulkan/vulkan_memory_allocator_impl.cpp`.
-- **`:internal.` in a file's `export module` line makes it private.** The file stays in the folder it
-  belongs to and is a partition of the module that uses it: `jobs/job_queue.cppm` declares
-  `export module vulkyrie.jobs.job_system:internal.job_queue;`. It exports nothing else, so only that module can use its
-  names, and C++ has no syntax for importing another module's partition.
-  - The module's main file lists every private partition (`export import :internal.job_queue;`), because C++ requires it
-    for a partition declared with `export module` ([[module.unit]/3](https://eel.is/c++draft/module.unit#3)). That
-    exposes nothing.
-  - A `.cppm` of the module writes `import :internal.job_queue;` to use one. A `.cpp` needs no import: it sees
-    everything the main file lists.
-  - A helper that only its own public file and that file's `.cpp` use can stay in the public file, in a namespace block
-    with no `export`, as in `memory/memory_scope.cppm`. Code that anything else uses, or that is tested directly, gets
-    its own private file.
-  - A public class doesn't return a private type from a public method. Apps couldn't name the type, but could still use
-    it through `auto`.
-  - Modules that share private code have to be one module. The exception is a private header, only for code that `.cpp`
-    files of different modules share: `memory/allocators/allocation_block.hpp` serves `heap_allocator.cpp` and
-    `global_new_delete.cpp`. No `.cppm` includes one, and no include path that apps get may reach it.
-  - Tests and benchmarks of private code are ordinary files of their own projects that join the module
-    (`module vulkyrie.jobs.job_system;`).
-  - Everything in the Vulkan library except its factory is private, so the whole library is one module,
-    `vulkyrie.vulkan.vulkan_renderer`.
-- **Umbrella modules sit in `engine/`, next to their folder:** `engine/physics.cppm` is `vulkyrie.physics`, and
-  `engine/vulkyrie.cppm` re-exports the twelve umbrellas. Each lists every public module of its library by hand,
-  except `renderer/renderer_impl.cppm`, which only the backends import. The umbrellas
-  belong to `Vulkyrie::Engine`, which no engine library links, so engine code that imports one fails to build:
-  engine code imports the specific modules it uses, and apps and tests import umbrellas. `vulkan`
-  has none, because apps never use a backend directly, and `main` has no modules.
-- **Clusters.** Files whose classes forward-declare each other share one module as partitions
-  (`export module X:part;`, imported as `import :part;`), and the cluster's primary interface re-exports every
-  partition. Modules that share private code are clusters too. A partition is named after its path below the cluster's
-  folder: `vulkyrie.physics.world:body.rigid_body` is `physics/body/rigid_body.cppm`.
+**If a library isn't allowed to use the code that it needs, the code is in the wrong place.** There are two ways out.
+You can move the code into a library that both may use. Or the upper library can hand over what the lower one needs. For
+example, the functions for keyboard and mouse need the window, but they can't ask the application for it. So the
+platform gives it to them when it creates the window.
 
-  | Cluster                                                               | Public partitions                                                                                                                                                                                                               |
-  | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | `vulkyrie.physics.world` (`physics/world.cppm`)                       | `physics_world`, `body.body`, `body.rigid_body`, `collision.collider`, `constraint.joint`, `constraint.ball_and_socket_joint`, `constraint.fixed_joint`, `constraint.hinge_joint`, `constraint.slider_joint`, `physics_context` |
-  | `vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms` | `capsule_vs_convex_polyhedron_algorithm`, `convex_polyhedron_vs_convex_polyhedron_algorithm`, `sphere_vs_convex_polyhedron_algorithm`                                                                                           |
-  | `vulkyrie.platform.platform`                                          | `input.inputs`                                                                                                                                                                                                                  |
-  | `vulkyrie.application.application`                                    | `engine`, `layer`, `layer_stack`                                                                                                                                                                                                |
-  | `vulkyrie.renderer.frame_graph.frame_graph`                           | `frame_graph_concepts`, `frame_graph_context`, `frame_graph_resources`, `pass_node`, `resource_entry`, `resource_node`                                                                                                          |
-  | `vulkyrie.core.logger`                                                | `log_sink`                                                                                                                                                                                                                      |
+## Modules and their names
 
-- **Each render pass has its own file in `renderer/passes/`.** The file contains one function, such as `AddTrianglePass`,
-  which adds the pass to the frame graph. These files are private partitions, because only `RendererImpl<B>` adds passes.
-  The name of a private partition also follows its path, so the triangle pass is
-  `vulkyrie.renderer.renderer_impl:internal.passes.triangle_pass`.
-- **Apps, tests and benchmarks** name their modules `<target>.<path under the target's src/>`, such as
-  `tests.jobs.jobs_test_support`. Their folders under `src/` follow the engine's library folders:
-  `tests/src/jobs/`, `tests/src/physics/`, `benchmarks/src/renderer/`. Modules that both tests and benchmarks import, such
-  as `tests.support.mock_backend`, are in `tests/support/`: a library that both link, so each is built once.
+A module is named after its file. `engine/jobs/job_system.cppm` contains the module `vulkyrie.jobs.job_system`. The code
+that implements it is in `job_system.cpp`, in the same folder.
 
-## Third-party code
+### Public and private modules
 
-- **Each library links its third-party libraries PRIVATE.** A static library still passes its PRIVATE dependencies
-  on to the executables that link it, as link dependencies without their include folders or definitions
-  ([target_link_libraries(1), Linking Object Libraries](https://cmake.org/cmake/help/v4.5/command/target_link_libraries.html#linking-object-libraries)).
-- **Only implementation files and private `.cppm` files include third-party headers.** That keeps Vulkan, GLFW and
-  OpenAL types out of every public module, so no library outside `vulkan`, `platform` and `audio` sees them.
-- **Wrapper targets** in `cmake/Dependencies.cmake` pair a library with the definition every file that includes it
-  needs. Link the wrapper, never the library underneath:
-  - `vulkyrie_glfw`: `glfw` with `GLFW_INCLUDE_NONE`, so `<GLFW/glfw3.h>` includes no graphics API header ahead of
-    volk;
-  - `vulkyrie_vulkan_sdk`: volk and VMA with `VK_NO_PROTOTYPES`, because volk loads every Vulkan function at run
-    time.
-- **glm comes from `Vulkyrie::Core`,** which links `glm_module` PUBLIC because core's public modules import glm.
-  Write `import glm;` and never include a glm header: a file that includes glm while importing a module that also
-  does merges the two copies, which costs 15–30 s per file.
-- **The global definitions** are PUBLIC on `Vulkyrie::Core`, so every engine file and every consumer compiles with
-  the same set: `VE_EXPORTS`, `VE_DEBUG` (Debug builds), `VE_LOG_LEVEL` and `VE_PROFILING`, plus
-  `/Zc:preprocessor /EHsc` on MSVC. They must stay global: they change code in public modules, so all files have to agree
-  on them.
-- **A compiler option that every file needs goes on `glm_module`,** PUBLIC, and reaches the rest through core, as
-  `-fno-assume-sane-operators-new-delete` does on GCC. If only core had it, CMake would compile glm's module once more
-  for core, with the engine's warnings, which glm doesn't pass.
+A module is private if its name contains `:internal.`, as in this line of `engine/jobs/job_queue.cppm`:
 
-## The renderer seam
+```cpp
+export module vulkyrie.jobs.job_system:internal.job_queue;
+```
 
-`Renderer` (`renderer/renderer.cppm`) is the engine's only virtual dispatch boundary. Below it, everything is a
-template over a backend trait struct, checked by the `RendererBackend` concept (`rhi/backend_concepts.cppm`).
+The queue is a partition of the module `vulkyrie.jobs.job_system`, and only that module can use it. Apps and other
+libraries have no way to import it. A private file stays in the same folder as the code that uses it, and it exports
+nothing.
 
-| Library       | Its part                                                                                                                   |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `application` | `CreateRenderer`, in `engine.cpp`, calls the factory that matches the `GraphicsAPI` setting.                               |
-| `vulkan`      | The trait struct `VulkanBackend` and the backend types, all private. The library's one public module declares its factory. |
-| `renderer`    | `Renderer`, `RendererImpl<B>`, `Device<B>`, `FrameGraph<B>` and its passes.                                                |
-| `rhi`         | The types every layer above shares, and the `RendererBackend` concept.                                                     |
+- The main file of the module has to list each private partition, as in `export import :internal.job_queue;`. C++
+  requires this. It doesn't make the partition visible from outside.
+- A test of private code joins the module with `module vulkyrie.jobs.job_system;`. It then sees everything inside.
+- A public class must not return a private type. Apps couldn't write the name of the type, but they could still use it
+  through `auto`.
+- All private code that belongs together is in the same module. That is why the whole Vulkan library is a single module.
+  Only the function that creates its renderer is public.
 
-- `RendererImpl<B>` lives in `renderer/renderer_impl.cppm`, a public module so the backends can import it, and
-  outside the renderer umbrella. Each backend instantiates it in its factory's file
-  (`template class RendererImpl<VulkanBackend>;` in `vulkan/vulkan_renderer.cpp`), next to the `static_assert`s that
-  its trait struct satisfies the concepts. The same file instantiates the templates below it, such as `Device<B>`,
-  because `RendererImpl` alone compiles only the functions of theirs that something calls.
-- `engine.cpp` is the only file that knows every backend. A new backend needs its own library with a factory
-  module, a `GraphicsAPI` value (`core/graphics_api.cppm`), a case in `CreateRenderer`, and a PRIVATE link from
-  `Vulkyrie::Application`.
+Each render pass is a private file in `engine/renderer/passes/`. The file contains one function, such as
+`AddTrianglePass`, which adds the pass to the frame graph.
 
-## Program entry and static linking
+### Modules that consist of several files
 
-- **`Vulkyrie::Main`** (`main/main.cpp`) defines `main`, which starts the logger, the memory system and the job system,
-  and calls `Engine::Run(arguments)`. The editor and the sandbox link it.
-- **`Engine` runs the program, and `Application` is the program that runs on it.** `Engine`
-  (`application/engine.cppm`) owns the window, the renderer, the main loop and the application. It exists only while
-  `Engine::Run` runs. An app derives from `Application` (`application/application.cppm`), which holds its layers.
-  The class `Engine` is not the CMake target `Vulkyrie::Engine`, which holds the umbrella modules.
-- **Each app defines `DescribeApplication(commandLineArgs)`,** which returns its settings and a function that creates
-  its `Application`. The settings must exist before the window, and the application after the renderer, so the engine
-  gets them separately. An app's constructor, and those of its layers, can therefore use the whole engine.
-  `application/application.cppm` declares the function `export extern "C++"`: that attaches the declaration to the
-  global module, so the app's definition, which is outside the engine's modules, has the same symbol name.
-- **Command line arguments** are written `--name=value`. `Engine::Run` puts them into a `CommandLineArgs`
-  (`application/command_line_args.cppm`), and whoever knows an argument takes it out: first the app, in
-  `DescribeApplication`, then the engine (`application/engine_arguments.cppm`). If any is left, it is unknown or has a
-  wrong value, and the program ends before a window opens. Arguments can come from strangers, such as a web page with
-  a link that starts the game, so the engine's own never name a library, a program or a file, and an app checks the
-  values it takes.
-- **Tests and benchmarks don't link `Vulkyrie::Main`.** The tests have their own `main` (`tests/src/main.cpp`), which
-  adds `--device` and `--update-golden` to Catch2's options. They also define `DescribeApplication`, in
-  `tests/src/application/engine_tests.cpp`, to run test applications on the engine. The benchmarks' `main` comes from
-  `Catch2::Catch2WithMain`. Catch2 listeners start and stop the job system (`tests/src/jobs/jobs_test_listener.cpp`,
-  `benchmarks/src/support/benchmark_listener.cpp`). The CLI, `vulky`, has its own `main`.
-- **The `operator new` anchor.** `memory/global_new_delete.cpp` replaces the global `operator new` and
-  `operator delete`, which no code calls by name. The linker takes an object file from a static library only when it
-  defines a symbol that is still undefined
-  ([GNU ld, `-l`](https://sourceware.org/binutils/docs/ld/Options.html#index-archive-files_002c-from-cmd-line)), so
-  `memory/memory_scope.cppm` creates that need. Its module initializer, which every importer runs, calls
-  `detail::ForceLinkGlobalNewDelete()`, defined in `global_new_delete.cpp`. Keep both files in `vulkyrie_memory`:
-  the linker searches each library once, in link-line order, so a library placed before `vulkyrie_memory` couldn't
-  resolve the reference
-  ([GNU ld, `--start-group`](https://sourceware.org/binutils/docs/ld/Options.html#index-_002d_0028)).
-  `nm -C <executable> | grep 'operator new'` shows `T` when the replacements are linked.
+Sometimes, several classes need to know each other, such as a physics body and the world that it is in. C++ only allows
+this inside one module. Their files are then public partitions of the same module, and the main file of the module
+exports them all. If you import the module, you get all of its classes. A partition is named after its path below the
+folder of the main file. So `physics/body/rigid_body.cppm` is the partition `body.rigid_body` of
+`vulkyrie.physics.world`.
 
-## Startup order
+| Module | Main file | What its partitions contain |
+| --- | --- | --- |
+| `vulkyrie.physics.world` | `physics/world.cppm` | The physics world, the bodies, the colliders and the joints |
+| `vulkyrie.physics.collision.narrowphase.convex_polyhedron_algorithms` | `physics/collision/narrowphase/convex_polyhedron_algorithms.cppm` | The collision tests for shapes with flat faces |
+| `vulkyrie.platform.platform` | `platform/platform.cppm` | The platform and the input functions |
+| `vulkyrie.application.application` | `application/application.cppm` | The application, the engine, and the layers |
+| `vulkyrie.renderer.frame_graph.frame_graph` | `renderer/frame_graph/frame_graph.cppm` | The frame graph, its passes and its resources |
+| `vulkyrie.core.logger` | `core/logger.cppm` | The logger, and the base class for the places that it writes to |
 
-`main` brings the engine up and down in this order (`main/main.cpp`):
+### The modules that apps import
 
-1. `Logger::InitializeLogger` starts the console logger.
-2. `MemorySystem::Initialize` sets up memory reporting. Allocations are attributed to their tags before this, from
-   static storage.
-3. `JobSystem::Initialize` starts the workers. It comes after the memory system so the job pools are tracked.
-4. `Engine::Run(arguments)` runs the app.
-5. `JobSystem::Shutdown` joins the workers before the memory report, so no counter is read mid-flight.
-6. `MemorySystem::Shutdown` prints the per-subsystem memory report.
+An app doesn't have to import each module of the engine separately. `import vulkyrie.physics;` gives it the whole
+physics library, and `import vulkyrie;` gives it everything. These modules are in `engine/`, next to the folders. Each
+one lists the public modules of its library by hand, so a new public module has to be added there.
 
-If step 1 or 3 fails, `main` returns its status code. Otherwise it returns that of `Engine::Run`, after steps 5 and 6.
+The engine itself doesn't use them. Engine code imports exactly the modules that it needs.
 
-`Engine::Run` (`application/engine.cpp`) does this:
+Two libraries have no such module. Apps never use `vulkan` directly, and `main` contains no modules. One public module
+is also missing on purpose: `vulkyrie.renderer.renderer_impl` is only public because the Vulkan library needs it.
 
-1. `DescribeApplication(commandLineArgs)` returns the app's settings, and the engine's own arguments override them. If
-   an argument is left, it returns `StatusCode::InvalidCommandLineArgs`.
-2. It opens the window and starts the renderer. If either fails, it returns why.
-3. It creates the application. If that gives null, it returns `StatusCode::InvalidApplication`.
-4. It draws frames until something calls `Engine::Stop`, and returns what that was given. If the GPU is lost, that is
-   `StatusCode::GraphicsDeviceLost`.
-5. However it ends, it destroys the layers, the application, the renderer and the window, in this order, so each can
-   use what comes after it. Every attached layer gets `OnDetached` first, which is where it saves its work.
+### Apps, tests and benchmarks
 
-## Checklists
+Modules outside the engine start with the name of their program, such as `sandbox.frame_times_layer` or
+`tests.jobs.jobs_test_support`. The folders in `tests/src/` and `benchmarks/src/` have the same names as the libraries
+that they test. Code that both tests and benchmarks need is in the library `tests/support/`.
 
-**Adding a module**
+## Libraries from other projects
 
-1. Create `engine/<lib>/<path>.cppm` declaring `export module vulkyrie.<lib>.<path, with dots>;`. If no other library
-   or client needs it, make it private: declare `export module <module that uses it>:internal.<path below that module's
-folder, with dots>;`, export nothing else, and add `export import :internal.<…>;` to that module's main file.
-2. Implement it in a `.cpp` beside it (`module <module name>;`), or in the `.cppm` itself.
-3. In the global module fragment (`module;` before `export module`), include `vulkyrie_macros.hpp` if the file uses a
-   macro, and every third-party header it uses. Import `std`, `glm` and each module whose names it uses.
-4. If it's public, add it to the umbrella `engine/<lib>.cppm`.
-5. No CMake edit: every library globs its files with `CONFIGURE_DEPENDS`, so the next build picks the file up.
+| Library | Used by | What it is for |
+| --- | --- | --- |
+| glm | every library, through `core` | Vectors and matrices |
+| GLFW | `platform`, `vulkan` | The window and its events |
+| volk, Vulkan Memory Allocator | `vulkan` | Loading the functions of Vulkan, and managing the memory of the GPU |
+| SPIRV-Reflect | `renderer` | Reading which inputs a shader needs |
+| stb | `renderer`, tests | Loading and saving images |
+| Assimp | `renderer` | Loading models. It is linked, but no code uses it yet |
+| OpenAL | `audio` | Playing sounds |
+| Dear ImGui | the editor, the sandbox | Drawing menus and tools. It is linked, but no code uses it yet |
+| Slang | the build | Compiling the shaders |
+| Catch2 | tests and benchmarks | Running the tests |
 
-**Adding a library**
+- **Include the headers of such a library only in `.cpp` files and private modules.** The rest of the engine then
+  doesn't depend on them, and can't use their types by accident.
+- **Use `import glm;` and never include a header of glm.** If a file does both, the compiler has to merge two copies of
+  glm. This costs 15 to 30 seconds per file.
+- **Link `vulkyrie_glfw` instead of `glfw`, and `vulkyrie_vulkan_sdk` instead of volk.** These two targets are in
+  `cmake/Dependencies.cmake`. They set a macro that every file has to define in the same way before it includes the
+  header.
 
-1. Create `engine/<lib>/CMakeLists.txt` with one call to
-   `vulkyrie_add_library(<lib> ALIAS <Name> PUBLIC_DEPS … PRIVATE_DEPS …)` (`cmake/VulkyrieLibrary.cmake`).
-2. Add `add_subdirectory(<lib>)` to `engine/CMakeLists.txt`, after every library it depends on.
-3. If apps use it directly: add the umbrella `engine/<lib>.cppm`, link the library from `Vulkyrie::Engine` in
-   `engine/CMakeLists.txt`, and re-export the umbrella from `engine/vulkyrie.cppm`.
-4. Add it to the table and graph in this document.
+The macros `VE_DEBUG`, `VE_LOG_LEVEL` and `VE_PROFILING` are set for the whole engine at once, in
+`engine/core/CMakeLists.txt`. They must have the same value in every file, because they change what the public modules
+contain.
 
-**Adding a shader**
+## The renderer and the graphics API
 
-1. Create `engine/renderer/shaders/<name>.slang`. No CMake edit: the build compiles it, with all its entry points, to
-   `assets/shaders/<name>.spv` beside each app and the tests (`cmake/Shaders.cmake`). An app loads them from there unless it sets
-   `DirectorySettings::ShaderDirectory`.
-2. Put code that several shaders import in a subfolder. Those files aren't compiled on their own.
-3. To step through a shader, configure with `-DVULKYRIE_UNOPTIMIZED_SHADERS=ON`. Shaders are optimized in Debug too.
+An app only sees the class `Renderer`. It has virtual functions, so the app doesn't know which graphics API is behind
+it. Below that class, nothing is virtual. All classes of the renderer are templates, and their parameter `B` says which
+graphics API they use. For Vulkan, this is `VulkanBackend`.
 
-**Adding a third-party dependency**
+| Library | Its part |
+| --- | --- |
+| `application` | The function `CreateRenderer` in `engine.cpp` creates the renderer for the graphics API that the settings name. |
+| `vulkan` | `VulkanBackend` lists the Vulkan versions of everything that the renderer needs, such as its image and its command list. |
+| `renderer` | `RendererImpl<B>` draws the frame. It works with every graphics API. |
+| `rhi` | The concept `RendererBackend` says what a graphics API has to provide. |
 
-1. Add it to `vcpkg.json`, and its `find_package` to `cmake/Dependencies.cmake`.
-2. If every file that includes it needs a definition, add a wrapper target next to `vulkyrie_glfw`.
-3. Link it PRIVATE from the library whose files include it.
-4. Include its headers only in implementation files and private `.cppm` files.
+To add another graphics API, create a library for it with a class like `VulkanBackend`. Then add a case to
+`CreateRenderer`, and link the library in `engine/application/CMakeLists.txt`. Nothing else in the engine has to change.
 
-## Build cost
+Each such library also compiles the renderer for its graphics API, in the file that creates it. For Vulkan, this is
+`engine/vulkan/vulkan_renderer.cpp`. The line `template class Device<VulkanBackend>;` compiles all functions of
+`Device`. Without it, a mistake in a function that nobody calls yet would stay hidden. Add such a line for each new
+template class of the renderer.
 
-- **Each module compiles once.** An importing target reuses the library's own compiled interfaces (BMIs) when the
-  two have the same compile options, ignoring warnings, definitions and include paths, and the same C++ standard
-  settings; otherwise CMake builds a second copy of every module it imports, in a synthetic target with the
-  importer's options ([cmake-cxxmodules(7), Generate](https://cmake.org/cmake/help/v4.5/manual/cmake-cxxmodules.7.html#generate),
-  and `GetTargetForCxxModules` in CMake's `cmGeneratorTarget.cxx`). Every target here matches, so the only synthetic
-  target is `@cmake_cxx_std@synth_0`, which builds `std` once: CMake treats the standard library as an imported
-  target, and imported modules are built only in synthetic targets. A non-warning `target_compile_options` on one
-  target brings the copies back for everything it imports.
-- **Editing a `.cppm` recompiles every file that imports its module,** private or not, so put code that changes often in a
-  `.cpp`.
-- **Each library adds a scan and a collate step** to the build.
-- **Never include a glm header** ([Third-party code](#third-party-code)).
-- **Mark hot functions that other files call `VE_INLINE`.** A member function defined in its class is implicitly
-  inline only when attached to the global module ([[class.mfct]/1](https://eel.is/c++draft/class.mfct#1)), so in a
-  module it isn't inlined into other files unless marked. The Release benchmarks decide which functions need it.
+## How a program starts and ends
+
+An app links two libraries. `Vulkyrie::Engine` gives it the engine's modules, and `Vulkyrie::Main` gives it a `main`
+function. The app itself only defines the function `DescribeApplication`. It returns the settings of the app and a
+function that creates its `Application`.
+
+The `main` function in `engine/main/main.cpp` does these steps:
+
+1. It starts the logger.
+2. It starts the memory system. This comes before the job system, so that the memory of the jobs is counted too.
+3. It starts the job system.
+4. It calls `Engine::Run`, which runs the app until it ends.
+5. It stops the job system. No thread uses memory anymore after this, so that the numbers of the next step are correct.
+6. It stops the memory system, which prints how much memory each part of the engine has used.
+
+If step 1 or step 3 fails, the program ends with the reason as its exit code. Otherwise, the exit code is the result of
+`Engine::Run`.
+
+`Engine::Run` does these steps:
+
+1. It calls `DescribeApplication` to get the settings of the app.
+2. It applies the command line arguments that belong to the engine. They replace settings of the app.
+3. It opens the window and starts the renderer.
+4. It creates the app. The constructor of the app can therefore already use the whole engine.
+5. It draws frames until something calls `Engine::Stop`, or until the GPU stops responding.
+6. It destroys the layers, then the app, then the renderer, and finally the window. Each of them can still use the ones
+   that are destroyed later. Every layer first gets a call of `OnDetached`, where it can save its work.
+
+If one of the first four steps fails, `Engine::Run` returns the reason.
+
+The class `Engine` and the CMake library `Vulkyrie::Engine` have the same name, but they are different things. The class
+is in the library `application`.
+
+### Command line arguments
+
+Arguments have the form `--name=value`. The app takes its own arguments in `DescribeApplication`, and the engine takes
+its arguments after that. If one is left, nobody knows it or its value is wrong. The program then ends with a message,
+before a window opens.
+
+Be careful with the values. A web page can contain a link that starts the game with arguments of its choice. For that
+reason, no argument of the engine names a file, a library or a program. Your app should check every value that it takes.
+
+### Programs without `Vulkyrie::Main`
+
+The tests, the benchmarks and the command line tool `vulky` have their own `main` function. The tests and the benchmarks
+start the job system in a Catch2 listener, which Catch2 calls before the first test.
+
+## Step-by-step lists
+
+### Adding a module
+
+1. Create the file `engine/<library>/<path>.cppm`. It starts with the line `export module vulkyrie.<library>.<path>;`,
+   with dots instead of slashes.
+2. If only one other module needs the code, make it private. The line is then `export module <that
+   module>:internal.<name>;`. Add `export import :internal.<name>;` to the main file of that module, and export nothing
+   else from the new file.
+3. Import every module whose names you use. If you need macros, start the file with `module;`. Write `#include
+   "vulkyrie_macros.hpp"` and the headers of other projects between `module;` and the line with `export module`.
+4. If the module is public, add it to `engine/<library>.cppm`.
+
+CMake finds new files by itself, so you don't have to edit a `CMakeLists.txt`.
+
+### Adding a library
+
+1. Create `engine/<library>/CMakeLists.txt` with a call of `vulkyrie_add_library`. The file
+   `cmake/VulkyrieLibrary.cmake` explains its arguments.
+2. Add the folder to `engine/CMakeLists.txt`, after all libraries that it uses.
+3. If apps use the library directly, create `engine/<library>.cppm`, and add it to `engine/vulkyrie.cppm`. Then add the
+   library to `Vulkyrie::Engine` in `engine/CMakeLists.txt`.
+4. Add the library to the table and to the picture in this document.
+
+### Adding a dependency between two libraries
+
+1. Check in the picture above that no circle appears.
+2. Add the library to `PUBLIC_DEPS` or `PRIVATE_DEPS` in `engine/<library>/CMakeLists.txt`.
+3. Update the table and the picture in this document.
+
+### Adding a shader
+
+1. Create `engine/renderer/shaders/<name>.slang`. The build finds it by itself and compiles it to
+   `assets/shaders/<name>.spv`, next to each app.
+2. If several shaders share some code, put it into a folder inside `shaders/`. Files in such a folder are only compiled
+   as part of the shaders that import them.
+
+Shaders are optimized in Debug builds too. If you want to step through one, configure the build with
+`-DVULKYRIE_UNOPTIMIZED_SHADERS=ON`.
+
+### Adding a library from another project
+
+1. Add it to `vcpkg.json`, and add a `find_package` for it to `cmake/Dependencies.cmake`.
+2. List it in `PRIVATE_DEPS` of the engine library that uses it.
+3. Include its headers only in `.cpp` files and private modules.
+4. Add it to the table in [Libraries from other projects](#libraries-from-other-projects).
+
+## Keeping the build fast
+
+- **Put code that changes often into a `.cpp` file.** If you change a `.cppm` file, every file that imports the module
+  is compiled again.
+- **Don't add a compiler option to a single library.** CMake can only share a compiled module between targets that have
+  the same options. If one target is different, CMake compiles a second copy of every module that it imports. An option
+  that all files need belongs to `glm_module`, because every library uses that one. Warnings are an exception. They can
+  be different in each target.
+- **Write `VE_INLINE` in front of small functions that are called very often from other files.** Inside a module, the
+  compiler doesn't inline a function into another file only because it is written in the class. The benchmarks in
+  Release show which functions need it.

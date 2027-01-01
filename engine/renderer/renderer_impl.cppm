@@ -37,18 +37,18 @@ import vulkyrie.rhi.captured_image;
 import vulkyrie.renderer.renderer_statistics;
 import vulkyrie.rhi.resource_types;
 
-// Private: nothing in this is exported.
+// This module is private. Nothing in it is exported.
 export import :internal.passes.triangle_pass;
 
 export namespace Vulkyrie {
 
-    /** @brief The frame loop, for any graphics API.
+    /** @brief The renderer for any graphics API. It contains the frame loop.
      *
-     * Draws into the window's swapchain, or into an image of its own if `DeviceCreationInfo::Headless` is set.
+     * It draws into the window's swapchain, or into its own image if `DeviceCreationInfo::Headless` is set.
      * @tparam B The graphics API to draw with. */
     template <RendererBackend B> class RendererImpl final : public Renderer {
     public:
-        /** @brief Stores the settings. Nothing reaches the GPU before `InitializeContext`.
+        /** @brief Stores the settings. The GPU isn't used before `InitializeContext`.
          * @param info The settings. The window must outlive the renderer. */
         explicit RendererImpl(const DeviceCreationInfo &info)
             : mDeviceCreationInfo(info)
@@ -68,13 +68,14 @@ export namespace Vulkyrie {
             }
         }
 
-        /** @brief Selects a GPU, loads the shaders, then creates the swapchain or the image to draw into, and the triangle's pipeline.
+        /** @brief Selects a GPU and loads the shaders. Then it creates the swapchain or the headless image, and the
+         * triangle's pipeline.
          * @returns `Successful`, or the status code of the first step that failed. */
         [[nodiscard]] StatusCode InitializeContext() override {
             // Initialize the renderer device.
             VE_RETURN_ON_FAILURE(mDevice.Context().Initialize());
 
-            // Try to load engine shaders if available.
+            // Load the engine's shaders if they are available.
             if (const std::filesystem::path &shaders = mDeviceCreationInfo.Directories.Shaders; !shaders.empty()) {
                 if (const StatusCode status = mDevice.GetShaderLibrary().Load(shaders); StatusCode::Successful != status) {
                     VFATAL("Failed to load the shaders in '{}'. The application cannot start.", shaders.string());
@@ -99,7 +100,7 @@ export namespace Vulkyrie {
 
                 const Extent2D extents = mSwapchain->GetExtents();
 
-                // A hidden window has no size yet, so `Render` keeps trying until it does.
+                // A hidden window has no size, so `Render` keeps trying until it has one.
                 if (0 == extents.Width || 0 == extents.Height) {
                     mSwapchainDirty = true;
                 } else {
@@ -125,35 +126,35 @@ export namespace Vulkyrie {
             return mDevice.QueryCapabilities();
         }
 
-        /** @brief Makes the next frame recreate the swapchain. Does nothing if headless: that image keeps its size.
-         * @param extents The size in pixels. 0x0 while the window is hidden. */
+        /** @brief Recreates the swapchain in the next frame. It does nothing if the renderer is headless, because the
+         * headless image keeps its size.
+         * @param extents The size in pixels. It is 0x0 while the window is hidden. */
         void OnFrameBufferResized(Extent2D extents) noexcept override {
             mDeviceCreationInfo.FramebufferSize = extents;
             mSwapchainDirty = true;
         }
 
-        /** @brief Makes the next frame recreate the swapchain. Does nothing if headless.
-         * @param enable True to wait for the display's refresh when presenting. */
+        /** @brief Recreates the swapchain in the next frame. It does nothing if the renderer is headless.
+         * @param enable True to wait for the refresh of the display when presenting. */
         void SetVSync(bool enable) noexcept override {
             mDeviceCreationInfo.EnableVSync = enable;
             mSwapchainDirty = true;
         }
 
         /** @brief Draws one frame, and presents it if there is a window.
-         * @returns What happened to the frame. A skipped frame changes nothing, with one exception: if GPU memory ran out, or the frame graph
-         * has a mistake, the frame is submitted, presented and counted without its passes. What the window shows is then undefined until
-         * the next frame. */
+         * @returns The result of the frame. A skipped frame usually changes nothing. There is one exception: if the GPU
+         * memory ran out or the frame graph has a mistake, the frame is submitted, presented and counted without its
+         * passes. The contents of the window are then undefined until the next frame. */
         FrameResult Render() override {
             VE_PROFILE_SCOPE("Renderer");
 
-            // If the device is lost, we can't do anything,
-            // so let the application know immediately.
+            // Nothing can be drawn if the device is lost, so tell the application immediately.
             if (mDevice.DeviceLost()) {
                 return FrameResult::DeviceLost;
             }
 
-            // If the swapchain needed updating and it failed,
-            // check if the device was lost or if we need to just skip the frame.
+            // If the swapchain had to be recreated and that failed, either the device was lost or this frame must be
+            // skipped.
             if (!updateSwapchain()) {
                 return mDevice.DeviceLost() ? FrameResult::DeviceLost : FrameResult::Skipped;
             }
@@ -166,9 +167,8 @@ export namespace Vulkyrie {
                 queue.WaitValue(mSlotTarget[slot]);
             }
 
-            // Try and acquire the swapchain image:
-            // stays empty if headless,
-            // and `Submit` skips its null semaphores.
+            // Acquire a swapchain image. It stays empty if the renderer is headless, and `Submit` ignores its null
+            // semaphores.
             typename B::Swapchain::AcquiredImage image{};
 
             if (mSwapchain.has_value()) {
@@ -177,8 +177,7 @@ export namespace Vulkyrie {
                     image = mSwapchain->Acquire();
                 }
 
-                // This must be done before anything below,
-                // so that a skipped frame changes nothing.
+                // Do this before everything below, so that a skipped frame changes nothing.
                 if (!image.Valid()) {
                     mSwapchainDirty = true;
 
@@ -200,8 +199,7 @@ export namespace Vulkyrie {
                 mSwapchain.has_value() ? mFrameGraph.Import("Window", FrameGraphTexture<B>::Wrap(image.Image), kWindowState)
                                        : mFrameGraph.Import("ColorImage", FrameGraphTexture<B>::Wrap(mColorImage), kHeadlessState);
 
-            // TODO: This is temporary for testing purposes,
-            // TODO: Will need to remove this once the renderer is more generic.
+            // TODO: This is only for testing. Remove it once the renderer is more generic.
             if constexpr (GraphicsAPI::Vulkan == B::kType) {
                 target = AddTrianglePass(mFrameGraph, target, mDepthTexture, mTrianglePipeline);
             }
@@ -225,7 +223,8 @@ export namespace Vulkyrie {
                 mSlotTarget[slot] = queue.Submit(frame.Lists(QueueType::Graphics), waits, signals);
             }
 
-            // After a failed submit, nothing signals the semaphore that presenting waits for, so it could wait forever.
+            // If the submit failed, nothing will ever signal the semaphore that presenting waits for, so presenting
+            // could wait forever.
             if (mSwapchain.has_value() && !mDevice.DeviceLost()) {
                 VE_PROFILE_SCOPE("Renderer - Present");
 
@@ -253,7 +252,7 @@ export namespace Vulkyrie {
             return mDevice.DeviceLost();
         }
 
-        /** @brief Returns the frame count and what the last frame consisted of. */
+        /** @brief Returns the number of frames and the statistics of the last one. */
         [[nodiscard]] VE_INLINE const RendererStatistics &GetStatistics() const noexcept override {
             return mStats;
         }
@@ -264,9 +263,9 @@ export namespace Vulkyrie {
         }
 
         // TODO: Temporary: only for testing.
-        /** @brief Copies the last frame to the CPU, and waits for it. Only call it if headless, after at least one `Render`: before that,
-         * the image holds nothing and isn't ready to be copied.
-         * @returns The picture, or why it couldn't be copied. Always fails with a window. */
+        /** @brief Copies the last frame to the CPU, and waits until that is done. Only call this if the renderer is
+         * headless, and after at least one `Render`, because the image isn't ready to be copied before that.
+         * @returns The image, or the reason why it couldn't be copied. This always fails if there is a window. */
         [[nodiscard]] std::expected<CapturedImage, StatusCode> ReadbackColorImage() {
             return mDevice.Context().ReadbackImage(mColorImage);
         }
@@ -274,73 +273,78 @@ export namespace Vulkyrie {
     private:
         // --------------------------------------------------------------------------------------------------------------------------------
         // TODO: Temporary for testing.
-        /** @brief The window's image. `Initial` names a stage because the submit's wait for the window to release the image covers it; a
-         * barrier that starts at no stage wouldn't wait for that. */
+        /** @brief The states of the window's image. `Initial` names a stage, because the submit waits at that stage
+         * until the window has released the image. A barrier that doesn't start at any stage wouldn't wait for that. */
         static constexpr ImportState kWindowState{
             .Initial = { .Stages = PipelineStage::ColorAttachmentOutput, .Access = AccessFlags::None, .Layout = ImageLayout::Undefined },
             .Final = { .Stages = PipelineStage::None, .Access = AccessFlags::None, .Layout = ImageLayout::Present },
         };
 
-        /** @brief The headless image, left ready to be copied. `Initial` names the stage of `Final`, so each frame waits for the last. */
+        /** @brief The states of the headless image, which is left ready to be copied. `Initial` names the same stage as
+         * `Final`, so that each frame waits for the previous one. */
         static constexpr ImportState kHeadlessState{
             .Initial = { .Stages = PipelineStage::Copy, .Access = AccessFlags::None, .Layout = ImageLayout::Undefined },
             .Final = { .Stages = PipelineStage::Copy, .Access = AccessFlags::TransferRead, .Layout = ImageLayout::TransferSource },
         };
 
-        /** @brief Describes the depth texture, which has the size of the image being drawn into. Invalid while the window has been
-         * hidden since startup. */
+        /** @brief The descriptor of the depth texture, which has the same size as the image that is drawn into. It is
+         * invalid until the window has been visible for the first time. */
         TransientTextureID mDepthTexture{};
         // --------------------------------------------------------------------------------------------------------------------------------
 
-        /** @brief What the renderer was created with. Its window, size and VSync setting create the swapchain. */
+        /** @brief The settings that the renderer was created with. The window, the size and the VSync setting are used
+         * to create the swapchain. */
         DeviceCreationInfo mDeviceCreationInfo;
 
-        /** @brief The GPU, and what lives as long as it does. */
+        /** @brief The GPU, and everything that exists as long as it does. */
         Device<B> mDevice;
 
-        /** @brief Empty if headless. Declared after `mDevice`, so that it is destroyed first. */
+        /** @brief The swapchain. It is empty if the renderer is headless. It is declared after `mDevice`, so that it is
+         * destroyed first. */
         std::optional<typename B::Swapchain> mSwapchain;
 
-        /** @brief What a headless renderer draws into, every frame. Null with a window. */
+        /** @brief The image that a headless renderer draws every frame into. It is null if there is a window. */
         typename B::Image mColorImage{};
 
-        /** @brief What `GetStatistics` returns. */
+        /** @brief Returned by `GetStatistics`. */
         RendererStatistics mStats;
 
-        /** @brief Rebuilt every frame. */
+        /** @brief The frame graph, which is rebuilt in every frame. */
         FrameGraph<B> mFrameGraph;
 
         /** @brief The command lists of each frame in flight, indexed by slot. */
         std::array<FrameContext<B>, B::kFramesInFlight> mFrames;
 
-        /** @brief What `Submit` returned for each slot's last frame. Reaching it means that the GPU has finished with the slot. 0 has
-         * always been reached. */
+        /** @brief The value that `Submit` returned for the last frame of each slot. Once the queue has reached it, the
+         * GPU has finished with the slot. A value of 0 counts as already reached. */
         std::array<u64, B::kFramesInFlight> mSlotTarget{};
 
-        /** @brief Whether the next frame must recreate the swapchain and what depends on it. Stays set until all of that succeeds. */
+        /** @brief Whether the next frame must recreate the swapchain and everything that depends on it. It stays set
+         * until all of that has succeeded. */
         bool mSwapchainDirty{ false };
 
         // TODO: Remove this after testing triangle view.
-        /** @brief Draws the triangle. The pipeline cache owns it. Null while the window has been hidden since startup. */
+        /** @brief The pipeline that draws the triangle, which the pipeline cache owns. It is null until the window has
+         * been visible for the first time. */
         typename B::Pipeline mTrianglePipeline{};
 
-        /** @brief Constructs one `FrameContext` per frame in flight, each told which slot it owns.
+        /** @brief Creates one `FrameContext` for each frame in flight, each with its own slot.
          *
-         * A `FrameContext` is not default-constructible - it cannot size its command lists without knowing the
-         * worker count - so the array is built by expanding the pack directly into aggregate initialisation, where
-         * each element is initialised in place from a prvalue rather than moved into position.
-         * @param context The backend context the frames record against.
-         * @param info Creation info; supplies the worker count.
-         * @returns The per-frame contexts, indexed by slot. */
+         * `FrameContext` has no default constructor and can't be moved, so the array must be initialized with all of
+         * its elements at once.
+         * @param context The backend's context.
+         * @param info The creation info, which contains the number of workers.
+         * @returns The frame contexts, indexed by slot. */
         template <size_t... TSlots>
         [[nodiscard]] static std::array<FrameContext<B>, sizeof...(TSlots)>
         makeFrames(typename B::Context &context, const DeviceCreationInfo &info, std::index_sequence<TSlots...>) {
             return std::array<FrameContext<B>, sizeof...(TSlots)>{ FrameContext<B>{ context, static_cast<u32>(TSlots), info.WorkerCount, 0 }... };
         }
 
-        /** @brief Replaces the color image. The GPU must be finished with the old one.
+        /** @brief Replaces the headless image. The GPU must be finished with the old one.
          * @param extents The size in pixels.
-         * @returns `Successful`, or why it couldn't be created, which leaves no color image. */
+         * @returns `Successful`, or the reason why the image couldn't be created. After a failure, there is no image.
+         */
         [[nodiscard]] StatusCode createColorImage(Extent2D extents) {
             mDevice.Context().DestroyImage(mColorImage);
             mColorImage = {};
@@ -361,39 +365,40 @@ export namespace Vulkyrie {
             return StatusCode::Successful;
         }
 
-        /** @brief Recreates the swapchain, the depth texture's description and, for a new format, the triangle's pipeline, if the
-         * swapchain is dirty.
-         * @returns False if this frame can't be drawn, because the window is hidden or something failed. True otherwise, also if
-         * headless. */
+        /** @brief If the swapchain is dirty, recreates it together with the descriptor of the depth texture. If the
+         * format has changed, it also rebuilds the triangle's pipeline.
+         * @returns False if this frame can't be drawn, because the window is hidden or something failed. Otherwise
+         * true, also if the renderer is headless. */
         [[nodiscard]] bool updateSwapchain() {
-            // If the swapchain does not exist or is not dirty, we don't need to do anything.
+            // There is no swapchain, or it isn't dirty, so there is nothing to do.
             if (!mSwapchain.has_value() || !mSwapchainDirty) {
                 return true;
             }
 
-            // Else, let's try to re-create the swapchain.
+            // Try to recreate the swapchain.
             if (StatusCode::Successful != mSwapchain->Recreate(mDeviceCreationInfo.FramebufferSize, mDeviceCreationInfo.EnableVSync)) {
                 return false;
             }
 
             registerDepthTexture(mSwapchain->GetExtents());
 
-            // The new images can have another format, which the pipeline must match.
+            // The new images may have a different format, and the pipeline must match it.
             if (StatusCode::Successful != createTrianglePipeline()) {
                 return false;
             }
 
-            // Reset the dirty status of the swapchain.
+            // The swapchain isn't dirty anymore.
             mSwapchainDirty = false;
 
-            // Indicate swapchain was updated successfully.
+            // The swapchain was updated successfully.
             return true;
         }
 
         // TODO: Remove this after the triangle test
-        /** @brief Gets the triangle's pipeline for the format being drawn into, building it if it's new. Does nothing unless the backend
-         * is Vulkan.
-         * @returns `Successful`, `ShaderNotFound` if the triangle's shaders aren't loaded, or why the pipeline couldn't be built. */
+        /** @brief Gets the triangle's pipeline for the current format, and builds it if it doesn't exist yet. This only
+         * does something if the backend is Vulkan.
+         * @returns `Successful`, `ShaderNotFound` if the triangle's shaders aren't loaded, or the reason why the
+         * pipeline couldn't be built. */
         [[nodiscard]] StatusCode createTrianglePipeline() {
             if constexpr (GraphicsAPI::Vulkan == B::kType) {
                 const ShaderEntry *vertex = mDevice.GetShaderLibrary().Find("triangle.vertexMain");
@@ -428,8 +433,9 @@ export namespace Vulkyrie {
             return StatusCode::Successful;
         }
 
-        /** @brief Registers the depth texture's description. The frame graph creates the texture when a frame needs it.
-         * @param extents The size in pixels, which must not be empty. */
+        /** @brief Registers the descriptor of the depth texture. The frame graph creates the texture when a frame needs
+         * it.
+         * @param extents The size in pixels, which must not be 0. */
         void registerDepthTexture(Extent2D extents) {
             mDepthTexture = mDevice.GetTransientRegistry().Register(TextureDescriptor{
                 .Extents = Extent3D{ extents, 1 },

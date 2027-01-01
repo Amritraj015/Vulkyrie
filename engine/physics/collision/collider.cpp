@@ -110,9 +110,8 @@ namespace Vulkyrie {
     void Collider::SetTrigger(bool isTrigger) {
         _body.GetPhysicsWorld().GetColliderComponentStore().SetTrigger(_entity, isTrigger);
 
-        // If this collider is now a trigger, it should not be a simulation collider, and if it is no longer a trigger, it should be a simulation collider.
-        // This ensures that triggers generate overlap events but do not participate in collision response, while non-trigger colliders do participate in
-        // simulation.
+        // A trigger only reports overlaps and causes no collision response, so it can't be a simulation collider at the
+        // same time.
         if (isTrigger && IsSimulationCollider()) {
             SetSimulationCollider(false);
         }
@@ -131,8 +130,7 @@ namespace Vulkyrie {
             // ensure the owning body is marked as having simulation colliders so it will be included in the simulation step.
             _body.GetPhysicsWorld().GetBodyComponentStore().SetHasSimulationColliders(_body.GetEntity(), true);
         } else {
-            // If this collider is no longer a simulation collider,
-            // check if the owning body still has any simulation colliders and update its flag accordingly.
+            // The collider may have been the last simulation collider of its body, so update the body's flag.
             _body.UpdateHasSimulationCollidersFlag();
         }
 

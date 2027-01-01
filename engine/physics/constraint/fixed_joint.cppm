@@ -12,12 +12,11 @@ import vulkyrie.physics.types.joint_types;
 
 export namespace Vulkyrie {
 
-    /** @brief Initialisation struct passed to the world when creating a fixed joint.
-     *
-     * Provides two construction paths: one using a world-space anchor point (the joint will convert
-     * it to local space at creation time), and one using pre-computed local-space anchor points on
-     * each body for cases where the body transforms are already known or the world-space anchor is
-     * not available. */
+    /** @brief The data for creating a fixed joint. There are two constructors:
+     * - With one anchor point in world space. The joint converts it to the local space of both bodies when it is
+     *   created.
+     * - With one anchor point in the local space of each body. Use this one if the bodies aren't at their final
+     *   positions yet. */
     struct FixedJointData final : public JointData {
         /** @brief Shared anchor point expressed in world space. Only valid when IsUsingLocalSpaceAnchors is false. */
         glm::vec3 AnchorPointInWorldSpace;
@@ -28,27 +27,26 @@ export namespace Vulkyrie {
         /** @brief Anchor point on body two expressed in body two's local space. Only valid when IsUsingLocalSpaceAnchors is true. */
         glm::vec3 AnchorPointInBodyTwoLocalSpace;
 
-        /** @brief True when the local-space anchor constructor was used; false when the world-space one was used. */
+        /** @brief Whether the anchor points were given in the local space of the bodies. If it is false, one anchor
+         * point was given in world space. */
         bool IsUsingLocalSpaceAnchors;
 
-        /** @brief Constructs joint data with a single world-space anchor point.
-         * The joint will compute the equivalent local-space anchor for each body using their current transforms at creation time.
-         * @param rigidBodyOne Non-owning pointer to the first body.
-         * @param rigidBodyTwo Non-owning pointer to the second body.
-         * @param anchorPointInWorldSpace The anchor point shared by both bodies expressed in world space. */
+        /** @brief Creates the data from one anchor point in world space. The joint converts it to the local space of
+         * both bodies, using their transforms at the time when the joint is created.
+         * @param rigidBodyOne The first body. The data doesn't own it.
+         * @param rigidBodyTwo The second body. The data doesn't own it.
+         * @param anchorPointInWorldSpace The anchor point that both bodies share, in world space. */
         FixedJointData(RigidBody *rigidBodyOne, RigidBody *rigidBodyTwo, const glm::vec3 &anchorPointInWorldSpace)
             : JointData(rigidBodyOne, rigidBodyTwo, JointType::Fixed)
             , AnchorPointInWorldSpace(anchorPointInWorldSpace)
             , IsUsingLocalSpaceAnchors(false) {
         }
 
-        /** @brief Constructs joint data with pre-computed local-space anchor points on each body.
-         * Use this constructor when the local-space anchors are already known, or when the bodies'
-         * world transforms are not yet in their final positions.
-         * @param rigidBodyOne Non-owning pointer to the first body.
-         * @param rigidBodyTwo Non-owning pointer to the second body.
-         * @param anchorPointInBodyOneLocalSpace The anchor point expressed in body one's local space.
-         * @param anchorPointInBodyTwoLocalSpace The anchor point expressed in body two's local space. */
+        /** @brief Creates the data from one anchor point in the local space of each body.
+         * @param rigidBodyOne The first body. The data doesn't own it.
+         * @param rigidBodyTwo The second body. The data doesn't own it.
+         * @param anchorPointInBodyOneLocalSpace The anchor point in the local space of the first body.
+         * @param anchorPointInBodyTwoLocalSpace The anchor point in the local space of the second body. */
         FixedJointData(RigidBody *rigidBodyOne,
                        RigidBody *rigidBodyTwo,
                        const glm::vec3 &anchorPointInBodyOneLocalSpace,
@@ -60,23 +58,19 @@ export namespace Vulkyrie {
         }
     };
 
-    /** @brief A fixed joint that forbids all relative translation and rotation between two bodies.
+    /** @brief A joint that allows no relative movement between two bodies, as if they were one rigid object.
      *
-     * Removes all six degrees of freedom, locking the two bodies together as if they were a single
-     * rigid object. The constraint is enforced via separate translational and rotational impulses each
-     * simulation step. The initial relative orientation between the two bodies is recorded at creation
-     * time and used throughout the joint's lifetime to drive the rotational constraint back to its
-     * rest configuration. Constraint solver state is stored externally in FixedJointComponentStore
-     * and accessed through the owning PhysicsWorld. */
+     * It removes all six degrees of freedom, with one constraint for the translation and one for the rotation. The
+     * relative orientation of the bodies when the joint is created is the one that the rotation constraint preserves.
+     *
+     * The data for the solver, such as the impulses, is in the FixedJointComponentStore of the PhysicsWorld. */
     class FixedJoint final : public Joint {
     public:
-        /** @brief Constructs a FixedJoint for the given entity, initialises the local-space anchor points,
-         * and records the initial inverse orientation difference between the two bodies.
-         * If the joint data uses a world-space anchor, the constructor converts it to local space using
-         * each body's current transform. If local-space anchors are provided, they are stored directly.
-         * @param entity The entity that identifies this joint in the component stores.
-         * @param world Reference to the owning PhysicsWorld.
-         * @param jointData Initialisation data containing the body pointers and anchor point specification. */
+        /** @brief Creates the joint and stores the current relative orientation of the two bodies. An anchor point in
+         * world space is converted to the local space of both bodies, using their current transforms.
+         * @param entity The entity of the joint.
+         * @param world The physics world that owns the joint.
+         * @param jointData The two bodies and the anchor points. */
         FixedJoint(Entity entity, PhysicsWorld &world, const FixedJointData &jointData);
 
         VE_DELETE_MOVE_AND_COPY(FixedJoint);
@@ -84,16 +78,16 @@ export namespace Vulkyrie {
         /** @brief Destructor for FixedJoint. */
         ~FixedJoint() override = default;
 
-        /** @brief Returns the reaction force (in Newtons) on body two required to satisfy the translational constraint.
-         * Computed as the accumulated translational impulse divided by the timestep duration.
-         * @param timestep The duration of the current simulation step. Must be greater than VE_MACHINE_EPSILON.
-         * @returns The world-space reaction force vector in Newtons. */
+        /** @brief Returns the force that the joint applied to body two to prevent a relative translation. It is the
+         * accumulated impulse of the translation constraint divided by the duration of the step.
+         * @param timestep The duration of the last simulation step. It must be greater than VE_K_MACHINE_EPSILON.
+         * @returns The force in world space, in newtons. */
         glm::vec3 GetReactionForce(Timestep timestep) const override;
 
-        /** @brief Returns the reaction torque (in Newton-metres) on body two required to satisfy the rotational constraint.
-         * Computed as the accumulated rotational impulse divided by the timestep duration.
-         * @param timestep The duration of the current simulation step. Must be greater than VE_MACHINE_EPSILON.
-         * @returns The world-space reaction torque vector in Newton-metres. */
+        /** @brief Returns the torque that the joint applied to body two to prevent a relative rotation. It is the
+         * accumulated impulse of the rotation constraint divided by the duration of the step.
+         * @param timestep The duration of the last simulation step. It must be greater than VE_K_MACHINE_EPSILON.
+         * @returns The torque in world space, in newton meters. */
         glm::vec3 GetReactionTorque(Timestep timestep) const override;
     };
 

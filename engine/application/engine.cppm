@@ -17,23 +17,24 @@ import vulkyrie.renderer.renderer;
 export namespace Vulkyrie {
     class Application;
 
-    /** @brief Runs the program's application: owns it, the window, the renderer and the main loop.
+    /** @brief Runs the program's application. It owns the application, the window, the renderer and the main loop.
      *
-     * An engine exists only while `Run` runs, and it starts everything before it creates the application. So an application and its layers can
-     * use all of it from their first constructor to their last destructor. */
+     * An engine only exists while `Run` is running, and it starts everything else before it creates the application. An
+     * application and its layers can therefore use all of it from their first constructor to their last destructor. */
     class Engine final {
     public:
-        /** @brief Runs the application that `DescribeApplication` describes, until something calls `Stop`.
+        /** @brief Runs the application that `DescribeApplication` describes, until `Stop` is called.
          *
-         * Reads the arguments, opens the window, starts the renderer, creates the application and draws frames. At the end it destroys the layers,
-         * the application, the renderer and the window, in this order. The job system must be running.
-         * @param arguments What `main` received.
-         * @returns What `Stop` was given, or why the program couldn't start. */
+         * It reads the arguments, opens the window, starts the renderer, creates the application and draws frames. At
+         * the end, it destroys the layers, the application, the renderer and the window, in this order. The job system
+         * must already be running.
+         * @param arguments The arguments that `main` received.
+         * @returns The result that was passed to `Stop`, or the reason why the program couldn't start. */
         [[nodiscard]] static StatusCode Run(std::span<const char *const> arguments);
 
         VE_DELETE_MOVE_AND_COPY(Engine);
 
-        /** @brief Gets the engine that runs the application. Only code that `Run` calls may use it.
+        /** @brief Gets the engine that runs the application. This may only be called while `Run` is running.
          * @returns A reference to the engine.
          */
         [[nodiscard]] VE_INLINE static Engine &GetSingleton() {
@@ -50,7 +51,8 @@ export namespace Vulkyrie {
         }
 
         /** @brief Gets the dimensions of the window.
-         * @returns The current size in screen coordinates, the units mouse positions use. On high-DPI screens it differs from the size in pixels.
+         * @returns The current size in screen coordinates, which mouse positions use too. On high-DPI screens, it
+         * differs from the size in pixels.
          */
         [[nodiscard]] VE_INLINE Extent2D GetWindowDimensions() const {
             return mPlatform->GetWindowSize();
@@ -70,24 +72,27 @@ export namespace Vulkyrie {
             mPlatform->CaptureMouseOnFocus(capture);
         }
 
-        /** @brief Ends the program after the current frame, or before the first one if the application is still being created.
-         * @param result What `Run` returns, and with it the program's exit code. If this is called more than once, the first failure counts. */
+        /** @brief Ends the program after the current frame. If the application is still being created, it ends before
+         * the first frame.
+         * @param result The value that `Run` returns, which also becomes the exit code of the program. If this is
+         * called more than once, the first failure counts. */
         VE_INLINE void Stop(StatusCode result = StatusCode::Successful) {
             mRunning = false;
             if (StatusCode::Successful == mResult) mResult = result;
         }
 
-        /** @brief Turns VSync on or off from the next frame on.
-         * @param enable True to wait for the display's refresh when presenting. */
+        /** @brief Turns VSync on or off, starting with the next frame.
+         * @param enable True to wait for the refresh of the display when presenting. */
         VE_INLINE void SetVSync(bool enable) noexcept {
             mRenderer->SetVSync(enable);
         }
 
     private:
-        /** @brief The engine that runs the application, or null. */
+        /** @brief The engine that runs the application. It is null if there is none. */
         static Engine *sInstance;
 
-        // In the order they start. C++ destroys them in reverse, so each may use those above it until it is gone.
+        // The members are in the order in which they start. C++ destroys them in reverse order, so each one can use
+        // those above it until it is destroyed.
 
         /** @brief The window. */
         Scope<Platform> mPlatform;
@@ -95,30 +100,30 @@ export namespace Vulkyrie {
         /** @brief The renderer. */
         Scope<Renderer> mRenderer;
 
-        /** @brief The application. Null while everything above it starts. */
+        /** @brief The application. It is null while everything above it starts. */
         Scope<Application> mApplication;
 
-        /** @brief Whether the main loop goes on. */
+        /** @brief Whether the main loop continues. */
         bool mRunning = true;
 
-        /** @brief What `Run` returns. */
+        /** @brief The value that `Run` returns. */
         StatusCode mResult = StatusCode::Successful;
 
-        /** @brief Only for `Run`. */
+        /** @brief Only `Run` creates an engine. */
         Engine();
 
-        /** @brief Destroys the layers, then the application, then the parts of the engine. */
+        /** @brief Destroys the layers, then the application, and then the other parts of the engine. */
         ~Engine();
 
         /** @brief Opens the window and starts the renderer.
-         * @param settings What the application chose, except where the command line says otherwise.
+         * @param settings The application's settings, after the command line arguments have been applied.
          * @returns `Successful`, or the status code of the first step that failed. */
         [[nodiscard]] StatusCode start(const ApplicationSettings &settings);
 
-        /** @brief Draws frames until something calls `Stop`. */
+        /** @brief Draws frames until `Stop` is called. */
         void loop();
 
-        /** @brief Passes an event to the layers from top to bottom, then handles it.
+        /** @brief Passes an event to the layers from top to bottom, and then handles it.
          * @param event The event to handle.
          */
         void onEvent(Event &event);

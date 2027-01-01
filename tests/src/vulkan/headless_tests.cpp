@@ -38,17 +38,19 @@ namespace {
         return static_cast<RendererImpl<VulkanBackend> &>(renderer.Get()).ReadbackColorImage();
     }
 
-    /** @brief Works out what `triangle.slang` draws at one pixel, without the GPU.
+    /** @brief Calculates the color that `triangle.slang` draws at a pixel, without the GPU.
      *
-     * In the shader's coordinates, -1 to 1 with y pointing up, the corners are red at (0, 0.5), blue at (-0.5, -0.5) and green at
-     * (0.5, -0.5).
-     * @returns The colour, or nothing if the pixel's centre is on an edge, where a GPU may decide either way. */
+     * The coordinates of the shader go from -1 to 1, and y points up. The corners are red at (0, 0.5), blue at (-0.5,
+     * -0.5) and green at (0.5, -0.5).
+     * @returns The color. It is empty if the center of the pixel is exactly on an edge, because a GPU may then draw it
+     * or not. */
     [[nodiscard]] std::optional<Rgba8> expectedPixel(u32 x, u32 y, Extent2D size) {
         const f64 px = (x + 0.5) / size.Width * 2.0 - 1.0;
-        // Rows are counted from the top, so this one points down.
+        // The rows of the image are counted from the top, so y points down here.
         const f64 py = (y + 0.5) / size.Height * 2.0 - 1.0;
 
-        // The share of each corner's colour. They add up to 1, and one is negative outside the triangle.
+        // How much the color of each corner contributes. The three values add up to 1. Outside of the triangle, one of
+        // them is negative.
         const f64 red = 0.5 - py;
         const f64 green = (1.0 - red) / 2.0 + px;
         const f64 blue = (1.0 - red) / 2.0 - px;
@@ -56,7 +58,7 @@ namespace {
 
         if (std::abs(lowest) < 0.001) return std::nullopt;
 
-        // The background is 0.01 in every channel.
+        // The background is 0.01 in every channel, which rounds to 3.
         if (lowest < 0.0) return Rgba8{ 3, 3, 3, 255 };
 
         const auto toByte = [](f64 share) { return static_cast<u8>(std::lround(share * 255.0)); };
@@ -64,12 +66,12 @@ namespace {
         return Rgba8{ toByte(red), toByte(green), toByte(blue), 255 };
     }
 
-    /** @brief Checks every pixel of the triangle. */
+    /** @brief Checks every pixel of the image against the expected color. */
     void requireTriangle(const CapturedImage &image, Extent2D size) {
         REQUIRE(image.Extents == size);
         REQUIRE(image.Pixels.size() == usize{ size.Width } * size.Height);
 
-        // Rounding may differ by 1 between GPUs.
+        // GPUs may round differently, so a difference of 1 is allowed.
         const auto close = [](u8 a, u8 b) { return std::abs(a - b) <= 1; };
 
         usize wrong = 0;
@@ -118,12 +120,13 @@ namespace {
 } // namespace
 
 TEST_CASE("Headless renderer - draws the triangle, and every pixel can be read back", "[gpu][vulkan][headless]") {
-    // Neither square nor a multiple of anything, so that mixed-up rows, columns or row lengths show.
+    // These sizes aren't square, and some aren't a multiple of anything useful. This shows if rows, columns or row
+    // lengths are mixed up.
     const Extent2D size = GENERATE(Extent2D{ 64, 48 }, Extent2D{ 37, 53 }, Extent2D{ 1, 1 }, Extent2D{ 1920, 1080 });
     CAPTURE(size.Width, size.Height);
     HeadlessRenderer renderer(size);
 
-    // Once per frame in flight, then with several frames between two copies.
+    // Copy the image after one frame, after the next one, and after five more.
     for (const u32 frames : { 1U, 1U, 5U }) {
         for (u32 frame = 0; frame < frames; ++frame) {
             REQUIRE(renderer.Get().Render() == FrameResult::Rendered);
@@ -138,9 +141,9 @@ TEST_CASE("Headless renderer - draws the triangle, and every pixel can be read b
     REQUIRE(statistics.FrameIndex == 7);
     REQUIRE(statistics.Graph.PassesDeclared == 1);
     REQUIRE(statistics.Graph.PassesCulled == 0);
-    REQUIRE(statistics.Commands == CommandCounts{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 1 });
+    REQUIRE(statistics.Commands == CommandStatistics{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 1 });
 
-    // The depth image, which a GPU may pad.
+    // This is the size of the depth image. A GPU may add padding to it.
     REQUIRE(statistics.TransientBytes >= u64{ size.Width } * size.Height * 4);
     REQUIRE_FALSE(renderer.Get().DeviceLost());
 }
@@ -186,12 +189,13 @@ TEST_CASE("Headless renderer - starts and stops without drawing", "[gpu][vulkan]
 }
 
 TEST_CASE("Headless renderer - loads nothing for windows", "[gpu][vulkan][headless]") {
-    // Until GLFW has started it names no extensions, so there would be nothing to leave out. Fails without a display, which is fine.
+    // GLFW only returns its extensions after it was initialized. Without this call, there would be no extensions that
+    // the renderer could leave out. On a machine without a display, the call fails, which doesn't affect this test.
     (void)glfwInit();
 
     HeadlessRenderer renderer(Extent2D{ 64, 48 });
 
-    // The driver only hands out functions of extensions that are on.
+    // The driver only returns functions of extensions that are enabled.
     REQUIRE(nullptr == vkDestroySurfaceKHR);
     REQUIRE(nullptr == vkGetPhysicalDeviceSurfaceCapabilities2KHR);
     REQUIRE(nullptr == vkCreateSwapchainKHR);
@@ -241,7 +245,7 @@ TEST_CASE("VulkanContext::ReadbackImage - refuses a null image", "[gpu][vulkan][
     SkipWithoutGpu(status);
     REQUIRE(StatusCode::Successful == status);
 
-    // What a renderer with a window passes.
+    // This is the image that a renderer with a window passes.
     const std::expected<CapturedImage, StatusCode> image = context.ReadbackImage(VulkanImage{});
     REQUIRE_FALSE(image.has_value());
     REQUIRE(image.error() == StatusCode::FailedToReadbackVulkanImage);

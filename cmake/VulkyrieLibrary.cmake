@@ -1,4 +1,4 @@
-# Applies the engine's warning flags to <target>, PRIVATE so its consumers keep their own.
+# Turns on the warnings of the engine for <target>. They are PRIVATE, so they don't apply to targets that link it.
 function(vulkyrie_set_warnings target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /WX)
@@ -19,8 +19,9 @@ endfunction()
 #                      [PUBLIC_DEPS <target>...] [PRIVATE_DEPS <target>...]
 #                      [EXTRA_MODULES <file>...] [EXTRA_BASE_DIRS <dir>...])
 #
-# Builds the static library vulkyrie_<lib>, aliased Vulkyrie::<Name>, from every .cpp and .cppm under the calling
-# folder. Every library but core links Vulkyrie::Core, which carries the engine-wide definitions.
+# Builds the static library vulkyrie_<lib> with the alias Vulkyrie::<Name> from all .cpp and .cppm files in the calling
+# folder and its subfolders. All libraries except core link Vulkyrie::Core, which has the definitions that the whole
+# engine needs.
 function(vulkyrie_add_library lib)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "ALIAS" "PUBLIC_DEPS;PRIVATE_DEPS;EXTRA_MODULES;EXTRA_BASE_DIRS")
 

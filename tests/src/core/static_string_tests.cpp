@@ -7,7 +7,7 @@ using namespace Vulkyrie;
 
 namespace {
 
-    /** @brief Whether a `StaticString` can be made from an array. */
+    /** @brief Whether a `StaticString` can be created from this type of array. */
     template <const auto &Text>
     concept MakesStaticString = requires { typename std::integral_constant<std::size_t, StaticString{ Text }.Size()>; };
 

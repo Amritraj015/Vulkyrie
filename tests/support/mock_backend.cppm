@@ -24,59 +24,59 @@ import vulkyrie.core.types;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types.handle;
 
-// A minimal RendererBackend conformant to renderer/backend_concepts.cppm, so the transient pool and the frame graph
-// can be exercised without a real graphics device. Every create call hands out a fresh incrementing id; nothing
-// touches the GPU.
+// A small implementation of the RendererBackend concept from rhi/backend_concepts.cppm. With it, the tests can use the
+// transient pool, the frame graph and the renderer without a GPU. Each function that creates an object returns the next
+// free id.
 export namespace Vulkyrie::RendererTests {
 
     struct MockImage final {
-        /** @brief Counts up from 1. 0 is null. */
+        /** @brief The id, which counts up from 1. An id of 0 means null. */
         u32 Id = 0;
 
-        /** @brief The size it was created with. */
+        /** @brief The size that the image was created with. */
         Extent3D Extents{};
 
-        /** @brief Returns whether this names a created object. */
+        /** @brief Returns whether this refers to an image. */
         [[nodiscard]] bool Valid() const noexcept {
             return 0 != Id;
         }
     };
 
     struct MockBuffer final {
-        /** @brief Counts up from 1. 0 is null. */
+        /** @brief The id, which counts up from 1. An id of 0 means null. */
         u32 Id = 0;
 
-        /** @brief Returns whether this names a created object. */
+        /** @brief Returns whether this refers to a buffer. */
         [[nodiscard]] bool Valid() const noexcept {
             return 0 != Id;
         }
     };
 
     struct MockSampler final {
-        /** @brief Counts up from 1. 0 is null. */
+        /** @brief The id, which counts up from 1. An id of 0 means null. */
         u32 Id = 0;
 
-        /** @brief Returns whether this names a created object. */
+        /** @brief Returns whether this refers to a sampler. */
         [[nodiscard]] bool Valid() const noexcept {
             return 0 != Id;
         }
     };
 
     struct MockPipeline final {
-        /** @brief Counts up from 1. 0 is null. */
+        /** @brief The id, which counts up from 1. An id of 0 means null. */
         u32 Id = 0;
 
-        /** @brief Returns whether this names a created object. */
+        /** @brief Returns whether this refers to a pipeline. */
         [[nodiscard]] bool Valid() const noexcept {
             return 0 != Id;
         }
     };
 
     struct MockShaderModule final {
-        /** @brief Counts up from 1. 0 is null. */
+        /** @brief The id, which counts up from 1. An id of 0 means null. */
         u32 Id = 0;
 
-        /** @brief Returns whether this names a created object. */
+        /** @brief Returns whether this refers to a shader module. */
         [[nodiscard]] bool Valid() const noexcept {
             return 0 != Id;
         }
@@ -88,7 +88,8 @@ export namespace Vulkyrie::RendererTests {
     static_assert(std::is_trivially_copyable_v<MockPipeline>);
     static_assert(std::is_trivially_copyable_v<MockShaderModule>);
 
-    /** @brief A copy of what `BeginRendering` was given. The pointers to the images are only valid until the graph is reset. */
+    /** @brief A copy of the arguments of `BeginRendering`. The pointers to the images are only valid until the graph is
+     * reset. */
     struct MockRendering final {
         Extent2D Extents{};
         std::vector<ColorAttachment<MockImage>> Colors;
@@ -112,10 +113,10 @@ export namespace Vulkyrie::RendererTests {
             Commands.emplace_back("End");
         }
 
-        /** @brief Records one entry per call describing the batch it carried, so a test can assert on the exact
-         * sequence of transitions rather than on individual flags. An image prints its layouts, a buffer its stages.
-         * @param images Printed first.
-         * @param buffers Printed after the images. */
+        /** @brief Writes down one line per call that describes all of its barriers, so that a test can check the exact
+         * order of all transitions. The line contains the layouts of each image and the stages of each buffer.
+         * @param images The image barriers, which are written first.
+         * @param buffers The buffer barriers, which are written after the images. */
         void EmitBarriers(std::span<const ImageBarrier<MockImage>> images, std::span<const BufferBarrier<MockBuffer>> buffers) {
             std::string line = "Batch(" + std::to_string(images.size() + buffers.size()) + "):";
 
@@ -123,7 +124,8 @@ export namespace Vulkyrie::RendererTests {
                 line += " e" + std::to_string(barrier.Image.Id) + "[" + std::to_string(std::to_underlying(barrier.Before.Layout)) + "->" +
                         std::to_string(std::to_underlying(barrier.After.Layout)) + "]";
 
-                // A discard names the stages it waits on rather than a layout it comes from, so print those instead.
+                // A barrier that discards the old contents has no old layout. Write down the stages that it waits for
+                // instead.
                 if (ImageLayout::Undefined == barrier.Before.Layout && PipelineStage::None != barrier.Before.Stages) {
                     line += "{discard,waitStages=" + std::to_string(std::to_underlying(barrier.Before.Stages)) + "}";
                 }
@@ -139,7 +141,7 @@ export namespace Vulkyrie::RendererTests {
             ImageBarriers.append_range(images);
         }
 
-        /** @brief Prints the size, then the ids of the color images and of the depth image. */
+        /** @brief Writes down the size, then the ids of the color images, and then the id of the depth image. */
         void BeginRendering(const RenderingInfo<MockImage> &info) {
             std::string line = std::format("BeginRendering({}x{}):", info.Extents.Width, info.Extents.Height);
 
@@ -187,8 +189,8 @@ export namespace Vulkyrie::RendererTests {
             Commands.emplace_back("EndLabel");
         }
 
-        /** @brief Counts what `Commands` holds. */
-        [[nodiscard]] CommandCounts Counts() const {
+        /** @brief Counts the commands in `Commands`. */
+        [[nodiscard]] CommandStatistics Statistics() const {
             const auto count = [this](std::string_view name) {
                 return static_cast<u32>(std::ranges::count_if(Commands, [name](const std::string &command) { return command.starts_with(name); }));
             };
@@ -196,16 +198,17 @@ export namespace Vulkyrie::RendererTests {
             return { .DrawCalls = count("Draw("), .BarrierBatches = count("Batch("), .PipelineBinds = count("BindPipeline(") };
         }
 
-        /** @brief Every call since the last `Begin`, in order, starting with that `Begin`. */
+        /** @brief Every call since the last `Begin`, in order. The first entry is that `Begin`. */
         std::vector<std::string> Commands;
 
         /** @brief One entry per `EmitBarriers` call, in order. */
         std::vector<std::string> BarrierBatches;
 
-        /** @brief Every image barrier since the list was created, in order. `BarrierBatches` prints only parts of them. */
+        /** @brief Every image barrier since the list was created, in order. `BarrierBatches` only contains parts of
+         * them. */
         std::vector<ImageBarrier<MockImage>> ImageBarriers;
 
-        /** @brief What every `BeginRendering` since the list was created was given, in order. */
+        /** @brief The arguments of every `BeginRendering` since the list was created, in order. */
         std::vector<MockRendering> Renderings;
 
         /** @brief How many times `Begin` was called. */
@@ -217,22 +220,25 @@ export namespace Vulkyrie::RendererTests {
 
     struct MockSemaphoreSubmit final {};
 
-    /** @brief Records what whole frames ask of the backend, and makes things go wrong.
+    /** @brief Records what whole frames ask of the backend, and can make its functions fail.
      *
-     * A renderer owns its context, so a test can't reach it. Pass the address of one of these as
-     * `DeviceCreationInfo::WindowHandle`'s `NativeDisplay` instead. It must outlive the renderer. */
+     * A renderer owns its context, so a test can't access it. Pass the address of a MockDisplay as the `NativeDisplay`
+     * of `DeviceCreationInfo::WindowHandle` instead. It must outlive the renderer. */
     struct MockDisplay final {
-        /** @brief What the backend was asked to do, in order: `Wait(value)`, `Acquire(image)`, `Submit(value)`, `Present(image)`,
-         * `Recreate(width asked for)`, `CreateImage(id)` and `DestroyImage(id)`. A failed acquire is `Acquire(0)`. */
+        /** @brief What the backend was asked to do, in order. The entries are `Wait(value)`, `Acquire(image)`,
+         * `Submit(value)`, `Present(image)`, `Recreate(requested width)`, `CreateImage(id)` and `DestroyImage(id)`. A
+         * failed acquire is `Acquire(0)`. */
         std::vector<std::string> Events;
 
         /** @brief How many command lists each submit had. */
         std::vector<usize> SubmittedLists;
 
-        /** @brief The `Commands` of every submitted list, in order. Empty for lists that don't record them. */
+        /** @brief The `Commands` of every submitted list, in order. This stays empty for lists that don't record their
+         * commands. */
         std::vector<std::string> Commands;
 
-        /** @brief The device is lost by the first event that starts with this. Empty never loses it. */
+        /** @brief The device is lost at the first event that starts with this text. If it is empty, the device is never
+         * lost. */
         std::string LoseDeviceAt;
 
         /** @brief What `MockContext::DeviceLost` returns. */
@@ -244,57 +250,60 @@ export namespace Vulkyrie::RendererTests {
         /** @brief How many images `MockContext::CreateImage` creates before it fails. */
         u32 MaxImages = std::numeric_limits<u32>::max();
 
-        /** @brief Makes `MockSwapchain::Acquire` fail, as when the window was resized. */
+        /** @brief Makes `MockSwapchain::Acquire` fail, as if the window had been resized. */
         bool FailAcquire = false;
 
-        /** @brief Makes `MockSwapchain::Present` fail, as when the window was resized. */
+        /** @brief Makes `MockSwapchain::Present` fail, as if the window had been resized. */
         bool FailPresent = false;
 
-        /** @brief Makes `MockSwapchain::Recreate` fail, as when memory runs out. */
+        /** @brief Makes `MockSwapchain::Recreate` fail, as if there wasn't enough memory. */
         bool FailRecreate = false;
 
-        /** @brief Makes acquired images suboptimal. */
+        /** @brief Makes every acquired image suboptimal. */
         bool SubOptimal = false;
 
-        /** @brief If not empty, the size every swapchain gets, whatever it asks for, as when the window system decides. */
+        /** @brief If this isn't empty, every swapchain gets this size and not the requested one, as if the window
+         * system decided. */
         Extent2D ImposedSize{};
 
-        /** @brief The format every new swapchain gets. */
+        /** @brief The format of every new swapchain. */
         Format SwapchainFormat = Format::BGRA8Unorm;
 
         /** @brief Makes `MockContext::CreateGraphicsPipeline` fail. */
         bool FailCreatePipeline = false;
 
-        /** @brief What each image from `MockContext::CreateImage` was created with, in order. */
+        /** @brief The descriptor of each image that `MockContext::CreateImage` created, in order. */
         std::vector<TextureDescriptor> CreatedImages;
 
-        /** @brief What each pipeline from `MockContext::CreateGraphicsPipeline` was created with, in order. Build them on one thread. */
+        /** @brief The descriptor of each pipeline that `MockContext::CreateGraphicsPipeline` created, in order. Only
+         * build pipelines on one thread if a test uses this. */
         std::vector<GraphicsPipelineDescriptor> CreatedPipelines;
 
-        /** @brief The VSync setting of the swapchain. */
+        /** @brief The current VSync setting of the swapchain. */
         bool VSync = false;
 
         /** @brief How long `MockQueue::WaitValue` waits, as if the GPU was still busy. */
         std::chrono::milliseconds GpuWait{ 0 };
 
-        /** @brief How long `MockSwapchain::Acquire` waits, as if the display was still showing every image. */
+        /** @brief How long `MockSwapchain::Acquire` waits, as if the display was still using every image. */
         std::chrono::milliseconds ImageWait{ 0 };
 
-        /** @brief The times that every `MockTimestampPool` reads, in milliseconds. Reading more than there are fails. */
+        /** @brief The timestamps that every `MockTimestampPool` returns, in milliseconds. Reading more than there are
+         * fails. */
         std::vector<f32> TimestampMs;
 
-        /** @brief The capacity of each `MockTimestampPool` that was created, in order. */
+        /** @brief The capacity of each `MockTimestampPool`, in the order in which they were created. */
         std::vector<u32> CreatedTimestampPools;
 
-        /** @brief How many times a `MockTimestampPool` was read. */
+        /** @brief How often a `MockTimestampPool` was read. */
         u32 TimestampReads = 0;
 
-        /** @brief How many times each reset of a `MockTimestampPool` made it forget, in order. */
+        /** @brief How many timestamps each call to `MockTimestampPool::Reset` reset, in order. */
         std::vector<u32> TimestampResets;
 
-        /** @brief Adds an event, which may lose the device.
-         * @param name What happened.
-         * @param argument The value or id it happened to. */
+        /** @brief Records an event. This may also lose the device, see `LoseDeviceAt`.
+         * @param name The name of the event.
+         * @param argument The value or the id that belongs to the event. */
         void Record(std::string_view name, u64 argument) {
             Events.push_back(std::string(name) + "(" + std::to_string(argument) + ")");
 
@@ -306,18 +315,18 @@ export namespace Vulkyrie::RendererTests {
 
     class MockQueue final {
     public:
-        /** @brief Constructs the queue for one role.
-         * @param type The role `Type` returns.
-         * @param display Records the submits and waits. May be null. */
+        /** @brief Creates the queue for one role.
+         * @param type The role, which `Type` returns.
+         * @param display Records the submits and the waits. It may be null. */
         explicit MockQueue(QueueType type, MockDisplay *display = nullptr)
             : pDisplay(display)
             , mType(type) {
         }
 
-        /** @brief Templated on the list type so one queue serves every mock backend, whichever command list it
-         * pairs with.
-         * @param lists Counted. If they record their `Commands`, the display gets a copy.
-         * @returns The submit's value. The first is 1. */
+        /** @brief Submits command lists. This is a template, so that the queue works with the command lists of every
+         * mock backend.
+         * @param lists The lists. The display records how many there are, and copies their `Commands` if they have any.
+         * @returns The value of this submit. The first one is 1. */
         template <typename TCommandList>
         [[nodiscard]] u64 Submit(std::span<const TCommandList *const> lists, std::span<const MockSemaphoreSubmit>, std::span<const MockSemaphoreSubmit>) {
             ++mLastValue;
@@ -336,8 +345,8 @@ export namespace Vulkyrie::RendererTests {
             return mLastValue;
         }
 
-        /** @brief Waits for `MockDisplay::GpuWait`, or returns at once without a display.
-         * @param value Only recorded. */
+        /** @brief Waits for `MockDisplay::GpuWait`. Without a display, it returns immediately.
+         * @param value The value to wait for. It is only recorded. */
         void WaitValue(u64 value) const {
             if (nullptr != pDisplay) {
                 std::this_thread::sleep_for(pDisplay->GpuWait);
@@ -350,7 +359,7 @@ export namespace Vulkyrie::RendererTests {
         }
 
     private:
-        /** @brief Records the submits and waits. May be null. */
+        /** @brief Records the submits and the waits. It may be null. */
         MockDisplay *pDisplay = nullptr;
 
         /** @brief The value of the last submit. */
@@ -371,16 +380,16 @@ export namespace Vulkyrie::RendererTests {
         u32 Id;
         std::string Name;
 
-        /** @brief The ids of the modules it was given, in order. */
+        /** @brief The ids of the shader modules that the pipeline was created with, in order. */
         std::vector<u32> ShaderModules;
     };
 
-    /** @brief Hands out ids rather than real GPU handles, and counts how many of each resource kind it created -
-     * that count is what the pool tests assert on to prove reuse actually happened. */
+    /** @brief A context that returns ids and not real GPU handles. It counts how many resources of each kind it
+     * created, so that a test can check whether the pool has used them again. */
     class MockContext final {
     public:
-        /** @brief Constructs the context.
-         * @param info Its `NativeDisplay` is null or a `MockDisplay`. The rest is ignored. */
+        /** @brief Creates the context.
+         * @param info Only its `NativeDisplay` is used, which must be null or a `MockDisplay`. */
         explicit MockContext(const DeviceCreationInfo &info)
             : pDisplay(static_cast<MockDisplay *>(info.WindowHandle.NativeDisplay)) {
         }
@@ -480,7 +489,7 @@ export namespace Vulkyrie::RendererTests {
         void MarkDeviceLost() {
         }
 
-        /** @brief Returns what records whole frames, or null. */
+        /** @brief Returns the display that records whole frames, or null. */
         [[nodiscard]] MockDisplay *Display() const noexcept {
             return pDisplay;
         }
@@ -497,9 +506,9 @@ export namespace Vulkyrie::RendererTests {
             return mTransferQueue;
         }
 
-        /** @brief Adds up the texels of every mip, layer and sample. A real driver also adds padding.
-         * @param descriptor The image to size.
-         * @returns Its size, with an alignment of 256. */
+        /** @brief Adds up the texels of every mip, layer and sample. A real driver would also add padding.
+         * @param descriptor The image.
+         * @returns The size and an alignment of 256. */
         [[nodiscard]] ResourceMemoryRequirements GetImageMemoryRequirements(const TextureDescriptor &descriptor) const {
             ++mMemoryQueries;
 
@@ -513,7 +522,8 @@ export namespace Vulkyrie::RendererTests {
                 size += blocksWide * blocksHigh * std::max(descriptor.Extents.Depth >> mip, 1U) * BytesPerBlock(descriptor.Format);
             }
 
-            // Each `SampleCount` value is the number of samples, except `None`, which means one.
+            // The value of each `SampleCount` is the number of samples. The only exception is `None`, which means one
+            // sample.
             size *= descriptor.Layers * std::max(static_cast<u64>(descriptor.Samples), u64{ 1 });
 
             return ResourceMemoryRequirements{ .Size = size, .Alignment = 256 };
@@ -525,8 +535,8 @@ export namespace Vulkyrie::RendererTests {
             return ResourceMemoryRequirements{ .Size = descriptor.Size, .Alignment = 256 };
         }
 
-        /** @brief How many times the backend was actually asked to size something, so a test can prove the
-         * per-descriptor cache in `Device` is doing its job rather than the driver being hit every frame. */
+        /** @brief Returns how often the backend was asked for the memory requirements of a resource. With this, a test
+         * can check that the renderer only asks once per descriptor and not in every frame. */
         [[nodiscard]] u32 MemoryQueries() const {
             return mMemoryQueries;
         }
@@ -551,9 +561,9 @@ export namespace Vulkyrie::RendererTests {
             return mBuffersCreated;
         }
 
-        /** @brief Everything the frame graph's mock resource types did, in order, so a test can assert on the exact
-         * sequence rather than on individual flags. Reached the same way a real resource type reaches its backend:
-         * `context.Device.Context()`. */
+        /** @brief Everything that the mock resource types of the frame graph did, in order, so that a test can check
+         * the exact order. They reach it through `context.Device.Context()`, as real resource types reach their
+         * backend. */
         std::vector<std::string> Events;
 
         /** @brief The id of every image destroyed, in order. */
@@ -568,17 +578,17 @@ export namespace Vulkyrie::RendererTests {
         /** @brief Every shader module created, in order. */
         std::vector<MockShaderModuleCreation> CreatedShaderModules;
 
-        /** @brief Every pipeline created. In no fixed order if several threads created them. */
+        /** @brief Every pipeline that was created. Their order isn't fixed if several threads create pipelines. */
         std::vector<MockPipelineCreation> CreatedPipelines;
 
-        /** @brief Creating a shader module or a pipeline with one of these names fails. */
+        /** @brief Makes the creation of a shader module or a pipeline fail if it has one of these names. */
         std::set<std::string, std::less<>> FailingNames;
 
         /** @brief How many buffers, samplers, shader modules and pipelines were destroyed. */
         u32 OtherObjectsDestroyed = 0;
 
-        /** @brief How many times each command pool was reset, in creation order. One entry per pool rather than one total,
-         * because threads reset pools at the same time. */
+        /** @brief How often each command pool was reset, in the order in which the pools were created. Each pool has
+         * its own entry, because several threads reset pools at the same time. */
         std::vector<u32> PoolResets;
 
         /** @brief Makes `CreateImage` and `CreateBuffer` fail. */
@@ -593,7 +603,7 @@ export namespace Vulkyrie::RendererTests {
         /** @brief Makes `MockCommandPool::ResetAll` fail. */
         bool FailPoolResets = false;
 
-        /** @brief Returns only the events of resources being acquired. */
+        /** @brief Returns only the events that acquire a resource. */
         [[nodiscard]] std::vector<std::string> Acquisitions() const {
             std::vector<std::string> filtered;
 
@@ -609,14 +619,15 @@ export namespace Vulkyrie::RendererTests {
     private:
         DeviceCapabilities mCapabilities{};
 
-        /** @brief Records whole frames. May be null. Declared before the queues, which copy it. */
+        /** @brief Records whole frames. It may be null. It must be declared before the queues, because they copy it. */
         MockDisplay *pDisplay = nullptr;
 
         MockQueue mGraphicsQueue{ QueueType::Graphics, pDisplay };
         MockQueue mComputeQueue{ QueueType::Compute, pDisplay };
         MockQueue mTransferQueue{ QueueType::Transfer, pDisplay };
 
-        /** @brief Mutable because the sizing queries are const, the way a real backend's are. */
+        /** @brief This is mutable because the functions that return memory requirements are const, as in a real
+         * backend. */
         mutable u32 mMemoryQueries = 0;
 
         u32 mImagesCreated = 0;
@@ -625,12 +636,12 @@ export namespace Vulkyrie::RendererTests {
         /** @brief How many samplers, shader modules and pipelines were created. */
         u32 mOtherObjectsCreated = 0;
 
-        /** @brief Held while creating a pipeline, because several threads can do that at once. */
+        /** @brief Locked while a pipeline is created, because several threads can do that at the same time. */
         std::mutex mPipelineMutex;
 
         /** @brief Creates a pipeline and records it.
-         * @param name Its debug name.
-         * @param shaderModules What it is created from. */
+         * @param name The debug name of the pipeline.
+         * @param shaderModules The modules that it is created from. */
         [[nodiscard]] MockPipeline createPipeline(std::string_view name, std::span<const MockShaderModule> shaderModules) {
             const std::lock_guard lock(mPipelineMutex);
 
@@ -644,13 +655,14 @@ export namespace Vulkyrie::RendererTests {
         }
     };
 
-    /** @brief A swapchain with no window. It takes the size it is asked for, unless `MockDisplay::ImposedSize` is set. An empty size is
-     * a hidden window: `Create` returns an empty swapchain, and `Recreate` refuses it, as the Vulkan swapchain does. */
+    /** @brief A swapchain without a window. It gets the requested size, unless `MockDisplay::ImposedSize` is set. An
+     * empty size stands for a hidden window. `Create` then returns an empty swapchain, and `Recreate` fails, as in the
+     * Vulkan swapchain. */
     class MockSwapchain final {
     public:
-        /** @brief One image from `Acquire`. There is no GPU to wait for, so its semaphore entries are empty. */
+        /** @brief An image from `Acquire`. There is no GPU to wait for, so its semaphore entries are empty. */
         struct AcquiredImage final {
-            /** @brief The image to draw into. Null if `Acquire` failed. */
+            /** @brief The image to render into. It is null if `Acquire` failed. */
             MockImage Image{};
 
             /** @brief Copied from `MockDisplay::SubOptimal`. */
@@ -661,22 +673,22 @@ export namespace Vulkyrie::RendererTests {
                 return Image.Valid();
             }
 
-            /** @brief Returns an empty entry for the frame's first submit to wait on. */
+            /** @brief Returns an empty entry for the semaphores that the first submit of the frame waits for. */
             [[nodiscard]] MockSemaphoreSubmit AcquireWait() const noexcept {
                 return {};
             }
 
-            /** @brief Returns an empty entry for the frame's last submit to signal. */
+            /** @brief Returns an empty entry for the semaphores that the last submit of the frame signals. */
             [[nodiscard]] MockSemaphoreSubmit PresentSignal() const noexcept {
                 return {};
             }
         };
 
         /** @brief Creates a swapchain.
-         * @param context Its display decides which calls fail, if it has one.
-         * @param extents The size to take.
-         * @param vsync What `VSync` returns. Nothing is presented, so it changes nothing else.
-         * @returns The swapchain, which is empty if the size is. */
+         * @param context If its display isn't null, it decides which calls fail.
+         * @param extents The size.
+         * @param vsync The value that `VSync` returns. It has no other effect, because nothing is displayed.
+         * @returns The swapchain. It is empty if the size is empty. */
         [[nodiscard]] static std::expected<MockSwapchain, StatusCode> Create(MockContext *context, Extent2D extents, bool vsync) {
             MockSwapchain swapchain;
             swapchain.pDisplay = context->Display();
@@ -686,10 +698,11 @@ export namespace Vulkyrie::RendererTests {
         }
 
         /** @brief Changes the size and the VSync setting.
-         * @param extents The size to take.
-         * @param vsync What `VSync` returns from now on.
-         * @returns `Successful`, `InvalidSizeForVulkanSwapchain` if the size is empty, or `FailedToCreateVulkanSwapchain` if the device is
-         * lost or `MockDisplay::FailRecreate` is set. A failure leaves both as they were. */
+         * @param extents The new size.
+         * @param vsync The value that `VSync` returns from now on.
+         * @returns `Successful`, `InvalidSizeForVulkanSwapchain` if the size is empty, or
+         * `FailedToCreateVulkanSwapchain` if the device is lost or `MockDisplay::FailRecreate` is set. After a failure,
+         * both settings stay unchanged. */
         [[nodiscard]] StatusCode Recreate(Extent2D extents, bool vsync) {
             if (nullptr != pDisplay) {
                 pDisplay->Record("Recreate", extents.Width);
@@ -702,12 +715,12 @@ export namespace Vulkyrie::RendererTests {
             return take(extents, vsync);
         }
 
-        /** @brief Returns the size, or 0x0 once destroyed. */
+        /** @brief Returns the size. It is 0x0 after the swapchain was destroyed. */
         [[nodiscard]] Extent2D GetExtents() const noexcept {
             return mExtents;
         }
 
-        /** @brief Returns the format of the images, or `Format::Undefined` before the first size was accepted. */
+        /** @brief Returns the format of the images. It is `Format::Undefined` until the swapchain has a size. */
         [[nodiscard]] Format ImageFormat() const noexcept {
             return mFormat;
         }
@@ -717,13 +730,14 @@ export namespace Vulkyrie::RendererTests {
             return 3;
         }
 
-        /** @brief Returns the VSync setting last accepted by `Recreate`. */
+        /** @brief Returns the VSync setting of the last successful `Recreate`. */
         [[nodiscard]] bool VSync() const noexcept {
             return mVSync;
         }
 
-        /** @brief Hands out the images in turn, with ids counting up from 1.
-         * @returns The next image, or an invalid one once destroyed, once the device is lost, or if `MockDisplay::FailAcquire` is set. */
+        /** @brief Returns the images in turn. Their ids count up from 1.
+         * @returns The next image. It is invalid if the swapchain was destroyed, if the device is lost, or if
+         * `MockDisplay::FailAcquire` is set. */
         [[nodiscard]] AcquiredImage Acquire() {
             const bool fails = 0 == mExtents.Width || (nullptr != pDisplay && pDisplay->FailAcquire);
             const u32 id = fails ? 0 : mNextImage + 1;
@@ -743,9 +757,9 @@ export namespace Vulkyrie::RendererTests {
                                   .SubOptimal = nullptr != pDisplay && pDisplay->SubOptimal };
         }
 
-        /** @brief Shows nothing.
+        /** @brief Records that the image was presented. Nothing is displayed.
          * @param image The image to present.
-         * @returns Whether the image is valid and `MockDisplay::FailPresent` isn't set. */
+         * @returns True if the image is valid and `MockDisplay::FailPresent` isn't set. */
         [[nodiscard]] bool Present(const AcquiredImage &image) {
             if (nullptr != pDisplay) {
                 pDisplay->Record("Present", image.Image.Id);
@@ -754,15 +768,15 @@ export namespace Vulkyrie::RendererTests {
             return image.Valid() && (nullptr == pDisplay || !pDisplay->FailPresent);
         }
 
-        /** @brief Forgets the size, so `Acquire` fails. */
+        /** @brief Clears the size, so that `Acquire` fails from now on. */
         void Destroy() {
             mExtents = {};
         }
 
     private:
         /** @brief Stores the size and the VSync setting, unless the size is empty.
-         * @param extents The size to take.
-         * @param vsync The VSync setting to take.
+         * @param extents The new size.
+         * @param vsync The new VSync setting.
          * @returns `Successful` or `InvalidSizeForVulkanSwapchain`. */
         [[nodiscard]] StatusCode take(Extent2D extents, bool vsync) {
             if (0 == extents.Width || 0 == extents.Height) {
@@ -785,30 +799,31 @@ export namespace Vulkyrie::RendererTests {
             return StatusCode::Successful;
         }
 
-        /** @brief Records what is shown and decides which calls fail. May be null. */
+        /** @brief Records what is presented, and decides which calls fail. It may be null. */
         MockDisplay *pDisplay = nullptr;
 
-        /** @brief The size last accepted by `Recreate`. */
+        /** @brief The size of the last successful `Recreate`. */
         Extent2D mExtents{};
 
         /** @brief What `ImageFormat` returns. */
         Format mFormat{ Format::Undefined };
 
-        /** @brief Position of the image `Acquire` hands out next. */
+        /** @brief The index of the image that `Acquire` returns next. */
         u32 mNextImage = 0;
 
-        /** @brief The VSync setting last accepted by `Recreate`. */
+        /** @brief The VSync setting of the last successful `Recreate`. */
         bool mVSync = false;
     };
 
-    /** @brief Hands out command lists that live as long as the pool, and reports its resets to `MockContext::PoolResets`.
-     * @tparam TCommandList The backend's command list. */
+    /** @brief Returns command lists that exist as long as the pool, and counts its resets in `MockContext::PoolResets`.
+     * @tparam TCommandList The command list type of the backend. */
     template <typename TCommandList> class MockCommandPool final {
     public:
-        /** @brief Creates a pool and gives it the next entry in `MockContext::PoolResets`. Not safe to call from several threads.
-         * @param context Counts the resets and decides which calls fail. Must outlive the pool.
-         * @param capacity How many lists `Acquire` can hand out between resets.
-         * @returns `FailedToCreateCommandPool` if `MockContext::FailPoolCreates` is set. */
+        /** @brief Creates a pool and adds an entry for it to `MockContext::PoolResets`. Only one thread at a time may
+         * call this.
+         * @param context Counts the resets and decides which calls fail. It must outlive the pool.
+         * @param capacity How many lists `Acquire` can return before the next reset.
+         * @returns The pool, or `FailedToCreateCommandPool` if `MockContext::FailPoolCreates` is set. */
         [[nodiscard]] static std::expected<MockCommandPool, StatusCode> Create(MockContext *context, QueueType, usize capacity) {
             if (context->FailPoolCreates) {
                 return std::unexpected(StatusCode::FailedToCreateCommandPool);
@@ -824,7 +839,8 @@ export namespace Vulkyrie::RendererTests {
             return pool;
         }
 
-        /** @brief Returns the next free list, or null if all of them are handed out or `MockContext::FailPoolAcquires` is set. */
+        /** @brief Returns the next free list. It returns null if no list is free, or if `MockContext::FailPoolAcquires`
+         * is set. */
         [[nodiscard]] TCommandList *Acquire() {
             if (pContext->FailPoolAcquires || mNextFree == mLists.size()) {
                 return nullptr;
@@ -833,8 +849,8 @@ export namespace Vulkyrie::RendererTests {
             return &mLists[mNextFree++];
         }
 
-        /** @brief Makes every list free again. If `MockContext::FailPoolResets` is set, it only counts the call, so the next
-         * `Acquire` returns null, like the Vulkan pool. */
+        /** @brief Makes every list available again. If `MockContext::FailPoolResets` is set, this only counts the call.
+         * The next `Acquire` then returns null, as with the Vulkan pool. */
         void ResetAll() {
             ++pContext->PoolResets[mIndex];
 
@@ -850,13 +866,13 @@ export namespace Vulkyrie::RendererTests {
         usize mNextFree = 0;
     };
 
-    /** @brief Returns the times in `MockDisplay::TimestampMs`, as milliseconds since the first of them. Without a display it never has any, like
-     * a queue without timestamps. */
+    /** @brief Returns the timestamps in `MockDisplay::TimestampMs`, as milliseconds since the first one. Without a
+     * display, it never has any timestamps, like a queue that doesn't support them. */
     class MockTimestampPool final {
     public:
         /** @brief Creates a pool.
-         * @param context Its display has the times.
-         * @param capacity How many times it holds. */
+         * @param context Its display provides the timestamps.
+         * @param capacity How many timestamps the pool has. */
         [[nodiscard]] static MockTimestampPool Create(MockContext *context, QueueType, u32 capacity) {
             MockTimestampPool pool;
             pool.pDisplay = context->Display();
@@ -894,10 +910,10 @@ export namespace Vulkyrie::RendererTests {
         }
 
     private:
-        /** @brief Has the times, and counts what is done to them. May be null. */
+        /** @brief Provides the timestamps, and counts how the pool is used. It may be null. */
         MockDisplay *pDisplay = nullptr;
 
-        /** @brief How many times the pool holds. */
+        /** @brief How many timestamps the pool has. */
         usize mCapacity = 0;
     };
 
@@ -924,15 +940,16 @@ export namespace Vulkyrie::RendererTests {
         static constexpr bool kRecordsInParallel = false;
     };
 
-    /** @brief `MockBackend` with one more frame in flight, for anything that must work with any number of them. */
+    /** @brief The same as `MockBackend`, but with three frames in flight. It is used for tests of code that must work
+     * with any number of them. */
     struct MockThreeFrameBackend final : MockBackend {
         static constexpr u32 kFramesInFlight = 3;
     };
 
-    /** @brief `MockBackend`, but able to bind two resources to one allocation. Everything else is identical, so a
-     * test can run the same graph on both and see exactly what `kHasMemoryAliasing` gates: whether the frame
-     * graph's byte-offset plan is handed to resource types, or whether they are left to take their own storage and
-     * let the transient pool do the reuse. */
+    /** @brief The same as `MockBackend`, except that two resources can share the same memory. A test can run the same
+     * graph with both backends to see the effect of `kHasMemoryAliasing`. If it is true, the graph plans an offset for
+     * each resource and passes it to the resource type. If it is false, each resource has its own memory, and only the
+     * transient pool uses resources again. */
     struct MockAliasingBackend final {
         using Context = MockContext;
         using Queue = MockQueue;
@@ -956,12 +973,11 @@ export namespace Vulkyrie::RendererTests {
         static constexpr bool kRecordsInParallel = false;
     };
 
-    /** @brief A command list that discards barriers rather than recording them, the way a real backend without
-     * barrier objects does. `MockCommandList` builds a string per batch so tests can assert on the exact sequence -
-     * useful there, but it makes the mock the dominant cost in anything measuring the graph. */
+    /** @brief A command list that ignores all commands, for benchmarks. `MockCommandList` creates a string for each
+     * batch of barriers, so that tests can check them. In a benchmark, that would take longer than the graph itself. */
     class MockSilentCommandList final {
     public:
-        // `VE_INLINE` so the graph's calls fold away, as a free backend's would: a module doesn't inline these otherwise.
+        // Modules don't inline these functions without `VE_INLINE`. With it, calling the command list costs nothing.
         VE_INLINE void Begin() {
         }
 
@@ -1000,18 +1016,17 @@ export namespace Vulkyrie::RendererTests {
         VE_INLINE void EndLabel() {
         }
 
-        /** @brief Always zeros: counting would be work that a benchmark measures. */
-        [[nodiscard]] VE_INLINE CommandCounts Counts() const noexcept {
+        /** @brief Always returns zeros, because counting would take time that the benchmark then measures. */
+        [[nodiscard]] VE_INLINE CommandStatistics Statistics() const noexcept {
             return {};
         }
     };
 
-    /** @brief A backend that records in parallel and whose command list does nothing.
+    /** @brief A backend for benchmarks. It can record in parallel, and its command list does nothing.
      *
-     * For benchmarks: `MockBackend` cannot record in parallel, so `RecordParallel` against it is `Execute`
-     * and measures the wrong path entirely; and its command list allocates a string per barrier batch, which buries
-     * whatever the graph costs. This one models a backend where the backend's own work is free, so what is left in
-     * the measurement is the graph. */
+     * `MockBackend` isn't suitable for benchmarks. It can't record in parallel, so `RecordParallel` behaves like
+     * `Execute`. Its command list also creates a string for each batch of barriers, which would hide the cost of the
+     * graph. The functions of this backend cost nothing, so only the graph is measured. */
     struct MockParallelBackend final {
         using Context = MockContext;
         using Queue = MockQueue;

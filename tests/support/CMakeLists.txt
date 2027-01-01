@@ -1,5 +1,5 @@
-# Modules that both `tests` and `benchmarks` import, built once here and linked by each. The mock RendererBackend is one:
-# it is the only complete implementation of the RendererBackend concept besides Vulkan's.
+# The modules that both `tests` and `benchmarks` import. They are built once as a library that both link. One of them is
+# the mock backend, the only complete implementation of the RendererBackend concept besides the Vulkan one.
 file(GLOB_RECURSE VULKYRIE_TEST_SUPPORT_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cppm)
 
 add_library(vulkyrie_test_support STATIC)

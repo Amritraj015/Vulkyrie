@@ -7,7 +7,7 @@ using namespace Vulkyrie;
 
 namespace {
 
-    /** @brief Writes down when it is attached, suspended, detached and destroyed. */
+    /** @brief Records when it is attached, suspended, detached and destroyed. */
     class RecordingLayer : public Layer {
     public:
         RecordingLayer(std::string name, std::vector<std::string> &calls)
@@ -48,7 +48,7 @@ namespace {
         using RecordingLayer::RecordingLayer;
     };
 
-    /** @brief Pushes another layer like itself while it is attached. */
+    /** @brief Pushes another layer of the same type while it is attached. */
     class ChainedLayer final : public Layer {
     public:
         ChainedLayer(LayerStack &stack, u32 &attached)
@@ -66,9 +66,10 @@ namespace {
         u32 &mAttached;
     };
 
-    /** @brief Fills a stack with one active layer, one suspended layer, one overlay, and one layer that waits to be pushed.
+    /** @brief Fills a stack with one active layer, one suspended layer, one overlay, and one layer that is still
+     * waiting to be pushed.
      * @param stack The stack to fill.
-     * @param calls Where the layers write. Empty afterwards. */
+     * @param calls The list that the layers write to. It is empty afterwards. */
     void fill(LayerStack &stack, std::vector<std::string> &calls) {
         stack.QueuePushLayerOperation<Active>("active", calls);
         stack.QueuePushLayerOperation<Suspended>("suspended", calls);
@@ -81,7 +82,8 @@ namespace {
         calls.clear();
     }
 
-    /** @brief Checks that every layer of `fill` is gone: all detached before the first is destroyed, except the one that was never attached.
+    /** @brief Checks that every layer of `fill` is gone. All layers must be detached before the first one is destroyed.
+     * The layer that was still waiting was never attached, so it must not be detached.
      * @param calls What the layers wrote. */
     void requireAllGone(const std::vector<std::string> &calls) {
         REQUIRE(calls.size() == 7);
@@ -107,13 +109,13 @@ TEST_CASE("LayerStack::Clear - detaches and destroys every layer once", "[applic
         REQUIRE_FALSE(stack.HasLayer<Active>());
         REQUIRE_FALSE(stack.HasLayer<Suspended>());
 
-        // The waiting layer doesn't come back.
+        // The layer that was still waiting must not appear later.
         calls.clear();
         stack.ProcessQueuedOperations();
         REQUIRE(stack.begin() == stack.end());
     }
 
-    // The destructor finds nothing left.
+    // The destructor has nothing left to do.
     REQUIRE(calls.empty());
 }
 
@@ -155,7 +157,7 @@ TEST_CASE("LayerStack::ProcessQueuedOperations - also does what the layers queue
     REQUIRE(attached == LayerStack::kMaxLayerOperations);
     REQUIRE(std::ranges::distance(stack.begin(), stack.end()) == LayerStack::kMaxLayers);
 
-    // Nothing is left over for the next frame.
+    // There must be nothing left for the next frame.
     stack.ProcessQueuedOperations();
     REQUIRE(attached == LayerStack::kMaxLayerOperations);
 }

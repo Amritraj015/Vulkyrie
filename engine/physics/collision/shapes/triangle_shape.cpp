@@ -44,8 +44,8 @@ namespace Vulkyrie {
         _vertices[1] = vertices[1];
         _vertices[2] = vertices[2];
 
-        // Normal and vertex normals are intentionally zero — this constructor is for raycasting only.
-        // Methods that require a valid normal (e.g. GetFaceNormal) must not be called on shapes built this way.
+        // This constructor is only for raycasting, which doesn't need normals, so they are zero. Methods that need a
+        // normal, such as GetFaceNormal(), must not be called on such a triangle.
         _normal = glm::vec3(0.0f);
         _vertexNormals[0] = glm::vec3(0.0f);
         _vertexNormals[1] = glm::vec3(0.0f);

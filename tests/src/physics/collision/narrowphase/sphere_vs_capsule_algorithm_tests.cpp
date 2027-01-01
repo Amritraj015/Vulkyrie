@@ -15,7 +15,7 @@ namespace {
         return t;
     }
 
-    // Adds a sphere (ShapeOne) vs capsule (ShapeTwo) pair.
+    // Adds a pair with the sphere as shape one and the capsule as shape two.
     void AddSphereCapsulePair(NarrowPhaseDataBatch &batch, LastFrameCollisionData &lastFrame,
                               SphereShape &sphere, const TransformComponent &sphereTransform,
                               CapsuleShape &capsule, const TransformComponent &capsuleTransform,
@@ -26,7 +26,7 @@ namespace {
                                  reportContacts, lastFrame);
     }
 
-    // Adds a capsule (ShapeOne) vs sphere (ShapeTwo) pair — tests the reversed-ordering path.
+    // Adds a pair with the capsule as shape one and the sphere as shape two.
     void AddCapsuleSpherePair(NarrowPhaseDataBatch &batch, LastFrameCollisionData &lastFrame,
                               CapsuleShape &capsule, const TransformComponent &capsuleTransform,
                               SphereShape &sphere, const TransformComponent &sphereTransform,
@@ -48,8 +48,8 @@ TEST_CASE("SphereVsCapsule - separated sphere and capsule do not collide", "[phy
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // Capsule at origin: height=2, radius=0.5 → extends ±1.5 on Y, ±0.5 on X/Z.
-    // Sphere at (5, 0, 0) with radius 0.5: distance to capsule axis = 5 > radiusSum (1.0).
+    // The capsule is at the origin with a height of 2 and a radius of 0.5. The center of the sphere is 5 away from the
+    // axis of the capsule, which is more than the sum of the radii (1.0).
     SphereShape sphere(0.5f);
     CapsuleShape capsule(0.5f, 2.0f);
 
@@ -66,7 +66,8 @@ TEST_CASE("SphereVsCapsule - sphere touching capsule body exactly does not colli
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // Sphere center is exactly at radiusSum (1.0) from the capsule axis — strict < fails.
+    // The distance between the center of the sphere and the axis of the capsule is exactly the sum of the radii (1.0).
+    // The shapes only collide if it is less.
     SphereShape sphere(0.5f);
     CapsuleShape capsule(0.5f, 2.0f);
 
@@ -82,8 +83,8 @@ TEST_CASE("SphereVsCapsule - sphere touching capsule end cap exactly does not co
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // Capsule height=2 → half-height=1, segment end at (0,1,0).
-    // Sphere at (0, 2, 0) with radius 0.5: distance from sphere center to segment end = 1.0 = radiusSum.
+    // The segment of the capsule ends at (0,1,0). The center of the sphere is exactly 1.0 away from it, which is the
+    // sum of the radii.
     SphereShape sphere(0.5f);
     CapsuleShape capsule(0.5f, 2.0f);
 
@@ -121,7 +122,7 @@ TEST_CASE("SphereVsCapsule - penetration depth for body overlap is correct", "[p
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // Distance = 0.8, radiusSum = 1.0 → penetrationDepth = 0.2.
+    // The distance is 0.8 and the sum of the radii is 1.0, so the penetration depth is 0.2.
     SphereShape sphere(0.5f);
     CapsuleShape capsule(0.5f, 2.0f);
 
@@ -138,7 +139,8 @@ TEST_CASE("SphereVsCapsule - contact normal for body overlap points from sphere 
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // Sphere at (+X), capsule at origin. vectorBetweenSphereAndCapsule points in -X → contactNormal = (-1, 0, 0).
+    // The sphere is on the +X side of the capsule. The normal points from the sphere to the capsule, so it is (-1, 0,
+    // 0).
     SphereShape sphere(0.5f);
     CapsuleShape capsule(0.5f, 2.0f);
 
@@ -180,7 +182,8 @@ TEST_CASE("SphereVsCapsule - penetration depth for end cap overlap is correct", 
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // Distance from sphere center (0,1.8,0) to segment end (0,1,0) = 0.8, radiusSum = 1.0 → depth = 0.2.
+    // The distance from the center of the sphere to the end of the segment is 0.8 and the sum of the radii is 1.0, so
+    // the penetration depth is 0.2.
     SphereShape sphere(0.5f);
     CapsuleShape capsule(0.5f, 2.0f);
 
@@ -197,7 +200,8 @@ TEST_CASE("SphereVsCapsule - contact normal for end cap overlap points downward 
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // Sphere above capsule top cap. vectorBetweenSphereAndCapsule = (0,1,0)-(0,1.8,0) = (0,-0.8,0) → normal = (0,-1,0).
+    // The sphere is above the top end of the capsule. The normal points from the sphere to the capsule, so it is (0,
+    // -1, 0).
     SphereShape sphere(0.5f);
     CapsuleShape capsule(0.5f, 2.0f);
 
@@ -304,10 +308,10 @@ TEST_CASE("SphereVsCapsule - sphere center on capsule axis uses perpendicular co
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // Sphere center at (0,0,0) — exactly on the capsule's Y axis.
-    // distanceSquared = 0 ≤ VE_MACHINE_EPSILON → degenerate path.
-    // Capsule segment direction = (0,1,0). cosA1 = |dot((1,0,0),(0,1,0))| = 0,
-    // cosA2 = |dot((0,1,0),(0,1,0))| = 1 → pick vec1 → cross((0,1,0),(1,0,0)) = (0,0,-1) → normal perpendicular to Y.
+    // The center of the sphere is exactly on the axis of the capsule, so their distance is 0 and gives no direction for
+    // the normal. The algorithm then uses a vector that is perpendicular to the axis.
+    // The axis is (0,1,0). Of the two vectors (1,0,0) and (0,1,0), the algorithm chooses the first one, because the
+    // second one is parallel to the axis. The cross product of the axis and (1,0,0) is (0,0,-1).
     SphereShape sphere(1.5f);
     CapsuleShape capsule(0.5f, 2.0f);
 

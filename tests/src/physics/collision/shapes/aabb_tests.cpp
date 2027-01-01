@@ -655,7 +655,8 @@ TEST_CASE("AABB - SetMinMax sets min and max correctly", "[physics][aabb]") {
 TEST_CASE("AABB - SetMinMax where new min exceeds old max does not assert", "[physics][aabb]") {
     AABB box(glm::vec3(0.0f), glm::vec3(1.0f));
 
-    // New min (10) is far beyond current max (1) — would trigger SetMin's assertion but not SetMinMax
+    // The new minimum (10) is greater than the current maximum (1). SetMin would report this as an error, but SetMinMax
+    // must accept it.
     box.SetMinMax(glm::vec3(10.0f), glm::vec3(20.0f));
 
     REQUIRE(box.GetMin() == glm::vec3(10.0f));
@@ -665,7 +666,8 @@ TEST_CASE("AABB - SetMinMax where new min exceeds old max does not assert", "[ph
 TEST_CASE("AABB - SetMinMax where new max is below old min does not assert", "[physics][aabb]") {
     AABB box(glm::vec3(10.0f), glm::vec3(20.0f));
 
-    // New max (1) is far below current min (10) — would trigger SetMax's assertion but not SetMinMax
+    // The new maximum (1) is less than the current minimum (10). SetMax would report this as an error, but SetMinMax
+    // must accept it.
     box.SetMinMax(glm::vec3(-5.0f), glm::vec3(1.0f));
 
     REQUIRE(box.GetMin() == glm::vec3(-5.0f));

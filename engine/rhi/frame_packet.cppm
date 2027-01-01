@@ -21,9 +21,9 @@ export namespace Vulkyrie {
     struct DrawItem final {
         u32 MeshletRangeOffset = 0;
         u32 MeshletRangeCount = 0;
-        u32 MaterialIndex = kInvalidRendererIndex;  // bindless, pre-resolved
-        u32 TransformIndex = kInvalidRendererIndex; // index into transform SSBO
-        u32 PipelineIndex = kInvalidRendererIndex;  // index into packet.pipelines
+        u32 MaterialIndex = kInvalidRendererIndex;  // The index of the material in the bindless material buffer.
+        u32 TransformIndex = kInvalidRendererIndex; // The index of the transform in the transform SSBO.
+        u32 PipelineIndex = kInvalidRendererIndex;  // The index of the pipeline in the packet's list of pipelines.
     };
 
     struct FramePacket final {
@@ -33,8 +33,8 @@ export namespace Vulkyrie {
         std::span<const ViewInfo> ShadowViews{};
         std::span<const DrawItem> Opaque{};
         std::span<const DrawItem> Transparent{};
-        u64 TransformBufferOffset = 0; // Base offset for transforms in the "mega" buffer.
-        u64 MaterialBufferOffset = 0;  // Base offset for Materials in the "mega" buffer.
+        u64 TransformBufferOffset = 0; // The offset of the transforms in the "mega" buffer.
+        u64 MaterialBufferOffset = 0;  // The offset of the materials in the "mega" buffer.
     };
 
 } // namespace Vulkyrie

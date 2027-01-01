@@ -7,7 +7,7 @@ import vulkyrie.jobs.job_system;
 
 using namespace Vulkyrie;
 
-// The partition contract is pure and machine-independent: provable at compile time.
+// The division into chunks only depends on the arguments, so the compiler can check it.
 static_assert(ChunkCountFor(0, 16) == 0);
 static_assert(ChunkCountFor(1, 16) == 1);
 static_assert(ChunkCountFor(10, 100) == 1, "grainSize > count yields a single chunk");
@@ -25,7 +25,7 @@ namespace {
     using GenericBody = decltype([](auto...) {});
     using NonVoidRangeBody = decltype([](u32, u32, u32) { return 0; });
 
-    /** A stateful body with a non-const `operator()`. */
+    /** @brief A body that changes its own state, so its `operator()` isn't const. */
     struct MutableRangeBody {
     public:
         u32 Calls = 0;
@@ -35,7 +35,8 @@ namespace {
         }
     };
 
-    /** A body callable only on an rvalue; the chunk job invokes `fn` as an lvalue. */
+    /** @brief A body that can only be called on an rvalue. ParallelFor calls it on an lvalue, so it must be rejected.
+     */
     struct RvalueOnlyRangeBody {
     public:
         void operator()(u32, u32, u32) && {
@@ -44,31 +45,31 @@ namespace {
 
 } // namespace
 
-// Each concept accepts its own arity and rejects the other's.
+// Each concept accepts a body with the right number of parameters and rejects the other one.
 static_assert(ParallelForRangeFunc<RangeBody>);
 static_assert(!ParallelForFunc<RangeBody>);
 static_assert(ParallelForFunc<IndexBody>);
 static_assert(!ParallelForRangeFunc<IndexBody>);
 
-// A generic body satisfies both.
+// A generic body satisfies both concepts.
 static_assert(ParallelForRangeFunc<GenericBody>);
 static_assert(ParallelForFunc<GenericBody>);
 
-// The void return is enforced.
+// A body must return void.
 static_assert(!ParallelForRangeFunc<NonVoidRangeBody>);
 
-// Mutable bodies stay valid; rvalue-only bodies are rejected.
+// A body may change its own state, but it must be callable on an lvalue.
 static_assert(ParallelForRangeFunc<MutableRangeBody>);
 static_assert(!ParallelForRangeFunc<RvalueOnlyRangeBody>);
 
-// Holds under both lvalue and rvalue deduction.
+// The concepts must accept a body that is passed as an lvalue and one that is passed as an rvalue.
 static_assert(ParallelForRangeFunc<RangeBody &>);
 static_assert(ParallelForFunc<IndexBody &>);
 
 namespace {
 
-    /** The deterministic workload the multi-worker-count test replays: per-chunk buffers keyed by
-     * chunk index, merged in ascending chunk order. */
+    /** @brief The work that the test below runs with different numbers of workers. Each chunk writes to its own buffer,
+     * and the buffers are merged in the order of the chunks, so the result must always be the same. */
     [[nodiscard]] std::vector<u64> RunDeterministicWorkload() {
         constexpr u32 kCount = 5000;
         constexpr u32 kGrain = 16;
@@ -148,15 +149,15 @@ TEST_CASE("ParallelForRange with grainSize > count runs one chunk covering every
 }
 
 TEST_CASE("ParallelForRange dispatches every chunk exactly once with the range the partition predicts", "[jobs]") {
-    // The tiling test above proves ChunkRangeFor partitions correctly; this is the other half of
-    // the contract — that dispatch actually hands chunk c the range ChunkRangeFor(c) describes.
-    // Without it, a chunk could be visited with a shifted range and the exactly-once index tests
-    // would still pass while every chunk-keyed result silently moved.
+    // The test above proves that ChunkRangeFor divides the items correctly. This one proves that each chunk really gets
+    // the range that ChunkRangeFor returns for it. If the ranges were mixed up, every index would still be visited
+    // exactly once, but all results that are stored per chunk would be in the wrong place.
     constexpr u32 kCount = 1000;
     constexpr u32 kGrain = 7;
 
     const u32 chunkCount = ChunkCountFor(kCount, kGrain);
-    REQUIRE(chunkCount > 1); // Otherwise the single-chunk shortcut would be under test instead.
+    // With a single chunk, ParallelFor takes a shortcut, and this test wouldn't check anything.
+    REQUIRE(chunkCount > 1);
 
     std::vector<std::atomic<u32>> calls(chunkCount);
     std::vector<std::atomic<u32>> observedBegin(chunkCount);
@@ -196,9 +197,8 @@ TEST_CASE("ParallelFor visits every index exactly once", "[jobs]") {
 }
 
 TEST_CASE("ParallelFor with grainSize 0 treats it as 1 and still visits every index once", "[jobs]") {
-    // The runtime counterpart to the ChunkCountFor(100, 0) static_assert: a zero grain size is a
-    // plausible caller mistake (an uninitialized tuning constant), and it must degrade to
-    // one-item chunks rather than dividing by zero.
+    // A grain size of 0 is a likely mistake, for example if a setting was never initialized. It must result in chunks
+    // of one item, and not in a division by zero.
     constexpr u32 kCount = 512;
 
     auto counts = std::make_unique<std::atomic<u32>[]>(kCount);
@@ -214,10 +214,8 @@ TEST_CASE("ParallelFor with grainSize 0 treats it as 1 and still visits every in
 }
 
 TEST_CASE("A ParallelFor nested inside another visits every pair exactly once", "[jobs]") {
-    // Nesting is the case that can deadlock a naive implementation: each outer chunk job blocks in
-    // Wait on its own inner join job, so the assisting wait has to stay reentrant — a worker parked
-    // inside an outer chunk must keep picking up inner chunks, including chunks belonging to
-    // someone else's inner loop.
+    // Nested loops could easily cause a deadlock. Each chunk of the outer loop waits for its own inner loop. While a
+    // worker waits there, it must run other chunks, even those that belong to the inner loop of another worker.
     constexpr u32 kOuter = 64;
     constexpr u32 kInner = 32;
 
@@ -240,18 +238,17 @@ TEST_CASE("ChunkedOutput merges in ascending chunk order and keeps the destinati
     ChunkedOutput<u32> output(4);
     REQUIRE(output.ChunkCount() == 4);
 
-    // Written out of order, with chunks 0 and 2 left empty: the merge order comes from the chunk
-    // index alone — never from the order the chunks were filled in, which is exactly what varies
-    // with worker count.
+    // The chunks are filled in the wrong order, and chunks 0 and 2 stay empty. The result must only depend on the index
+    // of each chunk. The order in which they are filled changes with the number of workers.
     output.Chunk(3).push_back(30);
     output.Chunk(1).push_back(10);
     output.Chunk(1).push_back(11);
 
-    std::vector<u32> merged{ 99 }; // Pre-existing contents must survive the merge.
+    std::vector<u32> merged{ 99 }; // What is already in the vector must stay.
     output.MergeInto(merged);
     REQUIRE(merged == std::vector<u32>{ 99, 10, 11, 30 });
 
-    // Merging appends; it never clears the destination first.
+    // Merging adds to the end of the vector and never clears it.
     output.MergeInto(merged);
     REQUIRE(merged == std::vector<u32>{ 99, 10, 11, 30, 10, 11, 30 });
 
@@ -261,7 +258,7 @@ TEST_CASE("ChunkedOutput merges in ascending chunk order and keeps the destinati
 }
 
 TEST_CASE("ParallelForRange output is byte-identical for any worker count", "[jobs]") {
-    // Baseline under the listener's default (auto) worker count.
+    // Run it with the configuration of the listener first, and compare all other results with this one.
     const std::vector<u64> baseline = RunDeterministicWorkload();
     REQUIRE(baseline.size() == 5000);
 
@@ -277,13 +274,13 @@ TEST_CASE("ParallelForRange output is byte-identical for any worker count", "[jo
             config.PinToCores = false;
             JobSystem::Initialize(config);
         }
-        // workers == 0: stay uninitialized so the first use lazily bootstraps the fully
-        // synchronous zero-worker instance — the inline debug path must produce the same bytes.
+        // For 0 workers, don't initialize the job system. The first job then starts one without workers, and the result
+        // must be the same.
 
         REQUIRE(RunDeterministicWorkload() == baseline);
     }
 
-    // Restore the listener's configuration for the tests that follow.
+    // Restore the configuration of the listener for the next tests.
     JobSystem::Shutdown();
     JobSystemConfig config{};
     config.PinToCores = false;

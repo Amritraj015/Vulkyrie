@@ -15,11 +15,8 @@ import vulkyrie.physics.types.joint_types;
 
 namespace Vulkyrie {
 
-    /** @brief Plain-data component passed to `JointComponentStore::AddComponent`.
-     *
-     * Carries all configuration required to register a joint between two body entities. All fields
-     * are copied into the store's parallel arrays on insertion; callers may construct this struct on
-     * the stack and pass by const reference. */
+    /** @brief The data for adding a joint to the store, see `JointComponentStore::AddComponent`. The store copies it,
+     * so it can be a temporary object. */
     struct JointComponent {
         /** @brief The entity representing the first body involved in the joint. */
         const Entity BodyOneEntity;
@@ -36,12 +33,12 @@ namespace Vulkyrie {
         /** @brief Whether collision detection between the two constrained bodies is enabled. */
         bool CollisionEnabled;
 
-        /** @brief Constructs a JointComponent with the specified parameters.
-         * @param bodyOneEntity The entity representing the first body.
-         * @param bodyTwoEntity The entity representing the second body.
-         * @param jointType Discriminator for the concrete joint type.
-         * @param positionCorrectionTechnique Position correction technique used by the solver.
-         * @param collisionEnabled Whether collision between the two bodies is enabled. */
+        /** @brief Creates the data of a joint.
+         * @param bodyOneEntity The entity of the first body.
+         * @param bodyTwoEntity The entity of the second body.
+         * @param jointType The type of the joint, such as a hinge.
+         * @param positionCorrectionTechnique How the solver brings the bodies back together if the joint drifts apart.
+         * @param collisionEnabled Whether the two bodies can collide with each other. */
         JointComponent(Entity bodyOneEntity,
                        Entity bodyTwoEntity,
                        Vulkyrie::JointType jointType,
@@ -55,15 +52,13 @@ namespace Vulkyrie {
         }
     };
 
-    /** @brief Stores joint components using a Structure-of-Arrays (SoA) layout.
+    /** @brief Holds the data that all types of joints have in common: the two bodies, the type, the position correction
+     * technique and some flags. The data that depends on the type is in a store for that type, such as
+     * HingeJointComponentStore.
      *
-     * Each entity that represents a joint in the physics simulation owns exactly one JointComponent,
-     * which tracks the two body entities it constrains, the joint type,
-     * the position correction technique, and per-joint flags such as collision enable and island
-     * membership. The store maintains the dense active-zone invariant inherited from ComponentStore:
-     * active components occupy indices [0, _activeCount) and inactive components occupy
-     * [_activeCount, size). Swap operations keep all parallel arrays in sync with _entities at all
-     * times, enabling efficient iteration during physics updates. */
+     * Each property has an array of its own, and the data of one joint has the same index in all of them (structure of
+     * arrays). The components of the enabled joints come first, in the indices [0, _activeCount). Those of the disabled
+     * ones follow in [_activeCount, size). */
     class JointComponentStore : public ComponentStore {
     public:
         /** @brief Constructs an instance of JointComponentStore and reserves initial storage for all parallel arrays. */
@@ -74,22 +69,22 @@ namespace Vulkyrie {
         /** @brief Destructor for JointComponentStore. */
         ~JointComponentStore() override = default;
 
-        /** @brief Adds a JointComponent to the specified entity. Active components are stored at the front of the
-         * vector and inactive ones at the back to maintain dense packing for efficient iteration.
-         * @param entity The entity to which the JointComponent will be added. Must not already have a component.
-         * @param component The JointComponent to be added.
-         * @param active Whether the joint entity is currently active. */
+        /** @brief Adds the common data of a joint.
+         * @param entity The entity of the joint. It must not have a component in this store yet.
+         * @param component The data to copy into the store.
+         * @param active True to add the joint to the enabled part of the store, false to add it to the disabled part.
+         */
         void AddComponent(Entity entity, const JointComponent &component, bool active = true);
 
-        /** @brief Retrieves the first body entity for the component at the given index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
+        /** @brief Returns the first body entity for the component for the joint at an index.
+         * @param componentIndex The index of the joint's component in this store.
          * @returns The entity representing body one of the joint. */
         [[nodiscard]] VE_INLINE Entity GetBodyOneEntityAtIndex(size_t componentIndex) const {
             VASSERT(componentIndex < _bodyOneEntities.size(), "componentIndex out of bounds of _bodyOneEntities.");
             return _bodyOneEntities[componentIndex];
         }
 
-        /** @brief Retrieves the first body entity for the specified joint entity.
+        /** @brief Returns the first body entity for the specified joint entity.
          * @param entity The joint entity to query. Must have a component.
          * @returns The entity representing body one of the joint. */
         [[nodiscard]] VE_INLINE Entity GetBodyOneEntity(Entity entity) const {
@@ -97,15 +92,15 @@ namespace Vulkyrie {
             return _bodyOneEntities[_entityToComponentIndex.find(entity)->second];
         }
 
-        /** @brief Retrieves the second body entity for the component at the given index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
+        /** @brief Returns the second body entity for the component for the joint at an index.
+         * @param componentIndex The index of the joint's component in this store.
          * @returns The entity representing body two of the joint. */
         [[nodiscard]] VE_INLINE Entity GetBodyTwoEntityAtIndex(size_t componentIndex) const {
             VASSERT(componentIndex < _bodyTwoEntities.size(), "componentIndex out of bounds of _bodyTwoEntities.");
             return _bodyTwoEntities[componentIndex];
         }
 
-        /** @brief Retrieves the second body entity for the specified joint entity.
+        /** @brief Returns the second body entity for the specified joint entity.
          * @param entity The joint entity to query. Must have a component.
          * @returns The entity representing body two of the joint. */
         [[nodiscard]] VE_INLINE Entity GetBodyTwoEntity(Entity entity) const {
@@ -113,15 +108,15 @@ namespace Vulkyrie {
             return _bodyTwoEntities[_entityToComponentIndex.find(entity)->second];
         }
 
-        /** @brief Retrieves the joint type for the component at the given index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
+        /** @brief Returns the joint type for the component for the joint at an index.
+         * @param componentIndex The index of the joint's component in this store.
          * @returns The JointType discriminator for the component. */
         [[nodiscard]] VE_INLINE JointType GetJointTypesAtIndex(size_t componentIndex) const {
             VASSERT(componentIndex < _jointTypes.size(), "componentIndex out of bounds of _jointTypes.");
             return _jointTypes[componentIndex];
         }
 
-        /** @brief Retrieves the joint type for the specified joint entity.
+        /** @brief Returns the joint type for the specified joint entity.
          * @param entity The joint entity to query. Must have a component.
          * @returns The JointType discriminator for the joint. */
         [[nodiscard]] VE_INLINE JointType GetJointTypes(Entity entity) const {
@@ -129,15 +124,15 @@ namespace Vulkyrie {
             return _jointTypes[_entityToComponentIndex.find(entity)->second];
         }
 
-        /** @brief Retrieves the position correction technique for the component at the given index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
+        /** @brief Returns the position correction technique for the component for the joint at an index.
+         * @param componentIndex The index of the joint's component in this store.
          * @returns The JointsPositionCorrectionTechnique for the component. */
         [[nodiscard]] VE_INLINE JointsPositionCorrectionTechnique GetJointsPositionCorrectionTechniqueAtIndex(size_t componentIndex) const {
             VASSERT(componentIndex < _positionCorrectionTechniques.size(), "componentIndex out of bounds of _positionCorrectionTechniques.");
             return _positionCorrectionTechniques[componentIndex];
         }
 
-        /** @brief Retrieves the position correction technique for the specified joint entity.
+        /** @brief Returns the position correction technique for the specified joint entity.
          * @param entity The joint entity to query. Must have a component.
          * @returns The JointsPositionCorrectionTechnique for the joint. */
         [[nodiscard]] VE_INLINE JointsPositionCorrectionTechnique GetJointsPositionCorrectionTechnique(Entity entity) const {
@@ -153,16 +148,17 @@ namespace Vulkyrie {
             _positionCorrectionTechniques[_entityToComponentIndex.find(entity)->second] = technique;
         }
 
-        /** @brief Sets the position correction technique for the component at the given index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
+        /** @brief Sets the position correction technique for the component for the joint at an index.
+         * @param componentIndex The index of the joint's component in this store.
          * @param technique The new position correction technique to assign. */
         VE_INLINE void SetPositionCorrectionTechniquesAtIndex(size_t componentIndex, JointsPositionCorrectionTechnique technique) {
             VASSERT(componentIndex < _positionCorrectionTechniques.size(), "componentIndex out of bounds of _positionCorrectionTechniques.");
             _positionCorrectionTechniques[componentIndex] = technique;
         }
 
-        /** @brief Returns whether collision detection is enabled between the two bodies for the component at the given index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
+        /** @brief Returns whether collision detection is enabled between the two bodies for the component for the joint
+         * at an index.
+         * @param componentIndex The index of the joint's component in this store.
          * @returns True if collision is enabled, false otherwise. */
         [[nodiscard]] VE_INLINE bool IsCollisionEnabledForEntityAtIndex(size_t componentIndex) const {
             VASSERT(componentIndex < _collisionEnabledFlags.size(), "componentIndex out of bounds of _collisionEnabledFlags.");
@@ -185,8 +181,8 @@ namespace Vulkyrie {
             _collisionEnabledFlags[_entityToComponentIndex.find(entity)->second] = static_cast<u8>(collisionEnabled);
         }
 
-        /** @brief Sets the collision enabled flag for the component at the given index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
+        /** @brief Sets the collision enabled flag for the component for the joint at an index.
+         * @param componentIndex The index of the joint's component in this store.
          * @param collisionEnabled True to enable collision between the two bodies, false to disable. */
         VE_INLINE void SetCollisionEnabledFlagAtIndex(size_t componentIndex, bool collisionEnabled) {
             VASSERT(componentIndex < _collisionEnabledFlags.size(), "componentIndex out of bounds of _collisionEnabledFlags.");
@@ -194,31 +190,32 @@ namespace Vulkyrie {
         }
 
         /** @brief Returns whether the joint at the given index has been added to a simulation island.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
+         * @param componentIndex The index of the joint's component in this store.
          * @returns True if the joint is part of an island, false otherwise. */
         [[nodiscard]] VE_INLINE bool IsEntityInIslandAtIndex(size_t componentIndex) const {
             VASSERT(componentIndex < _jointInIslandFlags.size(), "componentIndex out of bounds of _jointInIslandFlags.");
             return static_cast<bool>(_jointInIslandFlags[componentIndex]);
         }
 
-        /** @brief Returns whether the specified joint entity has been added to a simulation island.
-         * @param entity The joint entity to query. Must have a component.
-         * @returns True if the joint is part of an island, false otherwise. */
+        /** @brief Checks whether a joint was already added to an island in this step. An island is a group of bodies
+         * that are connected by contacts or joints.
+         * @param entity The entity of the joint. It must have a component in this store.
+         * @returns True if the joint is already in an island, false otherwise. */
         [[nodiscard]] VE_INLINE bool IsEntityInIsland(Entity entity) const {
             VASSERT(HasComponent(entity), "IsEntityInIsland called for unknown entity.");
             return static_cast<bool>(_jointInIslandFlags[_entityToComponentIndex.find(entity)->second]);
         }
 
-        /** @brief Sets the island membership flag for the specified joint entity.
-         * @param entity The joint entity to update. Must have a component.
-         * @param isInIsland True if the joint has been added to a simulation island, false otherwise. */
+        /** @brief Marks whether a joint was added to an island in this step.
+         * @param entity The entity of the joint. It must have a component in this store.
+         * @param isInIsland True if the joint is in an island, false otherwise. */
         VE_INLINE void SetJointInIslandFlags(Entity entity, bool isInIsland) {
             VASSERT(HasComponent(entity), "SetJointInIslandFlags called for unknown entity.");
             _jointInIslandFlags[_entityToComponentIndex.find(entity)->second] = static_cast<u8>(isInIsland);
         }
 
-        /** @brief Sets the island membership flag for the component at the given index.
-         * @param componentIndex Index into the parallel arrays. Must be in bounds.
+        /** @brief Sets the island membership flag for the component for the joint at an index.
+         * @param componentIndex The index of the joint's component in this store.
          * @param isInIsland True if the joint has been added to a simulation island, false otherwise. */
         VE_INLINE void SetJointInIslandFlagsAtIndex(size_t componentIndex, bool isInIsland) {
             VASSERT(componentIndex < _jointInIslandFlags.size(), "componentIndex out of bounds of _jointInIslandFlags.");

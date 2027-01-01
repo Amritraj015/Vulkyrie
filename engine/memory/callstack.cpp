@@ -25,13 +25,13 @@ namespace Vulkyrie {
     namespace {
 
 #if VE_MEMORY_CALLSTACKS
-        /** @brief Guards against a capture routine that allocates re-entering the tracker that called it.
-         * `backtrace` touches the dynamic loader on first use and can allocate; without this the first captured
-         * allocation would recurse indefinitely. */
+        /** @brief Set while a callstack is being captured. `backtrace` can allocate memory itself, because it uses the
+         * dynamic loader when it is first called. Without this flag, that allocation would be captured too, and the
+         * capture would call itself forever. */
         thread_local bool tCapturing = false;
 
-        /** @brief FNV-1a over the frame addresses. Order-sensitive, so two different paths into the same leaf
-         * function are distinct sites. */
+        /** @brief Calculates an FNV-1a hash of the frame addresses. The order of the frames matters, so two different
+         * paths into the same function have different hashes. */
         [[nodiscard]] std::uint64_t HashFrames(const void *const *frames, std::uint32_t count) {
             std::uint64_t hash = 1469598103934665603ULL;
 
@@ -45,7 +45,7 @@ namespace Vulkyrie {
                 }
             }
 
-            // Zero is reserved for "no callstack"; nudge the (astronomically unlikely) collision.
+            // Zero means "no callstack". In the extremely unlikely case that a real hash is zero, change it.
             return hash == 0 ? 1 : hash;
         }
 #endif
@@ -62,7 +62,7 @@ namespace Vulkyrie {
 
         tCapturing = true;
 
-        // One extra frame for CaptureCallstack itself, which is never interesting.
+        // Skip one more frame, which is CaptureCallstack itself.
         const std::uint32_t skip = skipFrames + 1;
         void *raw[VE_MEMORY_CALLSTACK_DEPTH + 32]{};
         const std::uint32_t maximum = skip + VE_MEMORY_CALLSTACK_DEPTH;
@@ -99,8 +99,8 @@ namespace Vulkyrie {
         }
 
 #if VE_MEMORY_CALLSTACKS && VE_CALLSTACK_EXECINFO
-        // backtrace_symbols returns a single malloc'd block; it does not route through operator new, so it is safe
-        // to call from a tracker context.
+        // backtrace_symbols returns a single block from malloc. It doesn't use operator new, so the tracker can call it
+        // safely.
         char **symbols = ::backtrace_symbols(callstack.Frames.data(), static_cast<int>(callstack.FrameCount));
 
         if (nullptr != symbols) {
@@ -140,7 +140,7 @@ namespace Vulkyrie {
         return result;
 #endif
 
-        // No symbolizer available: raw addresses are still actionable through addr2line.
+        // There is no way to get symbol names here. The raw addresses can still be resolved with addr2line.
         for (std::uint32_t i = 0; i < callstack.FrameCount; ++i) {
             char address[32]{};
             std::snprintf(address, sizeof(address), "    %p\n", callstack.Frames[i]);

@@ -24,8 +24,8 @@ TEST_CASE("TrackedStdAllocator - Container storage is charged to the allocator's
     const i64 ambientBefore = MemoryTracker::TotalAllocated(MemoryTag::Assets);
 
     {
-        // Deliberately under a *different* ambient scope. Scope-based attribution would charge this to Assets;
-        // the typed allocator charges it to Platform, which is the whole reason the type exists.
+        // The current scope deliberately has a different tag. With a normal allocator, this memory would count for
+        // Assets. This allocator has its own tag, so it must count for Platform.
         VE_MEMORY_SCOPE(MemoryTag::Assets);
 
         TrackedVector<u64, TAG> values;
@@ -50,7 +50,7 @@ TEST_CASE("TrackedStdAllocator - Container storage is charged to the allocator's
     REQUIRE(taggedGrowth >= static_cast<i64>(ELEMENTS * sizeof(u64)));
     REQUIRE(ambientGrowth < static_cast<i64>(ELEMENTS * sizeof(u64)));
 
-    // The storage is ordinary tracked heap, so it balances out on destruction like anything else.
+    // This is normal tracked memory, so all of it must be counted as freed after the vector was destroyed.
     REQUIRE(MemoryTracker::TotalFreed(TAG) >= static_cast<i64>(ELEMENTS * sizeof(u64)));
 }
 
@@ -60,8 +60,8 @@ TEST_CASE("TrackedStdAllocator - Node-based containers rebind correctly", "[memo
     const i64 before = MemoryTracker::TotalAllocated(TAG);
 
     {
-        // unordered_map allocates its node type, not the pair, so this only compiles and behaves if rebind
-        // carries the tag across.
+        // unordered_map allocates nodes and not pairs, so it converts the allocator to another type with rebind. The
+        // tag must stay the same.
         TrackedUnorderedMap<i32, std::string, TAG> map;
 
         for (i32 i = 0; i < 256; ++i) {
@@ -88,7 +88,7 @@ TEST_CASE("TrackedStdAllocator - Tracked strings behave like std::string", "[mem
     REQUIRE(text == "frame graph allocator");
     REQUIRE(text.size() == 21);
 
-    // Long enough to defeat the small-string buffer and actually reach the allocator.
+    // This is too long for the buffer inside of the string, so the string must use the allocator.
     const i64 before = MemoryTracker::TotalAllocated(TAG);
     TrackedString<TAG> big(4096, 'x');
 
@@ -121,8 +121,8 @@ TEST_CASE("UntrackedAllocator - Storage bypasses the tracker entirely", "[memory
         REQUIRE(values.back() == ELEMENTS - 1);
     }
 
-    // Invisible to every bucket - this is what keeps the tracker's own bookkeeping from being recorded by the
-    // tracker, and from recursing while it does so.
+    // This memory must not appear under any tag. The tracker uses this allocator for its own data, so that it doesn't
+    // track itself, which would also cause an endless recursion.
     REQUIRE(MemoryTracker::TotalAllocated(MemoryTag::Untagged) - before < static_cast<i64>(ELEMENTS * sizeof(u64)));
     REQUIRE(MemoryTracker::TotalAllocated(MemoryTag::Physics) - physicsBefore < static_cast<i64>(ELEMENTS * sizeof(u64)));
 }

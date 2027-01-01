@@ -19,14 +19,15 @@ namespace Vulkyrie::detail {
     // ===========================================================================================
 
     usize ProfilerCore::firstPlace(const char *text) noexcept {
-        // Multiplying spreads out the addresses, which are close together. The upper bits of the product depend on all of them.
+        // Multiplying spreads out the addresses, which are close together. The upper bits of the product depend on all
+        // bits of the address.
         constexpr int kUnusedBits = 64 - std::countr_zero(std::tuple_size_v<decltype(mKnownTexts)>);
 
         return static_cast<usize>((std::bit_cast<u64>(text) * 0x9E37'79B9'7F4A'7C15ULL) >> kUnusedBits);
     }
 
     u32 ProfilerCore::RowOf(StaticString name, bool isWait) {
-        // Always ends: the table is never full.
+        // This loop always ends, because the table is never full.
         for (usize i = firstPlace(name.Data());; i = (i + 1) % mKnownTexts.size()) {
             KnownText &known = mKnownTexts[i];
             const char *text = std::atomic_ref{ known.Text }.load(std::memory_order_acquire);
@@ -74,7 +75,8 @@ namespace Vulkyrie::detail {
             }
         }
 
-        // Without room, this text comes here every time, which is slow but works.
+        // There is no room for this text in the hash table, so every lookup of it ends up here. That is slow, but it
+        // works.
         if (2 * mKnownTextCount < mKnownTexts.size()) {
             usize i = firstPlace(name.Data());
 
@@ -82,7 +84,7 @@ namespace Vulkyrie::detail {
                 i = (i + 1) % mKnownTexts.size();
             }
 
-            // Another thread may have added it since `RowOf` looked.
+            // Another thread may have added it since `RowOf` looked for it.
             if (nullptr == mKnownTexts[i].Text) {
                 mKnownTexts[i].Row = row;
                 std::atomic_ref{ mKnownTexts[i].Text }.store(name.Data(), std::memory_order_release);
@@ -100,7 +102,7 @@ namespace Vulkyrie::detail {
     ThreadTimes &ProfilerCore::ClaimThread() {
         const std::scoped_lock lock(mMutex);
 
-        // The last table is never taken, so this always finds one.
+        // The last table is never marked as taken, so this always finds one.
         ThreadTimes &thread = *std::ranges::find(mThreads, false, &ThreadTimes::IsTaken);
         const u32 index = IndexOf(thread);
 
@@ -190,7 +192,7 @@ namespace Vulkyrie::detail {
                 continue;
             }
 
-            // Read after `Changes`, so that it counts every name that one of those changes was for.
+            // Read this after `Changes`, so that it includes every name that one of those changes was for.
             const u32 rowCount = mNameCount.load(std::memory_order_acquire);
 
             for (u32 row = 1; row < rowCount; ++row) {
@@ -198,7 +200,7 @@ namespace Vulkyrie::detail {
                 const u64 sum = std::atomic_ref{ thread.Sums[row] }.load(std::memory_order_relaxed);
                 const u64 added = sum - collected.Sums[row];
 
-                // A thread runs only a few of all the names there are.
+                // A thread only runs a few of all the names that exist.
                 if (0 == added) [[likely]] {
                     continue;
                 }
@@ -224,7 +226,7 @@ namespace Vulkyrie::detail {
         const u32 rowCount = mNameCount.load(std::memory_order_acquire);
 
         if (rowCount > mTimesPerFrame) {
-            // Rounded up, because every frame has to be moved.
+            // Round up, because every frame has to be moved when the block grows.
             const usize timesPerFrame = std::max<usize>(std::bit_ceil(rowCount), 64);
             std::vector<RowTimes> times(TimeHistory::kCapacity * timesPerFrame);
 
@@ -251,7 +253,7 @@ namespace Vulkyrie::detail {
                 state.FirstFrame = 0 == state.FirstFrame ? mFrameCount : state.FirstFrame;
             }
 
-            // What ran before gets a 0 for a frame that it didn't run in.
+            // A row that ran before gets a 0 for a frame in which it didn't run.
             times[i] = {
                 .Cpu = state.RanOnCpu ? toMilliseconds(sum.Ticks) : kNotMeasured,
                 .Gpu = state.RanOnGpu && mGpuFrame.has_value() ? sum.GpuMilliseconds : kNotMeasured,
@@ -291,7 +293,7 @@ namespace Vulkyrie::detail {
             const std::span<const RowTimes> times = timesOf(frame);
 
             for (usize i = 0; i < rows.size(); ++i) {
-                // Before that, the row may still hold times from before `Restart`.
+                // Before its first frame, the row may still hold times from before `Restart`.
                 if (frame < mStates[rows[i]].FirstFrame) {
                     continue;
                 }

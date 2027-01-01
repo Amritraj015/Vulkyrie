@@ -10,7 +10,8 @@ import vulkyrie.platform.events.event;
 
 export namespace Vulkyrie {
 
-    /** @brief Base class representing a layer: a part of an application, such as its UI, that the engine calls every frame. */
+    /** @brief The base class of a layer. A layer is a part of an application, such as its UI, that the engine calls
+     * every frame. */
     class Layer {
     public:
         /** @brief Default destructor for the Layer. */
@@ -20,8 +21,8 @@ export namespace Vulkyrie {
         virtual void OnAttached() {
         }
 
-        /** @brief Called when the layer is detached from the application's layer stack, and when the program ends for any reason, a lost GPU
-         * included. Save here what must not be lost. */
+        /** @brief Called when the layer is detached from the application's layer stack. It is also called when the
+         * program ends for any reason, even if the GPU was lost, so save everything here that must not be lost. */
         virtual void OnDetached() {
         }
 
@@ -40,8 +41,9 @@ export namespace Vulkyrie {
         }
 
         /** @brief Called when an event is dispatched to the layer.
-         * @param event The event to handle. Set `Handled` to keep it from the layers below and from the engine: a layer that does so with a
-         * `WindowClosedEvent` keeps the window open, for example to ask about unsaved changes first.
+         * @param event The event to handle. Set `Handled` to stop it from reaching the layers below and the engine. For
+         * example, a layer that does this with a `WindowClosedEvent` keeps the window open and can ask about unsaved
+         * changes first.
          */
         virtual void OnEvent([[maybe_unused]] Event &event) {
         }

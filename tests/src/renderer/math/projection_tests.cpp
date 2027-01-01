@@ -21,7 +21,7 @@ namespace {
             return MakePerspective(VerticalFieldOfView, Aspect, NearPlane);
         }
 
-        /** @brief Returns half the height of what the camera sees at a distance. */
+        /** @brief Returns half of the height that the camera sees at a distance. */
         [[nodiscard]] f32 HalfHeightAt(f32 distance) const {
             return distance * std::tan(VerticalFieldOfView * 0.5F);
         }
@@ -35,7 +35,8 @@ namespace {
         { 2.5F, 2.4F, 5.0F },
     };
 
-    /** @brief Returns where a point lands: x and y from -1 to 1 inside the view, and z the depth. */
+    /** @brief Returns the position of a point after the projection. Inside of the view, x and y are from -1 to 1. z is
+     * the depth. */
     [[nodiscard]] glm::vec3 Project(const glm::mat4 &projection, const glm::vec3 &point) {
         const glm::vec4 clip = projection * glm::vec4(point, 1.0F);
         return glm::vec3(clip) / clip.w;
@@ -72,7 +73,7 @@ TEST_CASE("MakePerspective - depth falls towards 0 with distance and never reach
 TEST_CASE("MakePerspective - a point infinitely far away has depth 0", "[renderer][projection]") {
     const View view = GENERATE(from_range(std::begin(kViews), std::end(kViews)));
 
-    // A w of 0 makes this a direction, which is where the far plane would be.
+    // With a w of 0, this is a direction. It stands for a point that is infinitely far away.
     const glm::vec4 clip = view.Projection() * glm::vec4(0.0F, 0.0F, -1.0F, 0.0F);
 
     CHECK(clip.z == 0.0F);
@@ -83,7 +84,7 @@ TEST_CASE("MakePerspective - what is too close or behind the camera is outside t
     const View view = GENERATE(from_range(std::begin(kViews), std::end(kViews)));
     const glm::mat4 projection = view.Projection();
 
-    // The GPU keeps only points whose z is from 0 to w.
+    // The GPU only keeps points whose z is between 0 and w.
     const glm::vec4 tooClose = projection * glm::vec4(0.0F, 0.0F, -view.NearPlane * 0.5F, 1.0F);
     CHECK(tooClose.z > tooClose.w);
 
@@ -113,7 +114,7 @@ TEST_CASE("MakePerspective - the field of view and the aspect ratio set the edge
     const View view = GENERATE(from_range(std::begin(kViews), std::end(kViews)));
     const glm::mat4 projection = view.Projection();
 
-    // The edges stay in the same place on screen at any distance.
+    // At any distance, the edges of the view must be at the same place on the screen.
     for (const f32 distance : { view.NearPlane, view.NearPlane * 7.0F, view.NearPlane * 5000.0F }) {
         const f32 halfHeight = view.HalfHeightAt(distance);
         const f32 halfWidth = halfHeight * view.Aspect;

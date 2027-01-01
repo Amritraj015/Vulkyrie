@@ -32,14 +32,14 @@ namespace Vulkyrie {
         const TransformComponent &bodyTwoTransform = transformStore.GetTransform(jointData.BodyTwo->GetEntity());
 
         if (jointData.IsUsingLocalSpaceAnchors) {
-            // Caller supplied pre-computed local-space values; use them directly.
+            // The anchor points and the axis are already in local space, so use them as they are.
             anchorPointInBodyOneLocalSpace = jointData.AnchorPointInBodyOneLocalSpace;
             anchorPointInBodyTwoLocalSpace = jointData.AnchorPointInBodyTwoLocalSpace;
 
             hingeAxisInBodyOneLocalSpace = jointData.RotationAxisInBodyOneLocalSpace;
             hingeAxisInBodyTwoLocalSpace = jointData.RotationAxisInBodyTwoLocalSpace;
         } else {
-            // Transform world-space anchor and axis into each body's local space.
+            // Convert the anchor point and the axis to the local space of both bodies.
             anchorPointInBodyOneLocalSpace = bodyOneTransform.Inverse() * jointData.AnchorPointInWorldSpace;
             anchorPointInBodyTwoLocalSpace = bodyTwoTransform.Inverse() * jointData.AnchorPointInWorldSpace;
 
@@ -58,8 +58,9 @@ namespace Vulkyrie {
         hingeJointStore.SetHingeAxisInBodyOneLocalSpace(_entity, hingeAxisInBodyOneLocalSpace);
         hingeJointStore.SetHingeAxisInBodyTwoLocalSpace(_entity, hingeAxisInBodyTwoLocalSpace);
 
-        // Store inverse(normalize(q2 * q1^-1)): derived from q2_0 = q1_0 * r0  =>  r0 = q1_0^-1 * q2_0  =>  r0^-1 = q2_0^-1 * q1_0.
-        // The solver uses this each frame to compute the rotational constraint error relative to the rest pose.
+        // Store the inverse of the initial rotation from body one to body two in world space, which is (q2 * q1^-1)^-1.
+        // ComputeCurrentHingeAngleAtIndex() multiplies it with the current rotation to get the angle since the joint
+        // was created.
         glm::quat initialOrientationDifferenceInverse = glm::inverse(glm::normalize(bodyTwoTransform.Rotation * glm::inverse(bodyOneTransform.Rotation)));
         hingeJointStore.SetInitialOrientationDifferenceInverse(_entity, initialOrientationDifferenceInverse);
     }
@@ -69,11 +70,12 @@ namespace Vulkyrie {
     }
 
     void HingeJoint::EnableOrDisableLimit(bool isLimitEnabled) {
-        // Only update when the state changes to avoid discarding warm-start data unnecessarily.
+        // Only reset the impulse if the value really changes, because the solver starts the next step with it (warm
+        // starting).
         if (isLimitEnabled != _physicsWorld.GetHingeJointComponentStore().IsLimitEnabled(_entity)) {
             _physicsWorld.GetHingeJointComponentStore().SetLimitEnabledFlag(_entity, isLimitEnabled);
 
-            // Clear accumulated limit impulses so the solver doesn't warm-start with stale values.
+            // Reset the accumulated impulses of both limits, because they belong to the old limits.
             resetLimits();
         }
     }
@@ -83,8 +85,8 @@ namespace Vulkyrie {
     }
 
     void HingeJoint::EnableOrDisableMotor(bool isMotorEnabled) {
-        // Always reset the accumulated motor impulse so the solver doesn't warm-start with a stale
-        // value when the motor is toggled, regardless of whether the flag actually changed.
+        // Always reset the accumulated impulse of the motor, even if the state doesn't change. The solver would
+        // otherwise start the next step with an old value.
         _physicsWorld.GetHingeJointComponentStore().SetMotorEnabledFlag(_entity, isMotorEnabled);
         _physicsWorld.GetHingeJointComponentStore().SetImpulseMotor(_entity, f32(0.0));
 
@@ -100,7 +102,8 @@ namespace Vulkyrie {
 
         VASSERT(lowerLimit <= f32(0.0) && lowerLimit >= f32(-2.0) * std::numbers::pi_v<f32>, "Invalid min angle limit.");
 
-        // Only reset if the value changed to avoid discarding warm-start data on a no-op call.
+        // Only reset the impulse if the value really changes, because the solver starts the next step with it (warm
+        // starting).
         if (lowerLimit != limit) {
             _physicsWorld.GetHingeJointComponentStore().SetLowerLimit(_entity, lowerLimit);
 
@@ -117,7 +120,8 @@ namespace Vulkyrie {
 
         VASSERT(upperLimit >= f32(0) && upperLimit <= f32(2.0) * std::numbers::pi_v<f32>, "Invalid max angle limit.");
 
-        // Only reset if the value changed to avoid discarding warm-start data on a no-op call.
+        // Only reset the impulse if the value really changes, because the solver starts the next step with it (warm
+        // starting).
         if (upperLimit != limit) {
             _physicsWorld.GetHingeJointComponentStore().SetUpperLimit(_entity, upperLimit);
 
@@ -167,8 +171,7 @@ namespace Vulkyrie {
         const glm::quat &bodyOneOrientation = transformStore.GetTransform(bodyOneEntity).Rotation;
         const glm::quat &bodyTwoOrientation = transformStore.GetTransform(bodyTwoEntity).Rotation;
 
-        // Delegate to the constraint solver, which computes the angle relative to the stored
-        // initial orientation difference to avoid gimbal-lock discontinuities.
+        // The solver system computes the angle from the initial and the current orientations of the two bodies.
         return _physicsWorld.GetConstraintSolverSystem().ComputeCurrentHingeAngle(_entity, bodyOneOrientation, bodyTwoOrientation);
     }
 
@@ -181,31 +184,31 @@ namespace Vulkyrie {
     glm::vec3 HingeJoint::GetReactionTorque(Timestep timestep) const {
         VASSERT(VE_K_MACHINE_EPSILON <= timestep.GetSeconds(), "timestep must be greater than machine epsilon.");
 
-        // Use index-based accessors to avoid a second map lookup for each field.
+        // Look up the index once, instead of once for each property.
         HingeJointComponentStore &hingeJointStore = _physicsWorld.GetHingeJointComponentStore();
         const size_t jointIndex = hingeJointStore.GetEntityIndex(_entity);
 
-        // 2-DOF rotational constraint impulse that resists rotation perpendicular to the hinge axis.
+        // This impulse prevents rotations around the two axes that are perpendicular to the hinge axis.
         const glm::vec2 &impulseRotation = hingeJointStore.GetImpulseRotationAtIndex(jointIndex);
         const glm::vec3 &b2CrossA1 = hingeJointStore.GetB2CrossA1AtIndex(jointIndex);
         const glm::vec3 &c2CrossA1 = hingeJointStore.GetC2CrossA1AtIndex(jointIndex);
         const glm::vec3 jointImpulse = b2CrossA1 * impulseRotation.x + c2CrossA1 * impulseRotation.y;
 
-        // Limit and motor impulses act along the hinge axis. Upper limit is negated because its
-        // constraint Jacobian row points in the opposite direction to the lower limit.
+        // The impulses of the limits and the motor act along the hinge axis. The one of the upper limit is subtracted,
+        // because it acts in the opposite direction to the one of the lower limit.
         const glm::vec3 hingeJointRotationAxis = hingeJointStore.GetHingeAxisWorldSpaceAtIndex(jointIndex);
         const glm::vec3 impulseLowerLimit = hingeJointStore.GetImpulseLowerLimitAtIndex(jointIndex) * hingeJointRotationAxis;
         const glm::vec3 impulseUpperLimit = -hingeJointStore.GetImpulseUpperLimitAtIndex(jointIndex) * hingeJointRotationAxis;
         const glm::vec3 motorImpulse = hingeJointStore.GetImpulseMotorAtIndex(jointIndex) * hingeJointRotationAxis;
 
-        // Convert accumulated impulse to torque by dividing by the time step.
+        // Divide the impulse by the duration of the step to get the torque.
         return (jointImpulse + impulseLowerLimit + impulseUpperLimit + motorImpulse) / timestep.GetSeconds();
     }
 
     void HingeJoint::resetLimits() {
         HingeJointComponentStore &hingeJointStore = _physicsWorld.GetHingeJointComponentStore();
 
-        // Clear accumulated limit impulses so the solver doesn't warm-start with stale values.
+        // Reset the accumulated impulses of both limits, because they belong to the old limits.
         hingeJointStore.SetImpulseLowerLimit(_entity, f32(0.0));
         hingeJointStore.SetImpulseUpperLimit(_entity, f32(0.0));
 

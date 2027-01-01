@@ -38,13 +38,14 @@ namespace Vulkyrie {
 
     class CollisionSystem final {
     public:
-        /** @brief Constructs the system, binding it to the data it operates on. Everything passed in must outlive the system.
-         * @param bodyStore The bodies the colliders are attached to.
-         * @param rigidBodyStore The rigid bodies, which are given the contact pairs they are part of.
+        /** @brief Creates the system. Everything that is passed in must outlive it.
+         * @param bodyStore The bodies that the colliders are attached to.
+         * @param rigidBodyStore The rigid bodies. This system stores the indices of their contact pairs there.
          * @param colliderStore The colliders to test against each other.
          * @param transformStore The transforms of the bodies.
-         * @param settings The world's settings, read on every step so changes apply immediately.
-         * @param triangleHalfEdgeMesh The edge mesh for the triangles of concave shapes, from `CreateTriangleHalfEdgeMesh`. */
+         * @param settings The settings of the world. They are read in every step, so a change takes effect immediately.
+         * @param triangleHalfEdgeMesh The mesh that all triangles of concave shapes share, created by
+         * `CreateTriangleHalfEdgeMesh`. */
         explicit CollisionSystem(BodyComponentStore &bodyStore,
                                  RigidBodyComponentStore &rigidBodyStore,
                                  ColliderComponentStore &colliderStore,
@@ -125,9 +126,9 @@ namespace Vulkyrie {
         void RemoveCollider(Entity colliderEntity);
         void AddNonCollidablePair(Entity bodyOneEntity, Entity bodyTwoEntity);
 
-        /** @brief Reports this step's contacts and triggers, then ends the step for the overlapping pairs. Has to run on every step, with or without a
-         * listener.
-         * @param eventListener The listener to report to, or nullptr if there is none. */
+        /** @brief Reports the contacts and triggers of this step, then ends the step for the overlapping pairs. It must
+         * be called in every step, even if there is no listener.
+         * @param eventListener The listener, or nullptr if there is none. */
         void ReportContactsAndTriggers(EventListener *eventListener);
 
         void ComputeCollisions();

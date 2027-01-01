@@ -12,14 +12,14 @@ using namespace Vulkyrie;
 
 namespace {
 
-    /** @brief Fills a history with times of 1 ms, some of them replaced by slow ones of 50 ms.
-     * @param count How many times.
-     * @param slow How many of them are slow. They are spread out. */
+    /** @brief Fills a history with times of 1 ms and some slow times of 50 ms.
+     * @param count How many times to add.
+     * @param slow How many of them are slow. They are distributed evenly. */
     [[nodiscard]] TimeHistory historyOf(u32 count, u32 slow) {
         TimeHistory history;
 
         for (u32 i = 0; i < count; ++i) {
-            // Counts up to `slow` in even steps.
+            // Distribute the slow times evenly.
             const bool isSlow = (i + 1) * slow / count != i * slow / count;
             history.Add(isSlow ? 50.0F : 1.0F);
         }
@@ -61,7 +61,7 @@ TEST_CASE("TimeHistory - 99 of 100 times are at most the percentile", "[core][pr
         f32 Percentile99;
     };
 
-    // One slow time in 99 is more than 1%, and one in 100 is exactly that.
+    // If 1 of 99 times is slow, that is more than 1%. If 1 of 100 is slow, it is exactly 1%.
     const Case expected = GENERATE(Case{ 99, 0, 1.0F, 1.0F },
                                    Case{ 99, 1, 148.0F / 99.0F, 50.0F },
                                    Case{ 100, 1, 1.49F, 1.0F },
@@ -104,7 +104,7 @@ TEST_CASE("TimeHistory - keeps the newest 1,000 times, oldest first", "[core][pr
     REQUIRE(summary.Percentile99 == static_cast<f32>(oldest + (99 * count + 99) / 100 - 1));
     REQUIRE(summary.Worst == newest);
 
-    // Summarizing sorts a copy.
+    // Summarize only sorts a copy, so the history must be unchanged.
     REQUIRE(history.At(0) == static_cast<f32>(oldest));
     REQUIRE(history.Latest() == newest);
 }
@@ -127,7 +127,8 @@ TEST_CASE("TimeHistory - the summary is what sorting every time would give", "[c
     std::mt19937 random(7);
     std::uniform_real_distribution<f32> milliseconds(0.1F, 20.0F);
 
-    // Every count until the history is full, and then some, so that the oldest time isn't at the start.
+    // Check every count until the history is full. Then add more times, so that the oldest one isn't at the start of
+    // the array.
     TimeHistory history;
     std::deque<f32> expected;
 
@@ -141,7 +142,7 @@ TEST_CASE("TimeHistory - the summary is what sorting every time would give", "[c
         std::vector<f32> sorted{ expected.begin(), expected.end() };
         std::ranges::sort(sorted);
 
-        // The smallest time that at least 99% are at most.
+        // This is the smallest time for which at least 99% of all times are equal or lower.
         const usize percentile = static_cast<usize>(std::ceil(0.99 * static_cast<f64>(sorted.size()))) - 1;
         const TimeSummary summary = history.Summarize();
 

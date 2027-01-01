@@ -21,9 +21,9 @@ namespace Vulkyrie {
             bool Compressed;
         };
 
-        // One row per Format, in declaration order. bytesPerBlock is bytes per texel for
-        // uncompressed formats and bytes per 4x4 block for the BC family; blockDim stays 1
-        // on uncompressed rows so callers can divide by it unconditionally.
+        // This table has one row for each Format, in the order of the enum. bytesPerBlock is the number of bytes per
+        // texel for uncompressed formats, and per 4x4 block for the BC formats. blockDim is 1 for uncompressed formats,
+        // so callers can always divide by it.
         constexpr FormatInfo kTable[] = {
             { Format::Undefined,        0, 1, false, false, false },
 
@@ -55,7 +55,8 @@ namespace Vulkyrie {
             { Format::D16Unorm,         2, 1, true, false, false },
             { Format::D32Float,         4, 1, true, false, false },
             { Format::D24UnormS8Uint,   4, 1, true, true, false },
-            { Format::D32FloatS8Uint,   8, 1, true, true, false },  // two planes; 8 is the padded stride
+            // The depth and the stencil are in separate planes. 8 is the number of bytes including padding.
+            { Format::D32FloatS8Uint,   8, 1, true, true, false },
 
             { Format::BC1Unorm,         8, 4, false, false, true },
             { Format::BC1Srgb,          8, 4, false, false, true },
@@ -70,10 +71,10 @@ namespace Vulkyrie {
 
         static_assert(std::size(kTable) == static_cast<usize>(Format::Count), "kTable needs exactly one row per Format, in declaration order");
 
-        // Row i must carry enum value i, because every accessor indexes by the enum. The count
-        // assert above cannot see a format inserted into the MIDDLE of Format with a row appended
-        // at the end here: the sizes agree while every format past the insertion point reports
-        // its neighbour's size.
+        // Row i must belong to enum value i, because every accessor uses the enum value as an index. The assert above
+        // only checks the number of rows. It can't detect a format that was added in the middle of Format while its row
+        // was added at the end of this table. Every format after it would then silently report the values of its
+        // neighbor.
         consteval bool RowsMatchEnum() {
             for (usize i = 0; i < std::size(kTable); ++i) {
                 if (static_cast<usize>(kTable[i].Fmt) != i) return false;

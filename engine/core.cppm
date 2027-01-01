@@ -1,5 +1,5 @@
-// Apps and tests only: engine libraries don't link `Vulkyrie::Engine`.
-// Every public module under engine/core/ is listed here.
+// Only apps and tests may import this module, because engine libraries don't link `Vulkyrie::Engine`. It must list
+// every public module under engine/core/.
 export module vulkyrie.core;
 
 export import vulkyrie.core.constants;

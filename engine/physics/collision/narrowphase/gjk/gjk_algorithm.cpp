@@ -65,7 +65,7 @@ namespace Vulkyrie {
             const TransformComponent transformOneInverse = transformOne.Inverse();
 
             // Compute transformation from object B's local space to object A's local space
-            const TransformComponent transformTwoToOne = transformTwo * transformOneInverse;
+            const TransformComponent transformTwoToOne = transformOneInverse * transformTwo;
 
             // Quaternion to rotate directions from object A's local space to object B's local space
             // This is used when querying support points on shape B
@@ -146,7 +146,7 @@ namespace Vulkyrie {
                 // OR if distance improvement is negligible (convergence reached)
                 if (simplex.IsPointInSimplex(minkowskiSupportPoint) || distanceSquared - supportProjection <= distanceSquared * REL_ERROR_SQUARE) {
 
-                    // Objects are touching/penetrating - contact point has been found
+                    // The closest point was found, so the shapes touch or overlap.
                     collisionDetected = true;
                     break;
                 }
@@ -161,7 +161,7 @@ namespace Vulkyrie {
                 // A simplex is affinely dependent if its points are coplanar (for 4 points)
                 // or collinear (for 3 points), indicating numerical issues or special geometry
                 if (simplex.IsAffinelyDependent()) {
-                    // Degenerate case - treat as contact
+                    // The simplex is degenerate, so treat the shapes as touching.
                     collisionDetected = true;
 
                     break;
@@ -173,7 +173,7 @@ namespace Vulkyrie {
                 // This becomes the new search direction v
                 // Returns false if computation fails (indicates contact)
                 if (!simplex.ComputeClosestPoint(v)) {
-                    // Failed to compute closest point - objects must be touching
+                    // There is no valid closest point, so the shapes must touch.
                     collisionDetected = true;
 
                     break;
@@ -225,16 +225,16 @@ namespace Vulkyrie {
                 f32 dist = std::sqrt(distanceSquared);
                 VASSERT(dist > 0.0f, "Distance must be greater than zero for valid contact point projection.");
 
-                // Move point A inward by margin amount along direction v
+                // Move the point of shape A by its margin toward shape B.
                 closestPointObjectA = (closestPointObjectA - (shapeOne->GetMargin() / dist) * v);
 
-                // Move point B outward by margin amount along direction v
-                // Transform back to world space (or shape B's space)
+                // Move the point of shape B by its margin toward shape A, and convert it to the local space of shape B.
                 closestPointObjectB = transformTwoToOne.Inverse() * (closestPointObjectB + (shapeTwo->GetMargin() / dist) * v);
 
                 // ----- Compute Contact Information -----
 
-                // Contact normal points from B to A (normalized -v direction in world space)
+                // The contact normal points from shape A to shape B. The vector v points from B to A, so use -v and
+                // convert it to world space.
                 glm::vec3 normal = transformOne.Rotation * glm::normalize(-v);
 
                 // Penetration depth is how much the margins overlap
@@ -277,8 +277,8 @@ namespace Vulkyrie {
 
             // ----- Handle Deep Penetration -----
 
-            // If we reach here, the objects are deeply interpenetrating (even without margins)
-            // This requires EPA (Expanding Polytope Algorithm) or SAT for accurate contact resolution
+            // The shapes overlap even without their margins. GJK can't compute the contact in this case, so the caller
+            // needs SAT or EPA (Expanding Polytope Algorithm).
             VASSERT(gjkResults.size() == i, "GJK results vector size does not match batch index. Expected size: {}, actual size: {}.", i, gjkResults.size());
             gjkResults.push_back(GJKResult::Interpenetrate);
         }

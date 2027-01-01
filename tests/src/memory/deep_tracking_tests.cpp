@@ -17,7 +17,7 @@ namespace {
 
     constexpr bool kCallstacksEnabled = VE_MEMORY_CALLSTACKS != 0;
 
-    /** @brief Returns the record for a specific address, or nullopt if the deep table does not hold it. */
+    /** @brief Returns the record for an address, or nothing if the table doesn't contain it. */
     [[nodiscard]] std::optional<AllocationRecord> FindRecord(const void *address) {
         const UntrackedVector<AllocationRecord> records = MemoryTracker::LiveAllocationRecords();
         const auto it = std::ranges::find(records, address, &AllocationRecord::Address);
@@ -32,8 +32,8 @@ namespace {
 } // namespace
 
 TEST_CASE("MemoryTracker - Deep tracking is on in debug builds", "[memory][deep]") {
-    // The whole deep tier is conditional, so every test below is only meaningful when it is compiled in. This
-    // documents which side of the switch this build is on rather than asserting one.
+    // The following tests need deep tracking, which can be compiled out. This test shows whether the current build has
+    // it.
     INFO("deep tracking: " << MemoryTracker::DeepTrackingEnabled() << ", callstacks: " << kCallstacksEnabled);
 
 #if defined(VE_DEBUG)
@@ -49,7 +49,7 @@ TEST_CASE("MemoryTracker - An allocation enters and leaves the deep table", "[me
         return;
     }
 
-    // A size no other allocation in the suite is likely to share, so the record is unambiguous.
+    // No other allocation in the tests is likely to have this size, so the record can be identified by it.
     constexpr std::size_t DISTINCTIVE_SIZE = 4099;
 
     std::byte *block = nullptr;
@@ -63,7 +63,8 @@ TEST_CASE("MemoryTracker - An allocation enters and leaves the deep table", "[me
 
     REQUIRE(record.has_value());
     REQUIRE(record->Size >= DISTINCTIVE_SIZE);
-    REQUIRE(record->Tag == MemoryTag::Platform); // The record carries the scope in force at allocation time.
+    // The record contains the tag that was active when the memory was allocated.
+    REQUIRE(record->Tag == MemoryTag::Platform);
     REQUIRE(record->ThreadId != 0);
 
     delete[] block;
@@ -96,7 +97,8 @@ TEST_CASE("MemoryTracker - Outstanding allocations are detectable as a leak", "[
     REQUIRE(during.Bytes >= before.Bytes + static_cast<i64>(LEAK_SIZE));
     REQUIRE(during.BytesByTag[TAG_INDEX] >= before.BytesByTag[TAG_INDEX] + static_cast<i64>(LEAK_SIZE));
 
-    // Reclaiming it must take the table back to exactly where it started - this is what a leak gate asserts.
+    // After the memory was freed, the table must contain exactly as much as at the start. A check for leaks relies on
+    // this.
     delete[] leaked;
 
     const LeakSummary after = MemoryTracker::CollectLeakSummary();
@@ -115,8 +117,7 @@ TEST_CASE("MemoryTracker - Deep records agree with the cheap counters", "[memory
     constexpr std::size_t ALLOCATION_COUNT = 64;
     constexpr std::size_t BLOCK_SIZE = 512;
 
-    // Reserved before the baseline is taken: the vector's own buffer is an allocation too, and it must be on the
-    // same side of the measurement as everything else that is not under test.
+    // Reserve this before measuring, because the buffer of the vector is an allocation too.
     std::vector<std::byte *> blocks;
     blocks.reserve(ALLOCATION_COUNT);
 
@@ -132,7 +133,7 @@ TEST_CASE("MemoryTracker - Deep records agree with the cheap counters", "[memory
         }
     }
 
-    // The two tiers are independent code paths over the same events; they must not disagree.
+    // The counters and the table are updated by different code, but they must contain the same numbers.
     REQUIRE(MemoryTracker::LiveAllocations(TAG) == liveBefore + static_cast<i64>(ALLOCATION_COUNT));
     REQUIRE(MemoryTracker::CurrentBytes(TAG) >= bytesBefore + static_cast<i64>(ALLOCATION_COUNT * BLOCK_SIZE));
     REQUIRE(MemoryTracker::CollectLeakSummary().Count == deepBefore.Count + static_cast<i64>(ALLOCATION_COUNT));
@@ -161,8 +162,8 @@ TEST_CASE("MemoryTracker - Deep table reconciles under concurrent allocation", "
 
     std::atomic<i64> observedRecords{ 0 };
 
-    // Scoped so the thread vector and every thread's internal state are gone before the table is re-measured;
-    // otherwise the harness's own allocations show up as a one-record discrepancy.
+    // The block destroys the vector and everything that belongs to the threads before the table is checked again.
+    // Otherwise, their own allocations would be counted too.
     {
         std::vector<std::thread> threads;
         threads.reserve(THREAD_COUNT);
@@ -175,7 +176,7 @@ TEST_CASE("MemoryTracker - Deep table reconciles under concurrent allocation", "
                 local.reserve(PER_THREAD);
 
                 for (std::size_t i = 0; i < PER_THREAD; ++i) {
-                    // Varying sizes so the shards see a spread of addresses rather than one size class.
+                    // Use different sizes, so that the addresses are spread over the shards of the table.
                     local.push_back(new std::byte[64 + ((i + t) % 97)]);
                 }
 
@@ -196,7 +197,7 @@ TEST_CASE("MemoryTracker - Deep table reconciles under concurrent allocation", "
 
     const LeakSummary after = MemoryTracker::CollectLeakSummary();
 
-    // Every insert had a matching erase, from a different thread's stripe in many cases.
+    // Each entry must have been removed again. Many of them were added by another thread.
     REQUIRE(after.Count == before.Count);
     REQUIRE(after.Bytes == before.Bytes);
     REQUIRE(MemoryTracker::LiveAllocations(TAG) == liveBefore);
@@ -219,17 +220,18 @@ TEST_CASE("MemoryTracker - Top allocation sites reflect the callstack build flag
     const UntrackedVector<AllocationSite> sites = MemoryTracker::TopAllocationSites(8);
 
     if (kCallstacksEnabled) {
-        // With capture on, the allocation above must be attributable to some site.
+        // With call stacks, the allocation above must belong to a place in the code.
         REQUIRE_FALSE(sites.empty());
         REQUIRE(sites.front().LiveBytes > 0);
 
-        // Sites come back largest-first, which is the only ordering a leak hunt cares about.
+        // The places are sorted by size, with the largest one first, because that is what somebody who looks for leaks
+        // needs.
         for (std::size_t i = 1; i < sites.size(); ++i) {
             REQUIRE(sites[i - 1].LiveBytes >= sites[i].LiveBytes);
         }
     } else {
-        // Without capture there is nothing to group by, and the API says so by returning nothing rather than
-        // inventing a single "unknown" bucket that would just restate the per-tag counters.
+        // Without call stacks, allocations can't be grouped. The function must then return nothing, and not a single
+        // "unknown" group, which would only repeat the counters.
         REQUIRE(sites.empty());
     }
 

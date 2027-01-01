@@ -44,22 +44,20 @@ namespace Vulkyrie {
         , _sleepAngularVelocitySquared(_settings.DefaultSleepAngularVelocity * _settings.DefaultSleepAngularVelocity)
         , _gravityEnabled(true)
         , _enableWarmStartup(true) {
-        // All members are set up through the initializer list above. The solver and dynamics systems
-        // capture _gravityEnabled and _enableWarmStartup by reference; those flags are declared after the
-        // systems but are only ever read during Update(), so binding the references here is safe even
-        // though the referenced flags receive their initial value later in this same initializer list.
+        // _dynamicsSystem and the solver systems store references to _gravityEnabled and _enableWarmStartup, although
+        // these flags are initialized after them. This is safe, because the systems only read the flags during
+        // Update().
     }
 
     PhysicsWorld::~PhysicsWorld() {
-        // Destroy all the joints that have not been removed yet. Each DestroyJoint() call removes the joint
-        // from the store (swapping another joint into the front), so we keep destroying the joint at index 0
-        // until the store is empty rather than indexing with a running counter that would go out of bounds.
+        // Destroy all joints that are left. DestroyJoint() removes the joint from the store and moves another joint to
+        // its place, so always destroy the first one until the store is empty.
         while (_jointStore.GetTotalComponentCount() > 0) {
             DestroyJoint(GetJoint(_jointStore.GetEntityAtIndex(0)));
         }
 
-        // Destroy all the rigid bodies that have not been removed yet. We walk the array from the back
-        // because DestroyRigidBody() erases the body from _rigidBodies, which keeps the lower indices valid.
+        // Destroy all rigid bodies that are left. DestroyRigidBody() erases the body from _rigidBodies, so start at the
+        // end, which keeps the lower indices valid.
         size_t index = _rigidBodies.size();
 
         while (index != 0) {
@@ -67,7 +65,7 @@ namespace Vulkyrie {
             DestroyRigidBody(*_rigidBodies[index]);
         }
 
-        // Once everything has been destroyed, all the stores must be empty.
+        // All stores must be empty now.
         VASSERT(_jointStore.GetTotalComponentCount() == 0, "Joint Component Store must be empty.");
         VASSERT(_rigidBodies.size() == 0, "_rigidBodies size should be 0.");
         VASSERT(_bodyStore.GetTotalComponentCount() == 0, "Body Component Store must be empty.");
@@ -175,9 +173,7 @@ namespace Vulkyrie {
 
         _settings.EnableSleeping = enabled;
 
-        // When the sleeping technique is turned off, we must wake up every body that is currently
-        // sleeping. Otherwise those bodies would remain asleep forever, since nothing would ever bring
-        // them back into the simulation once the sleeping machinery is disabled.
+        // Without the sleeping technique, nothing would wake up a body that is asleep now, so wake up all of them.
         if (!_settings.EnableSleeping) {
             for (auto *rigidBody : _rigidBodies) {
                 rigidBody->SetIsSleeping(false);
@@ -191,9 +187,8 @@ namespace Vulkyrie {
 
         const Entity entity = body.GetEntity();
 
-        // Destroy every joint in which this body is involved. jointEntities is a live reference into the
-        // store, and DestroyJoint() unregisters the joint from both of its bodies, so the list shrinks on
-        // each iteration; we always destroy the joint at the front until none remain.
+        // Destroy every joint of this body. jointEntities refers to the list in the store, and DestroyJoint() removes
+        // the joint from that list. Always destroy the first joint until the list is empty.
         const std::vector<Entity> &jointEntities = _rigidBodyStore.GetJoints(entity);
 
         while (jointEntities.size() > 0) {
@@ -214,8 +209,8 @@ namespace Vulkyrie {
     }
 
     Joint &PhysicsWorld::CreateJoint(const JointData &jointInfo) {
-        // Create a new entity for the joint. The joint starts enabled only when both of its bodies are
-        // currently enabled (i.e. neither is sleeping/inactive).
+        // Create an entity for the joint. The joint is only enabled if both of its bodies are enabled, which means that
+        // they are active and awake.
         const Entity entity = _entityManager.CreateEntity();
         const bool jointEnabled =
             _rigidBodyStore.EntityEnabled(jointInfo.BodyOne->GetEntity()) && _rigidBodyStore.EntityEnabled(jointInfo.BodyTwo->GetEntity());
@@ -299,10 +294,9 @@ namespace Vulkyrie {
         const Entity bodyTwoEntity = bodyTwo->GetEntity();
         const Entity jointEntity = joint.GetEntity();
 
-        // If the collision between the two bodies of the constraint was disabled
+        // If the two bodies can't collide with each other because of this joint, allow it again.
         if (!joint.CollisionEnabled()) {
 
-            // Remove the pair of bodies from the set of body pairs that cannot collide with each other
             _collisionSystem.RemoveNonCollidablePair(bodyOneEntity, bodyTwoEntity);
         }
 
@@ -310,7 +304,7 @@ namespace Vulkyrie {
         bodyOne->SetIsSleeping(false);
         bodyTwo->SetIsSleeping(false);
 
-        // Remove the joint from the joint array of the bodies involved in the joint
+        // Remove the joint from the joint lists of both bodies.
         _rigidBodyStore.RemoveJointFromBody(bodyOneEntity, joint.GetEntity());
         _rigidBodyStore.RemoveJointFromBody(bodyTwoEntity, joint.GetEntity());
 
@@ -343,18 +337,17 @@ namespace Vulkyrie {
     void PhysicsWorld::SetActiveStatusForBody(Entity entity, bool active) {
         const bool isCurrentlyActive = !_bodyStore.EntityDisabled(entity);
 
-        // If the body is already in the desired active state, we can skip changing it and return early.
+        // Nothing to do if the body is already in this state.
         if (active == isCurrentlyActive) {
             return;
         }
 
-        // Else, activate or deactivate the body across all of its component stores so that they stay in
-        // sync (body, transform and rigid-body components).
+        // Change the state in all stores that have a component of the body.
         _bodyStore.SetActiveStatus(entity, active);
         _transformStore.SetActiveStatus(entity, active);
         _rigidBodyStore.SetActiveStatus(entity, active);
 
-        // Propagate the same active status to every collider attached to the body.
+        // Change the state of the colliders of the body as well.
         const std::vector<Entity> &colliderEntities = _bodyStore.GetColliders(entity);
 
         for (const Entity colliderEntity : colliderEntities) {
@@ -363,15 +356,14 @@ namespace Vulkyrie {
     }
 
     void PhysicsWorld::setJointStatus(Entity jointEntity, bool enabled) {
-        // If the joint is already in the desired enabled/disabled state, there is nothing to do.
+        // Nothing to do if the joint is already in this state.
         const bool isCurrentlyEnabled = !_jointStore.EntityDisabled(jointEntity);
 
         if (enabled == isCurrentlyEnabled) {
             return;
         }
 
-        // Otherwise update the enabled status of the joint in the generic joint store and in whichever
-        // type-specific joint store owns this entity.
+        // Change the state in the store for all joints and in the store for this type of joint.
         _jointStore.SetActiveStatus(jointEntity, enabled);
 
         if (_basJointStore.HasComponent(jointEntity)) {
@@ -394,9 +386,8 @@ namespace Vulkyrie {
     void PhysicsWorld::enableDisableJoints() {
         const size_t totalComponents = _jointStore.GetTotalComponentCount();
 
-        // Snapshot all the joint entities up front. setJointStatus() below can move components around in the
-        // store (activating/deactivating swaps them between the active and inactive zones), so we must not
-        // iterate the store by index while mutating it.
+        // Copy the entities of all joints first. setJointStatus() moves components to another index, so a loop over the
+        // store itself could skip some of them.
         std::vector<Entity> jointsEntities;
         jointsEntities.reserve(totalComponents);
 
@@ -404,9 +395,8 @@ namespace Vulkyrie {
             jointsEntities.push_back(_jointStore.GetEntityAtIndex(i));
         }
 
-        // For each joint, enable it if at least one of its two bodies is enabled (awake), and disable it
-        // only when both bodies are disabled (sleeping/inactive). Using EntityEnabled() keys off the same
-        // enabled/disabled state that the sleeping logic updates, matching ReactPhysics3D's behavior.
+        // A joint is enabled if at least one of its two bodies is enabled. Bodies that are asleep or inactive are
+        // disabled.
         for (size_t i = 0; i < totalComponents; i++) {
             const size_t jointEntityIndex = _jointStore.GetEntityIndex(jointsEntities[i]);
             const Entity bodyOne = _jointStore.GetBodyOneEntityAtIndex(jointEntityIndex);
@@ -424,7 +414,7 @@ namespace Vulkyrie {
         _constraintSolverSystem.Initialize(timestep);
 
         for (u16 i = 0; i < _settings.VelocitySolverIterations; i++) {
-            // Solve velocity constrains.
+            // Solve the velocity constraints.
             _constraintSolverSystem.SolveVelocityConstraints(timestep);
 
             // Solve for contacts.
@@ -599,30 +589,29 @@ namespace Vulkyrie {
     }
 
     void PhysicsWorld::updateSleepingBodies(Timestep timeStep) {
-        // For each island, we track the smallest amount of time any of its bodies has been at rest. A whole
-        // island can only go to sleep once every one of its bodies has been still long enough.
+        // An island can only fall asleep as a whole. Find the body of each island that has been at rest for the
+        // shortest time.
         for (size_t i = 0; i < _islands.GetTotalIslands(); ++i) {
             f32 minSleepTime = VE_K_DECIMAL_MAX;
 
-            // Compute the minimum resting time over all the (non-static) bodies of the island.
+            // Static bodies don't count, because they never sleep.
             for (size_t b = 0; b < _islands.TotalBodiesInIsland[i]; ++b) {
                 const Entity bodyEntity = _islands.BodyEntities[_islands.StartingBodyIndexForIsland[i] + b];
                 const size_t bodyIndex = _rigidBodyStore.GetEntityIndex(bodyEntity);
 
-                // Static bodies never sleep and do not influence the island's resting time.
                 if (_rigidBodyStore.GetBodyTypeAtIndex(bodyIndex) == BodyType::Static) continue;
 
                 const f32 linearVelocitySquared = glm::length2(_rigidBodyStore.GetLinearVelocityAtIndex(bodyIndex));
                 const f32 angularVelocitySquared = glm::length2(_rigidBodyStore.GetAngularVelocityAtIndex(bodyIndex));
                 const bool isAllowedToSleep = _rigidBodyStore.CanSleepAtIndex(bodyIndex);
 
-                // If the body is moving fast enough, or is not allowed to sleep, reset its sleep timer. This
-                // forces minSleepTime to zero and keeps the whole island awake.
+                // The body moves too fast or isn't allowed to sleep. Reset its sleep time, which also keeps the whole
+                // island awake.
                 if (linearVelocitySquared > _sleepLinearVelocitySquared || angularVelocitySquared > _sleepAngularVelocitySquared || !isAllowedToSleep) {
                     _rigidBodyStore.SetSleepTimeAtIndex(bodyIndex, f32(0.0));
                     minSleepTime = f32(0.0);
                 } else {
-                    // Otherwise the body is at rest: accumulate the elapsed time and keep the running minimum.
+                    // The body is at rest, so add the duration of this step to its sleep time.
                     const f32 newSleepTime = _rigidBodyStore.GetSleepTimeAtIndex(bodyIndex) + timeStep.GetSeconds();
                     _rigidBodyStore.SetSleepTimeAtIndex(bodyIndex, newSleepTime);
 
@@ -632,7 +621,7 @@ namespace Vulkyrie {
                 }
             }
 
-            // If every body of the island has been at rest for long enough, put the whole island to sleep.
+            // Put the whole island to sleep if all of its bodies have been at rest for long enough.
             if (minSleepTime >= _settings.TimeToSleep) {
                 for (size_t b = 0; b < _islands.TotalBodiesInIsland[i]; ++b) {
                     const Entity bodyEntity = _islands.BodyEntities[_islands.StartingBodyIndexForIsland[i] + b];
@@ -644,8 +633,8 @@ namespace Vulkyrie {
     }
 
     void PhysicsWorld::addJointToBodies(Entity bodyOne, Entity bodyTwo, Entity joint) {
-        // Register the joint in the joint list of each of the two bodies it constrains, so the island DFS
-        // can later walk the constraint graph from either body.
+        // Add the joint to the joint lists of both bodies. createIslands() uses these lists to find the bodies that are
+        // connected.
         _rigidBodyStore.AddJointToBody(bodyOne, joint);
 
         VTRACE("PhysicsWorld: {} - Adding Joint {} to Body {}.", GetWorldName(), joint.GetID(), bodyOne.GetID());
@@ -656,15 +645,15 @@ namespace Vulkyrie {
     }
 
     void PhysicsWorld::updateBodiesInverseWorldInertiaTensors() {
-        // Recompute the world-space inverse inertia tensor of every active rigid body from its current
-        // orientation. This is done once per step because the tensor depends on the body's rotation.
+        // Compute the inverse inertia tensor in world space for every active body. It depends on the orientation, so it
+        // has to be computed again in every step.
         for (size_t i = 0; i < _rigidBodyStore.GetActiveComponentCount(); i++) {
             const Entity bodyEntity = _rigidBodyStore.GetEntityAtIndex(i);
             const glm::mat3 orientation = glm::mat3_cast(_transformStore.GetTransform(bodyEntity).Rotation);
             const glm::vec3 &localInertiaTensor = _rigidBodyStore.GetInverseLocalInertiaTensorAtIndex(i);
             glm::mat3 &worldInertiaTensor = _rigidBodyStore.GetInverseWorldInertiaTensorAtIndex(i);
 
-            // I_world^-1 = R * I_local^-1 * R^T, written straight into the world tensor.
+            // I_world^-1 = R * I_local^-1 * R^T
             ComputeWorldSpaceInertiaTensorInverse(orientation, localInertiaTensor, worldInertiaTensor);
         }
     }

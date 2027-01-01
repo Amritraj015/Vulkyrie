@@ -13,85 +13,84 @@ import vulkyrie.memory.memory_tag;
 
 export namespace Vulkyrie {
 
-    /** @brief A general-purpose allocator with no capacity limit, safe to call from several threads at once.
+    /** @brief A general-purpose allocator without a capacity limit, which several threads may use at the same time.
      *
-     * The rest of the toolkit trades generality for speed: `ArenaAllocator` cannot free one allocation,
-     * `PoolAllocator` needs uniform sizes, `FreeListAllocator` is bounded and single-threaded. This one gives up
-     * that speed to place no demands at all on the caller - any size, any alignment, freed in any order, from any
-     * thread, growing as far as the process heap allows. Prefer any of the others when the use case fits one.
+     * It is slower than the other allocators of this library, but it has none of their restrictions. `ArenaAllocator`
+     * can't free single allocations, `PoolAllocator` needs objects of the same size, and `FreeListAllocator` has a
+     * fixed budget and only works on one thread. Use one of them if it fits.
      *
-     * It exists for memory whose shape and volume are decided by code outside the engine, where a fixed budget
-     * would be a guess: a graphics driver's host allocations are the case it was written for. Storage comes from
-     * the process heap; what the allocator adds is attribution, a size that can be asked of a pointer, and
-     * reallocation.
+     * This one is for memory whose sizes and amount are decided by code outside of the engine, where a fixed budget
+     * would only be a guess. It was written for the host allocations of a graphics driver. The memory comes from the
+     * process heap. The allocator adds the tag of a subsystem, the size of each allocation, and reallocation.
      *
-     * Bytes are reported through `MemoryTracker`'s per-subsystem counters rather than its reserved-pool channel,
-     * because there is no reservation to report - each allocation is taken and returned on demand.
+     * It doesn't reserve any memory in advance. Each allocation is therefore reported to the normal counters of the
+     * subsystem in `MemoryTracker`, and not as a reserved pool.
      *
-     * Thread-safe: allocation, reallocation and free may run concurrently. */
+     * Allocating, reallocating and freeing are thread-safe. */
     class HeapAllocator final {
     public:
-        /** @brief Constructs an allocator attributing everything it serves to one subsystem.
-         * @param tag Subsystem the allocations are attributed to. */
+        /** @brief Creates an allocator whose allocations all count for one subsystem.
+         * @param tag The subsystem that the allocations count for. */
         explicit HeapAllocator(MemoryTag tag);
 
         ~HeapAllocator();
 
-        // Counters cannot move with the storage they describe, and nothing owns a region to transfer.
+        // This type can't be moved, because its counters describe allocations that other code still holds.
         VE_DELETE_MOVE_AND_COPY(HeapAllocator);
 
         /** @brief Allocates uninitialized storage.
-         * @param size Bytes to allocate; zero is treated as one byte so every allocation has a distinct address.
-         * @param alignment Required alignment in bytes; must be a power of two.
-         * @returns Pointer to uninitialized storage, or nullptr when the heap cannot satisfy the request. */
+         * @param size The size in bytes. 0 counts as 1, so that every allocation has its own address.
+         * @param alignment The alignment in bytes, which must be a power of two.
+         * @returns A pointer to uninitialized storage, or nullptr if the heap has no memory left. */
         [[nodiscard]] void *Allocate(size_t size, size_t alignment = alignof(std::max_align_t));
 
-        /** @brief Resizes an allocation, preserving its contents up to the smaller of the two sizes.
-         * @param pointer A pointer previously returned by `Allocate`, or nullptr to allocate afresh.
-         * @param size New size in bytes; zero frees `pointer` and returns nullptr.
-         * @param alignment Required alignment of the result; must be a power of two.
-         * @returns Pointer to the resized storage, or nullptr on failure - in which case `pointer` is untouched
-         * and still needs freeing. */
+        /** @brief Resizes an allocation. The contents are kept, up to the smaller of the two sizes.
+         * @param pointer A pointer from `Allocate` or `Reallocate`. If it is nullptr, this makes a new allocation.
+         * @param size The new size in bytes. 0 frees `pointer` and returns nullptr.
+         * @param alignment The alignment of the result, which must be a power of two.
+         * @returns A pointer to the resized storage, or nullptr on failure. On failure, `pointer` is still valid and
+         * must still be freed. */
         [[nodiscard]] void *Reallocate(void *pointer, size_t size, size_t alignment = alignof(std::max_align_t));
 
-        /** @brief Returns an allocation to the heap.
-         * @param pointer A pointer previously returned by `Allocate` or `Reallocate`, or nullptr. */
+        /** @brief Frees an allocation.
+         * @param pointer A pointer from `Allocate` or `Reallocate`, or nullptr. */
         void Free(void *pointer);
 
-        /** @brief Returns the size an allocation was requested with.
-         * @param pointer A pointer previously returned by `Allocate` or `Reallocate`; must not be nullptr.
-         * @returns The size in bytes, which is what was asked for rather than what was reserved. */
+        /** @brief Returns the requested size of an allocation.
+         * @param pointer A pointer from `Allocate` or `Reallocate`. It must not be nullptr.
+         * @returns The size in bytes that the caller asked for, which can be less than what was reserved. */
         [[nodiscard]] static size_t SizeOf(const void *pointer);
 
-        /** @brief Carves storage for `count` objects of type `T`, correctly aligned but not constructed.
-         * @tparam T The object type; only its size and alignment are used.
-         * @param count Number of objects; defaults to one.
-         * @returns Pointer to uninitialized storage, or nullptr when the heap cannot satisfy the request. */
+        /** @brief Allocates aligned storage for `count` objects of type `T`, without constructing them.
+         * @tparam T The object type. Only its size and alignment are used.
+         * @param count The number of objects.
+         * @returns A pointer to uninitialized storage, or nullptr if the heap has no memory left. */
         template <typename T> [[nodiscard]] T *AllocateArray(size_t count = 1) {
             VASSERT(count <= SIZE_MAX / sizeof(T), "Heap allocator array allocation overflows size_t.");
 
             return static_cast<T *>(Allocate(sizeof(T) * count, alignof(T)));
         }
 
-        /** @brief Carves storage for one `T` and constructs it in place.
-         * @tparam T The object type.
-         * @tparam TArgs Constructor argument types.
-         * @param args Arguments forwarded to `T`'s constructor.
-         * @returns Pointer to the constructed object, or nullptr when the heap is exhausted.
+        /** @brief Allocates storage for one `T` and constructs it there.
          *
-         * `Free` does not run the destructor; pair a non-trivial `T` with `std::destroy_at` before freeing. */
+         * `Free` doesn't call the destructor. If `T` isn't trivially destructible, call `std::destroy_at` before
+         * `Free`.
+         * @tparam T The object type.
+         * @tparam TArgs The types of the constructor arguments.
+         * @param args The arguments for the constructor of `T`.
+         * @returns A pointer to the constructed object, or nullptr if the heap has no memory left. */
         template <typename T, typename... TArgs> [[nodiscard]] T *Emplace(TArgs &&...args) {
             T *storage = AllocateArray<T>();
 
             return storage == nullptr ? nullptr : std::construct_at(storage, std::forward<TArgs>(args)...);
         }
 
-        /** @brief Returns the payload bytes currently handed out, excluding per-allocation overhead. */
+        /** @brief Returns the payload bytes that are currently in use, without the overhead of the allocations. */
         [[nodiscard]] VE_INLINE size_t Used() const noexcept {
             return mUsed.load(std::memory_order_relaxed);
         }
 
-        /** @brief Returns the number of allocations currently outstanding. */
+        /** @brief Returns the number of allocations that haven't been freed yet. */
         [[nodiscard]] VE_INLINE size_t AllocationCount() const noexcept {
             return mAllocationCount.load(std::memory_order_relaxed);
         }
@@ -101,22 +100,22 @@ export namespace Vulkyrie {
             return mHighWaterMark.load(std::memory_order_relaxed);
         }
 
-        /** @brief Returns the subsystem allocations are attributed to. */
+        /** @brief Returns the subsystem that the allocations count for. */
         [[nodiscard]] VE_INLINE MemoryTag Tag() const noexcept {
             return mTag;
         }
 
     private:
-        /** @brief Payload bytes currently handed out. */
+        /** @brief The payload bytes that are currently in use. */
         std::atomic<size_t> mUsed;
 
-        /** @brief Allocations currently outstanding. */
+        /** @brief The number of allocations that haven't been freed yet. */
         std::atomic<size_t> mAllocationCount;
 
-        /** @brief High-water mark of `_used`. */
+        /** @brief The highest value that `_used` has ever reached. */
         std::atomic<size_t> mHighWaterMark;
 
-        /** @brief Memory tag the allocations are attributed to. */
+        /** @brief The subsystem that the allocations count for. */
         MemoryTag mTag;
     };
 

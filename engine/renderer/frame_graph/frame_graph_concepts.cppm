@@ -15,39 +15,39 @@ export namespace Vulkyrie {
     template <RendererBackend B> class FrameGraph;
     template <RendererBackend B> class FrameGraphResources;
 
-    /** @brief A pass's setup function: invocable as `setup(Builder &, TPassData &)`.
+    /** @brief The setup function of a pass, which is called as `setup(Builder &, TPassData &)`.
      *
-     * The builder is a template parameter because `FrameGraph::Builder` is a nested type and cannot be named before
-     * `FrameGraph` itself is defined; `AddPass` always substitutes its own `Builder`.
+     * The builder is a template parameter, because `FrameGraph::Builder` is a nested type and can't be named before
+     * `FrameGraph` is defined. `AddPass` always uses its own `Builder`.
      *
-     * Setup runs immediately and is never stored, so unlike the execute function it may capture freely. */
+     * The setup function runs immediately and is never stored. Unlike the execute function, it may therefore capture
+     * anything. */
     template <typename TSetup, typename TBuilder, typename TPassData>
     concept FrameGraphSetupFn = std::invocable<TSetup, TBuilder &, TPassData &>;
 
-    /** @brief A pass's execute function: invocable as `execute(const TPassData &, FrameGraphPassContext<B> &)`.
+    /** @brief The execute function of a pass, which is called as `execute(const TPassData &, FrameGraphPassContext<B>
+     * &)`.
      *
-     * This only constrains the signature. `AddPass` additionally requires the callable to convert to a plain
-     * function pointer, which is what rejects captures; that check is a `static_assert` rather than part of this
-     * concept so a capturing lambda produces a message explaining the rule instead of an overload-resolution
-     * failure that only says the concept was not satisfied. */
+     * This concept only checks the signature. `AddPass` also requires that the function converts to a plain function
+     * pointer, which rejects captures. That check is a `static_assert` outside of this concept, so that the error
+     * message can explain the rule. */
     template <typename TExecute, typename TPassData, typename B>
     concept FrameGraphExecuteFn = std::invocable<TExecute, const TPassData &, FrameGraphPassContext<B> &>;
 
-    /** @brief The plain `Acquire`: the resource type takes its own storage from the transient pool and the graph's
-     * byte-offset aliasing plan does not reach it. */
+    /** @brief A resource type whose `Acquire` takes no placement. It gets its memory from the transient pool, and the
+     * graph's aliasing plan doesn't affect it. */
     template <typename T, typename B>
     concept HasPlainAcquire = requires(T a) {
         { a.Acquire(std::declval<const typename T::Descriptor &>(), TransientRequest{}, std::declval<const FrameGraphContext<B> &>()) } -> std::same_as<void>;
     };
 
-    /** @brief The placed `Acquire`, which additionally receives the offset the graph's aliasing plan assigned, so
-     * the resource binds to storage the graph has already laid out instead of taking its own. This is what turns
-     * that plan from a report into memory actually saved, on backends that can bind two resources to one
-     * allocation (`B::kHasMemoryAliasing`).
+    /** @brief A resource type whose `Acquire` also takes a placement, which is the offset that the graph's aliasing
+     * plan chose. The resource can then use memory that it shares with others, which only works if the backend supports
+     * memory aliasing (`B::kHasMemoryAliasing`).
      *
-     * A type that takes the placement must honour it. The graph guarantees only that two resources given
-     * overlapping byte ranges have disjoint lifetimes - it does not guarantee they are never simultaneously
-     * materialized: every resource is acquired before the first pass runs. */
+     * Such a type must use the placement. The graph only guarantees that two resources in the same memory are never in
+     * use at the same time. Both can still exist at the same time, because every resource is acquired before the first
+     * pass runs. */
     template <typename T, typename B>
     concept HasPlacedAcquire = requires(T a) {
         {
@@ -55,33 +55,32 @@ export namespace Vulkyrie {
         } -> std::same_as<void>;
     };
 
-    /** @brief A type the graph can manage: a descriptor, and acquisition in either the plain or the placed form. Everything
-     * beyond this is opt-in - see `HasAppendBarrier` and `HasMemoryRequirements`.
+    /** @brief A type that the graph can manage. It needs a descriptor and one of the two forms of `Acquire`. Everything
+     * else is optional, as `HasAppendBarrier` and `HasMemoryRequirements` describe.
      *
-     * The verb is `Acquire` rather than create because that is what actually happens: these resources come from
-     * `TransientPool`, which hands out existing `B::Image`/`B::Buffer` objects and takes them all back at once in
-     * `ResetFrame`. Nothing is built or torn down per frame, and there is nothing to release.
+     * The function is called `Acquire` and not `Create`, because `TransientPool` provides existing `B::Image` and
+     * `B::Buffer` objects and takes all of them back in `ResetFrame`. The resource type never has to release anything.
      *
-     * The two `Acquire` forms are a compile-time choice resolved once per resource type when its entry is wired up,
-     * so a type that takes no interest in placement generates exactly the code it would without placement existing.
+     * Which form of `Acquire` a type has is decided at compile time, so a type without a placement has no extra cost.
      *
      * @tparam T The resource type.
-     * @tparam B The renderer backend the resource is acquired against. */
+     * @tparam B The renderer backend that the resource is acquired from. */
     template <typename T, typename B>
     concept FrameGraphResourceType = std::is_default_constructible_v<T> && std::is_move_constructible_v<T> && requires { typename T::Descriptor; } &&
                                      (HasPlainAcquire<T, B> || HasPlacedAcquire<T, B>);
 
-    /** @brief Whether the type can add its image or buffer to a pass's barriers. A type without it gets no barriers. */
+    /** @brief Whether the type can add its image or buffer to the barriers of a pass. A type without this function gets
+     * no barriers. */
     template <typename TResource, typename B>
     concept HasAppendBarrier = requires(const TResource &r, const ResourceBarrier &rb, BarrierBatch<B> &b) {
         { r.AppendBarrier(rb, b) } -> std::same_as<void>;
     };
 
-    /** @brief Whether the type can report what its resources cost, which is what the byte-packing aliasing plan
-     * needs to place two of them in the same storage.
+    /** @brief Whether the type can report how much memory its resources need. The aliasing plan needs this to put two
+     * resources into the same memory.
      *
-     * The size must come from the driver, not from arithmetic over the descriptor: a value that reads low places
-     * two resources overlapping. Optional - a type without it is simply left out of the plan. */
+     * The size must come from the driver and must not be calculated from the descriptor. If it is too small, two
+     * resources overlap. This function is optional, and a type without it isn't part of the plan. */
     template <typename T, typename B>
     concept HasMemoryRequirements = requires(T a) {
         {
@@ -89,8 +88,8 @@ export namespace Vulkyrie {
         } -> std::same_as<ResourceMemoryRequirements>;
     };
 
-    /** @brief Whether a pass can draw into the type. `Image()` must return the same object before and after `Acquire`, because the
-     * graph keeps a pointer to it from when a pass declares the attachment. */
+    /** @brief Whether a pass can draw into the type. `Image()` must return the same object before and after `Acquire`,
+     * because the graph already stores a pointer to it when a pass declares the attachment. */
     template <typename T, typename B>
     concept HasImage = requires(const T &resource) {
         { resource.Image() } -> std::same_as<const typename B::Image &>;

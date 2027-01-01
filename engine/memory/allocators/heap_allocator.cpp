@@ -29,11 +29,11 @@ namespace Vulkyrie {
     }
 
     void *HeapAllocator::Allocate(size_t size, size_t alignment) {
-        // Zero-sized requests still get their own address, so two of them never compare equal.
+        // Allocations of 0 bytes still get their own address, so no two of them are ever equal.
         const size_t payloadSize = std::max(size, size_t{ 1 });
 
-        // Attributed to the allocator's own tag rather than to whatever scope happens to be on the calling
-        // thread, which is what makes this usable from a driver's threads.
+        // Use the allocator's own tag and not the memory scope of the calling thread. A driver may call this from its
+        // own threads, which have no scope.
         void *payload = detail::AllocateBlock(payloadSize, alignment, mTag, detail::BlockOwner::HeapAllocator);
 
         if (nullptr == payload) {
@@ -43,8 +43,8 @@ namespace Vulkyrie {
         const size_t used = mUsed.fetch_add(payloadSize, std::memory_order_relaxed) + payloadSize;
         mAllocationCount.fetch_add(1, std::memory_order_relaxed);
 
-        // Plain load first: once a caller settles at its high-water mark this is a load and a not-taken branch
-        // rather than a second read-modify-write.
+        // Do a plain load first. Once the peak no longer rises, this is only a load and a branch that isn't taken,
+        // instead of a second read-modify-write.
         if (used > mHighWaterMark.load(std::memory_order_relaxed)) {
             mHighWaterMark.fetch_max(used, std::memory_order_relaxed);
         }
@@ -66,7 +66,7 @@ namespace Vulkyrie {
         void *replacement = Allocate(size, alignment);
 
         if (nullptr == replacement) {
-            // Leaves the original intact, so a failed resize costs the caller nothing but the answer.
+            // If the resize fails, the original allocation stays as it is.
             return nullptr;
         }
 

@@ -17,8 +17,8 @@ namespace {
 
     constexpr auto TAG = MemoryTag::GpuVram;
 
-    /** @brief Counts its own live instances, so a test can see that a pool block really is usable storage for a
-     * constructed object and that releasing it does not disturb the pool's bookkeeping. */
+    /** @brief Counts its living instances, so that a test can check whether objects are really constructed and
+     * destroyed in the blocks of the pool. */
     struct Tracked {
         static inline i32 LiveCount = 0;
 
@@ -52,13 +52,13 @@ TEST_CASE("PoolAllocator - Blocks are distinct, aligned and reusable", "[memory]
 
         REQUIRE(block != nullptr);
         REQUIRE(reinterpret_cast<uintptr_t>(block) % 16 == 0);
-        REQUIRE(addresses.insert(block).second); // Never hands the same block out twice.
+        REQUIRE(addresses.insert(block).second); // No block may be returned twice.
     }
 
     REQUIRE(pool.UsedBlocks() == 8);
     REQUIRE(pool.FreeBlocks() == 0);
 
-    // Freeing puts the block straight back at the head, so the next Allocate returns it.
+    // A freed block becomes the first one in the free list, so the next Allocate must return it.
     void *first = *addresses.begin();
     pool.Free(first);
 
@@ -71,10 +71,11 @@ TEST_CASE("PoolAllocator - Typed Allocate and Emplace", "[memory][allocator][poo
 
     PoolAllocator pool{ sizeof(Tracked), alignof(Tracked), 4, TAG };
 
-    // No count parameter here on purpose: a pool cannot hand back contiguous objects.
+    // This function deliberately has no parameter for a count, because a pool can't return several blocks that lie next
+    // to each other.
     Tracked *raw = pool.Allocate<Tracked>();
     REQUIRE(raw != nullptr);
-    REQUIRE(Tracked::LiveCount == 0); // Storage only - nothing constructed yet.
+    REQUIRE(Tracked::LiveCount == 0); // This only returns memory and doesn't construct an object.
     pool.Free(raw);
 
     Tracked *built = pool.Emplace<Tracked>(5);
@@ -89,8 +90,8 @@ TEST_CASE("PoolAllocator - Typed Allocate and Emplace", "[memory][allocator][poo
 }
 
 TEST_CASE("PoolAllocator - Block size is rounded up to hold the free-list link", "[memory][allocator][pool]") {
-    // A one-byte block could not hold the intrusive next-pointer, so the pool widens it rather than corrupting
-    // the free list.
+    // Each free block stores a pointer to the next one. One byte is too small for that, so the pool must use larger
+    // blocks.
     PoolAllocator pool{ 1, 1, 4, TAG };
 
     REQUIRE(pool.BlockSize() >= sizeof(void *));
@@ -125,7 +126,7 @@ TEST_CASE("PoolAllocator - Exhaustion appends a chunk instead of failing", "[mem
     REQUIRE(pool.UsedBlocks() == 10);
     REQUIRE(pool.PeakUsedBlocks() == 10);
 
-    // Blocks from earlier chunks stay valid after growth - nothing is relocated.
+    // Growing doesn't move any blocks, so the ones from earlier chunks are still valid.
     for (void *block : blocks) {
         pool.Free(block);
     }
@@ -154,7 +155,7 @@ TEST_CASE("PoolAllocator - Blocks can hold objects with non-trivial lifetimes", 
     REQUIRE(Tracked::LiveCount == 0);
     REQUIRE(pool.UsedBlocks() == 0);
 
-    // Freeing a null pointer is a no-op, matching delete.
+    // Freeing a null pointer does nothing, as with delete.
     pool.Free(nullptr);
     REQUIRE(pool.UsedBlocks() == 0);
 }
@@ -173,7 +174,8 @@ TEST_CASE("PoolAllocator - Reset reclaims every block without releasing chunks",
 
     REQUIRE(pool.UsedBlocks() == 0);
     REQUIRE(pool.FreeBlocks() == capacityBefore);
-    REQUIRE(pool.ChunkCount() == chunksBefore); // Capacity is retained, which is what makes reuse allocation-free.
+    // The pool keeps its chunks, so that using them again doesn't allocate.
+    REQUIRE(pool.ChunkCount() == chunksBefore);
 
     for (size_t i = 0; i < capacityBefore; ++i) {
         REQUIRE(pool.Allocate() != nullptr);
@@ -188,7 +190,7 @@ TEST_CASE("PoolAllocator - Reservation and usage are reported to the tracker", "
     {
         PoolAllocator pool{ 128, 16, 16, TAG };
 
-        // The whole chunk is reserved up front, and nothing is in use yet.
+        // The whole chunk is reserved immediately, and none of it is in use yet.
         REQUIRE(MemoryTracker::PoolReservedBytes(TAG) == reservedBefore + static_cast<i64>(128 * 16));
         REQUIRE(MemoryTracker::PoolUsedBytes(TAG) == usedBefore);
 
@@ -202,12 +204,11 @@ TEST_CASE("PoolAllocator - Reservation and usage are reported to the tracker", "
 
         REQUIRE(MemoryTracker::PoolUsedBytes(TAG) == usedBefore);
 
-        // The reservation is not charged against the per-allocation heap counters - that separation is the point
-        // of the reserved-pool channel.
+        // The reservation must not count as heap allocations. The tracker counts what pools reserve separately.
         REQUIRE(MemoryTracker::CurrentBytes(TAG) < heapBefore + static_cast<i64>(128 * 16));
     }
 
-    // Destruction returns the reservation.
+    // Destroying the pool must also remove its reservation.
     REQUIRE(MemoryTracker::PoolReservedBytes(TAG) == reservedBefore);
     REQUIRE(MemoryTracker::PoolUsedBytes(TAG) == usedBefore);
 }

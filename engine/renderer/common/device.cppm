@@ -19,11 +19,12 @@ import vulkyrie.rhi.capabilities;
 
 export namespace Vulkyrie {
 
-    /** @brief The GPU, and everything that lives as long as it does: deleted objects, transient resources, shaders and pipelines.
+    /** @brief The GPU and everything that exists as long as it does, such as deleted objects, transient resources,
+     * shaders and pipelines.
      * @tparam B The graphics API to use. */
     template <RendererBackend B> class Device {
     public:
-        /** @brief Stores the settings and reserves memory. Nothing reaches the GPU before the context's `Initialize`.
+        /** @brief Stores the settings and reserves memory. The GPU isn't used before the context's `Initialize`.
          * @param info The settings. The window must outlive the device. */
         explicit Device(const DeviceCreationInfo &info)
             : mShaderLibrary()
@@ -54,62 +55,62 @@ export namespace Vulkyrie {
             return *pContext;
         };
 
-        /** @brief Returns the backend's context, for queries only. */
+        /** @brief Returns the backend's context for read-only access. */
         [[nodiscard]] VE_INLINE const typename B::Context &Context() const noexcept {
             return *pContext;
         };
 
-        /** @brief Returns the queue that draws and presents. */
+        /** @brief Returns the queue for drawing and presenting. */
         [[nodiscard]] VE_INLINE typename B::Queue &GraphicsQueue() noexcept {
             return pContext->GraphicsQueue();
         }
 
-        /** @brief Returns the queue for copies. It may use the same GPU queue as the others. */
+        /** @brief Returns the queue for copies. It may be the same GPU queue as the others. */
         [[nodiscard]] VE_INLINE typename B::Queue &TransferQueue() noexcept {
             return pContext->TransferQueue();
         }
 
-        /** @brief Returns the queue for compute work. It may use the same GPU queue as the others. */
+        /** @brief Returns the queue for compute work. It may be the same GPU queue as the others. */
         [[nodiscard]] VE_INLINE typename B::Queue &ComputeQueue() noexcept {
             return pContext->ComputeQueue();
         }
 
-        /** @brief Returns the shaders created so far. */
+        /** @brief Returns the cache of shader modules. */
         [[nodiscard]] VE_INLINE ShaderModuleCache<B> &Shaders() noexcept {
             return *pShaders;
         }
 
-        /** @brief Returns the pipelines created so far. */
+        /** @brief Returns the cache of pipelines. */
         [[nodiscard]] VE_INLINE PipelineCache<B> &Pipelines() noexcept {
             return *pPipelines;
         }
 
-        /** @brief Returns the pool that lends out images and buffers for one frame at a time. */
+        /** @brief Returns the pool that provides images and buffers for a single frame. */
         [[nodiscard]] VE_INLINE TransientPool<B> &Transients() noexcept {
             return *pTransients;
         }
 
 #if VE_PROFILING
-        /** @brief Returns what measures how long each pass takes. */
+        /** @brief Returns the timer that measures how long each pass takes. */
         [[nodiscard]] VE_INLINE PassTimer<B> &GetPassTimer() noexcept {
             return mPassTimer;
         }
 #endif
 
-        /** @brief Returns the registry that turns a descriptor into an id.
+        /** @brief Returns the registry that assigns an id to each descriptor.
          *
-         * Register at setup, then declare transients by id: the id is what the frame graph, the aliasing plan and
-         * the transient pool all key on, and every one of those is an array index. */
+         * Register the descriptors during setup, and declare transient resources with the ids. The frame graph, the
+         * aliasing plan and the transient pool then find everything with a simple array index. */
         [[nodiscard]] VE_INLINE TransientRegistry<B> &GetTransientRegistry() noexcept {
             return *pRegistry;
         }
 
-        /** @brief Returns the registry, for looking up what is already registered. */
+        /** @brief Returns the registry for read-only access. */
         [[nodiscard]] VE_INLINE const TransientRegistry<B> &GetTransientRegistry() const noexcept {
             return *pRegistry;
         }
 
-        /** @brief Returns the queue that frees deleted objects once the GPU has finished with them. */
+        /** @brief Returns the queue that destroys deleted objects once the GPU has finished with them. */
         [[nodiscard]] VE_INLINE DeletionQueue<B> &GetDeletionQueue() noexcept {
             return *pDeletionQueue;
         }
@@ -119,48 +120,50 @@ export namespace Vulkyrie {
             return pContext->QueryCapabilities();
         }
 
-        /** @brief Blocks until the GPU has finished all its work. Only call it from the thread that created the queues. */
+        /** @brief Blocks until the GPU has finished all its work. Only the thread that created the queues may call it.
+         */
         VE_INLINE void WaitIdle() const {
             pContext->WaitIdle();
         }
 
-        /** @brief Returns whether rendering must stop, for good. */
+        /** @brief Returns whether the device was lost. If so, rendering must stop for good. */
         [[nodiscard]] VE_INLINE bool DeviceLost() const noexcept {
             return pContext->DeviceLost();
         }
 
-        /** @brief Returns whether the context is initialised. */
+        /** @brief Returns whether the context is initialized. */
         [[nodiscard]] VE_INLINE bool ContextCreated() const noexcept {
             return pContext->ContextCreated();
         }
 
     private:
-        // Destroyed from the bottom up: the caches and the pool hand their objects to the deletion queue, which frees them through the
-        // context.
-        /** @brief The compiled shaders. Above `pShaders`, whose modules point at its entry point names. */
+        // These members are destroyed from the bottom up. The caches and the pool pass their objects to the deletion
+        // queue, which destroys them through the context.
+        /** @brief The compiled shaders. They must be declared before `pShaders`, because its modules point to the names
+         * of their entry points. */
         ShaderLibrary mShaderLibrary;
 
         /** @brief The backend's context. */
         Scope<typename B::Context> pContext;
 
 #if VE_PROFILING
-        /** @brief What `GetPassTimer` returns. */
+        /** @brief Returned by `GetPassTimer`. */
         PassTimer<B> mPassTimer{ *pContext };
 #endif
 
-        /** @brief What `GetDeletionQueue` returns. */
+        /** @brief Returned by `GetDeletionQueue`. */
         Scope<DeletionQueue<B>> pDeletionQueue;
 
-        /** @brief What `GetTransientRegistry` returns. */
+        /** @brief Returned by `GetTransientRegistry`. */
         Scope<TransientRegistry<B>> pRegistry;
 
-        /** @brief What `Transients` returns. */
+        /** @brief Returned by `Transients`. */
         Scope<TransientPool<B>> pTransients;
 
-        /** @brief What `Shaders` returns. */
+        /** @brief Returned by `Shaders`. */
         Scope<ShaderModuleCache<B>> pShaders;
 
-        /** @brief What `Pipelines` returns. */
+        /** @brief Returned by `Pipelines`. */
         Scope<PipelineCache<B>> pPipelines;
     };
 

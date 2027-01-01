@@ -37,12 +37,13 @@ namespace Vulkyrie {
 
         [[nodiscard]] static std::expected<VulkanCommandList, StatusCode> Create(VulkanContext *context, VkCommandPool pool, enum QueueType queueType);
 
-        /** @brief Opens the list for recording and sets its counts to 0. If it was used before, its pool must have been reset since. */
+        /** @brief Opens the list for recording and resets its statistics to 0. If the list was used before, its pool
+         * must have been reset since then. */
         void Begin();
         void End();
 
-        /** @brief Sends the draws until `EndRendering` to these images. Each must be in the layout of its kind of attachment, and have one
-         * mip and one layer.
+        /** @brief Starts drawing into the given images, until `EndRendering`. Each image must be in the layout for its
+         * kind of attachment, and have one mip and one layer.
          * @param info The images. */
         void BeginRendering(const RenderingInfo<VulkanImage> &info);
 
@@ -57,55 +58,59 @@ namespace Vulkyrie {
             return mQueueType;
         }
 
-        /** @brief Sets where the next draws land in the image. Flips Y: it points down in Vulkan, and up in the rest of the engine.
+        /** @brief Sets the area that the following draws are mapped to. This flips the Y axis, because it points down
+         * in Vulkan and up in the rest of the engine.
          * @param rect The area to draw in. Its height must be positive. */
         void SetViewport(const ViewportRect &rect);
 
-        /** @brief Sets the only pixels that the next draws may change.
-         * @param rect The area, whose left and top edges must not be negative. */
+        /** @brief Limits the following draws to the pixels inside a rectangle.
+         * @param rect The rectangle. Its left and top edges must not be negative. */
         void SetScissor(const ScissorRect &rect);
 
-        /** @brief Makes the next draws, or the next compute work, use a pipeline.
+        /** @brief Sets the pipeline for the following draws or for the following compute work.
          * @param pipeline The pipeline. For drawing, its formats must match the images of `BeginRendering`. */
         void BindPipeline(const VulkanPipeline &pipeline);
 
-        /** @brief Draws with the bound pipeline. Only between `BeginRendering` and `EndRendering`.
-         * @param vertexCount How many vertices to draw, per instance.
-         * @param instanceCount How many instances to draw.
-         * @param firstVertex The number of the first vertex.
-         * @param firstInstance The number of the first instance. */
+        /** @brief Draws with the current pipeline. This is only allowed between `BeginRendering` and `EndRendering`.
+         * @param vertexCount The number of vertices per instance.
+         * @param instanceCount The number of instances.
+         * @param firstVertex The index of the first vertex.
+         * @param firstInstance The index of the first instance. */
         void Draw(u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance);
 
 #if VE_PROFILING
-        /** @brief Stores the time at which the GPU has finished every command before this one. Does nothing if the pool has no times.
-         * @param pool Where to store it. Must have been reset since this entry was last written.
-         * @param index Which entry to write. */
+        /** @brief Writes a timestamp once the GPU has finished every earlier command. It does nothing if the pool has
+         * no timestamps.
+         * @param pool The pool to write to. The entry must have been reset since it was last written.
+         * @param index The entry to write. */
         void WriteTimestamp(const VulkanTimestampPool &pool, u32 index);
 #endif
 
-        /** @brief Groups the commands until `EndLabel` under a name, for tools such as RenderDoc. Does nothing if no tool that reads labels was
-         * attached when the renderer started, or if both `DeviceCreationInfo::EnableDebugNames` and validation are off.
+        /** @brief Groups the commands until `EndLabel` under a name, for tools such as RenderDoc. It does nothing if no
+         * such tool was attached when the renderer started, or if `DeviceCreationInfo::EnableDebugNames` and validation
+         * are both off.
          * @param name The name to show. */
         void BeginLabel(StaticString name);
 
         /** @brief Ends the last label that began in this list. */
         void EndLabel();
 
-        /** @brief Emits one pass's barriers as `vkCmdPipelineBarrier2`. However many calls that takes, they count as one batch. Without barriers,
-         * it does nothing.
-         * @param imageBarriers One per image, for the whole image. If `Before.Layout` is `Undefined`, its old contents are lost.
-         * @param bufferBarriers One per buffer, for the whole buffer. */
+        /** @brief Records all barriers of a pass with `vkCmdPipelineBarrier2`. Even if this needs several calls, they
+         * count as one batch. Without any barriers, it does nothing.
+         * @param imageBarriers One barrier per image, for the whole image. If `Before.Layout` is `Undefined`, the old
+         * contents are discarded.
+         * @param bufferBarriers One barrier per buffer, for the whole buffer. */
         void EmitBarriers(ImageBarriers imageBarriers, BufferBarriers bufferBarriers);
 
         /** @brief Returns how much was recorded since the last `Begin`. */
-        [[nodiscard]] VE_INLINE CommandCounts Counts() const noexcept {
-            return mCounts;
+        [[nodiscard]] VE_INLINE CommandStatistics Statistics() const noexcept {
+            return mStatistics;
         }
 
     private:
         explicit VulkanCommandList(VulkanContext *context, VkCommandBuffer commandBuffer, enum QueueType queueType);
 
-        CommandCounts mCounts{};
+        CommandStatistics mStatistics{};
         VulkanContext *pContext{ nullptr };
         VkCommandBuffer mVkCommandBufferHandle{ VK_NULL_HANDLE };
         enum QueueType mQueueType { QueueType::Count };

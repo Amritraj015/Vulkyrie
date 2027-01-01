@@ -67,10 +67,8 @@ namespace Vulkyrie {
 
         const std::vector<u64> &overlappingPairs = _colliderComponentStore.GetOverlappingPairs(colliderEntity);
 
-        // Remove all overlapping pairs that involve this collider.
-        // This is necessary to ensure that any pairs involving this collider
-        // are removed from the overlapping pair list and will not generate
-        // collision callbacks after the collider is removed from the broad phase system.
+        // Remove all overlapping pairs of this collider. Each call removes the pair from this list, so the loop ends
+        // when the list is empty.
         while (overlappingPairs.size() > 0) {
             removeOverlappingPair(overlappingPairs[0], false);
         }
@@ -78,8 +76,7 @@ namespace Vulkyrie {
         // Remove the broad-phase ID to collider entity mapping for this collider.
         _broadPhaseIDToColliderEntityMap.erase(broadPhaseID);
 
-        // Remove the collider from the broad-phase system,
-        // which will also remove it from the AABB tree and the set of moved colliders.
+        // This also removes it from the AABB tree and the list of moved colliders.
         _broadPhaseSystem.RemoveCollider(colliderEntity);
     }
 
@@ -89,10 +86,8 @@ namespace Vulkyrie {
         std::vector<u64> toBeRemoved;
         const std::vector<Entity> &colliderEntities = _bodyComponentStore.GetColliders(bodyOneEntity);
 
-        // Iterate through the colliders of the first body and check their
-        // overlapping pairs to find any pairs that involve the second body.
-        // If any such pairs are found, they should be removed from the overlapping pairs list,
-        // else they will continue to generate collision callbacks even though the bodies are now non-collidable.
+        // Find the overlapping pairs of the two bodies. They must be removed, because the two bodies would otherwise
+        // still collide.
         for (const Entity colliderEntity : colliderEntities) {
             const std::vector<u64> &overlappingPairs = _colliderComponentStore.GetOverlappingPairs(colliderEntity);
 
@@ -110,7 +105,7 @@ namespace Vulkyrie {
             }
         }
 
-        // Remove the overlapping pairs that needs to be removed.
+        // Remove the pairs in a second loop, because this changes the lists that the first loop reads.
         for (const u64 pairID : toBeRemoved) {
             removeOverlappingPair(pairID, true);
         }
@@ -135,15 +130,14 @@ namespace Vulkyrie {
     }
 
     void CollisionSystem::ComputeCollisions() {
-        // Compute broad-phase collision detection to generate potential collision pairs.
+        // Broad phase: find the pairs whose bounding boxes overlap.
         computeBroadPhase();
 
-        // Compute middle-phase collision detection to filter broad-phase pairs
-        // and generate contact points/manifolds for narrow-phase testing.
+        // Middle phase: select the algorithm for each pair. A concave shape is split into the triangles that overlap
+        // the other shape.
         computeMiddlePhase(_narrowPhaseInput, true, false);
 
-        // Compute narrow-phase collision detection to generate final contact points and manifolds,
-        // and to update the overlapping pair state for the current step.
+        // Narrow phase: test whether the shapes collide, and compute the potential contact points.
         computeNarrowPhase();
     }
 
@@ -162,7 +156,7 @@ namespace Vulkyrie {
         // // Compute the lost contacts (contact pairs that were colliding in previous frame but not in this one)
         // computeLostContactPairs();
 
-        // The next step swaps these buffers in as its current ones and requires them to be empty.
+        // The next step uses these buffers as its current ones. They must be empty then.
         _previousContactPoints->clear();
         _previousContactManifolds->clear();
         _previousContactPairs->clear();
@@ -177,21 +171,20 @@ namespace Vulkyrie {
         // TODO: Compute the map from contact pairs ids to contact pair for the next frame
         // computeMapPreviousContactPairs();
 
-        // Also frees the triangle shapes created for the concave shapes.
+        // This also deletes the triangle shapes that the middle phase created for concave shapes.
         _narrowPhaseInput.Dispose();
     }
 
     void CollisionSystem::TestOverlap(Entity bodyOneEntity, Entity bodyTwoEntity) {
         NarrowPhaseInput narrowPhaseInput;
 
-        // Compute broad-phase collision detection to generate potential collision pairs.
+        // Find the pairs whose bounding boxes overlap.
         computeBroadPhase();
 
         std::vector<u64> concavePairs;
         std::vector<u64> convexPairs;
 
-        // Filter the overlapping pairs to only get the ones that involve the specified bodies,
-        // and separate them into convex and concave pairs for more efficient processing in the middle phase.
+        // Only keep the pairs of these two bodies.
         filterOverlappingPairs(bodyOneEntity, bodyTwoEntity, convexPairs, concavePairs);
 
         if (convexPairs.size() > 0 || concavePairs.size() > 0) {
@@ -212,12 +205,10 @@ namespace Vulkyrie {
         std::vector<u64> convexPairs;
         std::vector<u64> concavePairs;
 
-        // Filter the overlapping pairs to get only the ones with the selected body involved.
+        // Only keep the pairs of this body.
         filterOverlappingPairs(bodyEntity, convexPairs, concavePairs);
 
-        // If there are any overlapping pairs involving the specified body,
-        // we need to perform middle-phase and narrow-phase collision detection to determine if
-        // they are actually overlapping, and to report the overlapping pairs through the callback.
+        // Test whether the shapes of these pairs really overlap, and report the result to the callback.
         if (convexPairs.size() > 0 || concavePairs.size() > 0) {
 
             // Compute the middle-phase collision detection
@@ -299,32 +290,28 @@ namespace Vulkyrie {
     void CollisionSystem::computeBroadPhase() {
         VASSERT(_broadphaseOverlappingPairs.size() == 0, "Broad-phase overlapping pair list should be empty at the start of broad-phase computation.");
 
-        // Query the broad-phase system to compute the pairs of colliders that
-        // are potentially overlapping based on their AABBs in the dynamic AABB tree.
+        // Find all pairs of fat AABBs that overlap and of which at least one collider has moved.
         _broadPhaseSystem.ComputeOverlappingPairs(_broadphaseOverlappingPairs);
 
-        // Create new overlapping pairs for any broad-phase pairs that are not already
-        // in the overlapping pair list, and update existing overlapping pairs with
-        // the new broad-phase pair information.
+        // Add the pairs that are new.
         updateOverlappingPairs(_broadphaseOverlappingPairs);
 
-        // Remove non-overlapping pairs from the overlapping pair list.
+        // Remove the pairs that don't overlap anymore.
         removeNonOverlappingPairs();
 
-        // Clear the broad-phase overlapping pairs list to prepare
-        // for the next broad-phase computation in the next step.
+        // The next call expects an empty list.
         _broadphaseOverlappingPairs.clear();
     }
 
     void CollisionSystem::computeMiddlePhase(NarrowPhaseInput &batches, bool reportContacts, bool isWorldQuery) {
-        // Clear last frame collision data for all active pairs,
-        // which will be used to determine if a pair is still colliding in the current frame during narrow-phase collision detection.
+        // Delete the results of the previous step for triangles that aren't tested anymore.
         _overlappingPairs.ClearObsoleteLastFrameCollisionData();
 
-        // Store the count of active collider components.
+        // The enabled colliders come first in the store, so a collider is enabled if its index is less than this
+        // number.
         const size_t activeColliderComponents = _colliderComponentStore.GetActiveComponentCount();
 
-        // Process the convex pairs to generate narrow-phase input batches for narrow-phase collision detection.
+        // Add each convex pair to the batch of its narrow phase algorithm.
         for (auto &pair : _overlappingPairs.GetConvexPairs()) {
             VASSERT(_colliderComponentStore.GetBroadPhaseID(pair.ColliderOneEntity) != AABB_TREE_NULL_NODE,
                     "Collider one in a convex pair does not have a valid broad-phase ID when trying to compute middle-phase collision.");
@@ -333,48 +320,38 @@ namespace Vulkyrie {
             VASSERT(_colliderComponentStore.GetBroadPhaseID(pair.ColliderOneEntity) != _colliderComponentStore.GetBroadPhaseID(pair.ColliderTwoEntity),
                     "Collider one and collider two in a convex pair have the same broad-phase ID when trying to compute middle-phase collision.");
 
-            // Mark the pair as not colliding for the current frame.
-            // This will be updated during narrow-phase collision detection if the pair is found to be colliding.
+            // The narrow phase sets this to true if the shapes collide.
             pair.AreCollidingThisFrame = false;
 
-            // Store the collider entities for both colliders in the overlapping pair.
             const Entity colliderOneEntity = pair.ColliderOneEntity;
             const Entity colliderTwoEntity = pair.ColliderTwoEntity;
 
-            // Store the collider indices for both colliders for faster access to their components in the collider component store.
+            // Look up the indices once, instead of once for each property.
             const size_t colliderOneIndex = _colliderComponentStore.GetEntityIndex(colliderOneEntity);
             const size_t colliderTwoIndex = _colliderComponentStore.GetEntityIndex(colliderTwoEntity);
 
-            // Check if either collider is a trigger, since triggers can generate contact events even though they don't produce collision response.
             const bool isColliderOneTrigger = _colliderComponentStore.IsTriggerAtIndex(colliderOneIndex);
             const bool isColliderTwoTrigger = _colliderComponentStore.IsTriggerAtIndex(colliderTwoIndex);
 
-            // Check if either collider is a query collider.
             const bool isWorldQueryColliderOne = _colliderComponentStore.IsQueryColliderAtIndex(colliderOneIndex);
             const bool isWorldQueryColliderTwo = _colliderComponentStore.IsQueryColliderAtIndex(colliderTwoIndex);
 
-            // Check if either collider is a simulation collider.
             const bool isColliderOneSimulationCollider = _colliderComponentStore.IsSimulationColliderAtIndex(colliderOneIndex);
             const bool isColliderTwoSimulationCollider = _colliderComponentStore.IsSimulationColliderAtIndex(colliderTwoIndex);
 
-            // Store if either collider is a simulation collider or a trigger.
             const bool isColliderOneSimulationColliderOrTrigger = isColliderOneSimulationCollider || isColliderOneTrigger;
             const bool isColliderTwoSimulationColliderOrTrigger = isColliderTwoSimulationCollider || isColliderTwoTrigger;
 
-            // For world queries, we want to consider pairs where both colliders are query colliders.
-            // For regular collision detection, we want to consider pairs where both colliders are either simulation colliders or triggers,
-            // since triggers can generate contact events even though they don't produce collision response.
+            // A world query tests two query colliders. The simulation tests two colliders if each of them is a
+            // simulation collider or a trigger.
             if ((isWorldQuery && isWorldQueryColliderOne && isWorldQueryColliderTwo) ||
                 (!isWorldQuery && isColliderOneSimulationColliderOrTrigger && isColliderTwoSimulationColliderOrTrigger)) {
 
-                // Store the active status of both colliders to avoid redundant checks in the narrow-phase processing.
                 const bool isBodyOneActive = colliderOneIndex < activeColliderComponents;
                 const bool isBodyTwoActive = colliderTwoIndex < activeColliderComponents;
 
-                // For world queries, we want to test all pairs of query colliders regardless of their active state,
-                // since the user is explicitly asking for overlap information.
-                // For regular collision detection, we only want to test pairs where at least one collider is active,
-                // since inactive colliders should not generate collision callbacks or response.
+                // The simulation skips a pair if both bodies are asleep or static. A world query tests it, because the
+                // user asked for it explicitly.
                 if (isWorldQuery || (!isWorldQuery && (isBodyOneActive || isBodyTwoActive))) {
                     CollisionShape &colliderOneShape = _colliderComponentStore.GetCollisionShapeAtIndex(colliderOneIndex);
                     CollisionShape &colliderTwoShape = _colliderComponentStore.GetCollisionShapeAtIndex(colliderTwoIndex);
@@ -395,7 +372,7 @@ namespace Vulkyrie {
             }
         }
 
-        // Process the concave pairs to generate narrow-phase input batches for narrow-phase collision detection.
+        // Add a test for each triangle of a concave shape that overlaps the other shape of its pair.
         for (auto &pair : _overlappingPairs.GetConcavePairs()) {
             VASSERT(_colliderComponentStore.GetBroadPhaseID(pair.ColliderOneEntity) != AABB_TREE_NULL_NODE,
                     "Collider one in a concave pair does not have a valid broad-phase ID when trying to compute middle-phase collision.");
@@ -404,48 +381,38 @@ namespace Vulkyrie {
             VASSERT(_colliderComponentStore.GetBroadPhaseID(pair.ColliderOneEntity) != _colliderComponentStore.GetBroadPhaseID(pair.ColliderTwoEntity),
                     "Collider one and collider two in a concave pair have the same broad-phase ID when trying to compute middle-phase collision.");
 
-            // Mark the pair as not colliding for the current frame.
-            // This will be updated during narrow-phase collision detection if the pair is found to be colliding.
+            // The narrow phase sets this to true if the shapes collide.
             pair.AreCollidingThisFrame = false;
 
-            // Store the collider entities for both colliders in the overlapping pair.
             const Entity colliderOneEntity = pair.ColliderOneEntity;
             const Entity colliderTwoEntity = pair.ColliderTwoEntity;
 
-            // Store the collider indices for both colliders for faster access to their components in the collider component store.
+            // Look up the indices once, instead of once for each property.
             const size_t colliderOneIndex = _colliderComponentStore.GetEntityIndex(colliderOneEntity);
             const size_t colliderTwoIndex = _colliderComponentStore.GetEntityIndex(colliderTwoEntity);
 
-            // Check if either collider is a trigger, since triggers can generate contact events even though they don't produce collision response.
             const bool isColliderOneTrigger = _colliderComponentStore.IsTriggerAtIndex(colliderOneIndex);
             const bool isColliderTwoTrigger = _colliderComponentStore.IsTriggerAtIndex(colliderTwoIndex);
 
-            // Check if either collider is a query collider.
             const bool isWorldQueryColliderOne = _colliderComponentStore.IsQueryColliderAtIndex(colliderOneIndex);
             const bool isWorldQueryColliderTwo = _colliderComponentStore.IsQueryColliderAtIndex(colliderTwoIndex);
 
-            // Check if either collider is a simulation collider.
             const bool isColliderOneSimulationCollider = _colliderComponentStore.IsSimulationColliderAtIndex(colliderOneIndex);
             const bool isColliderTwoSimulationCollider = _colliderComponentStore.IsSimulationColliderAtIndex(colliderTwoIndex);
 
-            // Store if either collider is a simulation collider or a trigger.
             const bool isColliderOneSimulationColliderOrTrigger = isColliderOneSimulationCollider || isColliderOneTrigger;
             const bool isColliderTwoSimulationColliderOrTrigger = isColliderTwoSimulationCollider || isColliderTwoTrigger;
 
-            // For world queries, we want to consider pairs where both colliders are query colliders.
-            // For regular collision detection, we want to consider pairs where both colliders are either simulation colliders or triggers,
-            // since triggers can generate contact events even though they don't produce collision response.
+            // A world query tests two query colliders. The simulation tests two colliders if each of them is a
+            // simulation collider or a trigger.
             if ((isWorldQuery && isWorldQueryColliderOne && isWorldQueryColliderTwo) ||
                 (!isWorldQuery && isColliderOneSimulationColliderOrTrigger && isColliderTwoSimulationColliderOrTrigger)) {
 
-                // Store the active status of both colliders to avoid redundant checks in the narrow-phase processing.
                 const bool isBodyOneActive = colliderOneIndex < activeColliderComponents;
                 const bool isBodyTwoActive = colliderTwoIndex < activeColliderComponents;
 
-                // For world queries, we want to test all pairs of query colliders regardless of their active state,
-                // since the user is explicitly asking for overlap information.
-                // For regular collision detection, we only want to test pairs where at least one collider is active,
-                // since inactive colliders should not generate collision callbacks or response.
+                // The simulation skips a pair if both bodies are asleep or static. A world query tests it, because the
+                // user asked for it explicitly.
                 if (isWorldQuery || (!isWorldQuery && (isBodyOneActive || isBodyTwoActive))) {
                     computeConvexVsConcaveMiddlePhase(pair, batches, reportContacts);
                 }
@@ -457,12 +424,10 @@ namespace Vulkyrie {
                                                               std::vector<u64> &concavePairs,
                                                               NarrowPhaseInput &batches,
                                                               bool reportContacts) {
-        // Clear obsolete last-frame collision data for all active pairs before processing the current frame's pairs.
-        // This ensures that any per-sub-shape collision cache entries that are not refreshed during the middle-phase
-        // processing of the current frame will be pruned, which helps to keep the memory usage of the collision cache in check over time.
+        // Delete the results of the previous step for triangles that aren't tested anymore.
         _overlappingPairs.ClearObsoleteLastFrameCollisionData();
 
-        // Process the convex pairs to generate narrow-phase input batches for narrow-phase collision detection.
+        // Add each convex pair to the batch of its narrow phase algorithm.
         for (const auto &pairID : convexPairs) {
             ConvexOverlappingPair &pair = _overlappingPairs.GetConvexPair(pairID);
             const Entity colliderOneEntity = pair.ColliderOneEntity;
@@ -482,7 +447,6 @@ namespace Vulkyrie {
             const TransformComponent &localToWorldTransformOne = _colliderComponentStore.GetLocalToWorldTransformAtIndex(colliderOneIndex);
             const TransformComponent &localToWorldTransformTwo = _colliderComponentStore.GetLocalToWorldTransformAtIndex(colliderTwoIndex);
 
-            // Add the convex pair to the narrow-phase input batches for narrow-phase collision detection.
             batches.AddNarrowPhaseTest(pairID,
                                        colliderOneEntity,
                                        colliderTwoEntity,
@@ -495,7 +459,7 @@ namespace Vulkyrie {
                                        pair.LastFrameCollisionInfo);
         }
 
-        // Process the concave pairs to generate narrow-phase input batches for narrow-phase collision detection.
+        // Add a test for each triangle of a concave shape that overlaps the other shape of its pair.
         for (const auto &pairID : concavePairs) {
             ConcaveOverlappingPair &pair = _overlappingPairs.GetConcavePair(pairID);
 
@@ -506,32 +470,30 @@ namespace Vulkyrie {
             VASSERT(_colliderComponentStore.GetBroadPhaseID(pair.ColliderOneEntity) != _colliderComponentStore.GetBroadPhaseID(pair.ColliderTwoEntity),
                     "Collider one and collider two in a concave pair have the same broad-phase ID when trying to compute middle-phase collision snapshot.");
 
-            // Add the concave pair to the narrow-phase input batches for narrow-phase collision detection.
             computeConvexVsConcaveMiddlePhase(pair, batches, reportContacts);
         }
     }
 
     void CollisionSystem::computeNarrowPhase() {
-        // Swap the previous and current contact buffers to prepare for the new narrow-phase collision detection results.
+        // The contacts of the last step become the previous ones.
         swapPreviousAndCurrentContacts();
 
-        // Reserve space in the potential contact manifolds and points vectors based on the counts from the previous frame. This is an optimization to avoid
-        // unnecessary reallocations during narrow-phase collision detection, as the number of potential contact manifolds and points generated during
-        // narrow-phase is often similar from frame to frame, especially in stable scenes.
+        // The number of potential contacts usually changes little between two steps, so reserve as much memory as the
+        // last step used.
         _potentialContactManifolds.reserve(_previousPotentialContactManifoldsCount);
         _potentialContactPoints.reserve(_previousPotentialContactPointsCount);
 
-        // Perform narrow-phase collision detection on all overlapping pairs that require a collision check this frame.
+        // Test all pairs of the middle phase.
         testNarrowPhaseCollision(_narrowPhaseInput, true);
 
-        // Process all potential contacts after narrow-phase collision detection.
+        // Create the contact pairs and the potential manifolds.
         processAllPotentialContacts(_narrowPhaseInput, true, _potentialContactPoints, _potentialContactManifolds, *_currentContactPairs);
 
-        // After processing all potential contacts, we can perform manifold reduction to limit the number of contact manifolds per pair to a reasonable
-        // maximum, which helps to improve the performance of the constraint solver while still maintaining good collision response quality.
+        // Limit the number of manifolds of each pair and the number of contact points of each manifold, so that the
+        // solver has less work.
         reducePotentialContactManifolds(*_currentContactPairs, _potentialContactManifolds, _potentialContactPoints);
 
-        // Add the contact pairs generated during narrow-phase collision detection to the corresponding rigid bodies.
+        // Store the indices of the contact pairs in both of their bodies.
         addContactPairsToBodies();
 
         VASSERT(_currentContactManifolds->size() == 0, "Current contact manifolds should be empty at the end of narrow-phase collision detection.");
@@ -539,18 +501,17 @@ namespace Vulkyrie {
     }
 
     bool CollisionSystem::computeNarrowPhaseOverlapSnapshot(NarrowPhaseInput &batches, OverlapCallback *callback) {
-        // Perform narrow-phase collision detection to determine if the colliders
-        // in the batches are overlapping, without generating contact points or manifolds.
+        // Only test whether the shapes overlap.
         bool isColliding = testNarrowPhaseCollision(batches, false);
 
         if (isColliding && nullptr != callback) {
             std::vector<ContactPair> contactPairs;
             std::vector<ContactPair> lostContactPairs;
 
-            // Compute the overlapping colliders
+            // Create a contact pair for each pair that overlaps.
             computeOverlapSnapshotContactPairs(batches, contactPairs);
 
-            // Report overlapping colliders
+            // Report these pairs.
             OverlapCallback::Data callbackData(contactPairs, lostContactPairs, false);
             (*callback).OnOverlap(callbackData);
         }
@@ -569,16 +530,15 @@ namespace Vulkyrie {
             std::vector<ContactManifold> contactManifolds;
             std::vector<ContactPoint> contactPoints;
 
-            // Process all the potential contacts after narrow-phase collision.
+            // Create the contact pairs and the potential manifolds.
             processAllPotentialContacts(batches, true, potentialContactPoints, potentialContactManifolds, contactPairs);
 
-            // Reduce the number of contact points in the manifolds.
+            // Limit the number of manifolds and of contact points.
             reducePotentialContactManifolds(contactPairs, potentialContactManifolds, potentialContactPoints);
 
-            // Create the actual contact manifolds and contact points.
+            // Create the final contact manifolds and contact points.
             createSnapshotContacts(contactPairs, contactManifolds, contactPoints, potentialContactManifolds, potentialContactPoints);
 
-            // Report the contacts to the client through the callback concept.
             // reportContacts(callback, contactPairs, contactManifolds, contactPoints, lostContactPairs);
             reportContacts(callback, contactPairs, contactPoints, lostContactPairs);
         }
@@ -589,7 +549,6 @@ namespace Vulkyrie {
     void CollisionSystem::computeOverlapSnapshotContactPairs(NarrowPhaseInput &batches, std::vector<ContactPair> &contactPair) {
         std::unordered_set<u64> overlappingContactPairIDs;
 
-        // Get the narrow phase data batches to test for collision.
         NarrowPhaseDataBatch &sphereVsSphereBatch = batches.GetSphereVsSphereBatch();
         NarrowPhaseDataBatch &sphereVsCapsuleBatch = batches.GetSphereVsCapsuleBatch();
         NarrowPhaseDataBatch &sphereVsConvexPolyhedronBatch = batches.GetSphereVsConvexPolyhedronBatch();
@@ -597,8 +556,7 @@ namespace Vulkyrie {
         NarrowPhaseDataBatch &capsuleVsConvexPolyhedronBatch = batches.GetCapsuleVsConvexPolyhedronBatch();
         NarrowPhaseDataBatch &convexPolyhedronVsConvexPolyhedronBatch = batches.GetConvexPolyhedronVsConvexPolyhedronBatch();
 
-        // Process each narrow-phase data batch to compute contact pairs for the current overlap snapshot.
-        // This will involve testing each pair of colliders in the batch for overlap,
+        // Create a contact pair for each pair that overlaps, batch by batch.
         computeOverlapSnapshotContactPairs(sphereVsSphereBatch, contactPair, overlappingContactPairIDs);
         computeOverlapSnapshotContactPairs(sphereVsCapsuleBatch, contactPair, overlappingContactPairIDs);
         computeOverlapSnapshotContactPairs(sphereVsConvexPolyhedronBatch, contactPair, overlappingContactPairIDs);
@@ -610,8 +568,7 @@ namespace Vulkyrie {
     void CollisionSystem::computeOverlapSnapshotContactPairs(NarrowPhaseDataBatch &batch,
                                                              std::vector<ContactPair> &contactPairs,
                                                              std::unordered_set<u64> overlappingContactPairIDs) const {
-        // For each narrow-phase data entry in the batch, check if the colliders are overlapping and if so,
-        // create a ContactPair for this overlapping pair if it hasn't already been created for this pair ID.
+        // A concave shape has one entry for each of its triangles, but the pair is only reported once.
         for (size_t i = 0; i < batch.Data.size(); i++) {
             const NarrowPhaseData &data = batch.Data[i];
 
@@ -643,72 +600,57 @@ namespace Vulkyrie {
             VASSERT(pair.First != AABB_TREE_NULL_NODE && pair.Second != AABB_TREE_NULL_NODE,
                     "Broad-phase overlapping pair contains an invalid broad-phase ID when trying to update overlapping pairs.");
 
-            // Make sure to only process pairs of different broad-phase IDs.
+            // A collider always overlaps itself.
             if (pair.First != pair.Second) {
-                // Find the collider entities corresponding to the broad-phase IDs of both
-                // colliders in the pair using the broad-phase ID to collider entity map.
+                // Find the colliders that belong to the two broad phase IDs.
                 const auto itBroadPhaseIDColliderEntityPairOne = _broadPhaseIDToColliderEntityMap.find(pair.First);
                 const auto itBroadPhaseIDColliderEntityPairTwo = _broadPhaseIDToColliderEntityMap.find(pair.Second);
 
                 VASSERT(itBroadPhaseIDColliderEntityPairOne != _broadPhaseIDToColliderEntityMap.end(), "Could not find Collider Entity One");
                 VASSERT(itBroadPhaseIDColliderEntityPairTwo != _broadPhaseIDToColliderEntityMap.end(), "Could not find Collider Entity Two");
 
-                // Get the collider indices for both colliders in the pair.
                 const size_t colliderOneIndex = _colliderComponentStore.GetEntityIndex(itBroadPhaseIDColliderEntityPairOne->second);
                 const size_t colliderTwoIndex = _colliderComponentStore.GetEntityIndex(itBroadPhaseIDColliderEntityPairTwo->second);
 
-                // Get the body entities for both colliders in the pair.
                 const Entity bodyOneEntity = _colliderComponentStore.GetBodyEntityAtIndex(colliderOneIndex);
                 const Entity bodyTwoEntity = _colliderComponentStore.GetBodyEntityAtIndex(colliderTwoIndex);
 
-                // Only consider this pair of colliders for narrow-phase collision detection if they belong to different bodies,
-                // since colliders on the same body should not collide with each other.
+                // Colliders of the same body don't collide with each other.
                 if (bodyOneEntity != bodyTwoEntity) {
 
-                    // Create a pair of body entities for this pair of colliders, which will be used to check if this pair of colliders is in the list of
-                    // non-collidable pairs (i.e. pairs of colliders that should be ignored for collision detection because they belong to the same rigid body
-                    // or to a pair of rigid bodies that are set to ignore collision with each other).
+                    // Skip the pair if the user has excluded the two bodies from colliding with each other.
                     const Pair<Entity, Entity> bodyPair = OverlappingPairs::ComputeBodiesIndexPair(bodyOneEntity, bodyTwoEntity);
 
                     if (!_nonCollidablePairs.contains(bodyPair)) {
-                        // Create a unique pair ID for this pair of colliders by combining their broad-phase IDs in a consistent order.
+                        // The larger ID comes first, so that the ID of the pair doesn't depend on the order of the
+                        // colliders.
                         const u64 pairID = PairNumbers(std::max(pair.First, pair.Second), std::min(pair.First, pair.Second));
 
-                        // Check if this broad-phase overlapping pair is already in the overlapping pair list.
                         OverlappingPair *overlappingPair = _overlappingPairs.GetOverlappingPair(pairID);
 
-                        // If the broad-phase system reports this pair as overlapping but it's not already in the overlapping pair list,
-                        // we need to create a new overlapping pair for it.
+                        // Add the pair if it is new.
                         if (nullptr == overlappingPair) {
-                            // Get the collides-with mask bits for both colliders in the pair,
-                            // which will be used to check if their collision filters allow them to collide.
                             const u16 shapeOneCollidesWithMaskBits = _colliderComponentStore.GetCollidesWithMaskBitsAtIndex(colliderOneIndex);
                             const u16 shapeTwoCollidesWithMaskBits = _colliderComponentStore.GetCollidesWithMaskBitsAtIndex(colliderTwoIndex);
 
-                            // Get the collision category bits for both colliders in the pair,
-                            // which will be used to check if their collision filters allow them to collide.
                             const u16 shapeOneCollisionCategoryBits = _colliderComponentStore.GetCollisionCategoryBitsAtIndex(colliderOneIndex);
                             const u16 shapeTwoCollisionCategoryBits = _colliderComponentStore.GetCollisionCategoryBitsAtIndex(colliderTwoIndex);
 
-                            // Check if the collision filters of the two colliders in the pair allow them
-                            // to collide based on their collision category bits and collides-with mask bits.
+                            // Each collider must accept the collision category of the other one.
                             if ((shapeOneCollidesWithMaskBits & shapeTwoCollisionCategoryBits) != 0 &&
                                 (shapeTwoCollidesWithMaskBits & shapeOneCollisionCategoryBits) != 0) {
 
-                                // Check if either collider in the pair has a convex shape.
                                 const bool isShapeOneConvex = _colliderComponentStore.GetCollisionShapeAtIndex(colliderOneIndex).IsConvex();
                                 const bool isShapeTwoConvex = _colliderComponentStore.GetCollisionShapeAtIndex(colliderTwoIndex).IsConvex();
 
-                                // If at least one of the colliders in the pair has a convex shape,
-                                // we need to add this pair to the overlapping pair list for narrow-phase collision detection.
+                                // There is no algorithm for two concave shapes, so at least one shape must be convex.
                                 if (isShapeOneConvex || isShapeTwoConvex) {
                                     _overlappingPairs.AddPair(colliderOneIndex, colliderTwoIndex, isShapeOneConvex && isShapeTwoConvex);
                                 }
                             }
                         } else {
-                            // If the broad-phase system reports this pair as overlapping and it's already in the overlapping pair list, we can simply mark it
-                            // as not requiring a collision check for this frame, since it will be processed during narrow-phase collision detection based on
-                            // the existing overlapping pair information in the overlapping pair list.
+                            // The pair exists already. The broad phase has just found out that it still overlaps, so
+                            // removeNonOverlappingPairs() doesn't have to test it.
                             overlappingPair->RequiresCollisionCheck = false;
                         }
                     }
@@ -718,7 +660,8 @@ namespace Vulkyrie {
     }
 
     void CollisionSystem::removeNonOverlappingPairs() {
-        // Iterate through the active convex overlapping pairs and remove any pairs that no longer overlap according to the broad-phase system.
+        // Remove the convex pairs that don't overlap anymore. Only the marked ones have to be tested, because the
+        // colliders of the others haven't moved.
         for (size_t i = 0; i < _overlappingPairs.GetConvexPairs().size(); ++i) {
             ConvexOverlappingPair &pair = _overlappingPairs.GetConvexPairs()[i];
 
@@ -727,12 +670,12 @@ namespace Vulkyrie {
                     pair.RequiresCollisionCheck = false;
                 } else {
                     removeConvexOverlappingPairWithIndex(i);
-                    --i; // Decrement index to account for the removed pair and the shifted elements in the vector.
+                    --i; // Another pair has taken this index, so visit it again.
                 }
             }
         }
 
-        // Iterate through the active concave overlapping pairs and remove any pairs that no longer overlap according to the broad-phase system.
+        // Do the same for the concave pairs.
         for (size_t i = 0; i < _overlappingPairs.GetConcavePairs().size(); ++i) {
             ConcaveOverlappingPair &pair = _overlappingPairs.GetConcavePairs()[i];
 
@@ -741,7 +684,7 @@ namespace Vulkyrie {
                     pair.RequiresCollisionCheck = false;
                 } else {
                     removeConcaveOverlappingPairWithIndex(i);
-                    --i; // Decrement index to account for the removed pair and the shifted elements in the vector.
+                    --i; // Another pair has taken this index, so visit it again.
                 }
             }
         }
@@ -754,67 +697,50 @@ namespace Vulkyrie {
     void CollisionSystem::removeOverlappingPair(u64 pairID, bool notifyLostContact) {
         OverlappingPair *pair = _overlappingPairs.GetOverlappingPair(pairID);
 
-        // If the pair was colliding in the last frame and we are supposed to notify
-        // about lost contact, add this pair to the list of lost contact pairs.
+        // If the two shapes collided in the last step, report that they don't collide anymore.
         if (pair->WereCollidingLastFrame && notifyLostContact) {
             addLostContactPair(*pair);
         }
 
-        // Remove the pair from the overlapping pair list, which will also
-        // handle any necessary cleanup and state updates for this pair.
         _overlappingPairs.RemovePair(pairID);
     }
 
     void CollisionSystem::removeConvexOverlappingPairWithIndex(u64 pairIndex) {
-        // Get the convex overlapping pair at the specified index.
         OverlappingPair &pair = _overlappingPairs.GetConvexPairs()[pairIndex];
 
-        // If the pair was colliding in the last frame, add it to the list of lost contact pairs before
-        // removing it from the active convex pairs list. This ensures that we can report lost contacts
-        // for pairs that are being removed due to no longer overlapping, but were still colliding in the previous frame.
+        // If the two shapes collided in the last step, report that they don't collide anymore.
         if (pair.WereCollidingLastFrame) {
             addLostContactPair(pair);
         }
 
-        // Remove the convex pair from the active convex pairs list,
-        // which will also handle any necessary cleanup and state updates for this pair.
         _overlappingPairs.RemoveConvexPairWithIndex(pairIndex, true);
     }
 
     void CollisionSystem::removeConcaveOverlappingPairWithIndex(u64 pairIndex) {
-        // Get the concave overlapping pair at the specified index.
         OverlappingPair &pair = _overlappingPairs.GetConcavePairs()[pairIndex];
 
-        // If the pair was colliding in the last frame, add it to the list of lost contact pairs before
-        // removing it from the active concave pairs list. This ensures that we can report lost contacts
-        // for pairs that are being removed due to no longer overlapping, but were still colliding in the previous frame.
+        // If the two shapes collided in the last step, report that they don't collide anymore.
         if (pair.WereCollidingLastFrame) {
             addLostContactPair(pair);
         }
 
-        // Remove the concave pair from the active concave pairs list,
-        // which will also handle any necessary cleanup and state updates for this pair.
         _overlappingPairs.RemoveConcavePairWithIndex(pairIndex, true);
     }
 
     void CollisionSystem::addLostContactPair(OverlappingPair &pair) {
-        // Get the indices of the colliders in the collider component store for both colliders in the pair.
         const size_t colliderOneIndex = _colliderComponentStore.GetEntityIndex(pair.ColliderOneEntity);
         const size_t colliderTwoIndex = _colliderComponentStore.GetEntityIndex(pair.ColliderTwoEntity);
 
-        // Get the entities of the rigid bodies associated with both colliders in the pair.
         const Entity bodyOneEntity = _colliderComponentStore.GetBodyEntityAtIndex(colliderOneIndex);
         const Entity bodyTwoEntity = _colliderComponentStore.GetBodyEntityAtIndex(colliderTwoIndex);
 
-        // Determine if either collider in the pair is a trigger, which will affect how we report lost contacts for this pair.
+        // A pair with a trigger is reported as an overlap instead of a collision.
         const bool isColliderOneTrigger = _colliderComponentStore.IsTriggerAtIndex(colliderOneIndex);
         const bool isColliderTwoTrigger = _colliderComponentStore.IsTriggerAtIndex(colliderTwoIndex);
         const bool isTrigger = isColliderOneTrigger || isColliderTwoTrigger;
 
-        // Compute the new contact pair index.
         const size_t contactPairIndex = _lostContactPairs.size();
 
-        // Create a new ContactPair entry for this lost contact pair and add it to the list of lost contact pairs.
         _lostContactPairs.emplace_back(
             pair.PairID, bodyOneEntity, bodyTwoEntity, pair.ColliderOneEntity, pair.ColliderTwoEntity, contactPairIndex, true, isTrigger);
     }
@@ -822,7 +748,6 @@ namespace Vulkyrie {
     bool CollisionSystem::testNarrowPhaseCollision(NarrowPhaseInput &batches, bool clipWithPreviousAxisIfStillColliding) {
         bool isColliding = false;
 
-        // Get references to the narrow-phase algorithms from the collision dispatcher for each pair of shape types.
         SphereVsSphereAlgorithm &sphereVsSphereAlgorithm = _collisionDispatch.GetSphereVsSphereAlgorithm();
         SphereVsCapsuleAlgorithm &sphereVsCapsuleAlgorithm = _collisionDispatch.GetSphereVsCapsuleAlgorithm();
         SphereVsConvexPolyhedronAlgorithm &sphereVsConvexPolyhedronAlgorithm = _collisionDispatch.GetSphereVsConvexPolyhedronAlgorithm();
@@ -831,7 +756,6 @@ namespace Vulkyrie {
         ConvexPolyhedronVsConvexPolyhedronAlgorithm &convexPolyhedronVsConvexPolyhedronAlgorithm =
             _collisionDispatch.GetConvexPolyhedronVsConvexPolyhedronAlgorithm();
 
-        // Get the narrow phase data batches to test for collision.
         NarrowPhaseDataBatch &sphereVsSphereBatch = batches.GetSphereVsSphereBatch();
         NarrowPhaseDataBatch &sphereVsCapsuleBatch = batches.GetSphereVsCapsuleBatch();
         NarrowPhaseDataBatch &sphereVsConvexPolyhedronBatch = batches.GetSphereVsConvexPolyhedronBatch();
@@ -839,8 +763,7 @@ namespace Vulkyrie {
         NarrowPhaseDataBatch &capsuleVsConvexPolyhedronBatch = batches.GetCapsuleVsConvexPolyhedronBatch();
         NarrowPhaseDataBatch &convexPolyhedronVsConvexPolyhedronBatch = batches.GetConvexPolyhedronVsConvexPolyhedronBatch();
 
-        // For each narrow-phase data batch, if there are any pairs to test in the batch,
-        // perform the collision check using the corresponding narrow-phase algorithm.
+        // Run each algorithm on its batch, if there is something to test.
         size_t batchSize = sphereVsSphereBatch.Data.size();
         if (batchSize > 0) {
             isColliding |= sphereVsSphereAlgorithm.PerformCollisionCheck(sphereVsSphereBatch, 0, batchSize);
@@ -891,8 +814,8 @@ namespace Vulkyrie {
         ConvexShape *convexShape = nullptr;
         ConcaveShape *concaveShape = nullptr;
 
-        // Determine which collider in the pair has the convex shape and which one has the concave shape,
-        // and compute the transform from the convex shape's local space to the concave shape's local space.
+        // Find out which shape is the convex one, and compute the transform from its local space to the local space of
+        // the concave shape.
         if (overlappingPair.IsFirstShapeConvex) {
             convexShape = static_cast<ConvexShape *>(&_colliderComponentStore.GetCollisionShapeAtIndex(colliderOneIndex));
             concaveShape = static_cast<ConcaveShape *>(&_colliderComponentStore.GetCollisionShapeAtIndex(colliderTwoIndex));
@@ -919,7 +842,8 @@ namespace Vulkyrie {
         triangleVerticesNormals.reserve(64);
         shapeIDs.reserve(64);
 
-        // Compute the triangles of the concave shape that overlap with the convex shape's AABB in the concave shape's local space.
+        // Find the triangles of the concave shape that overlap the AABB of the convex shape. Both are in the local
+        // space of the concave shape.
         concaveShape->ComputeOverlappingTriangles(aabb, triangleVertices, triangleVerticesNormals, shapeIDs);
 
         VASSERT(triangleVertices.size() == triangleVerticesNormals.size(),
@@ -950,12 +874,9 @@ namespace Vulkyrie {
             shapeTwo = convexShape;
         }
 
-        // For each triangle of the concave shape that overlaps with the convex shape's AABB,
-        // create a triangle collision shape and add a narrow-phase test for this triangle
-        // against the convex shape in the narrow-phase input batches.
+        // Add one narrow phase test for each of these triangles.
         for (size_t i = 0; i < shapeIDs.size(); ++i) {
-            // Create a triangle collision shape (the allocated memory for the TriangleShape
-            // will be released in the destructor of the NarrowPhaseDataBatch.
+            // The destructor of NarrowPhaseDataBatch deletes the triangle shape.
             auto *triangleShape = new TriangleShape(&(triangleVertices[i * 3]), &(triangleVerticesNormals[i * 3]), shapeIDs[i], _triangleHalfEdgeMesh);
 
             if (overlappingPair.IsFirstShapeConvex) {
@@ -964,11 +885,9 @@ namespace Vulkyrie {
                 shapeOne = triangleShape;
             }
 
-            // Add a collision info for the two collision shapes into the overlapping pair (if not present yet).
+            // Get the result of the last step for this triangle, or create an empty one.
             LastFrameCollisionData *lastFrameInfo = overlappingPair.AddLastFrameCollisionDataIfNecessary(shapeOne->GetID(), shapeTwo->GetID());
 
-            // Create a narrow-phase test for this triangle against the convex shape in the narrow-phase input batches,
-            // which will be processed later during narrow-phase collision detection.
             batches.AddNarrowPhaseTest(overlappingPair.PairID,
                                        colliderOneEntity,
                                        colliderTwoEntity,
@@ -1015,8 +934,8 @@ namespace Vulkyrie {
         for (size_t d = 0; d < batch.Data.size(); ++d) {
             NarrowPhaseData &data = batch.Data[d];
 
-            // Update the last-frame collision state for every entry in the batch unconditionally,
-            // so that pairs which stop colliding are correctly marked as non-colliding next frame.
+            // Store the result for the next step. This includes the pairs that don't collide, so that the next step
+            // knows that they didn't.
             if (updateLastFrameData) {
                 data.LastFrameCollisionData.WasColliding = data.IsColliding;
                 data.LastFrameCollisionData.IsValid = true;
@@ -1029,8 +948,7 @@ namespace Vulkyrie {
                 VASSERT(nullptr != overlappingPair,
                         "Overlapping pair should exist for a colliding narrow-phase data entry when trying to process potential contacts.");
 
-                // Mark the overlapping pair as colliding in the current frame so that the event system
-                // can distinguish new, persisting, and lost contacts after all batches are processed.
+                // computeLostContactPairs() compares this with the result of the last step.
                 overlappingPair->AreCollidingThisFrame = true;
 
                 const Entity colliderOneEntity = data.ColliderOneEntity;
@@ -1051,8 +969,8 @@ namespace Vulkyrie {
                 const bool isShapeOneConvex = _colliderComponentStore.GetCollisionShapeAtIndex(colliderOneIndex).IsConvex();
                 const bool isShapeTwoConvex = _colliderComponentStore.GetCollisionShapeAtIndex(colliderTwoIndex).IsConvex();
 
-                // Convex vs convex: each narrow-phase entry maps 1-to-1 to exactly one ContactPair
-                // and one ContactManifoldData, so we can create them unconditionally here.
+                // Two convex shapes have exactly one entry in the batch. Its contact points all belong to one manifold,
+                // so create one contact pair with one manifold.
                 if (isShapeOneConvex && isShapeTwoConvex) {
                     const u32 newContactPairIndex = static_cast<u32>(contactPairs.size());
 
@@ -1067,24 +985,22 @@ namespace Vulkyrie {
 
                     ContactPair &contactPair = contactPairs[newContactPairIndex];
 
-                    // Triggers don't generate contact points, so only build the manifold when there are points to store.
+                    // A trigger has no contact points, so it doesn't need a manifold.
                     if (data.ContactPointCount > 0) {
                         const u32 contactManifoldIndex = static_cast<u32>(potentialContactManifolds.size());
                         potentialContactManifolds.emplace_back(pairID);
                         ContactManifoldData &contactManifoldData = potentialContactManifolds[contactManifoldIndex];
 
-                        // firstContactPointIndex is the offset into the shared potentialContactPoints array
-                        // where this manifold's points begin, allowing the indices stored in the manifold to
-                        // correctly reference their entries even after further points are appended.
+                        // The contact points of all pairs are in one array. This is the index of the first point of
+                        // this manifold.
                         const u32 firstContactPointIndex = static_cast<u32>(potentialContactPoints.size());
 
                         for (u32 i = 0; i < data.ContactPointCount; ++i) {
                             if (contactManifoldData.TotalPotentialContactPoints < MAX_CONTACT_POINTS_IN_POTENTIAL_MANIFOLD) {
-                                // Add the contact point to the manifold.
                                 contactManifoldData.PotentialContactPointsIndices[contactManifoldData.TotalPotentialContactPoints] = firstContactPointIndex + i;
                                 contactManifoldData.TotalPotentialContactPoints++;
 
-                                // Add the contact point to the array of potential contact points
+                                // Store the contact point in the array of all pairs.
                                 const ContactPointData &contactPoint = data.ContactPoints[i];
 
                                 potentialContactPoints.push_back(contactPoint);
@@ -1100,15 +1016,13 @@ namespace Vulkyrie {
                         contactPair.PotentialContactManifoldsCount = 1;
                     }
                 } else {
-                    // Convex vs concave: the concave shape is decomposed into many triangles by the middle phase,
-                    // each generating a separate narrow-phase entry that all share the same overlapping pair ID.
-                    // We therefore reuse a single ContactPair across all triangle sub-entries for this pair,
-                    // inserting one only on the first encounter and looking it up on subsequent ones.
+                    // A concave shape has one entry in the batch for each triangle that was tested. All of them belong
+                    // to the same overlapping pair, so they share one contact pair.
                     auto it = mapPairIdToContactPairIndex.find(pairID);
                     ContactPair *contactPair = nullptr;
 
                     if (it == mapPairIdToContactPairIndex.end()) {
-                        // First triangle for this pair — create a new ContactPair and register it in the map.
+                        // This is the first triangle of the pair that collides, so create the contact pair.
                         const u32 newContactPairIndex = static_cast<u32>(contactPairs.size());
                         contactPairs.emplace_back(pairID,
                                                   bodyOneEntity,
@@ -1122,7 +1036,7 @@ namespace Vulkyrie {
                         contactPair = &contactPairs[newContactPairIndex];
                         mapPairIdToContactPairIndex[pairID] = newContactPairIndex;
                     } else {
-                        // Subsequent triangle for the same pair — reuse the existing ContactPair.
+                        // Another triangle of the pair has already created the contact pair.
                         VASSERT(it->first == pairID,
                                 "Pair ID in the map should match the narrow-phase data pair ID when trying to process potential contacts.");
 
@@ -1143,9 +1057,10 @@ namespace Vulkyrie {
 
                             bool similarManifoldFound = false;
 
-                            // Try to merge this contact point into an existing manifold whose first point has
-                            // a similar normal direction (dot product >= cosAngleSimilarContactManifold).
-                            // This groups geometrically coherent contacts together, which improves solver stability.
+                            // Add the contact point to a manifold that has a similar normal, if there is one. The
+                            // normals of two points are similar if their dot product is at least
+                            // cosAngleSimilarContactManifold. The solver is more stable if such points are in the same
+                            // manifold.
                             for (u8 m = 0; m < contactPair->PotentialContactManifoldsCount; ++m) {
 
                                 const u32 contactManifoldIndex = contactPair->PotentialContactManifoldIndices[m];
@@ -1157,12 +1072,10 @@ namespace Vulkyrie {
                                         "pairs.");
 
                                 if (contactManifoldData.TotalPotentialContactPoints < MAX_CONTACT_POINTS_IN_POTENTIAL_MANIFOLD) {
-                                    // Get the first contact point of the current manifold.
+                                    // Compare the normal with the one of the manifold's first contact point.
                                     const u32 manifoldContactPointIndex = contactManifoldData.PotentialContactPointsIndices[0];
                                     const ContactPointData &manifoldContactPoint = potentialContactPoints[manifoldContactPointIndex];
 
-                                    // If we have found a corresponding manifold for the new contact point
-                                    // (a manifold with a similar contact normal direction)
                                     const f32 dotProduct = glm::dot(manifoldContactPoint.WorldSpaceContactNormal, contactPoint.WorldSpaceContactNormal);
 
                                     if (dotProduct >= cosAngleSimilarContactManifold) {
@@ -1177,10 +1090,10 @@ namespace Vulkyrie {
                                 }
                             }
 
-                            // No existing manifold had a compatible normal — open a new one for this contact point.
+                            // If no manifold has a similar normal, create a new one for this contact point. If the pair
+                            // already has the maximum number of manifolds, the contact point is ignored.
                             if (!similarManifoldFound && contactPair->PotentialContactManifoldsCount < MAX_POTENTIAL_CONTACT_MANIFOLDS) {
 
-                                // Create a new potential contact manifold for the overlapping pair
                                 u32 contactManifoldIndex = static_cast<u32>(potentialContactManifolds.size());
                                 potentialContactManifolds.push_back(pairID);
                                 ContactManifoldData &contactManifoldData = potentialContactManifolds[contactManifoldIndex];
@@ -1194,7 +1107,6 @@ namespace Vulkyrie {
                                         "entry for convex vs concave "
                                         "pairs.");
 
-                                // Add the contact manifold to the overlapping pair contact
                                 VASSERT(potentialContactManifolds[contactManifoldIndex].TotalPotentialContactPoints > 0,
                                         "New contact manifold should have at least one potential contact point when trying to add a new potential contact "
                                         "manifold for a colliding narrow-phase data "
@@ -1218,8 +1130,7 @@ namespace Vulkyrie {
                     }
                 }
 
-                // Release the contact points stored in the batch entry now that they have been
-                // moved into the shared potentialContactPoints array, freeing per-frame memory.
+                // The contact points were copied to the shared array, so the batch doesn't need them anymore.
                 batch.ResetContactPoints(d);
             }
         }
@@ -1268,29 +1179,23 @@ namespace Vulkyrie {
     void CollisionSystem::reducePotentialContactManifolds(std::vector<ContactPair> &contactPairs,
                                                           std::vector<ContactManifoldData> &potentialContactManifolds,
                                                           const std::vector<ContactPointData> &potentialContactPoints) const {
-        // For each contact pair, if the number of potential contact manifolds exceeds the maximum allowed, we can perform a reduction step to remove some
-        // of the manifolds based on their depth, which can help to improve the performance of the constraint solver while still maintaining good collision
-        // response quality. The depth of a contact manifold can be computed as the largest penetration depth among its contact points, which gives us an
-        // indication of how significant the collision is for that manifold. By removing the manifolds with the smallest depth, we can focus the constraint
-        // solver on the most significant collisions while still maintaining good overall collision response quality.
+        // If a pair has too many manifolds, remove the ones with the smallest depth. The depth of a manifold is the
+        // largest penetration depth of its contact points, so the manifolds that matter most for the collision are
+        // kept.
         for (ContactPair &pair : contactPairs) {
             while (pair.PotentialContactManifoldsCount > MAX_CONTACT_MANIFOLDS) {
                 f32 minDepth = std::numeric_limits<f32>::max();
                 u32 minDepthManifoldIndex = std::numeric_limits<u32>::max();
 
-                // Iterate through the potential contact manifolds for this pair to find the one
-                // with the smallest depth, which will be the candidate for removal in this reduction step.
+                // Find the manifold with the smallest depth.
                 for (u32 j = 0; j < pair.PotentialContactManifoldsCount; ++j) {
                     ContactManifoldData &manifoldData = potentialContactManifolds[pair.PotentialContactManifoldIndices[j]];
 
                     VASSERT(manifoldData.TotalPotentialContactPoints > 0,
                             "Contact manifold data should have at least one potential contact point when trying to reduce potential contact manifolds.");
 
-                    // Compute the depth of this contact manifold as the largest penetration depth among its contact points.
                     const f32 depth = computePotentialManifoldLargestContactDepth(manifoldData, potentialContactPoints);
 
-                    // If this manifold has a smaller depth than the current minimum, update
-                    // the minimum depth and the index of the manifold with the minimum depth.
                     if (depth < minDepth) {
                         minDepth = depth;
                         minDepthManifoldIndex = j;
@@ -1300,15 +1205,11 @@ namespace Vulkyrie {
                 VASSERT(minDepthManifoldIndex != std::numeric_limits<u32>::max(),
                         "Minimum depth manifold index should be valid when trying to reduce potential contact manifolds.");
 
-                // Remove the potential contact manifold with the smallest depth from this contact pair.
                 pair.RemovePotentialManifoldAtIndex(minDepthManifoldIndex);
             }
         }
 
-        // After reducing the number of potential contact manifolds for each contact pair,
-        // we can also perform an additional step to remove any duplicated contact points
-        // in the remaining manifolds, which can further improve the performance
-        // of the constraint solver without sacrificing collision response quality.
+        // Reduce the number of contact points in the remaining manifolds.
         for (ContactPair &pair : contactPairs) {
             for (u32 i = 0; i < pair.PotentialContactManifoldsCount; ++i) {
                 ContactManifoldData &manifoldData = potentialContactManifolds[pair.PotentialContactManifoldIndices[i]];
@@ -1316,9 +1217,7 @@ namespace Vulkyrie {
                 VASSERT(manifoldData.TotalPotentialContactPoints > 0,
                         "Contact manifold data should have at least one potential contact point when trying to reduce potential contact manifolds.");
 
-                // If the number of potential contact points in this manifold exceeds the maximum allowed,
-                // we can perform a reduction step to remove duplicated contact points based on their positions,
-                // which can help to further improve the performance of the constraint solver while still maintaining good collision response quality.
+                // Keep the contact points that cover the largest area.
                 if (manifoldData.TotalPotentialContactPoints > MAX_CONTACT_POINTS_IN_MANIFOLD) {
                     TransformComponent shapeOneLocalToWorldTransform = _colliderComponentStore.GetLocalToWorldTransform(pair.ColliderOneEntity);
 
@@ -1329,7 +1228,7 @@ namespace Vulkyrie {
                         "Contact manifold data should have less than or equal to the maximum contact points in manifold after trying to reduce potential "
                         "contact manifolds.");
 
-                // Remove the duplicated contact points in the manifold (if any)
+                // Remove contact points that are almost at the same position.
                 removeDuplicatedContactPointsInManifold(manifoldData, potentialContactPoints);
             }
         }
@@ -1340,28 +1239,23 @@ namespace Vulkyrie {
         for (u32 i = 0; i < static_cast<u32>(_currentContactPairs->size()); ++i) {
             const ContactPair &pair = (*_currentContactPairs)[i];
 
-            // Add the contact pair index to the contact pair list of both bodies involved in this contact pair.
-            // This allows us to quickly access all contact pairs associated with a body during constraint solving.
+            // The solver uses these lists to find all contact pairs of a body.
             _rigidBodyComponentStore.AddContactPair(pair.BodyOneEntity, i);
             _rigidBodyComponentStore.AddContactPair(pair.BodyTwoEntity, i);
         }
     }
 
     void CollisionSystem::computeMapPreviousContactPairs() {
-        // Clear the map from the previous frame's contact pair IDs to their indices in the previous contact pairs list,
-        // as we will rebuild this map based on the current contact pairs after narrow-phase collision detection.
         _previousPairIDToContactPairIndexMap.clear();
 
-        // Build a map from contact pair ID to its index in the previous contact pairs list for quick lookup during narrow-phase collision detection.
+        // Store the index of each contact pair, so that the next step can find the pair by its ID.
         for (u32 i = 0; i < static_cast<u32>(_currentContactPairs->size()); ++i) {
             _previousPairIDToContactPairIndexMap.emplace((*_currentContactPairs)[i].PairID, i);
         }
     }
 
     void CollisionSystem::computeLostContactPairs() {
-        // For each convex overlapping pair,
-        // check if they were colliding in the last frame but are no longer colliding in the current frame.
-        // If so, add them to the list of lost contact pairs.
+        // Find the convex pairs that collided in the last step, but don't collide in this one.
         for (size_t i = 0; i < _overlappingPairs.GetConvexPairs().size(); ++i) {
             const ConvexOverlappingPair &pair = _overlappingPairs.GetConvexPairs()[i];
 
@@ -1376,9 +1270,7 @@ namespace Vulkyrie {
             }
         }
 
-        // For each concave overlapping pair,
-        // check if they were colliding in the last frame but are no longer colliding in the current frame.
-        // If so, add them to the list of lost contact pairs.
+        // Do the same for the concave pairs.
         for (size_t i = 0; i < _overlappingPairs.GetConcavePairs().size(); ++i) {
             const ConcaveOverlappingPair &pair = _overlappingPairs.GetConcavePairs()[i];
 
@@ -1402,8 +1294,7 @@ namespace Vulkyrie {
         contactManifolds.reserve(contactPairs.size());
         contactPoints.reserve(contactManifolds.size());
 
-        // Iterate through the contact pairs and create contact manifolds and contact points for each pair
-        // based on the potential contact manifolds and points generated during narrow-phase collision detection.
+        // Convert the potential manifolds and contact points of each pair to the final ones.
         for (ContactPair &pair : contactPairs) {
             VASSERT(pair.PotentialContactManifoldsCount > 0, "Contact pair should have at least one contact manifold when trying to create snapshot contacts.");
 
@@ -1411,7 +1302,6 @@ namespace Vulkyrie {
             pair.ContactManifoldCount = pair.PotentialContactManifoldsCount;
             pair.ContactPointIndex = static_cast<u32>(contactPoints.size());
 
-            // Iterate through the potential contact manifolds for this pair and create contact manifolds and contact points for each one.
             for (u32 i = 0; i < pair.PotentialContactManifoldsCount; ++i) {
                 ContactManifoldData &manifoldData = potentialContactManifolds[pair.PotentialContactManifoldIndices[i]];
 
@@ -1429,11 +1319,9 @@ namespace Vulkyrie {
                 VASSERT(manifoldData.TotalPotentialContactPoints > 0,
                         "Contact manifold data should have at least one potential contact point when trying to create snapshot contacts.");
 
-                // Iterate through the potential contact points for this manifold and create contact points for each one.
                 for (u32 j = 0; j < manifoldData.TotalPotentialContactPoints; ++j) {
                     const ContactPointData &pointData = potentialContactPoints[manifoldData.PotentialContactPointsIndices[j]];
 
-                    // Add the contact point to the list.
                     contactPoints.emplace_back(pointData);
                 }
             }
@@ -1444,28 +1332,23 @@ namespace Vulkyrie {
         const f32 persistentContactDistanceThreshold = _settings.PersistentContactDistanceThresholdSquared;
         const f32 cosAngleSimilarContactManifold = _settings.CosAngleSimilarContactManifold;
 
-        // Iterate through the current contact pairs and try to initialize their contact manifolds
-        // and contact points with the contact manifolds and contact points of the previous contact
-        // pair with the same pair ID (if any), which can help to improve the stability of the
-        // contact constraints and reduce jitter in the collision response.
+        // Copy the impulses of the last step to the contacts that still exist. The solver starts with them (warm
+        // starting), which makes the contacts more stable and reduces jitter.
         for (ContactPair &currentContactPair : *_currentContactPairs) {
             auto itPreviousContactPair = _previousPairIDToContactPairIndexMap.find(currentContactPair.PairID);
 
-            // If there is a contact pair in the previous frame with the same pair ID as the current contact pair, we can try to initialize the contact
-            // manifolds and contact points of the current contact pair with the contact manifolds and contact points of the previous contact pair.
+            // The pair also collided in the last step.
             if (itPreviousContactPair != _previousPairIDToContactPairIndexMap.end()) {
                 const u32 previousContactPairIndex = itPreviousContactPair->second;
                 const ContactPair &previousContactPair = (*_previousContactPairs)[previousContactPairIndex];
 
                 /****************************************************************************/
-                // Contact Manifolds Initialization with Previous Contact Manifolds.
+                // Copy the friction of the manifolds.
                 /****************************************************************************/
 
                 const u32 contactManifoldIndex = currentContactPair.ContactManifoldIndex;
                 const u32 contactManifoldCount = currentContactPair.ContactManifoldCount;
 
-                // Iterate through the contact manifolds for this contact pair and try to find a matching
-                // contact manifold in the previous contact pair based on the similarity of their contact normals.
                 for (u32 m = contactManifoldIndex; m < contactManifoldIndex + contactManifoldCount; ++m) {
                     VASSERT(m < _currentContactManifolds->size(),
                             "Contact manifold index should be within bounds of current contact manifolds list when trying to initialize contacts with previous "
@@ -1482,14 +1365,9 @@ namespace Vulkyrie {
                     const u32 previousContactManifoldIndex = previousContactPair.ContactManifoldIndex;
                     const u32 previousContactManifoldCount = previousContactPair.ContactManifoldCount;
 
-                    // Iterate through the contact manifolds in the previous contact pair to find a contact manifold that has a similar contact normal to the
-                    // current contact manifolds contact normal based on the cosine of the angle between their contact normals. If such a contact manifold is
-                    // found, we can transfer the relevant data from the previous contact manifold to the current contact manifold, which can help to improve
-                    // the stability of the contact constraints and reduce jitter in the collision response. We use the cosine of the angle between the contact
-                    // normals to determine if the contact manifolds are similar enough to transfer data, as this allows us to account for cases where the
-                    // contact normals may not be exactly the same due to small variations in the collision response or numerical precision issues, while still
-                    // ensuring that we only transfer data between contact manifolds that are reasonably similar in terms of their contact normals, which is
-                    // important for maintaining good collision response quality.
+                    // Find the manifold of the last step that has a similar normal. The normals don't have to be equal,
+                    // because they always change a little. They are similar if their dot product, which is the cosine
+                    // of the angle between them, is at least cosAngleSimilarContactManifold.
                     for (u32 p = previousContactManifoldIndex; p < previousContactManifoldIndex + previousContactManifoldCount; ++p) {
                         ContactManifold &previousContactManifold = (*_previousContactManifolds)[p];
 
@@ -1499,7 +1377,6 @@ namespace Vulkyrie {
                         ContactPoint &previousContactPoint = (*_previousContactPoints)[previousContactManifold.ContactPointIndex];
 
                         if (glm::dot(previousContactPoint.GetWorldSpaceContactNormal(), currentContactPointNormal) >= cosAngleSimilarContactManifold) {
-                            // Transfer data from the previous contact manifold to the current one.
                             currentContactManifold.FrictionVectorOne = previousContactManifold.FrictionVectorOne;
                             currentContactManifold.FrictionVectorTwo = previousContactManifold.FrictionVectorTwo;
                             currentContactManifold.FrictionImpulseOne = previousContactManifold.FrictionImpulseOne;
@@ -1512,14 +1389,12 @@ namespace Vulkyrie {
                 }
 
                 /****************************************************************************/
-                // Contact Points Initialization with Previous Contact Points.
+                // Copy the penetration impulses of the contact points.
                 /*****************************************************************************/
 
                 const u32 contactPointIndex = currentContactPair.ContactPointIndex;
                 const u32 contactPointCount = currentContactPair.ContactPointCount;
 
-                // Iterate through the contact points for this contact pair and try to find a matching
-                // contact point in the previous contact pair based on the distance between their contact points.
                 for (u32 c = contactPointIndex; c < contactPointIndex + contactPointCount; ++c) {
                     VASSERT(
                         c < _currentContactPoints->size(),
@@ -1531,17 +1406,14 @@ namespace Vulkyrie {
                     const u32 previousContactPointIndex = previousContactPair.ContactPointIndex;
                     const u32 previousContactPointCount = previousContactPair.ContactPointCount;
 
-                    // Iterate through the contact points in the previous contact pair to find a contact point that is close enough to the current contact point
-                    // based on the distance between their contact points in the local space of body one. If such a contact point is found, we can transfer the
-                    // relevant data from the previous contact point to the current contact point, which can help to improve the stability of the contact
-                    // constraints and reduce jitter in the collision response.
+                    // Find the contact point of the last step that is close to this one. The positions are compared in
+                    // the local space of body one, so that the movement of the bodies doesn't matter.
                     for (u32 p = previousContactPointIndex; p < previousContactPointIndex + previousContactPointCount; ++p) {
                         ContactPoint &previousContactPoint = (*_previousContactPoints)[p];
                         const f32 distanceSquared =
                             glm::distance2(previousContactPoint.GetLocalSpaceContactPointOnBodyOne(), currentLocalSpaceContactPointOnBodyOne);
 
                         if (distanceSquared <= persistentContactDistanceThreshold) {
-                            // Transfer data from the previous contact point to the current one.
                             currentContactPoint.SetPenetrationImpulse(previousContactPoint.GetPenetrationImpulse());
                             currentContactPoint.SetIsRestingContact(previousContactPoint.IsRestingContact());
 
@@ -1571,13 +1443,12 @@ namespace Vulkyrie {
         u32 pointsIndicesToKeep[MAX_CONTACT_POINTS_IN_MANIFOLD]{};
         const TransformComponent worldToShapeOneTransform = shapeOneToWorldTransform.Inverse();
 
-        // Transform the contact normal into the local space of the first shape so that all
-        // subsequent area calculations are done in a consistent local frame.
+        // The positions of the contact points are in the local space of body one, so the normal has to be as well.
         const glm::vec3 shapeOneSpaceContactNormal =
             worldToShapeOneTransform.Rotation * potentialContactPoints[candidatePointsIndices[0]].WorldSpaceContactNormal;
 
-        // --- Point 1: pick the point with the greatest projection onto a fixed search direction.
-        // Using a constant direction produces stable, frame-coherent contact sets.
+        // Point 1 is the one that is farthest along a fixed direction. The direction never changes, so the same point
+        // is usually selected again in the next step.
         const glm::vec3 searchDirection(1);
         f32 maxDotProduct = -std::numeric_limits<f32>::max();
         u32 elementIndexToKeep = 0;
@@ -1595,8 +1466,7 @@ namespace Vulkyrie {
         pointsIndicesToKeep[0] = candidatePointsIndices[elementIndexToKeep];
         removeItemAtInArray(candidatePointsIndices, elementIndexToKeep, candidatePointsCount);
 
-        // --- Point 2: pick the point farthest from point 1.
-        // This maximizes the length of the first edge of the contact polygon.
+        // Point 2 is the one that is farthest from point 1.
         f32 maxDistanceSquared(0.0f);
         elementIndexToKeep = 0;
         const ContactPointData &pointZero = potentialContactPoints[pointsIndicesToKeep[0]];
@@ -1614,9 +1484,8 @@ namespace Vulkyrie {
         pointsIndicesToKeep[1] = candidatePointsIndices[elementIndexToKeep];
         removeItemAtInArray(candidatePointsIndices, elementIndexToKeep, candidatePointsCount);
 
-        // --- Point 3: pick the point that forms the largest-area triangle with points 1 and 2.
-        // We track both the most positive and most negative signed areas so we can choose the
-        // correct winding regardless of the contact normal orientation.
+        // Point 3 is the one that forms the largest triangle with points 1 and 2. The sign of the area depends on the
+        // side of the edge that the point is on, so look for the largest positive area and the largest negative one.
         u32 thirdPointMaxAreaIndex = 0;
         u32 thirdPointMinAreaIndex = 0;
 
@@ -1632,8 +1501,7 @@ namespace Vulkyrie {
             const glm::vec3 edgeOne = p0 - element;
             const glm::vec3 edgeTwo = p1 - element;
 
-            // Signed area of the triangle formed by this candidate and the first two kept points,
-            // projected onto the contact normal.
+            // The signed area of the triangle (multiplied by 2), seen along the contact normal.
             const f32 area = glm::dot(glm::cross(edgeOne, edgeTwo), shapeOneSpaceContactNormal);
 
             if (area >= maxArea) {
@@ -1647,8 +1515,7 @@ namespace Vulkyrie {
             }
         }
 
-        // Keep whichever candidate produces the larger absolute area, and record its sign so
-        // the fourth-point search knows which winding to look for.
+        // Keep the point with the larger area. Its sign is needed to find point 4.
         bool isPreviousAreaPositive;
         if (maxArea > -minArea) {
             isPreviousAreaPositive = true;
@@ -1660,10 +1527,9 @@ namespace Vulkyrie {
             removeItemAtInArray(candidatePointsIndices, thirdPointMinAreaIndex, candidatePointsCount);
         }
 
-        // --- Point 4: pick the point that maximizes the total covered area by forming the
-        // largest triangle of opposite winding against any edge of the triangle from points 1-3.
-        // Opposite winding ensures the fourth point lies outside the existing triangle,
-        // giving the broadest possible contact patch.
+        // Point 4 is the one that adds the largest area to the triangle of the first three points. It forms a triangle
+        // with each of the three edges. If the area of one of them has the opposite sign of the first triangle, the
+        // point is outside of this edge and makes the covered area larger.
         f32 largestArea(0.0f);
         elementIndexToKeep = 0;
         f32 area;
@@ -1671,7 +1537,6 @@ namespace Vulkyrie {
         for (u32 i = 0; i < candidatePointsCount; ++i) {
             const ContactPointData &element = potentialContactPoints[candidatePointsIndices[i]];
 
-            // Test the candidate against each edge of the triangle made by the first three points.
             for (u8 j = 0; j < 3; ++j) {
                 u32 edgeVertexOneIndex = j;
                 u32 edgeVertexTwoIndex = j < 2 ? j + 1 : 0;
@@ -1684,8 +1549,7 @@ namespace Vulkyrie {
 
                 area = glm::dot(glm::cross(newToFirst, newToSecond), shapeOneSpaceContactNormal);
 
-                // We want the triangle with the greatest magnitude but opposite sign to point 3's
-                // winding, so the four points together form a convex contact patch.
+                // Keep the point with the largest area of the opposite sign.
                 if (isPreviousAreaPositive && area <= largestArea) {
                     largestArea = area;
                     elementIndexToKeep = i;
@@ -1699,7 +1563,7 @@ namespace Vulkyrie {
         pointsIndicesToKeep[3] = candidatePointsIndices[elementIndexToKeep];
         removeItemAtInArray(candidatePointsIndices, elementIndexToKeep, candidatePointsCount);
 
-        // Only keep the four selected contact points in the manifold.
+        // Only keep these four contact points.
         manifold.PotentialContactPointsIndices[0] = pointsIndicesToKeep[0];
         manifold.PotentialContactPointsIndices[1] = pointsIndicesToKeep[1];
         manifold.PotentialContactPointsIndices[2] = pointsIndicesToKeep[2];
@@ -1712,7 +1576,6 @@ namespace Vulkyrie {
                                          // std::vector<ContactManifold> &manifolds,
                                          std::vector<ContactPoint> &contactPoints,
                                          std::vector<ContactPair> &lostContactPairs) {
-        // Report contacts if there are any contact pairs or lost contact pairs to report.
         if (contactPairs.size() + lostContactPairs.size() > 0) {
             // CollisionCallback::Data callbackData(contactPairs, manifolds, contactPoints, lostContactPairs);
             CollisionCallback::Data callbackData(contactPairs, contactPoints, lostContactPairs);
@@ -1721,7 +1584,6 @@ namespace Vulkyrie {
     }
 
     void CollisionSystem::reportTriggers(EventListener &eventListener, std::vector<ContactPair> *contactPairs, std::vector<ContactPair> &lostContactPairs) {
-        // Report trigger events if there are any contact pairs or lost contact pairs to report.
         if (contactPairs->size() + lostContactPairs.size() > 0) {
             OverlapCallback::Data callbackData(*contactPairs, lostContactPairs, true);
             eventListener.OnTrigger(callbackData);
@@ -1747,9 +1609,7 @@ namespace Vulkyrie {
                 "Manifold should have at least one potential contact point when trying to compute the largest contact depth among the potential contact "
                 "points.");
 
-        // Iterate through the potential contact points in the manifold and find the largest penetration depth among them.
-        // This can be used as a heuristic for determining the quality of the contact manifold
-        // and for deciding whether to keep or discard it during manifold reduction.
+        // Find the largest penetration depth of the contact points.
         for (u32 i = 0; i < manifold.TotalPotentialContactPoints; ++i) {
             const ContactPointData &point = potentialContactPoints[manifold.PotentialContactPointsIndices[i]];
 
@@ -1762,8 +1622,7 @@ namespace Vulkyrie {
     }
 
     void CollisionSystem::filterOverlappingPairs(Entity bodyEntity, std::vector<u64> &convexPairs, std::vector<u64> &concavePairs) const {
-        // Iterate through the active convex overlapping pairs and add the pair IDs
-        // of any pairs that involve the specified body entity to the convexPairs list.
+        // Find the convex pairs of this body.
         for (const auto &pair : _overlappingPairs.GetConvexPairs()) {
             if (_colliderComponentStore.GetBodyEntity(pair.ColliderOneEntity) == bodyEntity ||
                 _colliderComponentStore.GetBodyEntity(pair.ColliderTwoEntity) == bodyEntity) {
@@ -1771,8 +1630,7 @@ namespace Vulkyrie {
             }
         }
 
-        // Iterate through the active concave overlapping pairs and add the pair IDs
-        // of any pairs that involve the specified body entity to the concavePairs list.
+        // Find the concave pairs of this body.
         for (const auto &pair : _overlappingPairs.GetConcavePairs()) {
             if (_colliderComponentStore.GetBodyEntity(pair.ColliderOneEntity) == bodyEntity ||
                 _colliderComponentStore.GetBodyEntity(pair.ColliderTwoEntity) == bodyEntity) {
@@ -1783,8 +1641,7 @@ namespace Vulkyrie {
 
     void
     CollisionSystem::filterOverlappingPairs(Entity bodyOneEntity, Entity bodyTwoEntity, std::vector<u64> &convexPairs, std::vector<u64> &concavePairs) const {
-        // Iterate through the active convex overlapping pairs and add the pair IDs
-        // of any pairs that involve both specified body entities to the convexPairs list.
+        // Find the convex pairs of these two bodies.
         for (const auto &pair : _overlappingPairs.GetConvexPairs()) {
             const Entity colliderOneBodyEntity = _colliderComponentStore.GetBodyEntity(pair.ColliderOneEntity);
             const Entity colliderTwoBodyEntity = _colliderComponentStore.GetBodyEntity(pair.ColliderTwoEntity);
@@ -1795,8 +1652,7 @@ namespace Vulkyrie {
             }
         }
 
-        // Iterate through the active concave overlapping pairs and add the pair IDs
-        // of any pairs that involve both specified body entities to the concavePairs list.
+        // Find the concave pairs of these two bodies.
         for (const auto &pair : _overlappingPairs.GetConcavePairs()) {
             const Entity colliderOneBodyEntity = _colliderComponentStore.GetBodyEntity(pair.ColliderOneEntity);
             const Entity colliderTwoBodyEntity = _colliderComponentStore.GetBodyEntity(pair.ColliderTwoEntity);
@@ -1823,9 +1679,8 @@ namespace Vulkyrie {
 
         constexpr f32 distanceThresholdSquared = SAME_CONTACT_POINT_DISTANCE_THRESHOLD * SAME_CONTACT_POINT_DISTANCE_THRESHOLD;
 
-        // Iterate through the potential contact points in the manifold
-        // and remove any points that are too close to each other,
-        // as they are likely duplicates that can cause instability in the constraint solver.
+        // Two contact points that are very close to each other add no information, but make the solver less stable.
+        // Only keep one of them.
         for (size_t i = 0; i < manifold.TotalPotentialContactPoints; ++i) {
             const ContactPointData &pointA = potentialContactPoints[manifold.PotentialContactPointsIndices[i]];
 
@@ -1836,7 +1691,7 @@ namespace Vulkyrie {
                 if (distanceSquared < distanceThresholdSquared) {
                     manifold.PotentialContactPointsIndices[j] = manifold.PotentialContactPointsIndices[manifold.TotalPotentialContactPoints - 1];
                     --manifold.TotalPotentialContactPoints;
-                    --j; // Decrement j to check the new point that was swapped into index j after removing the duplicate.
+                    --j; // Another contact point has taken this index, so visit it again.
                 }
             }
         }

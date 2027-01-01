@@ -27,7 +27,8 @@ namespace {
         };
     }
 
-    /** @brief Sets an environment variable, or removes it if given null, and puts it back afterwards. */
+    /** @brief Sets an environment variable, or removes it if the value is null. The destructor restores the old value.
+     */
     class EnvironmentVariable final {
     public:
         EnvironmentVariable(const char *name, const char *value)
@@ -55,12 +56,12 @@ namespace {
         std::optional<std::string> mOld;
     };
 
-    /** @brief Returns the cache folder that the renderer is told to use. */
+    /** @brief Returns the cache folder that is passed to the renderer. */
     [[nodiscard]] std::filesystem::path cacheDirectoryFor(const ApplicationSettings &settings) {
         return MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).Directories.Cache;
     }
 
-    /** @brief Returns the shader folder that the renderer is told to use. */
+    /** @brief Returns the shader folder that is passed to the renderer. */
     [[nodiscard]] std::filesystem::path shaderDirectoryFor(const ApplicationSettings &settings) {
         return MakeDeviceCreationInfo(settings, {}, Extent2D{ 640, 480 }, 1).Directories.Shaders;
     }
@@ -193,7 +194,7 @@ TEST_CASE("MakeDeviceCreationInfo - a Release build caches in the application's 
     REQUIRE(cacheDirectoryFor(MakeSettings()) == std::filesystem::path{ "/user/cache/vulkyrie/SettingsTests" });
 }
 
-// The XDG specification: an empty XDG_CACHE_HOME counts as unset, and a relative one must be ignored.
+// According to the XDG specification, an empty XDG_CACHE_HOME counts as not set, and a relative one must be ignored.
 TEST_CASE("MakeDeviceCreationInfo - a Release build caches in ~/.cache without a usable XDG_CACHE_HOME", "[application]") {
     const EnvironmentVariable cacheHome("XDG_CACHE_HOME", GENERATE(as<const char *>{}, nullptr, "", "relative/cache"));
     const EnvironmentVariable home("HOME", "/home/user");

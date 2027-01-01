@@ -16,28 +16,29 @@ import vulkyrie.core.types;
 
 namespace Vulkyrie {
 
-    /** @brief Sequential-impulse solver for all active ball-and-socket joints.
+    /** @brief Solves all enabled ball-and-socket joints.
      *
-     * A ball-and-socket joint constrains the anchor points of two bodies to coincide, removing the three
-     * translational degrees of freedom while leaving rotation free, with an optional cone limit that caps
-     * the relative swing angle between the bodies. This system implements the standard solver pipeline:
-     * InitializeBeforeSolving() precomputes the per-joint constraint data (lever arms, inertia tensors,
-     * mass matrices, bias terms) once per step, WarmStart() re-applies the previous step's accumulated
-     * impulse, SolveVelocityConstraint() is iterated to enforce the velocity-level constraint, and
-     * SolvePositionConstraint() is iterated to correct residual position drift (Non-Linear Gauss-Seidel).
+     * A ball-and-socket joint keeps the anchor points of two bodies at the same position, which needs 3 translation
+     * constraints. The bodies can rotate freely, unless the optional cone limit restricts the angle between them.
      *
-     * The system holds references to the component stores owned by the PhysicsWorld and operates on the
-     * active components of the BallAndSocketJointComponentStore. It owns no state of its own; all per-joint
-     * solver data lives in the store. It is non-copyable and non-movable. */
+     * Usage in every step:
+     * 1. InitializeBeforeSolving() computes the data that stays the same during the step.
+     * 2. WarmStart() applies the impulses of the previous step again, which makes the solver converge faster.
+     * 3. SolveVelocityConstraint() is called several times. Each call corrects the velocities with impulses (sequential
+     *    impulses).
+     * 4. SolvePositionConstraint() is called several times. Each call moves the bodies to correct the remaining
+     *    position error (non-linear Gauss-Seidel).
+     *
+     * The data of each joint is in the BallAndSocketJointComponentStore. */
     class BallAndSocketJointSolverSystem final {
     public:
-        /** @brief Constructs the solver, binding it to the stores it operates on.
-         * @param rigidBodyStore The bodies the joints constrain.
-         * @param transformStore The transforms of those bodies.
-         * @param jointStore The two bodies and the settings of every joint.
-         * @param ballAndSocketJointStore The solver data of the joints this system solves.
-         * @param enableWarmStartup Reference to the world's warm-start toggle; when false, accumulated
-         *        impulses are reset each step instead of being carried over by WarmStart(). */
+        /** @brief Creates the solver. Everything that is passed in must outlive it.
+         * @param rigidBodyStore The bodies that the joints connect.
+         * @param transformStore The transforms of these bodies.
+         * @param jointStore The bodies and settings of every joint.
+         * @param ballAndSocketJointStore The solver data of the joints that this system solves.
+         * @param enableWarmStartup The setting of the world for warm starting. If it is false, every step starts with
+         * impulses of zero instead of those of the previous step. */
         explicit BallAndSocketJointSolverSystem(RigidBodyComponentStore &rigidBodyStore,
                                                 TransformComponentStore &transformStore,
                                                 JointComponentStore &jointStore,
@@ -48,78 +49,71 @@ namespace Vulkyrie {
 
         ~BallAndSocketJointSolverSystem() = default;
 
-        /** @brief Computes the current cone half-angle between the two cone-limit axes in world space.
+        /** @brief Computes the angle between the cone axes of two bodies.
          *
-         * The dot product is clamped to [-1, 1] before the acos: rounding on two unit vectors can push it
-         * slightly past +/-1 (common when the axes are nearly parallel), which would otherwise yield NaN.
-         * @param coneLimitWorldAxisBodyOne The world-space cone axis of body one (typically the unit r1 vector).
-         * @param coneLimitWorldAxisBodyTwo The world-space cone axis of body two (typically the unit -r2 vector).
-         * @returns The angle (in radians) between the two axes, i.e. the current half-angle of the swing cone. */
+         * The dot product of two unit vectors can be slightly outside of [-1, 1] because of rounding, for example if
+         * they are almost parallel. It is therefore clamped, because std::acos() would return NaN.
+         * @param coneLimitWorldAxisBodyOne The normalized cone axis of body one in world space.
+         * @param coneLimitWorldAxisBodyTwo The normalized cone axis of body two in world space.
+         * @returns The angle in radians. */
         [[nodiscard]] VE_INLINE static f32 ComputeCurrentConeHalfAngle(glm::vec3 coneLimitWorldAxisBodyOne, glm::vec3 coneLimitWorldAxisBodyTwo) {
             return std::acos(std::clamp(glm::dot(coneLimitWorldAxisBodyOne, coneLimitWorldAxisBodyTwo), f32(-1.0), f32(1.0)));
         }
 
-        /** @brief Precomputes per-joint solver data for every active joint at the start of a simulation step.
+        /** @brief Computes the data that stays the same during the step, for every enabled joint. Call it once per
+         * step, before WarmStart().
          *
-         * Computes the world-space lever arms (r1, r2), caches the world-space inverse inertia tensors,
-         * builds and inverts the 3x3 translational mass matrix K=JM^-1J^t, evaluates the Baumgarte bias
-         * vector, and sets up the cone-limit state (rotation axis, mass matrix, bias, and violation flag).
-         * Also resets the accumulated impulse when warm-starting is disabled. Must be called once per step
-         * before WarmStart() and SolveVelocityConstraint().
-         * @param biasFactor The Baumgarte stabilization factor (BETA / timestep) scaling position error into
-         *        the velocity-constraint bias. */
+         * This is:
+         * - The vectors from the centers of mass to the anchor points (r1 and r2), and the inverse inertia tensors in
+         *   world space.
+         * - The inverse mass matrix and the bias of the translation constraint.
+         * - The axis, inverse mass, bias and state of the cone limit, if it is enabled.
+         *
+         * It also resets the accumulated impulses if warm starting is disabled.
+         * @param biasFactor The Baumgarte factor (BETA / duration of the step). It is multiplied with the position
+         * error to get the bias of the velocity constraints. */
         void InitializeBeforeSolving(f32 biasFactor);
 
-        /** @brief Re-applies the previous step's accumulated translational and cone-limit impulses.
-         *
-         * Seeds the solver with the impulse retained from the prior step so the iterative solve converges
-         * faster. Has an effect only when warm-starting is enabled; otherwise the impulse was reset by
-         * InitializeBeforeSolving(). Must be called after InitializeBeforeSolving() and before
-         * SolveVelocityConstraint(). */
+        /** @brief Applies the impulses of the previous step again, so that the solver starts close to the solution and
+         * needs fewer iterations. It does nothing if warm starting is disabled. Call it after InitializeBeforeSolving()
+         * and before SolveVelocityConstraint(). */
         void WarmStart();
 
-        /** @brief Performs one velocity-constraint solver iteration over all active joints.
-         *
-         * Computes and applies the corrective impulses that drive the relative velocity at the anchor point
-         * to satisfy the translational constraint (plus the unilateral cone-limit constraint when enabled and
-         * violated), accumulating the result into the per-joint impulse. Typically called multiple times per
-         * step by the constraint solver. */
+        /** @brief Performs one iteration of the velocity solver for all enabled joints. It solves the cone limit first
+         * if it is enabled and exceeded, then the translation constraint. */
         void SolveVelocityConstraint();
 
-        /** @brief Performs one position-constraint solver iteration over all active joints.
-         *
-         * Corrects residual position and orientation drift using the Non-Linear Gauss-Seidel technique:
-         * recomputes the lever arms and inertia tensors from the current constrained orientations, then applies
-         * pseudo-velocities to nudge the bodies' positions/orientations toward satisfying the translational and
-         * cone-limit constraints. Skips joints not configured for Non-Linear Gauss-Seidel correction. */
+        /** @brief Performs one iteration of the position solver for all enabled joints. It moves and rotates the bodies
+         * so that the anchor points come together and the cone limit isn't exceeded. Joints with another position
+         * correction technique are skipped. */
         void SolvePositionConstraint();
 
     private:
-        /** @brief Per-joint component indices resolved by InitializeBeforeSolving(). */
+        /** @brief The indices of a joint's components in the other stores. */
         struct JointIndices {
             size_t JointIndex;
             size_t BodyOneIndex;
             size_t BodyTwoIndex;
         };
 
-        /** @brief Per-joint component indices, parallel to the joint store's active components. Resolved once
-         * per step by InitializeBeforeSolving() and reused by the other phases, so the per-iteration solver
-         * loops avoid repeating the entity-to-index hash lookups. Only valid for the current step. */
+        /** @brief The component indices of every enabled joint, in the same order as in the joint store.
+         * InitializeBeforeSolving() looks them up once per step, so that the solver iterations don't have to. They are
+         * only valid during this step. */
         std::vector<JointIndices> _jointIndices;
 
-        /** @brief A reference to RigidBodyComponentStore. */
+        /** @brief The bodies that the joints connect. */
         RigidBodyComponentStore &_rigidBodyStore;
 
-        /** @brief A reference to TransformComponentStore. */
+        /** @brief The transforms of the bodies. */
         TransformComponentStore &_transformStore;
 
-        /** @brief A reference to JointComponentStore. */
+        /** @brief The bodies and settings of every joint. */
         JointComponentStore &_jointStore;
 
-        /** @brief A reference to BallAndSocketJointComponentStore. */
+        /** @brief The solver data of the joints that this system solves. */
         BallAndSocketJointComponentStore &_basStore;
 
-        /** @brief Reference to the world's warm-start toggle; when false, accumulated impulses are reset each step. */
+        /** @brief Whether warm starting is enabled. This setting belongs to the world. */
         bool &_enableWarmStartup;
     };
 

@@ -36,12 +36,12 @@ using Vulkyrie::Tests::TemporaryDirectory;
 
 namespace Vulkyrie::RendererTests {
 
-    /** @brief `MockBackend`, but the renderer draws the triangle on it. */
+    /** @brief The same as `MockBackend`, except that the renderer draws the triangle with it. */
     struct MockTriangleBackend final : MockBackend {
         static constexpr GraphicsAPI kType = GraphicsAPI::Vulkan;
     };
 
-    /** @brief The same, but its command list writes nothing down. */
+    /** @brief The same, except that its command list doesn't write anything down. */
     struct MockSilentTriangleBackend final : MockBackend {
         using CommandList = MockSilentCommandList;
         using CommandPool = MockCommandPool<MockSilentCommandList>;
@@ -58,7 +58,7 @@ namespace {
     /** @brief Returns the settings for a renderer with a 640x480 window that `display` records.
      * @param display Must outlive the renderer. */
     [[nodiscard]] DeviceCreationInfo windowedInfo(MockDisplay &display) {
-        // The mock only checks that there is a window.
+        // The mock only checks that the window isn't null.
         static int sWindow = 0;
 
         DeviceCreationInfo info{};
@@ -79,9 +79,9 @@ namespace {
         return info;
     }
 
-    /** @brief Writes shader files with the triangle's names, and tells a renderer to load them.
-     * @param info The renderer's settings.
-     * @param directory Where the files go. The renderer reads them once, in `InitializeContext`.
+    /** @brief Writes the shader files for the triangle, and sets the shader folder.
+     * @param info The settings of the renderer.
+     * @param directory Receives the files. The renderer reads them once, in `InitializeContext`.
      * @returns The settings with the shader folder. */
     [[nodiscard]] DeviceCreationInfo withTriangleShaders(DeviceCreationInfo info, const TemporaryDirectory &directory) {
         directory.Write("triangle.spv", CompiledShader({ { kVertex, "vertexMain" }, { kFragment, "fragmentMain" } }));
@@ -90,34 +90,34 @@ namespace {
         return info;
     }
 
-    /** @brief Returns the events so far, and forgets them. */
+    /** @brief Returns the events since the last call. */
     [[nodiscard]] Events eventsOf(MockDisplay &display) {
         return std::exchange(display.Events, {});
     }
 
-    /** @brief Returns the commands submitted so far, and forgets them. */
+    /** @brief Returns the commands that were submitted since the last call. */
     [[nodiscard]] Events commandsOf(MockDisplay &display) {
         return std::exchange(display.Commands, {});
     }
 
-    /** @brief What a frame with the triangle draws with. */
+    /** @brief The images that a frame with the triangle uses. */
     struct TriangleFrame final {
         /** @brief The ids of the images. */
         u32 Color{ 0 };
         u32 Depth{ 0 };
 
-        /** @brief Whether the depth texture was created in this frame, so that nothing used it before. */
+        /** @brief Whether the depth texture was created in this frame. Nothing has used it before in that case. */
         bool NewDepth{ false };
 
-        /** @brief Whether the color image is the window's. */
+        /** @brief Whether the color image belongs to the window. */
         bool Presents{ true };
 
-        /** @brief Whether the frame is measured. */
+        /** @brief Whether the profiler measures the frame. */
         bool IsMeasured{ false };
     };
 
-    /** @brief Returns every command that a 640x480 frame with the triangle submits. Its pipeline is the third object that isn't an image,
-     * after the two shader modules. */
+    /** @brief Returns every command that a 640x480 frame with the triangle submits. The id of its pipeline is 3,
+     * because the two shader modules are created before it. */
     [[nodiscard]] Events triangleCommands(const TriangleFrame &frame) {
         const PipelineStage depthTests = PipelineStage::EarlyFragmentTests | PipelineStage::LateFragmentTests;
 
@@ -147,7 +147,8 @@ namespace {
         return commands;
     }
 
-    /** @brief Returns the command that bound the pipeline of the last submitted frame, and forgets all commands. */
+    /** @brief Returns the command that bound the pipeline in the last submitted frame. This also clears the list of
+     * commands. */
     [[nodiscard]] std::string lastPipelineBind(MockDisplay &display) {
         const Events commands = commandsOf(display);
         const auto bind = std::ranges::find_last_if(commands, [](const std::string &command) { return command.starts_with("BindPipeline("); });
@@ -155,8 +156,8 @@ namespace {
         return bind.empty() ? std::string{} : bind.front();
     }
 
-    /** @brief Renders a frame and tells the profiler about it, as `Engine` does.
-     * @returns What `Render` returned. */
+    /** @brief Renders a frame and reports it to the profiler, as `Engine` does.
+     * @returns The result of `Render`. */
     FrameResult renderMeasured(Renderer &renderer) {
         const FrameResult result = renderer.Render();
 
@@ -169,7 +170,7 @@ namespace {
         return result;
     }
 
-    /** @brief Returns the arguments of every event with this name, in order. */
+    /** @brief Returns the arguments of all events with this name, in order. */
     [[nodiscard]] std::vector<u64> argumentsOf(const MockDisplay &display, std::string_view name) {
         std::vector<u64> arguments;
 
@@ -204,7 +205,7 @@ TEMPLATE_TEST_CASE("RendererImpl - waits for the slot's last frame, acquires, su
         CAPTURE(frame);
         REQUIRE(renderer.Render() == FrameResult::Rendered);
 
-        // Submits count from 1. A slot's first frame has nothing to wait for.
+        // Submits are counted from 1. The first frame of each slot has nothing to wait for.
         const u64 submit = frame + 1;
         const u64 waitsFor = submit > TestType::kFramesInFlight ? submit - TestType::kFramesInFlight : 0;
         const u64 image = frame % 3 + 1;
@@ -247,7 +248,7 @@ TEST_CASE("RendererImpl - a skipped frame changes nothing, and the next one is d
     REQUIRE(renderer.GetStatistics().FrameIndex == 3);
     REQUIRE(eventsOf(display) == Events{ "Wait(2)", "Acquire(0)" });
 
-    // More skipped frames than slots, so each slot would be affected. Only the swapchain is replaced.
+    // There are more skipped frames than slots, so that every slot is affected. Only the swapchain may be recreated.
     for (u32 frame = 0; frame < 4; ++frame) {
         CAPTURE(frame);
         REQUIRE(renderer.Render() == FrameResult::Skipped);
@@ -277,7 +278,7 @@ TEST_CASE("RendererImpl - still draws and presents when the window only fits bad
     display.SubOptimal = false;
     display.FailPresent = false;
 
-    // The next frame fixes the fit, and the one after that has nothing left to fix.
+    // The next frame recreates the swapchain. The frame after that has nothing left to do.
     REQUIRE(renderer.Render() == FrameResult::Rendered);
     REQUIRE(eventsOf(display) == Events{ "Recreate(640)", "Wait(0)", "Acquire(2)", "Submit(2)", "Present(2)" });
     REQUIRE(renderer.Render() == FrameResult::Rendered);
@@ -345,7 +346,7 @@ TEST_CASE("RendererImpl - the depth image has the size the window system chose, 
     REQUIRE(display.CreatedImages.size() == 2);
     REQUIRE(display.CreatedImages.back().Extents == Extent3D{ 200, 150, 1 });
 
-    // And the window's own size, when the window system doesn't choose one.
+    // If the window system doesn't choose a size, the size of the window must be used.
     display.ImposedSize = Extent2D{};
     renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
     REQUIRE(renderer.Render() == FrameResult::Rendered);
@@ -416,7 +417,7 @@ TEST_CASE("RendererImpl - a frame without its depth image is still presented, an
     MockDisplay display;
     RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
 
-    // From the first frame on, or after a resize, which needs a depth image of another size.
+    // Creating the image can fail in the first frame, or after a resize, which needs a depth image with another size.
     const bool resized = GENERATE(true, false);
     CAPTURE(resized);
     display.FailCreateImage = !resized;
@@ -435,7 +436,7 @@ TEST_CASE("RendererImpl - a frame without its depth image is still presented, an
     (void)commandsOf(display);
     (void)eventsOf(display);
 
-    // More frames than slots, so each slot is affected.
+    // There are more frames than slots, so that every slot is affected.
     for (u32 frame = framesBefore; frame < framesBefore + 4; ++frame) {
         CAPTURE(frame);
         const u32 image = frame % 3 + 1;
@@ -443,7 +444,7 @@ TEST_CASE("RendererImpl - a frame without its depth image is still presented, an
         REQUIRE(renderer.Render() == FrameResult::Skipped);
         REQUIRE(renderer.GetStatistics().FrameIndex == frame + 1);
 
-        // The window's image must still become presentable.
+        // The image of the window must still be changed to the layout for presenting.
         REQUIRE(commandsOf(display) ==
                 Events{ "Begin",
                         "Batch(1):" + Transition(image, ImageLayout::Undefined, ImageLayout::Present) + Discard(PipelineStage::ColorAttachmentOutput),
@@ -476,16 +477,16 @@ TEST_CASE("RendererImpl - the statistics say what the last submitted frame consi
     const auto requireTriangle = [&statistics](u64 transientBytes) {
         REQUIRE(statistics.Graph.PassesDeclared == 1);
         REQUIRE(statistics.Graph.PassesCulled == 0);
-        REQUIRE(statistics.Commands == CommandCounts{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 1 });
+        REQUIRE(statistics.Commands == CommandStatistics{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 1 });
         REQUIRE(statistics.TransientBytes == transientBytes);
     };
 
     REQUIRE(statistics.Graph.PassesDeclared == 0);
     REQUIRE(statistics.Graph.PassesCulled == 0);
-    REQUIRE(statistics.Commands == CommandCounts{});
+    REQUIRE(statistics.Commands == CommandStatistics{});
     REQUIRE(statistics.TransientBytes == 0);
 
-    // More frames than slots: no frame adds to the one before it.
+    // There are more frames than slots. The statistics of a frame must not contain those of the previous one.
     for (u32 frame = 0; frame < 5; ++frame) {
         CAPTURE(frame);
         REQUIRE(renderer.Render() == FrameResult::Rendered);
@@ -497,7 +498,7 @@ TEST_CASE("RendererImpl - the statistics say what the last submitted frame consi
     requireTriangle(depthBytes);
     display.FailAcquire = false;
 
-    // The old depth image stays for eight more frames, in case its size comes back.
+    // The old depth image is kept for eight more frames, in case the old size is needed again.
     renderer.OnFrameBufferResized(Extent2D{ 100, 50 });
 
     for (u32 frame = 0; frame < 8; ++frame) {
@@ -524,15 +525,15 @@ TEST_CASE("RendererImpl - the statistics of a frame without memory have its pass
     REQUIRE(statistics.Graph.PassesCulled == 0);
     REQUIRE(statistics.TransientBytes == 0);
 
-    // The barrier that makes the window's image presentable.
-    REQUIRE(statistics.Commands == CommandCounts{ .BarrierBatches = 1 });
+    // This is the barrier that prepares the image of the window for presenting.
+    REQUIRE(statistics.Commands == CommandStatistics{ .BarrierBatches = 1 });
 
     display.FailCreateImage = false;
     REQUIRE(renderer.Render() == FrameResult::Rendered);
     REQUIRE(statistics.Graph.PassesDeclared == 1);
     REQUIRE(statistics.Graph.PassesCulled == 0);
     REQUIRE(statistics.TransientBytes == 640 * 480 * 4);
-    REQUIRE(statistics.Commands == CommandCounts{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 1 });
+    REQUIRE(statistics.Commands == CommandStatistics{ .DrawCalls = 1, .BarrierBatches = 2, .PipelineBinds = 1 });
 }
 
 TEST_CASE("RendererImpl - reports a device lost while recreating", "[renderer]") {
@@ -554,7 +555,8 @@ TEST_CASE("RendererImpl - reports a lost device in the frame that loses it", "[r
     const auto [loseAt, expected] = GENERATE(table<std::string, Events>({
         { "Wait", { "Wait(0)", "Acquire(1)" } },
         { "Acquire", { "Wait(0)", "Acquire(1)" } },
-        // Presenting would wait forever, because a failed submit signals nothing.
+        // If the submit fails, the frame must not be presented. That would wait forever, because nothing signals the
+        // semaphore.
         { "Submit", { "Wait(0)", "Acquire(1)", "Submit(1)" } },
         { "Present", { "Wait(0)", "Acquire(1)", "Submit(1)", "Present(1)" } },
     }));
@@ -570,7 +572,7 @@ TEST_CASE("RendererImpl - reports a lost device in the frame that loses it", "[r
     REQUIRE(renderer.DeviceLost());
     REQUIRE(eventsOf(display) == expected);
 
-    // From then on, nothing reaches the GPU.
+    // After the device is lost, the GPU must not receive anything anymore.
     REQUIRE(renderer.Render() == FrameResult::DeviceLost);
     REQUIRE(display.Events.empty());
 }
@@ -581,7 +583,7 @@ TEST_CASE("RendererImpl - submits without a window, but acquires and presents no
     REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
     display.Events.clear();
 
-    // Neither has a swapchain to change.
+    // Both functions normally change the swapchain. There is none here, so they must do nothing.
     renderer.OnFrameBufferResized(Extent2D{ 300, 200 });
     renderer.SetVSync(true);
 
@@ -662,7 +664,8 @@ TEST_CASE("RendererImpl - keeps exactly one depth image through any number of re
         REQUIRE(argumentsOf(display, "CreateImage") == std::vector<u64>{ 1, 2, 3, 4, 5, 6 });
         REQUIRE(argumentsOf(display, "DestroyImage").empty());
 
-        // The old ones stay for a while in case the size comes back, and then until the GPU has finished with them.
+        // The old images are kept for some frames in case their size is needed again. After that, they are kept until
+        // the GPU has finished with them.
         for (u32 frame = 0; frame < 12; ++frame) {
             REQUIRE(renderer.Render() == FrameResult::Rendered);
         }
@@ -671,7 +674,7 @@ TEST_CASE("RendererImpl - keeps exactly one depth image through any number of re
         REQUIRE(argumentsOf(display, "DestroyImage") == std::vector<u64>{ 1, 2, 3, 4, 5 });
     }
 
-    // Each one is destroyed exactly once, the last with the renderer.
+    // Each image must be destroyed exactly once. The last ones are destroyed together with the renderer.
     REQUIRE(argumentsOf(display, "DestroyImage") == argumentsOf(display, "CreateImage"));
 }
 
@@ -681,7 +684,7 @@ TEST_CASE("RendererImpl - destroys an old depth image only after waiting for the
     RendererImpl<MockTriangleBackend> renderer{ withTriangleShaders(windowedInfo(display), shaders) };
     REQUIRE(renderer.InitializeContext() == StatusCode::Successful);
 
-    // The third submit is the last that uses image 1.
+    // The third submit is the last one that uses image 1.
     for (u32 frame = 0; frame < 3; ++frame) {
         REQUIRE(renderer.Render() == FrameResult::Rendered);
     }
@@ -720,7 +723,7 @@ TEST_CASE("RendererImpl - without a window, skips every frame that has no memory
             CAPTURE(frame);
             REQUIRE(renderer.Render() == FrameResult::Skipped);
 
-            // The image can still be copied.
+            // It must still be possible to copy the image.
             REQUIRE(commandsOf(display) ==
                     Events{ "Begin", "Batch(1):" + Transition(1, ImageLayout::Undefined, ImageLayout::TransferSource) + Discard(PipelineStage::Copy), "End" });
         }
@@ -742,7 +745,7 @@ using Vulkyrie::Tests::GetRow;
 using Vulkyrie::Tests::ProfilerSession;
 
 TEST_CASE("RendererImpl - measures nothing until the profiler is turned on", "[renderer][profiler]") {
-    // Forgets what other tests measured.
+    // This deletes the times that other tests measured.
     Profiler::SetEnabled(true);
     Profiler::SetEnabled(false);
 
@@ -797,13 +800,14 @@ TEST_CASE("RendererImpl - reports the GPU's times of a frame when its slot comes
         REQUIRE(triangle.Gpu.Count() == frame + 1);
         REQUIRE(triangle.Gpu.Latest() == gpuMs);
 
-        // The CPU's times don't have to wait. Only the first frame is missing, which started before the profiler was turned on.
+        // The CPU times are available immediately. Only the first frame is missing, because it started before the
+        // profiler was turned on.
         REQUIRE(triangle.Cpu.Count() == slots + frame);
         REQUIRE(triangle.Cpu.Latest() > 0.0F);
         REQUIRE(triangle.Calls == 1);
     }
 
-    // One per slot, for the start of one list and the end of one pass.
+    // There is one pool per slot. Each has two timestamps, for the start of one list and the end of one pass.
     REQUIRE(display.CreatedTimestampPools == std::vector<u32>(slots, 2));
 }
 
@@ -834,7 +838,8 @@ TEST_CASE("RendererImpl - keeps its times when measuring stops, and forgets them
     REQUIRE(times.Gpu.Count() == 4);
     REQUIRE(GetRow("Triangle").Gpu.Count() == 4);
 
-    // The last two measured frames are thrown away without being read, but their pools are emptied for the next time.
+    // The timestamps of the last two measured frames must be discarded without being read. Their pools must still be
+    // reset, so that they can be used again.
     REQUIRE(display.TimestampReads == reads);
     REQUIRE(display.TimestampResets == std::vector<u32>(6, 2));
 
@@ -844,7 +849,7 @@ TEST_CASE("RendererImpl - keeps its times when measuring stops, and forgets them
     REQUIRE(times.Gpu.Count() == 0);
     REQUIRE(Profiler::Rows().empty());
 
-    // The time without measuring isn't a frame.
+    // The time during which the profiler was off must not count as a frame.
     renderFrames(1);
     REQUIRE(times.Total.Count() == 0);
     renderFrames(3);
@@ -888,7 +893,8 @@ TEST_CASE("RendererImpl - no frame's time includes a skipped one", "[renderer][p
     REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
     REQUIRE(times.Count() == 1);
 
-    // Skipped at the swapchain, then before it, as while the window is hidden.
+    // One frame is skipped when the swapchain has no image, and one is skipped before that, as if the window was
+    // hidden.
     display.FailAcquire = true;
     display.ImageWait = milliseconds{ 50 };
     REQUIRE(renderMeasured(renderer) == FrameResult::Skipped);
@@ -904,7 +910,7 @@ TEST_CASE("RendererImpl - no frame's time includes a skipped one", "[renderer][p
     REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
     const std::chrono::duration<f32, std::milli> elapsed = std::chrono::steady_clock::now() - start;
 
-    // Without the 50 ms, however slow the machine is.
+    // The time must not contain the 50 ms. The limit depends on how long this machine took.
     REQUIRE(times.Count() == 2);
     REQUIRE(times.Latest() < elapsed.count() + 25.0F);
 
@@ -927,11 +933,11 @@ TEST_CASE("RendererImpl - the CPU's time leaves out waiting for the GPU and for 
     display.ImageWait = GENERATE(milliseconds{ 0 }, milliseconds{ 20 });
     const f32 waited = static_cast<f32>((display.GpuWait + display.ImageWait).count());
 
-    // The application's own work between two frames does count.
+    // The work that the application does between two frames must be counted.
     std::this_thread::sleep_for(milliseconds{ 10 });
     REQUIRE(renderMeasured(renderer) == FrameResult::Rendered);
 
-    // Sleeping may take longer than asked for, but never less. The margin is for rounding.
+    // Sleeping may take longer than requested, but never less. The tolerance is for rounding.
     constexpr f32 margin = 0.01F;
     const FrameTimes &times = Profiler::Frame();
     REQUIRE(times.Total.Count() == 1);
@@ -939,7 +945,7 @@ TEST_CASE("RendererImpl - the CPU's time leaves out waiting for the GPU and for 
     REQUIRE(times.Total.Latest() - times.Cpu.Latest() >= waited - margin);
     REQUIRE(times.Cpu.Latest() >= 10.0F - margin);
 
-    // The rows tell the two apart.
+    // The two waits must have separate rows.
     REQUIRE(GetRow("Renderer - Wait for the GPU").Cpu.Latest() >= static_cast<f32>(display.GpuWait.count()) - margin);
     REQUIRE(GetRow("Renderer - Wait for the window").Cpu.Latest() >= static_cast<f32>(display.ImageWait.count()) - margin);
 }
@@ -1008,14 +1014,16 @@ TEST_CASE("RendererImpl - a frame allocates nothing after the first few", "[rend
     if (measured) session.emplace();
 #endif
 
-    // Returns how many were drawn. A check in here would allocate itself, if Catch2 also shows those that pass.
+    // Returns how many frames were drawn. This must not contain an assertion, because Catch2 can allocate memory for
+    // one if it also shows those that pass.
     const auto renderFrames = [&](u32 count) {
         return std::ranges::count_if(std::views::iota(0U, count), [&](u32) { return FrameResult::Rendered == renderMeasured(renderer); });
     };
 
     REQUIRE(renderFrames(10) == 10);
 
-    // The display writes down what the frames do. That isn't the renderer's memory, so make room for it first.
+    // The display records the events of each frame. That memory doesn't belong to the renderer, so reserve it before
+    // measuring.
     display.Events.reserve(display.Events.size() + 1000);
     display.SubmittedLists.reserve(display.SubmittedLists.size() + 1000);
     display.TimestampResets.reserve(display.TimestampResets.size() + 1000);
@@ -1114,7 +1122,7 @@ TEST_CASE("RendererImpl - never draws with a pipeline for another format, and tr
     REQUIRE(firstBind == "BindPipeline(3)");
     REQUIRE(display.CreatedPipelines.size() == 1);
 
-    // As when the window moves to a display with other formats.
+    // This is what happens if the window moves to a display with other formats.
     display.SwapchainFormat = Format::RGBA8Unorm;
     display.FailCreatePipeline = true;
     renderer.OnFrameBufferResized(Extent2D{ 300, 200 });

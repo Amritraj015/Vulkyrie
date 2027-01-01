@@ -12,27 +12,29 @@ import vulkyrie.memory.memory_tag;
 
 export namespace Vulkyrie {
 
-    /** @brief A fixed-block allocator: every allocation is the same size, so allocation and free are both a single
-     * linked-list operation with no search, no splitting and no fragmentation.
+    /** @brief An allocator whose blocks all have the same size. Allocating and freeing are therefore a single operation
+     * on a linked list, without searching, splitting or fragmentation.
      *
-     * This is the right shape for the many-uniform-objects cases an engine is full of - contact manifolds,
-     * broadphase tree nodes, particles, component records. For mixed sizes use `FreeListAllocator`; for bulk
-     * allocation that is released all at once use `ArenaAllocator`.
+     * Use it for many objects of the same size, such as contact manifolds, nodes of the broadphase tree, particles or
+     * component records. Use `FreeListAllocator` for different sizes, and `ArenaAllocator` if everything can be freed
+     * at once.
      *
-     * The free list is threaded through the free blocks themselves, so an empty pool costs nothing beyond its
-     * chunks. Running out of blocks appends a chunk rather than failing, and chunks are retained across `Reset` so
-     * a pool that reaches steady state stops allocating.
+     * The links of the free list are stored in the free blocks themselves, so the list needs no extra memory. If no
+     * block is free, the pool adds a chunk instead of failing. `Reset` keeps the chunks, so a pool stops allocating
+     * once it has reached its final size.
      *
-     * Backing chunks are taken untracked and reported through `MemoryTracker`'s reserved-pool channel.
+     * The chunks are allocated untracked and reported to `MemoryTracker` as a reserved pool.
      *
-     * Not thread-safe: one pool belongs to one thread (or is externally synchronized). */
+     * The pool isn't thread-safe. Only one thread may use it, unless the caller synchronizes the access. */
     class PoolAllocator final {
     public:
-        /** @brief Constructs a pool serving blocks of a fixed size.
-         * @param blockSize Bytes per block. Rounded up to hold the free-list link and to satisfy `blockAlignment`.
-         * @param blockAlignment Required alignment of each block; must be a power of two.
-         * @param blocksPerChunk Blocks obtained per backing chunk. Larger means fewer, bigger reservations.
-         * @param tag Subsystem the reservation is attributed to; required, see `ArenaAllocator`. */
+        /** @brief Creates a pool of blocks with a fixed size.
+         * @param blockSize The size of a block in bytes. It is rounded up so that the block has room for the link of
+         * the free list and satisfies `blockAlignment`.
+         * @param blockAlignment The alignment of each block, which must be a power of two.
+         * @param blocksPerChunk The number of blocks in each chunk. A larger number means fewer but bigger allocations.
+         * @param tag The subsystem that the memory counts for. `ArenaAllocator` explains why it has no default value.
+         */
         PoolAllocator(size_t blockSize, size_t blockAlignment, size_t blocksPerChunk, MemoryTag tag);
 
         ~PoolAllocator();
@@ -42,17 +44,17 @@ export namespace Vulkyrie {
         PoolAllocator(PoolAllocator &&other) noexcept;
         PoolAllocator &operator=(PoolAllocator &&other) noexcept;
 
-        /** @brief Takes a block from the free list, appending a chunk if none are free.
-         * @returns Pointer to uninitialized block storage, aligned as requested at construction. */
+        /** @brief Takes a block from the free list. If none is free, the pool grows by a new chunk.
+         * @returns A pointer to the uninitialized block, with the alignment that was passed to the constructor. */
         [[nodiscard]] void *Allocate();
 
-        /** @brief Takes a block and reinterprets it as storage for one `T`, without constructing it.
+        /** @brief Takes a block as storage for one `T`, without constructing it.
          *
-         * There is deliberately no `count`: a pool serves fixed-size blocks, so it cannot hand back several
-         * contiguous objects the way the arena and stack can.
+         * There is no `count` parameter, because the blocks have a fixed size. Unlike an arena or a stack, a pool can't
+         * return several objects in a row.
          *
-         * @tparam T The object type; must fit the pool's block size and alignment.
-         * @returns Pointer to uninitialized storage for one object. */
+         * @tparam T The object type. It must fit the size and the alignment of the blocks.
+         * @returns A pointer to uninitialized storage for one object. */
         template <typename T> [[nodiscard]] T *Allocate() {
             VASSERT(sizeof(T) <= _blockSize, "Type is larger than this pool's block size.");
             VASSERT(alignof(T) <= _blockAlignment, "Type is more strictly aligned than this pool's blocks.");
@@ -61,63 +63,64 @@ export namespace Vulkyrie {
         }
 
         /** @brief Takes a block and constructs a `T` in it.
-         * @tparam T The object type; must fit the pool's block size and alignment.
-         * @tparam TArgs Constructor argument types.
-         * @param args Arguments forwarded to `T`'s constructor.
-         * @returns Pointer to the constructed object.
          *
-         * `Free` does not run the destructor; pair a non-trivial `T` with `std::destroy_at` before freeing. */
+         * `Free` doesn't call the destructor. If `T` isn't trivially destructible, call `std::destroy_at` before
+         * `Free`.
+         * @tparam T The object type. It must fit the size and the alignment of the blocks.
+         * @tparam TArgs The types of the constructor arguments.
+         * @param args The arguments for the constructor of `T`.
+         * @returns A pointer to the constructed object. */
         template <typename T, typename... TArgs> [[nodiscard]] T *Emplace(TArgs &&...args) {
             return std::construct_at(Allocate<T>(), std::forward<TArgs>(args)...);
         }
 
-        /** @brief Returns a block to the free list.
-         * @param block A pointer previously returned by `Allocate`, or nullptr. */
+        /** @brief Puts a block back on the free list.
+         * @param block A pointer from `Allocate`, or nullptr. */
         void Free(void *block);
 
-        /** @brief Returns every block to the free list without releasing any chunk. Does not run destructors. */
+        /** @brief Puts all blocks back on the free list and keeps the chunks. Destructors aren't called. */
         void Reset();
 
-        /** @brief Returns the actual size of each block, after rounding for the link and alignment. */
+        /** @brief Returns the actual size of each block, after rounding. */
         [[nodiscard]] VE_INLINE size_t BlockSize() const {
             return _blockSize;
         }
 
-        /** @brief Returns the total number of blocks across every chunk. */
+        /** @brief Returns the number of blocks in all chunks. */
         [[nodiscard]] VE_INLINE size_t Capacity() const {
             return _totalBlocks;
         }
 
-        /** @brief Returns the number of blocks currently handed out. */
+        /** @brief Returns the number of blocks that are currently in use. */
         [[nodiscard]] VE_INLINE size_t UsedBlocks() const {
             return _usedBlocks;
         }
 
-        /** @brief Returns the number of blocks available without growing. */
+        /** @brief Returns the number of free blocks. */
         [[nodiscard]] VE_INLINE size_t FreeBlocks() const {
             return _totalBlocks - _usedBlocks;
         }
 
-        /** @brief Returns the largest number of blocks ever simultaneously in use - what the pool should have been
-         * sized for. */
+        /** @brief Returns the largest number of blocks that were ever in use at the same time. This is the size that
+         * the pool should start with. */
         [[nodiscard]] VE_INLINE size_t PeakUsedBlocks() const {
             return _peakUsedBlocks;
         }
 
-        /** @brief Returns the number of backing chunks. More than one means the pool outgrew its initial size. */
+        /** @brief Returns the number of chunks. If there is more than one, the pool has outgrown its initial size. */
         [[nodiscard]] VE_INLINE size_t ChunkCount() const {
             return _chunks.size();
         }
 
     private:
-        /** @brief Link stored inside a free block. A block must be at least this large, which is why tiny block
-         * sizes are rounded up. */
+        /** @brief The link of the free list, which is stored inside a free block. A block must therefore be at least
+         * this large. */
         struct FreeBlock {
         public:
             FreeBlock *Next = nullptr;
         };
 
-        /** @brief One contiguous run of blocks. */
+        /** @brief A contiguous group of blocks. */
         struct Chunk {
         public:
             std::byte *Memory = nullptr;
@@ -125,24 +128,24 @@ export namespace Vulkyrie {
             size_t BlockCount = 0;
         };
 
-        /** @brief Reports whether a pointer is the start of a block in one of this pool's chunks.
-         * @param block The pointer to test.
-         * @returns True if the pointer could have been handed out by this pool. */
+        /** @brief Returns whether a pointer is the start of a block in one of this pool's chunks.
+         * @param block The pointer to check.
+         * @returns True if the pointer could have come from this pool. */
         [[nodiscard]] bool ownsBlock(const void *block) const;
 
-        /** @brief Appends a chunk and threads its blocks onto the free list. */
+        /** @brief Adds a chunk and puts its blocks on the free list. */
         void addChunk();
 
-        /** @brief Threads every block of one chunk onto the free list, front to back. */
+        /** @brief Puts all blocks of a chunk on the free list, in address order. */
         void threadChunkOntoFreeList(const Chunk &chunk);
 
         /** @brief Frees every chunk and clears the free list. */
         void releaseChunks();
 
-        /** @brief Retained storage, in allocation order. */
+        /** @brief The chunks, in the order in which they were allocated. */
         std::vector<Chunk> _chunks;
 
-        /** @brief Head of the intrusive free list, or nullptr when every block is handed out. */
+        /** @brief The first block of the free list. It is nullptr if every block is in use. */
         FreeBlock *_freeList = nullptr;
 
         /** @brief Size of each block after rounding. */
@@ -151,19 +154,19 @@ export namespace Vulkyrie {
         /** @brief Alignment of each block. */
         size_t _blockAlignment = 0;
 
-        /** @brief Blocks obtained per chunk. */
+        /** @brief The number of blocks in each chunk. */
         size_t _blocksPerChunk = 0;
 
-        /** @brief Total blocks across every chunk. */
+        /** @brief The number of blocks in all chunks. */
         size_t _totalBlocks = 0;
 
-        /** @brief Blocks currently handed out. */
+        /** @brief The number of blocks that are currently in use. */
         size_t _usedBlocks = 0;
 
-        /** @brief High-water mark of `_usedBlocks`. */
+        /** @brief The highest value that `_usedBlocks` has ever reached. */
         size_t _peakUsedBlocks = 0;
 
-        /** @brief Memory tag the chunks are attributed to. */
+        /** @brief The subsystem that the chunks count for. */
         MemoryTag _tag;
     };
 

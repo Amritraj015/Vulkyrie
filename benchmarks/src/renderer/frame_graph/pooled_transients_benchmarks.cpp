@@ -1,6 +1,6 @@
-// Measures what a frame actually pays for transients that come from `TransientPool` - the path
-// `FrameGraphTexture` takes, rather than a synthetic resource type with a no-op Acquire. This is the row that
-// moves when descriptor identity moves.
+// Measures what a frame pays for transient resources from `TransientPool`. It uses `FrameGraphTexture`, as the renderer
+// does, and not a synthetic resource type whose Acquire does nothing. A change to the way the pool finds a matching
+// resource shows up here.
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -30,15 +30,17 @@ using namespace Vulkyrie;
 
 namespace {
 
-    // Not MockBackend: its command list writes every command down as text, which would hide what the graph costs.
+    // MockBackend isn't suitable here. Its command list writes down every command as text, which would hide the cost of
+    // the graph.
     using Backend = RendererTests::MockParallelBackend;
     using Texture = FrameGraphTexture<Backend>;
     using TextureHandle = FrameGraphHandle<Texture>;
 
-    /** @brief Transients declared per frame. */
+    /** @brief How many transient textures each frame declares. */
     constexpr u32 TRANSIENT_COUNT = 32;
 
-    /** @brief Distinct descriptors they are drawn from, cycled, so the pool has several buckets to serve. */
+    /** @brief How many different descriptors these textures have. They are used in turn, so the pool has to manage
+     * several kinds of textures. */
     constexpr u32 DESCRIPTOR_COUNT = 4;
 
     struct ProduceData {
@@ -78,8 +80,8 @@ namespace {
         }
     };
 
-    /** @brief Declares one frame: N producers each taking a transient, and one consumer reading them all so
-     * nothing is culled. */
+    /** @brief Declares one frame: each of the first passes creates a transient texture, and the last pass reads all of
+     * them, so that none is culled. */
     void DeclareFrame(FrameGraph<Backend> &graph, PooledFixture &fixture) {
         std::vector<TextureHandle> outputs;
         outputs.reserve(TRANSIENT_COUNT);
@@ -114,7 +116,8 @@ TEST_CASE("Frame graph pooled transients", "[framegraph][pool]") {
         PooledFixture fixture;
         FrameGraph<Backend> graph{ fixture.Dev, FrameGraphConfig{ .ExpectedPasses = 64, .ExpectedResources = 128, .InitialArenaBytes = 128 * 1024 } };
 
-        // Warm-up frame so the arena, the node arrays and the pool all reach their steady state first.
+        // Run one frame first, so that the arena, the arrays of the graph and the pool don't grow while they are
+        // measured.
         fixture.Dev.Transients().ResetFrame();
         DeclareFrame(graph, fixture);
         graph.Compile();

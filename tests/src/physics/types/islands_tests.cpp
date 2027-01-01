@@ -73,7 +73,7 @@ TEST_CASE("Islands - AddIsland records the correct starting body index",
     Islands islands;
 
     std::ignore = islands.AddIsland(0);
-    // No bodies added yet — island 0 starts at body index 0.
+    // No bodies have been added yet, so island 0 starts at body index 0.
     REQUIRE(islands.StartingBodyIndexForIsland[0] == 0);
 
     islands.AddBodyToIsland(MakeEntity(1));
@@ -134,7 +134,7 @@ TEST_CASE("Islands - AddBodyToIsland only increments the most-recently added isl
     std::ignore = islands.AddIsland(5);
     islands.AddBodyToIsland(MakeEntity(3));
 
-    // Island 0 must stay at 2; only island 1 should have 1.
+    // Island 0 must still have 2 bodies, and island 1 must have 1.
     REQUIRE(islands.TotalBodiesInIsland[0] == 2);
     REQUIRE(islands.TotalBodiesInIsland[1] == 1);
 }
@@ -263,7 +263,7 @@ TEST_CASE("Islands - max-bodies is not decremented on subsequent frames with few
     islands.AddBodyToIsland(MakeEntity(0));
     islands.AddBodyToIsland(MakeEntity(1));
     islands.Clear();
-    // Max reflects frame 2's data — 2, not the stale 10.
+    // The maximum is the one of frame 2, not the 10 of frame 1.
     REQUIRE(islands.GetMaxBodiesInIslandInLastFrame() == 2);
 }
 
@@ -293,13 +293,11 @@ TEST_CASE("Islands - Clear updates last-frame island count", "[physics][islands]
     std::ignore = islands.AddIsland(0);
     std::ignore = islands.AddIsland(1);
     std::ignore = islands.AddIsland(2);
-    // 3 islands this frame — after Clear the hint for next frame should be 3.
+    // This frame has 3 islands.
     islands.Clear();
 
-    // Verify by calling ReserveMemory and checking capacity (indirectly through a second Clear).
-    // We can observe the hint by adding exactly 3 islands and clearing again; if there were a
-    // reallocation issue it would show up as a crash. A direct check: fill 3 islands, clear, then
-    // confirm GetTotalBodiesInIslandInLastFrame and GetMaxBodiesInIslandInLastFrame are consistent.
+    // Nothing returns the number of islands of the last frame, so the test can't check it directly. It only checks that
+    // the next frame works and that its number of bodies is correct.
     std::ignore = islands.AddIsland(0);
     islands.AddBodyToIsland(MakeEntity(10));
     islands.Clear();
@@ -309,7 +307,7 @@ TEST_CASE("Islands - Clear updates last-frame island count", "[physics][islands]
 
 TEST_CASE("Islands - Clear on an already-empty Islands is safe", "[physics][islands]") {
     Islands islands;
-    // No islands or bodies added — Clear should be a no-op and not crash.
+    // Without islands and bodies, Clear() must do nothing.
     REQUIRE_NOTHROW(islands.Clear());
     REQUIRE(islands.GetTotalIslands() == 0);
     REQUIRE(islands.GetMaxBodiesInIslandInLastFrame() == 0);
@@ -325,7 +323,7 @@ TEST_CASE("Islands - Clear resets max-bodies-current-frame counter between frame
     for (u64 i = 0; i < 4; ++i) islands.AddBodyToIsland(MakeEntity(i));
     islands.Clear();
 
-    // Frame 2: no islands at all — Clear should produce max=0 for this frame.
+    // Frame 2 has no islands, so its maximum is 0.
     islands.Clear();
     REQUIRE(islands.GetMaxBodiesInIslandInLastFrame() == 0);
 }
@@ -367,7 +365,7 @@ TEST_CASE("Islands - ReserveMemory uses last-frame counts as capacity hints afte
     }
     islands.Clear();
 
-    // Frame 2: reserve, then use — arrays should not need to grow given the hints.
+    // Frame 2 reserves memory for as many elements as frame 1 had.
     islands.ReserveMemory();
     REQUIRE(islands.ContactManifoldIndices.capacity() >= 5);
     REQUIRE(islands.BodyEntities.capacity() >= 5);

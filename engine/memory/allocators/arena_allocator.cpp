@@ -60,8 +60,8 @@ namespace Vulkyrie {
             _highWaterMark = other._highWaterMark;
             _tag = other._tag;
 
-            // releaseChunks reported this arena's own usage away; the adopted chunks were already reported as
-            // reserved under the same tag, but their in-use bytes now belong to this object.
+            // releaseChunks has removed this arena's own usage from the report. The adopted chunks are already reported
+            // as reserved under the same tag, but the bytes in use now belong to this object.
             MemoryTracker::OnPoolAllocate(_tag, static_cast<i64>(_used));
 
             other._chunks.clear();
@@ -81,8 +81,8 @@ namespace Vulkyrie {
         size_t offset = AlignUp(reinterpret_cast<size_t>(chunk.Memory) + _chunkOffset, alignment) - reinterpret_cast<size_t>(chunk.Memory);
 
         if (offset + size > chunk.Capacity) {
-            // The current chunk is full. Advance through any chunks retained from an earlier cycle before
-            // reserving a new one, so a caller whose demand shrinks stops growing the arena.
+            // The current chunk is full. Try the chunks that were kept from an earlier cycle before allocating a new
+            // one, so that the arena only grows when it has to.
             bool placed = false;
 
             for (size_t next = _currentChunk + 1; next < _chunks.size(); ++next) {
@@ -123,14 +123,14 @@ namespace Vulkyrie {
     }
 
     void ArenaAllocator::addChunk(size_t minimumBytes) {
-        // Double the previous chunk so a caller that keeps outgrowing the arena converges in a few cycles rather
-        // than adding one small chunk at a time.
+        // Double the size of the previous chunk. An arena that is too small then reaches the right size within a few
+        // cycles, instead of adding one small chunk at a time.
         const size_t previous = _chunks.empty() ? 0 : _chunks.back().Capacity;
         const size_t capacity = std::max({ minimumBytes, previous * 2, MIN_CHUNK_BYTES });
 
-        // Untracked on purpose: reported below as a reserved pool instead, so the arena's reservation is not
-        // conflated with bytes the subsystem has actually handed out. `_chunks` itself is an ordinary tracked
-        // container - it is bookkeeping, not pooled storage.
+        // This allocation is deliberately untracked. It is reported below as a reserved pool, so that the arena's
+        // reservation isn't mixed up with the bytes that the subsystem really uses. `_chunks` itself is an ordinary
+        // tracked container, because it is bookkeeping and not pool memory.
         auto *memory = static_cast<std::byte *>(std::malloc(capacity));
         VASSERT(memory != nullptr, "Arena allocator failed to reserve a chunk.");
 

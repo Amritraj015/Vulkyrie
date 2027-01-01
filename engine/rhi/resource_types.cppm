@@ -15,10 +15,10 @@ import vulkyrie.core.types.application_types;
 
 export namespace Vulkyrie {
 
-    /** @brief The shape of a texture, which must match how the shaders that read it declare it.
+    /** @brief The shape of a texture. It must match the way in which the shaders that read the texture declare it.
      *
-     * An array may have a single element. `TextureDescriptor::Layers` is 1 for a shape that isn't an array, the number of
-     * elements for an array, and 6 for each cube. */
+     * `TextureDescriptor::Layers` is 1 for a shape that isn't an array, the number of elements for an array, and 6 for
+     * each cube. An array may also have only one element. */
     enum class TextureDimensions : u8 {
         Texture1D,
         Texture1DArray,
@@ -88,8 +88,8 @@ export namespace Vulkyrie {
         friend constexpr bool operator==(const BufferDescriptor &, const BufferDescriptor &) = default;
     };
 
-    // Uses each defaulted `operator==` here, so the module defines it: GCC 16 crashes when a plain file that
-    // imports this module is the first to compare two of these.
+    // Each defaulted `operator==` is used here so that this module defines it. GCC 16 crashes if a plain file that
+    // imports this module is the first one to compare two of these.
     static_assert(TextureDescriptor{} == TextureDescriptor{});
     static_assert(BufferDescriptor{} == BufferDescriptor{});
 

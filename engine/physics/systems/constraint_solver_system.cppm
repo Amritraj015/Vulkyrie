@@ -22,36 +22,33 @@ import vulkyrie.ecs.entity;
 
 namespace Vulkyrie {
 
-    /** @brief Top-level orchestrator for all joint constraint solving in the physics world.
+    /** @brief Solves all joints of the world.
      *
-     * Vulkyrie supports four joint types - ball-and-socket, fixed, hinge and slider - each implemented by its
-     * own sequential-impulse solver system (BallAndSocketJointSolverSystem, FixedJointSolverSystem,
-     * HingeJointSolverSystem, SliderJointSolverSystem). ConstraintSolverSystem owns one instance of each and
-     * fans every pipeline call out to all four, so the rest of the engine (PhysicsWorld's step loop) only has
-     * to drive this single system rather than know about each joint type individually. It also owns the
-     * Baumgarte stabilization constant BETA and derives the shared bias factor from it once per step, so every
-     * joint type applies the same position-error correction strength.
+     * Each type of joint has a solver system of its own, and this system forwards every call to all of them:
+     * - BallAndSocketJointSolverSystem
+     * - FixedJointSolverSystem
+     * - HingeJointSolverSystem
+     * - SliderJointSolverSystem
      *
-     * The solver pipeline mirrors the one each sub-system implements: Initialize() precomputes per-joint
-     * constraint data and (when enabled) warm-starts every joint type for the step, SolveVelocityConstraints()
-     * is iterated to enforce the velocity-level constraints, and SolvePositionConstraints() is iterated to
-     * correct residual position and orientation drift (Non-Linear Gauss-Seidel). It also exposes
-     * ComputeCurrentHingeAngle() as a read-only query path so joint-facing code (e.g. HingeJoint::GetAngle())
-     * can ask the hinge solver for a joint's current angle without depending on HingeJointSolverSystem
-     * directly. It is non-copyable and non-movable. */
+     * Usage in every step:
+     * 1. Initialize() computes the data that stays the same during the step, and applies the impulses of the previous
+     *    step again if warm starting is enabled.
+     * 2. SolveVelocityConstraints() is called several times. Each call corrects the velocities with impulses.
+     * 3. SolvePositionConstraints() is called several times. Each call moves the bodies to correct the remaining
+     *    position error. */
     class ConstraintSolverSystem final {
     public:
-        /** @brief Constructs the solver, constructing and binding all four per-joint-type sub-systems.
-         * @param rigidBodyStore The bodies the joints constrain.
-         * @param transformStore The transforms of those bodies.
-         * @param jointStore The two bodies and the settings of every joint.
+        /** @brief Creates the solver and the solver systems of all joint types. Everything that is passed in must
+         * outlive it.
+         * @param rigidBodyStore The bodies that the joints connect.
+         * @param transformStore The transforms of these bodies.
+         * @param jointStore The bodies and settings of every joint.
          * @param ballAndSocketJointStore The solver data of the ball-and-socket joints.
          * @param fixedJointStore The solver data of the fixed joints.
          * @param hingeJointStore The solver data of the hinge joints.
          * @param sliderJointStore The solver data of the slider joints.
-         * @param enableWarmStartup Reference to the world's warm-start toggle, forwarded to every sub-system;
-         *        when false, each sub-system resets its accumulated impulses every step instead of carrying
-         *        them over. */
+         * @param enableWarmStartup The setting of the world for warm starting. If it is false, every step starts with
+         * impulses of zero instead of those of the previous step. */
         explicit ConstraintSolverSystem(RigidBodyComponentStore &rigidBodyStore,
                                         TransformComponentStore &transformStore,
                                         JointComponentStore &jointStore,
@@ -65,63 +62,48 @@ namespace Vulkyrie {
 
         ~ConstraintSolverSystem() = default;
 
-        /** @brief Computes a hinge joint's current rotation angle around its hinge axis.
-         *
-         * Thin forwarding wrapper around HingeJointSolverSystem::ComputeCurrentHingeAngle(), letting joint
-         * objects (e.g. HingeJoint::GetAngle()) query the current angle through the world-owned constraint
-         * solver instead of reaching into the hinge sub-system directly.
-         * @param jointEntity The entity of the hinge joint whose angle to compute.
-         * @param bodyOneOrientation The current orientation of body 1.
-         * @param bodyTwoOrientation The current orientation of body 2.
-         * @returns The current hinge angle in radians. */
+        /** @brief Computes the current angle of a hinge joint around its axis, see
+         * HingeJointSolverSystem::ComputeCurrentHingeAngle().
+         * @param jointEntity The entity of the hinge joint.
+         * @param bodyOneOrientation The current orientation of body one.
+         * @param bodyTwoOrientation The current orientation of body two.
+         * @returns The angle in radians. */
         [[nodiscard]] VE_INLINE f32 ComputeCurrentHingeAngle(Entity jointEntity, const glm::quat &bodyOneOrientation, const glm::quat &bodyTwoOrientation) {
             return _hingeJointSolverSystem.ComputeCurrentHingeAngle(jointEntity, bodyOneOrientation, bodyTwoOrientation);
         }
 
-        /** @brief Precomputes per-joint solver data for every active joint of every type, then warm-starts.
-         *
-         * Derives the shared Baumgarte bias factor (BETA / timestep) and calls InitializeBeforeSolving() on
-         * all four sub-systems with it, then, if warm-starting is enabled, calls WarmStart() on all four so
-         * each joint's velocity solve begins from the previous step's accumulated impulses. Must be called
-         * once per step before SolveVelocityConstraints().
-         * @param timestep The duration of the current simulation step, used to derive the bias factor. */
+        /** @brief Prepares all enabled joints for the step, and applies the impulses of the previous step again if warm
+         * starting is enabled. Call it once per step, before SolveVelocityConstraints().
+         * @param timestep The duration of the step. */
         void Initialize(Timestep timestep);
 
-        /** @brief Performs one velocity-constraint solver iteration over every active joint of every type.
-         *
-         * Calls SolveVelocityConstraint() on all four sub-systems in turn (ball-and-socket, fixed, hinge,
-         * slider), each enforcing its own velocity-level constraints via sequential impulses. Typically
-         * called multiple times per step to let the impulses converge.
-         * @param timestep The duration of the current simulation step, forwarded to the hinge and slider
-         *        sub-systems for their motor torque/force impulse budgets. */
+        /** @brief Performs one iteration of the velocity solver for all enabled joints. More iterations make the result
+         * more accurate.
+         * @param timestep The duration of the step. It limits the impulse that a motor can apply. */
         void SolveVelocityConstraints(Timestep timestep);
 
-        /** @brief Performs one position-constraint solver iteration over every active joint of every type.
-         *
-         * Calls SolvePositionConstraint() on all four sub-systems in turn, each correcting its own residual
-         * position and orientation drift using the Non-Linear Gauss-Seidel technique. Sub-systems skip joints
-         * not configured for that correction technique. Typically called multiple times per step
-         * (PhysicsWorld::_settings.PositionSolverIterations) to let the correction converge. */
+        /** @brief Performs one iteration of the position solver for all enabled joints. More iterations make the result
+         * more accurate. Joints with another position correction technique than non-linear Gauss-Seidel are skipped. */
         void SolvePositionConstraints();
 
     private:
-        /** @brief The Baumgarte stabilization constant used to derive the position-error bias factor
-         * (BETA / timestep) shared by every joint type's velocity constraints. */
+        /** @brief The part of the position error that Baumgarte stabilization corrects in each step. All joint types
+         * use the same value. */
         static constexpr f32 BETA = f32(0.2);
 
-        /** @brief Solver for all active ball-and-socket joints. */
+        /** @brief Solves the ball-and-socket joints. */
         BallAndSocketJointSolverSystem _ballAndSocketJointSolverSystem;
 
-        /** @brief Solver for all active fixed joints. */
+        /** @brief Solves the fixed joints. */
         FixedJointSolverSystem _fixedJointSolverSystem;
 
-        /** @brief Solver for all active hinge joints. */
+        /** @brief Solves the hinge joints. */
         HingeJointSolverSystem _hingeJointSolverSystem;
 
-        /** @brief Solver for all active slider joints. */
+        /** @brief Solves the slider joints. */
         SliderJointSolverSystem _sliderJointSolverSystem;
 
-        /** @brief Reference to the world's warm-start toggle, forwarded to every sub-system at construction. */
+        /** @brief Whether warm starting is enabled. This setting belongs to the world. */
         bool &_enableWarmStartup;
     };
 

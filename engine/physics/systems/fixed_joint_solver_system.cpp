@@ -31,8 +31,7 @@ namespace Vulkyrie {
     }
 
     void FixedJointSolverSystem::InitializeBeforeSolving(f32 biasFactor) {
-        // For each fixed joint, precompute the solver state that stays constant across every velocity-solver
-        // iteration of this step: the world-space lever arms, the inverse mass matrices K^-1 and the bias terms.
+        // Compute everything that stays the same in all iterations of the velocity solver.
         const size_t activeJointCount = _fixedJointStore.GetActiveComponentCount();
         _jointIndices.resize(activeJointCount);
 
@@ -40,7 +39,6 @@ namespace Vulkyrie {
             const Entity jointEntity = _fixedJointStore.GetEntityAtIndex(i);
             const size_t jointIndex = _jointStore.GetEntityIndex(jointEntity);
 
-            // Get the two bodies constrained by this joint and their rigid-body component indices.
             const Entity bodyOneEntity = _jointStore.GetBodyOneEntityAtIndex(jointIndex);
             const Entity bodyTwoEntity = _jointStore.GetBodyTwoEntityAtIndex(jointIndex);
 
@@ -49,14 +47,13 @@ namespace Vulkyrie {
 
             VASSERT(!_rigidBodyStore.EntityDisabled(bodyOneEntity) || !_rigidBodyStore.EntityDisabled(bodyTwoEntity), "Both bodies must be active.");
 
-            // Resolve the entity-to-index hash lookups once per step; WarmStart and the solver phases run
-            // every iteration and read the cached indices instead of repeating them.
+            // Look up the indices once per step, because the solver needs them in every iteration.
             _jointIndices[i] = { jointIndex, bodyOneIndex, bodyTwoIndex };
 
             const bool baumgartePositionCorrection =
                 JointsPositionCorrectionTechnique::BaumgarteJoints == _jointStore.GetJointsPositionCorrectionTechniqueAtIndex(jointIndex);
 
-            // Cache the world-space inverse inertia tensors of both bodies for use in the mass matrices below.
+            // Compute the inverse inertia tensors in world space once per step. The mass matrices below need them.
             const glm::mat3 &invI1 = _rigidBodyStore.GetInverseWorldInertiaTensorAtIndex(bodyOneIndex);
             const glm::mat3 &invI2 = _rigidBodyStore.GetInverseWorldInertiaTensorAtIndex(bodyTwoIndex);
             _fixedJointStore.SetInertiaTensorOfBodyOneInWorldSpaceAtIndex(i, invI1);
@@ -71,14 +68,15 @@ namespace Vulkyrie {
             const glm::vec3 &localCenterOfMassBodyOne = _rigidBodyStore.GetLocalCenterOfMassAtIndex(bodyOneIndex);
             const glm::vec3 &localCenterOfMassBodyTwo = _rigidBodyStore.GetLocalCenterOfMassAtIndex(bodyTwoIndex);
 
-            // Compute the vector from each body's centre of mass to the anchor point, in world space (the lever arms r1, r2).
+            // Compute the vectors from the centers of mass to the anchor points in world space.
             const glm::vec3 r1 = q1 * (localAnchorPointBodyOne - localCenterOfMassBodyOne);
             const glm::vec3 r2 = q2 * (localAnchorPointBodyTwo - localCenterOfMassBodyTwo);
 
             _fixedJointStore.SetR1WorldAtIndex(i, r1);
             _fixedJointStore.SetR2WorldAtIndex(i, r2);
 
-            // Compute the corresponding skew-symmetric matrices so that a cross product r x v becomes the matrix product [r]x * v.
+            // A cross product r x v is the same as the matrix product SkewSymmetric(r) * v, which the mass matrix
+            // needs.
             const glm::mat3 skewR1 = SkewSymmetric(r1);
             const glm::mat3 skewR2 = SkewSymmetric(r2);
 
@@ -86,10 +84,11 @@ namespace Vulkyrie {
             const f32 invM2 = _rigidBodyStore.GetInverseMassAtIndex(bodyTwoIndex);
             const f32 sumInvMass = invM1 + invM2;
 
-            // Compute the mass matrix K=JM^-1J^t (3x3) for the 3 translation constraints.
+            // Compute the mass matrix K = J * M^-1 * J^T of the 3 translation constraints.
             const glm::mat3 kTranslation = glm::mat3(sumInvMass) + skewR1 * invI1 * glm::transpose(skewR1) + skewR2 * invI2 * glm::transpose(skewR2);
 
-            // Compute the inverse translation mass matrix K^-1, leaving it zeroed for a singular or fully non-dynamic body pair.
+            // Leave the inverse at zero if the matrix is singular or neither of the bodies is dynamic. The solver then
+            // applies no impulse.
             _fixedJointStore.SetInverseMassTranslationMatrixAtIndex(i, glm::mat3(0));
             const f32 kTranslationDet = glm::determinant(kTranslation);
 
@@ -100,19 +99,20 @@ namespace Vulkyrie {
                 }
             }
 
-            // Get the world-space centres of mass, used to measure the current positional drift between the anchor points.
+            // The centers of mass are needed to compute the distance between the anchor points.
             const glm::vec3 &x1 = _rigidBodyStore.GetWorldCenterOfMassAtIndex(bodyOneIndex);
             const glm::vec3 &x2 = _rigidBodyStore.GetWorldCenterOfMassAtIndex(bodyTwoIndex);
 
-            // Compute the Baumgarte bias "b" for the 3 translation constraints from the current anchor-point separation.
+            // The bias of the translation constraint corrects the distance between the anchor points (Baumgarte
+            // stabilization).
             if (baumgartePositionCorrection) {
                 _fixedJointStore.SetTranslationBiasAtIndex(i, biasFactor * (x2 + r2 - x1 - r1));
             } else {
                 _fixedJointStore.SetTranslationBiasAtIndex(i, glm::vec3(0));
             }
 
-            // Compute the mass matrix K=JM^-1J^t (3x3) for the 3 rotation constraints, then its inverse K^-1,
-            // leaving it zeroed for a singular or fully non-dynamic body pair (same guards as above).
+            // Compute the mass matrix K = J * M^-1 * J^T of the 3 rotation constraints and invert it. Leave the inverse
+            // at zero in the same cases as above.
             const glm::mat3 kRotation = invI1 + invI2;
             _fixedJointStore.SetInverseMassRotationMatrixAtIndex(i, glm::mat3(0));
 
@@ -124,10 +124,10 @@ namespace Vulkyrie {
                 }
             }
 
-            // Compute the Baumgarte bias "b" for the 3 rotation constraints from the current orientation error.
+            // The bias of the rotation constraint corrects the difference to the initial relative orientation q0.
             if (baumgartePositionCorrection) {
-                // qError is the drift away from the rest orientation difference q0: qError = q2 * q0^-1 * q1^-1.
-                // For a small error, 2 * qError.xyz approximates the rotation error vector (axis scaled by angle).
+                // This difference is the rotation qError = q2 * q0^-1 * q1^-1. If it is small, 2 * qError.xyz is
+                // approximately the rotation axis multiplied by the angle.
                 const glm::quat &initialOrientationDifferenceInverse = _fixedJointStore.GetInitialOrientationDifferenceInverseAtIndex(i);
                 const glm::quat qError = q2 * initialOrientationDifferenceInverse * glm::inverse(q1);
 
@@ -136,7 +136,7 @@ namespace Vulkyrie {
                 _fixedJointStore.SetRotationBiasAtIndex(i, glm::vec3(0));
             }
 
-            // When warm-starting is disabled, discard the impulses accumulated during the previous step.
+            // Without warm starting, every step starts with impulses of zero.
             if (!_enableWarmStartup) {
                 _fixedJointStore.SetImpulseTranslationAtIndex(i, glm::vec3(0));
                 _fixedJointStore.SetImpulseRotationAtIndex(i, glm::vec3(0));
@@ -145,19 +145,16 @@ namespace Vulkyrie {
     }
 
     void FixedJointSolverSystem::WarmStart() {
-        // Re-apply the impulses accumulated in the previous step as an initial guess, so the velocity solver
-        // starts close to the solution and converges in fewer iterations. Body 1 receives -P and body 2 receives +P.
+        // Start with the impulses of the previous step. Body 1 gets -P and body 2 gets +P.
         VASSERT(_jointIndices.size() == _fixedJointStore.GetActiveComponentCount(), "InitializeBeforeSolving() must run before WarmStart().");
 
         for (size_t i = 0; i < _fixedJointStore.GetActiveComponentCount(); ++i) {
             const size_t bodyOneIndex = _jointIndices[i].BodyOneIndex;
             const size_t bodyTwoIndex = _jointIndices[i].BodyTwoIndex;
 
-            // Get the inverse mass of the bodies.
             const f32 invM1 = _rigidBodyStore.GetInverseMassAtIndex(bodyOneIndex);
             const f32 invM2 = _rigidBodyStore.GetInverseMassAtIndex(bodyTwoIndex);
 
-            // Get the accumulated translation and rotation impulses to re-apply.
             const glm::vec3 &impulseTranslation = _fixedJointStore.GetImpulseTranslationAtIndex(i);
             const glm::vec3 &impulseRotation = _fixedJointStore.GetImpulseRotationAtIndex(i);
 
@@ -167,20 +164,19 @@ namespace Vulkyrie {
             const glm::mat3 &invI1 = _fixedJointStore.GetInertiaTensorOfBodyOneInWorldSpaceAtIndex(i);
             const glm::mat3 &invI2 = _fixedJointStore.GetInertiaTensorOfBodyTwoInWorldSpaceAtIndex(i);
 
-            // Get the current constrained velocities of the bodies.
             const glm::vec3 &v1 = _rigidBodyStore.GetConstrainedLinearVelocityAtIndex(bodyOneIndex);
             const glm::vec3 &v2 = _rigidBodyStore.GetConstrainedLinearVelocityAtIndex(bodyTwoIndex);
             const glm::vec3 &w1 = _rigidBodyStore.GetConstrainedAngularVelocityAtIndex(bodyOneIndex);
             const glm::vec3 &w2 = _rigidBodyStore.GetConstrainedAngularVelocityAtIndex(bodyTwoIndex);
 
-            // Compute the impulse P=J^T * lambda for the 3 translation constraints for body 1
+            // Compute the impulse P = J^T * lambda of the translation constraint for body 1.
             glm::vec3 linearImpulseBody1 = -impulseTranslation;
             glm::vec3 angularImpulseBody1 = glm::cross(impulseTranslation, r1);
 
-            // Compute the impulse P=J^T * lambda for the 3 rotation constraints for body 1
+            // Compute the impulse P = J^T * lambda of the rotation constraint for body 1.
             angularImpulseBody1 += -impulseRotation;
 
-            // Apply the impulse to the body 1
+            // Apply the impulses to body 1.
             const glm::vec3 &linearLockAxisFactorBodyOne = _rigidBodyStore.GetLinearLockAxisFactorAtIndex(bodyOneIndex);
             const glm::vec3 &angularLockAxisFactorBodyOne = _rigidBodyStore.GetAngularLockAxisFactorAtIndex(bodyOneIndex);
             const glm::vec3 newV1 = v1 + invM1 * linearLockAxisFactorBodyOne * linearImpulseBody1;
@@ -188,13 +184,13 @@ namespace Vulkyrie {
             _rigidBodyStore.SetConstrainedLinearVelocityAtIndex(bodyOneIndex, newV1);
             _rigidBodyStore.SetConstrainedAngularVelocityAtIndex(bodyOneIndex, newW1);
 
-            // Compute the impulse P=J^T * lambda for the 3 translation constraints for body 2
+            // Compute the impulse P = J^T * lambda of the translation constraint for body 2.
             glm::vec3 angularImpulseBody2 = glm::cross(-impulseTranslation, r2);
 
-            // Compute the impulse P=J^T * lambda for the 3 rotation constraints for body 2
+            // Compute the impulse P = J^T * lambda of the rotation constraint for body 2.
             angularImpulseBody2 += impulseRotation;
 
-            // Apply the impulse to the body 2
+            // Apply the impulses to body 2.
             const glm::vec3 &linearLockAxisFactorBodyTwo = _rigidBodyStore.GetLinearLockAxisFactorAtIndex(bodyTwoIndex);
             const glm::vec3 &angularLockAxisFactorBodyTwo = _rigidBodyStore.GetAngularLockAxisFactorAtIndex(bodyTwoIndex);
             const glm::vec3 newV2 = v2 + invM2 * linearLockAxisFactorBodyTwo * impulseTranslation;
@@ -205,9 +201,8 @@ namespace Vulkyrie {
     }
 
     void FixedJointSolverSystem::SolveVelocityConstraint() {
-        // For each fixed joint, apply sequential impulses that drive the relative velocity at the anchor to zero.
-        // The 3 translation constraints are solved first, then the 3 rotation constraints reuse the resulting
-        // velocities (Gauss-Seidel), so the joint converges over the solver's iterations.
+        // Solve the translation constraint first. The rotation constraint then uses the velocities that result from it
+        // (Gauss-Seidel).
         VASSERT(_jointIndices.size() == _fixedJointStore.GetActiveComponentCount(), "InitializeBeforeSolving() must run before SolveVelocityConstraint().");
 
         for (size_t i = 0; i < _fixedJointStore.GetActiveComponentCount(); ++i) {
@@ -223,7 +218,6 @@ namespace Vulkyrie {
             const glm::mat3 &invI1 = _fixedJointStore.GetInertiaTensorOfBodyOneInWorldSpaceAtIndex(i);
             const glm::mat3 &invI2 = _fixedJointStore.GetInertiaTensorOfBodyTwoInWorldSpaceAtIndex(i);
 
-            // Get the current constrained velocities of the bodies.
             const glm::vec3 &v1 = _rigidBodyStore.GetConstrainedLinearVelocityAtIndex(bodyOneIndex);
             const glm::vec3 &v2 = _rigidBodyStore.GetConstrainedLinearVelocityAtIndex(bodyTwoIndex);
             const glm::vec3 &w1 = _rigidBodyStore.GetConstrainedAngularVelocityAtIndex(bodyOneIndex);
@@ -231,31 +225,31 @@ namespace Vulkyrie {
 
             // --------------- Translation Constraints --------------- //
 
-            // Compute J*v for the 3 translation constraints (the relative velocity of the two anchor points).
+            // Compute J * v of the translation constraint, which is the relative velocity of the two anchor points.
             const glm::vec3 JvTranslation = v2 + glm::cross(w2, r2) - v1 - glm::cross(w1, r1);
 
             const glm::mat3 &invKTranslation = _fixedJointStore.GetInverseMassTranslationMatrixAtIndex(i);
 
-            // Compute the Lagrange multiplier lambda and accumulate it into the total translation impulse.
+            // Compute the impulse that is missing, and add it to the accumulated impulse.
             const glm::vec3 deltaLambdaTranslation = invKTranslation * (-JvTranslation - _fixedJointStore.GetTranslationBiasAtIndex(i));
             _fixedJointStore.SetImpulseTranslationAtIndex(i, _fixedJointStore.GetImpulseTranslationAtIndex(i) + deltaLambdaTranslation);
 
-            // Compute the impulse P=J^T * lambda for body 1.
+            // Compute the impulse P = J^T * lambda for body 1.
             const glm::vec3 linearImpulseBody1 = -deltaLambdaTranslation;
             glm::vec3 angularImpulseBody1 = glm::cross(deltaLambdaTranslation, r1);
 
-            // Apply the impulse to body 1. Only the linear velocity is committed here; the angular velocity is kept
-            // in a local and committed once after the rotation stage adds its contribution.
+            // Apply the impulse to body 1. The angular velocity is only stored after the rotation constraint, because
+            // that one changes it as well.
             const glm::vec3 &linearLockAxisFactorBodyOne = _rigidBodyStore.GetLinearLockAxisFactorAtIndex(bodyOneIndex);
             const glm::vec3 &angularLockAxisFactorBodyOne = _rigidBodyStore.GetAngularLockAxisFactorAtIndex(bodyOneIndex);
             const glm::vec3 newV1 = v1 + invM1 * linearLockAxisFactorBodyOne * linearImpulseBody1;
             const glm::vec3 newW1 = w1 + angularLockAxisFactorBodyOne * (invI1 * angularImpulseBody1);
             _rigidBodyStore.SetConstrainedLinearVelocityAtIndex(bodyOneIndex, newV1);
 
-            // Compute the impulse P=J^T * lambda for body 2 (its linear impulse is +deltaLambdaTranslation, applied below).
+            // Compute the impulse P = J^T * lambda for body 2. Its linear part is +deltaLambdaTranslation.
             const glm::vec3 angularImpulseBody2 = -glm::cross(deltaLambdaTranslation, r2);
 
-            // Apply the impulse to body 2 (linear velocity now; angular velocity committed after the rotation stage).
+            // Apply the impulse to body 2. The angular velocity is stored later here, too.
             const glm::vec3 &linearLockAxisFactorBodyTwo = _rigidBodyStore.GetLinearLockAxisFactorAtIndex(bodyTwoIndex);
             const glm::vec3 &angularLockAxisFactorBodyTwo = _rigidBodyStore.GetAngularLockAxisFactorAtIndex(bodyTwoIndex);
             const glm::vec3 newV2 = v2 + invM2 * linearLockAxisFactorBodyTwo * deltaLambdaTranslation;
@@ -264,41 +258,40 @@ namespace Vulkyrie {
 
             // --------------- Rotation Constraints --------------- //
 
-            // Compute J*v for the 3 rotation constraints (the relative angular velocity), using the post-translation velocities.
+            // Compute J * v of the rotation constraint, which is the relative angular velocity after the translation
+            // constraint.
             const glm::vec3 JvRotation = newW2 - newW1;
 
             const glm::vec3 &bRotation = _fixedJointStore.GetRotationBiasAtIndex(i);
             const glm::mat3 &invKRotation = _fixedJointStore.GetInverseMassRotationMatrixAtIndex(i);
 
-            // Compute the Lagrange multiplier lambda for the 3 rotation constraints and accumulate the total rotation impulse.
+            // Compute the impulse that is missing, and add it to the accumulated impulse.
             glm::vec3 deltaLambdaRotation = invKRotation * (-JvRotation - bRotation);
             _fixedJointStore.SetImpulseRotationAtIndex(i, _fixedJointStore.GetImpulseRotationAtIndex(i) + deltaLambdaRotation);
 
-            // Compute the impulse P=J^T * lambda for the 3 rotation constraints for body 1 (body 2 uses +deltaLambdaRotation).
+            // Compute the impulse P = J^T * lambda for body 1. Body 2 gets +deltaLambdaRotation.
             angularImpulseBody1 = -deltaLambdaRotation;
 
-            // Add the rotation-stage impulse on top of the translation-stage angular velocities...
+            // Add the impulse of the rotation constraint to the angular velocities.
             const glm::vec3 finalW1 = newW1 + angularLockAxisFactorBodyOne * (invI1 * angularImpulseBody1);
 
             const glm::vec3 finalW2 = newW2 + angularLockAxisFactorBodyTwo * (invI2 * deltaLambdaRotation);
 
-            // ...and commit each body's final angular velocity once.
+            // Store the final angular velocities.
             _rigidBodyStore.SetConstrainedAngularVelocityAtIndex(bodyOneIndex, finalW1);
             _rigidBodyStore.SetConstrainedAngularVelocityAtIndex(bodyTwoIndex, finalW2);
         }
     }
 
     void FixedJointSolverSystem::SolvePositionConstraint() {
-        // Non-linear Gauss-Seidel position correction: for each fixed joint, directly move the two bodies'
-        // positions and orientations to remove the anchor-point separation and orientation drift that remains
-        // after the velocity solver. Because the geometry changes as the bodies move, the lever arms and mass
-        // matrices are recomputed here from the current state rather than reusing the cached solver values.
+        // Move and rotate the bodies to correct the error that the velocity solver has left. The bodies have moved
+        // since InitializeBeforeSolving(), so everything that depends on their orientation has to be computed again.
         VASSERT(_jointIndices.size() == _fixedJointStore.GetActiveComponentCount(), "InitializeBeforeSolving() must run before SolvePositionConstraint().");
 
         for (size_t i = 0; i < _fixedJointStore.GetActiveComponentCount(); ++i) {
             const size_t jointIndex = _jointIndices[i].JointIndex;
 
-            // This solver only runs for joints configured to use non-linear Gauss-Seidel position correction.
+            // Skip joints with another position correction technique.
             if (JointsPositionCorrectionTechnique::NonLinearGaussSeidel != _jointStore.GetJointsPositionCorrectionTechniqueAtIndex(jointIndex)) {
                 continue;
             }
@@ -306,20 +299,20 @@ namespace Vulkyrie {
             const size_t bodyOneIndex = _jointIndices[i].BodyOneIndex;
             const size_t bodyTwoIndex = _jointIndices[i].BodyTwoIndex;
 
-            // Get the constrained (in-progress) orientations; this solver reads and updates them in place.
+            // These are references, so they always show the changes of the constraints before.
             const glm::quat &q1 = _rigidBodyStore.GetConstrainedOrientationAtIndex(bodyOneIndex);
             const glm::quat &q2 = _rigidBodyStore.GetConstrainedOrientationAtIndex(bodyTwoIndex);
 
-            // Get the (inverse) local-space inertia tensors, used to rebuild the world-space inertia tensors below.
+            // The inertia tensors in world space are computed from these.
             const glm::vec3 &invI1Local = _rigidBodyStore.GetInverseLocalInertiaTensorAtIndex(bodyOneIndex);
             const glm::vec3 &invI2Local = _rigidBodyStore.GetInverseLocalInertiaTensorAtIndex(bodyTwoIndex);
 
-            // Per-axis factors that zero out the correction on locked/frozen rotational degrees of freedom.
+            // The lock factors are 0 for the axes that the body can't move along or rotate around.
             const glm::vec3 &angularLockAxisFactorBodyOne = _rigidBodyStore.GetAngularLockAxisFactorAtIndex(bodyOneIndex);
             const glm::vec3 &angularLockAxisFactorBodyTwo = _rigidBodyStore.GetAngularLockAxisFactorAtIndex(bodyTwoIndex);
 
-            // Recompute the world-space inverse inertia tensors from the current orientations, which have changed
-            // since InitializeBeforeSolving as earlier position-correction iterations rotated the bodies.
+            // Compute the inverse inertia tensors in world space again, because earlier iterations may have rotated the
+            // bodies.
             glm::mat3 invI1;
             glm::mat3 invI2;
 
@@ -329,7 +322,7 @@ namespace Vulkyrie {
             _fixedJointStore.SetInertiaTensorOfBodyOneInWorldSpaceAtIndex(i, invI1);
             _fixedJointStore.SetInertiaTensorOfBodyTwoInWorldSpaceAtIndex(i, invI2);
 
-            // Recompute the world-space lever arms (centre of mass -> anchor point) from the current orientations.
+            // Compute the vectors from the centers of mass to the anchor points from the current orientations.
             const glm::vec3 r1 =
                 q1 * (_fixedJointStore.GetLocalSpaceAnchorPointOnBodyOneAtIndex(i) - _rigidBodyStore.GetLocalCenterOfMassAtIndex(bodyOneIndex));
             const glm::vec3 r2 =
@@ -338,7 +331,8 @@ namespace Vulkyrie {
             _fixedJointStore.SetR1WorldAtIndex(i, r1);
             _fixedJointStore.SetR2WorldAtIndex(i, r2);
 
-            // Skew-symmetric matrices so that a cross product r x v becomes the matrix product [r]x * v.
+            // A cross product r x v is the same as the matrix product SkewSymmetric(r) * v, which the mass matrix
+            // needs.
             const glm::mat3 skewR1 = SkewSymmetric(r1);
             const glm::mat3 skewR2 = SkewSymmetric(r2);
 
@@ -348,10 +342,11 @@ namespace Vulkyrie {
             const f32 invM2 = _rigidBodyStore.GetInverseMassAtIndex(bodyTwoIndex);
             const f32 sumInvMass = invM1 + invM2;
 
-            // Compute the mass matrix K=JM^-1J^t (3x3) for the 3 translation constraints.
+            // Compute the mass matrix K = J * M^-1 * J^T of the 3 translation constraints.
             const glm::mat3 kTranslation = glm::mat3(sumInvMass) + skewR1 * invI1 * glm::transpose(skewR1) + skewR2 * invI2 * glm::transpose(skewR2);
 
-            // Compute the inverse translation mass matrix K^-1, leaving it zeroed for a singular or fully non-dynamic body pair.
+            // Leave the inverse at zero if the matrix is singular or neither of the bodies is dynamic. The solver then
+            // applies no impulse.
             glm::mat3 invKTranslation(0);
             _fixedJointStore.SetInverseMassTranslationMatrixAtIndex(i, invKTranslation);
 
@@ -364,21 +359,21 @@ namespace Vulkyrie {
                     _fixedJointStore.SetInverseMassTranslationMatrixAtIndex(i, invKTranslation);
                 }
 
-                // Measure the current positional drift between the two anchor points (the constraint error C).
+                // Compute the error, which is the distance between the two anchor points.
                 const glm::vec3 &x1 = _rigidBodyStore.GetConstrainedPositionAtIndex(bodyOneIndex);
                 const glm::vec3 &x2 = _rigidBodyStore.GetConstrainedPositionAtIndex(bodyTwoIndex);
 
                 const glm::vec3 errorTranslation = x2 + r2 - x1 - r1;
 
-                // Solve K * lambda = -C for the position Lagrange multiplier that removes the drift.
+                // Solve K * lambda = -error.
                 const glm::vec3 lambdaTranslation = invKTranslation * (-errorTranslation);
 
-                // Compute the impulse P=J^T * lambda for body 1.
+                // Compute the impulse P = J^T * lambda for body 1.
                 glm::vec3 linearImpulseBody1 = -lambdaTranslation;
                 glm::vec3 angularImpulseBody1 = glm::cross(lambdaTranslation, r1);
 
-                // Turn the impulse into a pseudo velocity (masked by the locked axes) and integrate body 1's
-                // position and orientation directly. The orientation uses the quaternion derivative q += 0.5 * (0,w) * q.
+                // Use it as a velocity to correct the position and orientation of body 1. The derivative of the
+                // orientation is 0.5 * (0, w) * q.
                 const glm::vec3 &linearLockAxisFactorBodyOne = _rigidBodyStore.GetLinearLockAxisFactorAtIndex(bodyOneIndex);
                 const glm::vec3 v1 = invM1 * linearLockAxisFactorBodyOne * linearImpulseBody1;
                 glm::vec3 w1 = angularLockAxisFactorBodyOne * (invI1 * angularImpulseBody1);
@@ -386,10 +381,10 @@ namespace Vulkyrie {
                 _rigidBodyStore.SetConstrainedPositionAtIndex(bodyOneIndex, x1 + v1);
                 _rigidBodyStore.SetConstrainedOrientationAtIndex(bodyOneIndex, glm::normalize(q1 + glm::quat(0, w1) * q1 * f32(0.5)));
 
-                // Compute the impulse P=J^T * lambda for body 2 (its linear impulse is +lambdaTranslation).
+                // Compute the impulse P = J^T * lambda for body 2. Its linear part is +lambdaTranslation.
                 glm::vec3 angularImpulseBody2 = -glm::cross(lambdaTranslation, r2);
 
-                // Turn the impulse into a pseudo velocity (masked by the locked axes) and integrate body 2's position/orientation.
+                // Use it as a velocity to correct the position and orientation of body 2.
                 const glm::vec3 &linearLockAxisFactorBodyTwo = _rigidBodyStore.GetLinearLockAxisFactorAtIndex(bodyTwoIndex);
                 const glm::vec3 v2 = invM2 * linearLockAxisFactorBodyTwo * lambdaTranslation;
                 glm::vec3 w2 = angularLockAxisFactorBodyTwo * (invI2 * angularImpulseBody2);
@@ -400,9 +395,9 @@ namespace Vulkyrie {
 
             // --------------- Rotation Constraints --------------- //
 
-            // Build the mass matrix K=JM^-1J^t (3x3) for the 3 rotation constraints. The relative-rotation Jacobian
-            // is [-1, 1] on the two bodies' angular parts, so K reduces to the sum of their world-space inverse
-            // inertia tensors. Invert it in place, leaving it zeroed for a singular or fully non-dynamic body pair.
+            // Compute the mass matrix K = J * M^-1 * J^T of the 3 rotation constraints and invert it. The Jacobian is
+            // [-1, 1] for the angular velocities, so K is the sum of the two inverse inertia tensors. Leave the inverse
+            // at zero in the same cases as above.
             const glm::mat3 kRotation = invI1 + invI2;
             glm::mat3 invKRotation(0);
             _fixedJointStore.SetInverseMassRotationMatrixAtIndex(i, invKRotation);
@@ -415,31 +410,30 @@ namespace Vulkyrie {
                     _fixedJointStore.SetInverseMassRotationMatrixAtIndex(i, invKRotation);
                 }
 
-                // Measure the orientation drift away from the joint's rest orientation difference q0. A drift-free
-                // joint holds the bodies at that rest difference, i.e. q2 = q1 * q0;
-                // any actual drift shows up as the error quaternion qError in q2 = qError * q1 * q0.
-                // Solving for it gives qError = q2 * q0^-1 * q1^-1, and qError is
-                // identity when the joint is satisfied. GetInitialOrientationDifferenceInverse() supplies q0^-1.
+                // Compute how far the bodies have rotated away from the initial relative orientation q0. Without an
+                // error, q2 = q1 * q0. With an error, q2 = qError * q1 * q0, which gives qError = q2 * q0^-1 * q1^-1.
+                // GetInitialOrientationDifferenceInverse() returns q0^-1.
                 glm::quat qError = q2 * _fixedJointStore.GetInitialOrientationDifferenceInverseAtIndex(i) * glm::inverse(q1);
 
-                // Convert the error quaternion into a rotation-error vector (rotation axis scaled by angle). A quaternion is
-                // q = [sin(theta/2) * axis, cos(theta/2)], and for a small error sin(theta/2) ~= theta/2, so twice the
-                // vector part approximates theta * axis, i.e. the error we need to drive to zero.
+                // Convert the error to a rotation axis multiplied by the angle. A quaternion is [sin(theta/2) * axis,
+                // cos(theta/2)], and sin(theta/2) is approximately theta/2 for a small angle. Twice the vector part is
+                // therefore approximately theta * axis.
                 const glm::vec3 errorRotation = f32(2.0) * glm::vec3(qError.x, qError.y, qError.z);
 
-                // Solve K * lambda = -errorRotation for the rotation Lagrange multiplier that removes the drift.
+                // Solve K * lambda = -errorRotation.
                 const glm::vec3 lambdaRotation = invKRotation * (-errorRotation);
 
-                // Compute the impulse P=J^T * lambda for body 1 (its rotation Jacobian block is -1, hence the negation).
+                // Compute the impulse P = J^T * lambda for body 1. It is negative, because the Jacobian of body 1 is
+                // -1.
                 glm::vec3 angularImpulseBody1 = -lambdaRotation;
 
-                // Turn the impulse into a pseudo angular velocity (masked by the locked axes) and integrate body 1's
-                // orientation directly via the quaternion derivative q += 0.5 * (0,w) * q.
+                // Use it as an angular velocity to correct the orientation of body 1. The derivative of the orientation
+                // is 0.5 * (0, w) * q.
                 glm::vec3 w1 = angularLockAxisFactorBodyOne * (invI1 * angularImpulseBody1);
 
                 _rigidBodyStore.SetConstrainedOrientationAtIndex(bodyOneIndex, glm::normalize(q1 + glm::quat(0, w1) * q1 * f32(0.5)));
 
-                // Body 2's rotation Jacobian block is +1, so its impulse is +lambdaRotation; integrate its orientation the same way.
+                // Do the same for body 2. Its impulse is +lambdaRotation, because its Jacobian is +1.
                 glm::vec3 w2 = angularLockAxisFactorBodyTwo * (invI2 * lambdaRotation);
 
                 _rigidBodyStore.SetConstrainedOrientationAtIndex(bodyTwoIndex, glm::normalize(q2 + glm::quat(0, w2) * q2 * f32(0.5)));

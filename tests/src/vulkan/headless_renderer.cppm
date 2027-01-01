@@ -21,7 +21,8 @@ import vulkyrie.vulkan.vulkan_renderer;
 
 namespace Vulkyrie::Tests {
 
-    /** @brief Every message from the validation layer, from the end of the renderer's startup until its instance is destroyed. */
+    /** @brief Every message of the validation layer. This starts after the renderer was initialized, and ends when its
+     * instance is destroyed. */
     struct Messages final {
         static inline std::vector<std::string> sTexts{};
         static inline VkDebugUtilsMessengerEXT sMessenger{ VK_NULL_HANDLE };
@@ -37,22 +38,24 @@ namespace Vulkyrie::Tests {
         return VK_FALSE;
     }
 
-    /** @brief Stops collecting at the last possible moment, so that messages about objects that were never destroyed count too. */
+    /** @brief Stops collecting messages right before the instance is destroyed, so that the messages about objects that
+     * were never destroyed are included. */
     VKAPI_ATTR void VKAPI_CALL destroyMessengerThenInstance(VkInstance instance, const VkAllocationCallbacks *allocator) {
         vkDestroyDebugUtilsMessengerEXT(instance, Messages::sMessenger, nullptr);
         Messages::sDestroyInstance(instance, allocator);
     }
 
-    /** @brief What a `HeadlessRenderer` has turned on. */
+    /** @brief What to turn on for a `HeadlessRenderer`. */
     export struct HeadlessOptions final {
         bool Validation{ true };
         bool DebugNames{ false };
     };
 
-    /** @brief A renderer without a window, whose shaders are the engine's. Skips the test on a machine that can't have one.
+    /** @brief A renderer without a window that uses the shaders of the engine. Skips the test if the machine can't run
+     * one.
      *
-     * When it's destroyed, it checks that the validation layer had nothing to say, if that is on, and that all GPU memory was given
-     * back. */
+     * The destructor checks that all GPU memory was freed. If validation is on, it also checks that the validation
+     * layer didn't report anything. */
     export class HeadlessRenderer final {
     public:
         explicit HeadlessRenderer(Extent2D size, HeadlessOptions options = {})

@@ -27,42 +27,35 @@ export namespace Vulkyrie {
 
         class ContactPair {
         public:
-            /** @brief Enumeration representing the type of collision event for a contact pair.
-             * This enum is used to classify the state of the contact pair in terms of its collision status across simulation frames. */
+            /** @brief What happened to a contact pair in the current frame, compared with the previous one. */
             enum class EventType : i32 {
-                /** @brief Indicates that the contact pair has just started colliding in the current frame, but was not colliding in the previous frame. This
-                 * event is typically used to trigger collision enter events or to perform initialization logic when a new collision occurs. */
+                /** @brief The pair collides in the current frame, but didn't collide in the previous one. */
                 ContactStart,
 
-                /** @brief Indicates that the contact pair is still colliding in the current frame and was also colliding in the previous frame. This event is
-                 * typically used to trigger collision stay events or to perform continuous logic while a collision is ongoing. */
+                /** @brief The pair collides in the current frame and also collided in the previous one. */
                 ContactStay,
 
-                /** @brief Indicates that the contact pair has stopped colliding in the current frame, but was colliding in the previous frame. This event is
-                 * typically used to trigger collision exit events or to perform cleanup logic when a collision ends. */
+                /** @brief The pair collided in the previous frame, but doesn't collide in the current one. */
                 ContactExit,
             };
 
         private:
-            /** @brief Reference to the contact pair data from the collision system. */
+            /** @brief The data of the pair in the collision system. */
             const Vulkyrie::ContactPair &_contactPair;
 
-            /** @brief Reference to the contact points associated with this contact pair. The contact points contain detailed information about each point of
-             * contact, such as contact normals, penetration depths, and positions in world and local space. This reference allows the callback to access the
-             * contact points for this pair and perform any necessary processing or event dispatch based on the collision data. */
+            /** @brief The contact points of all pairs. The points of this pair start at _contactPair.ContactPointIndex.
+             */
             std::vector<Vulkyrie::ContactPoint> &_contactPoints;
 
-            /** @brief True if this is a lost contact pair (contact pair colliding in previous frame but not in current one). */
+            /** @brief Whether the pair collided in the previous frame, but doesn't collide in the current one. */
             bool _isLostContactPair;
 
         public:
-            /** @brief Constructs a ContactPair instance using the provided contact pair data, contact points, and lost contact pair status.
-             * @param contactPair The contact pair data from the collision system that contains information about the colliding bodies, colliders, and contact
-             * points.
-             * @param contactPoints A reference to the vector of contact points associated with this contact pair, which contains detailed information about
-             * each contact point generated during collision detection.
-             * @param isLostContactPair A boolean indicating whether this contact pair is a lost contact pair (i.e., it was colliding in the previous frame but
-             * is no longer colliding in the current frame). */
+            /** @brief Creates the view of a contact pair that a callback receives.
+             * @param contactPair The data of the pair in the collision system. It must outlive this object.
+             * @param contactPoints The contact points of all pairs. They must outlive this object.
+             * @param isLostContactPair Whether the pair collided in the previous frame, but doesn't collide in the
+             * current one. */
             ContactPair(const Vulkyrie::ContactPair &contactPair, std::vector<Vulkyrie::ContactPoint> &contactPoints, bool isLostContactPair);
 
             // Allow copying but prevent copy assignment (references cannot be reseated).
@@ -75,50 +68,51 @@ export namespace Vulkyrie {
             /** @brief Default destructor for ContactPair. */
             ~ContactPair() = default;
 
-            /** @brief Retrieves the number of contact points generated for this contact pair. This count represents the total number of contact points across
-             * all contact manifolds associated with this pair, and it can be used to iterate over the contact points and access their properties for collision
-             * response or event dispatch. */
+            /** @brief Returns the number of contact points of this pair, summed over all of its contact manifolds.
+             * @returns The number of contact points. */
             [[nodiscard]] VE_INLINE size_t GetContactPointsCount() const {
                 return _contactPair.ContactPointCount;
             }
 
-            /** @brief Retrieves the contact point at the specified index for this contact pair.
-             * @param index The index of the contact point to retrieve (must be 0 <= index < GetContactPointsCount()).
-             * @returns A ContactPoint object representing the contact point at the specified index for this contact pair.
-             * */
+            /** @brief Returns a contact point of this pair.
+             * @param index The index of the contact point, less than GetContactPointsCount().
+             * @returns A copy of the contact point. */
             [[nodiscard]] VE_INLINE ContactPoint GetContactPoint(size_t index) const {
                 VASSERT(index < GetContactPointsCount(), "Contact point index out of bounds in CollisionCallback::ContactPair::GetContactPoint.");
 
                 return ContactPoint(_contactPoints[_contactPair.ContactPointIndex + index]);
             }
 
-            /** @brief Retrieves the first body involved in this contact pair. `PhysicsWorld::GetRigidBody` finds the object.
+            /** @brief Returns the first body of this pair. `PhysicsWorld::GetRigidBody` finds the object that belongs
+             * to the entity.
              * @returns The entity of the first body. */
             [[nodiscard]] VE_INLINE Entity GetBodyOneEntity() const {
                 return _contactPair.BodyOneEntity;
             }
 
-            /** @brief Retrieves the second body involved in this contact pair. `PhysicsWorld::GetRigidBody` finds the object.
+            /** @brief Returns the second body of this pair. `PhysicsWorld::GetRigidBody` finds the object that belongs
+             * to the entity.
              * @returns The entity of the second body. */
             [[nodiscard]] VE_INLINE Entity GetBodyTwoEntity() const {
                 return _contactPair.BodyTwoEntity;
             }
 
-            /** @brief Retrieves the first collider involved in this contact pair. `PhysicsWorld::GetCollider` finds the object.
+            /** @brief Returns the first collider of this pair. `PhysicsWorld::GetCollider` finds the object that
+             * belongs to the entity.
              * @returns The entity of the first collider. */
             [[nodiscard]] VE_INLINE Entity GetColliderOneEntity() const {
                 return _contactPair.ColliderOneEntity;
             }
 
-            /** @brief Retrieves the second collider involved in this contact pair. `PhysicsWorld::GetCollider` finds the object.
+            /** @brief Returns the second collider of this pair. `PhysicsWorld::GetCollider` finds the object that
+             * belongs to the entity.
              * @returns The entity of the second collider. */
             [[nodiscard]] VE_INLINE Entity GetColliderTwoEntity() const {
                 return _contactPair.ColliderTwoEntity;
             }
 
-            /** @brief Retrieves the type of collision event for this contact pair, which indicates whether the pair has just started colliding, is still
-             * colliding, or has stopped colliding in the current frame compared to the previous frame.
-             * @returns The EventType representing the type of collision event for this contact pair. */
+            /** @brief Returns whether the pair has started, continued or stopped colliding in the current frame.
+             * @returns The type of the event. */
             [[nodiscard]] VE_INLINE EventType GetEventType() const {
                 if (_isLostContactPair)
                     return EventType::ContactExit;
@@ -141,19 +135,17 @@ export namespace Vulkyrie {
             /** @brief Default destructor for Data. */
             ~Data() = default;
 
-            /** @brief Retrieves the total number of contact pairs in the collision data, which includes both current contact pairs (pairs that are colliding in
-             * the current frame) and lost contact pairs (pairs that were colliding in the previous frame but are no longer colliding in the current frame).
-             * This count can be used to iterate over all contact pairs and access their details for processing collision events or performing collision
-             * response. */
+            /** @brief Returns the number of contact pairs. This includes the lost pairs, which collided in the previous
+             * frame but don't collide in the current one. Pairs with a trigger aren't included, because they are
+             * reported to `EventListener::OnTrigger`.
+             * @returns The number of contact pairs. */
             [[nodiscard]] VE_INLINE size_t GetContactPairCount() const {
                 return _contactPairIndices.size() + _lostContactPairIndices.size();
             }
 
-            /** @brief Retrieves the contact pair at the specified index from the collision data. The index should be in the range of valid contact pairs, which
-             * includes both current contact pairs and lost contact pairs (contact pairs that were colliding in the previous frame but are no longer colliding
-             * in the current frame).
-             * @param index The index of the contact pair to retrieve (must be 0 <= index < GetContactPairCount()).
-             * @returns A CollisionCallback::ContactPair object representing the contact pair at the specified index from the collision data. */
+            /** @brief Returns a contact pair. The lost pairs come after the pairs that collide in the current frame.
+             * @param index The index of the pair, less than GetContactPairCount().
+             * @returns A view of the pair. It is only valid as long as the collision data is. */
             [[nodiscard]] CollisionCallback::ContactPair GetContactPair(size_t index) const;
 
         private:

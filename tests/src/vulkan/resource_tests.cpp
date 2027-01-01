@@ -35,7 +35,8 @@ using Vulkyrie::Tests::SkipWithoutGpu;
 
 namespace {
 
-    /** @brief Counts the validation layer's errors after the device is destroyed, which is when it reports the objects still alive. */
+    /** @brief Counts the errors that the validation layer has reported once the device is destroyed. That is when it
+     * reports objects that still exist. */
     struct DeviceTeardown final {
         static inline const VulkanContext *sContext{ nullptr };
         static inline PFN_vkDestroyDevice sDestroyDevice{ nullptr };
@@ -53,13 +54,14 @@ namespace {
         static inline PFN_vkDestroyDevice sDestroyDevice{ nullptr };
     };
 
-    /** @brief Destroys the leaked buffer just before its device, because one that outlives the device stops a Debug build. */
+    /** @brief Destroys the leaked buffer right before the device. In a Debug build, a buffer that still exists when its
+     * device is destroyed stops the program. */
     VKAPI_ATTR void VKAPI_CALL destroyLeakedBufferThenDevice(VkDevice device, const VkAllocationCallbacks *allocator) {
         vkDestroyBuffer(device, std::exchange(LeakedBuffer::sBuffer, VK_NULL_HANDLE), allocator);
         LeakedBuffer::sDestroyDevice(device, allocator);
     }
 
-    /** @brief A device without a window, to create resources on. Skips the test on a machine that can't have one. */
+    /** @brief A device without a window, for creating resources. Skips the test on a machine that can't create one. */
     class ResourceTestDevice final {
     public:
         ResourceTestDevice() {
@@ -88,10 +90,10 @@ namespace {
                 mContext.reset();
             }
 
-            // Nothing the test created outlived it.
+            // Everything that the test created must be destroyed.
             CHECK(DeviceTeardown::sErrorCount == 0);
 
-            // Every byte of GPU memory taken since the device started has been given back.
+            // All GPU memory that was allocated since the device was created must be freed.
             CHECK(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) == mGpuBytesBefore);
         }
 
@@ -136,7 +138,8 @@ namespace {
         };
     }
 
-    /** @brief Copies `source` to `middle` and `middle` to `target` on the GPU, and waits until the CPU can read `target`. */
+    /** @brief Copies `source` to `middle` and `middle` to `target` on the GPU. It waits until the CPU can read
+     * `target`. */
     void copyThrough(VulkanContext &context, const VulkanBuffer &source, const VulkanBuffer &middle, const VulkanBuffer &target) {
         auto pool = VulkanCommandPool::Create(&context, QueueType::Graphics, 1);
         REQUIRE(pool.has_value());
@@ -203,7 +206,8 @@ namespace {
         static inline PFN_vkCreatePipelineLayout sCreatePipelineLayout{ nullptr };
     };
 
-    /** @brief Takes its time, so that every thread that is going to ask for a layout has asked before the first one exists. */
+    /** @brief Creates a pipeline layout slowly. All threads can then ask for the layout before the first one has
+     * created it. */
     VKAPI_ATTR VkResult VKAPI_CALL slowlyCreatePipelineLayout(VkDevice device,
                                                               const VkPipelineLayoutCreateInfo *info,
                                                               const VkAllocationCallbacks *allocator,
@@ -214,7 +218,7 @@ namespace {
         return LayoutCount::sCreatePipelineLayout(device, info, allocator, layout);
     }
 
-    /** @brief What the last call to `recordingCreateSampler` asked the driver for. */
+    /** @brief The arguments of the last call to `recordingCreateSampler`. */
     struct SamplerRequest final {
         static inline VkSamplerCreateInfo sInfo{};
         static inline PFN_vkCreateSampler sCreateSampler{ nullptr };
@@ -230,7 +234,7 @@ namespace {
     }
 
     /** @brief Creates and destroys a sampler.
-     * @returns What `CreateSampler` asked the driver for. */
+     * @returns The create info that `CreateSampler` passed to the driver. */
     [[nodiscard]] VkSamplerCreateInfo requestFor(VulkanContext &context, const SamplerDescriptor &descriptor) {
         SamplerRequest::sCreateSampler = vkCreateSampler;
         const FunctionOverride createSampler(vkCreateSampler, &recordingCreateSampler);
@@ -254,7 +258,8 @@ namespace {
         return ShaderKey{ .SourceHash = 1, .ShaderStage = stage, .ShaderTarget = ShaderTarget::SpirV };
     }
 
-    /** @brief A pipeline with a vertex and a fragment shader that only draws depth. `Samples` keeps its default, `None`. */
+    /** @brief Returns a pipeline with a vertex and a fragment shader that only writes depth. `Samples` keeps its
+     * default, which is `None`. */
     [[nodiscard]] GraphicsPipelineDescriptor graphicsDescriptor(u32 pushConstantBytes = 0) {
         GraphicsPipelineDescriptor descriptor{};
         descriptor.VertexShader = shaderKey(ShaderStage::Vertex);
@@ -294,11 +299,11 @@ TEST_CASE("VulkanContext::CreateImage - creates every kind of image and frees it
 
 TEST_CASE("VulkanContext::DestroyImage - gives a depth image's memory back at once", "[gpu][vulkan][vulkanresources]") {
     ResourceTestDevice device;
-    // Large enough for memory of its own.
+    // This image is large enough to get an allocation of its own.
     const TextureDescriptor descriptor{ .Extents = Extent3D{ 6144, 6144, 1 }, .Format = Format::D32Float, .Usage = TextureUsage::DepthStencil };
     const i64 before = MemoryTracker::CurrentBytes(MemoryTag::GpuVram);
 
-    // As on every resize, so nothing may add up.
+    // Create and destroy it several times, as if the window was resized. The memory in use must not grow.
     for (u32 i = 0; i < 3; ++i) {
         const std::expected<VulkanImage, StatusCode> image = device.Context().CreateImage("TestImage", descriptor);
         REQUIRE(image.has_value());
@@ -322,7 +327,7 @@ TEST_CASE("VulkanContext::CreateImage - small images to draw into share memory",
     REQUIRE(first.has_value());
     const i64 shared = MemoryTracker::CurrentBytes(MemoryTag::GpuVram);
 
-    // More images, and as many resizes, take nothing more from the GPU.
+    // Creating more images, also repeatedly, must not allocate any more memory from the GPU.
     for (u32 i = 0; i < 8; ++i) {
         const std::expected<VulkanImage, StatusCode> image = device.Context().CreateImage("TestImage", descriptor);
         REQUIRE(image.has_value());
@@ -337,7 +342,7 @@ TEST_CASE("VulkanContext::CreateImage - small images to draw into share memory",
 
 TEST_CASE("VulkanContext::CreateImage - frees the image when its view can't be created", "[gpu][vulkan][vulkanresources]") {
     ResourceTestDevice device;
-    // Large enough for memory of its own.
+    // This image is large enough to get an allocation of its own.
     const TextureDescriptor descriptor{ .Extents = Extent3D{ 6144, 6144, 1 }, .Format = Format::D32Float, .Usage = TextureUsage::DepthStencil };
     const i64 before = MemoryTracker::CurrentBytes(MemoryTag::GpuVram);
 
@@ -359,7 +364,7 @@ TEST_CASE("VulkanContext::DestroyImage - ignores a null image", "[gpu][vulkan][v
     REQUIRE(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) == before);
 }
 
-// No device function is loaded yet, so reaching one would crash.
+// No device functions are loaded yet, so calling one would crash.
 TEST_CASE("VulkanContext::DestroyImage - ignores a null image without a device", "[vulkan][vulkanresources]") {
     VulkanContext context(DeviceCreationInfo{});
     REQUIRE(context.Device() == VK_NULL_HANDLE);
@@ -370,7 +375,7 @@ TEST_CASE("VulkanContext::DestroyImage - ignores a null image without a device",
 }
 
 TEST_CASE("VulkanContext::GetImageMemoryRequirements - asks the driver, which never answers 0", "[gpu][vulkan][vulkanresources]") {
-    // None means 1, like the default.
+    // `None` means one sample, like the default.
     const SampleCount samples = GENERATE(TextureDescriptor{}.Samples, SampleCount::None);
     ResourceTestDevice device;
 
@@ -430,7 +435,7 @@ TEST_CASE("VulkanContext::CreateBuffer - creates every usage in every memory dom
                                          BufferUsage::DeviceAddress }) {
             CAPTURE(std::to_underlying(domain), std::to_underlying(usage));
 
-            // A size no driver would round to.
+            // No driver would return this size on its own, because it isn't a round number.
             const std::expected<VulkanBuffer, StatusCode> buffer =
                 device.Context().CreateBuffer("TestBuffer", BufferDescriptor{ .Size = 1001, .Usage = usage, .Domain = domain });
             REQUIRE(buffer.has_value());
@@ -467,7 +472,7 @@ TEST_CASE("VulkanContext::CreateBuffer - what the CPU writes reaches the GPU and
     REQUIRE(nullptr != upload->Mapped);
     REQUIRE(nullptr != readback->Mapped);
 
-    // Nothing is flushed or invalidated: desktop drivers only offer coherent memory to the CPU.
+    // This doesn't flush or invalidate any memory. On desktop GPUs, all memory that the CPU can access is coherent.
     std::memcpy(upload->Mapped, written.data(), sizeof(written));
     copyThrough(context, *upload, *local, *readback);
 
@@ -480,7 +485,7 @@ TEST_CASE("VulkanContext::CreateBuffer - what the CPU writes reaches the GPU and
     context.DestroyBuffer(*upload);
 }
 
-// ResourceTestDevice checks that the memory is given back.
+// The destructor of ResourceTestDevice checks that the memory is freed.
 TEST_CASE("VulkanContext::CreateBuffer - counts its memory as GPU memory", "[gpu][vulkan][vulkanresources]") {
     constexpr i64 kSize = 1024 * 1024;
 
@@ -504,7 +509,7 @@ TEST_CASE("VulkanContext::DestroyBuffer - ignores a null buffer", "[gpu][vulkan]
     REQUIRE(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) == before);
 }
 
-// There is no allocator yet, so reaching it would crash.
+// There is no allocator yet, so using it would crash.
 TEST_CASE("VulkanContext::DestroyBuffer - ignores a null buffer without a device", "[vulkan][vulkanresources]") {
     VulkanContext context(DeviceCreationInfo{});
     REQUIRE(context.Device() == VK_NULL_HANDLE);
@@ -612,7 +617,7 @@ TEST_CASE("VulkanContext::CreateShaderModule - keeps the entry point name", "[gp
     device.Context().DestroyShaderModule(shaderModule);
 }
 
-// There is no device, so getting past the check would crash.
+// There is no device yet, so the function would crash if it continued after its check.
 TEST_CASE("VulkanContext::CreateShaderModule - rejects a blob that can't be a shader", "[vulkan][vulkanresources]") {
     VulkanContext context(DeviceCreationInfo{});
     REQUIRE(context.Device() == VK_NULL_HANDLE);
@@ -745,7 +750,7 @@ TEST_CASE("VulkanContext::DestroyPipeline - leaves the layout to the pipelines t
 
     context.DestroyPipeline(*first);
 
-    // The validation layer reports a layout that no longer exists.
+    // If the first layout had been destroyed, the validation layer would report this.
     const std::expected<VulkanPipeline, StatusCode> second = context.CreateComputePipeline("TestComputePipeline", computeDescriptor(16), shaderModule);
     REQUIRE(second.has_value());
     CHECK((second->LayoutHandle == first->LayoutHandle));
@@ -766,7 +771,7 @@ TEST_CASE("VulkanContext::CreateGraphicsPipeline - threads that build at once sh
         createShaderModule(context, ShaderStage::Fragment, "fragmentMain"),
     };
 
-    // A size that no other pipeline on this device uses, so that its layout doesn't exist yet.
+    // No other pipeline of this device uses this size, so its layout doesn't exist yet.
     const GraphicsPipelineDescriptor descriptor = graphicsDescriptor(52);
     std::array<std::expected<VulkanPipeline, StatusCode>, kThreadCount> pipelines{};
 
@@ -904,7 +909,7 @@ TEST_CASE("VulkanContext - names nothing when a pipeline can't be created", "[gp
     context.DestroyShaderModule(shaderModules[0]);
 }
 
-// Destroying the device is when the validation layer names what leaked, so shutdown must get that far.
+// The validation layer only reports leaked objects when the device is destroyed, so the shutdown must get that far.
 TEST_CASE("VulkanContext - a leaked buffer doesn't stop shutdown before the device is destroyed", "[gpu][vulkan][vulkanresources]") {
     std::optional<ResourceTestDevice> device;
     device.emplace();
@@ -921,7 +926,7 @@ TEST_CASE("VulkanContext - a leaked buffer doesn't stop shutdown before the devi
     CHECK(VK_NULL_HANDLE == LeakedBuffer::sBuffer);
 }
 
-// There is no device, so reaching Vulkan would crash.
+// There is no device, so calling Vulkan would crash.
 TEST_CASE("VulkanContext - destroying a null sampler, shader module or pipeline without a device does nothing", "[vulkan][vulkanresources]") {
     VulkanContext context(DeviceCreationInfo{});
     REQUIRE(context.Device() == VK_NULL_HANDLE);

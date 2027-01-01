@@ -38,8 +38,8 @@ namespace Vulkyrie {
     }
 
     void *VulkanHostAllocator::allocate(void *userData, size_t size, size_t alignment, VkSystemAllocationScope scope) {
-        // Scope is the driver saying how long it expects to keep the block. Nothing records it: the tracker's tags
-        // are per-subsystem, not per-lifetime.
+        // The scope says how long the driver expects to keep the memory. It isn't recorded, because the tracker counts
+        // memory per subsystem and not per lifetime.
         (void)scope;
 
         return static_cast<VulkanHostAllocator *>(userData)->mHeap.Allocate(size, alignment);
@@ -56,7 +56,7 @@ namespace Vulkyrie {
     }
 
     void VulkanHostAllocator::notifyInternalAllocation(void *userData, size_t size, VkInternalAllocationType type, VkSystemAllocationScope scope) {
-        // Notification only: the driver took this itself and will return it itself.
+        // This is only a notification. The driver has allocated this memory itself and will also free it itself.
         (void)type;
         (void)scope;
 

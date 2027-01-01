@@ -1,5 +1,5 @@
-// Apps and tests only: engine libraries don't link `Vulkyrie::Engine`.
-// Every public module under engine/platform/ is listed here.
+// Only apps and tests may import this module, because engine libraries don't link `Vulkyrie::Engine`. It must list
+// every public module under engine/platform/.
 export module vulkyrie.platform;
 
 export import vulkyrie.platform.events.application.window_closed_event;

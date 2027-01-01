@@ -10,7 +10,7 @@ import vulkyrie.core.types;
 
 export namespace Vulkyrie {
 
-    /** @brief The stages a shader can run in. Each is one bit, so they can be combined. */
+    /** @brief The stages that a shader can run in. Each stage is one bit, so they can be combined. */
     enum class ShaderStage : u32 {
         None = 0,
         Vertex = BIT(0),
@@ -38,7 +38,7 @@ export namespace Vulkyrie {
         friend constexpr bool operator==(const ShaderKey &, const ShaderKey &) = default;
     };
 
-    // Needed for GCC 16.
+    // The defaulted `operator==` is used here so that this module defines it, because GCC 16 crashes otherwise.
     static_assert(ShaderKey{} == ShaderKey{});
 
     [[nodiscard]] VE_INLINE constexpr u64 HashShaderKey(const ShaderKey &k) noexcept {
@@ -53,7 +53,7 @@ export namespace Vulkyrie {
         }
     };
 
-    /** @brief One compiled shader. Owns nothing: the bytes and the name must outlive it. */
+    /** @brief A compiled shader. It doesn't own the bytes or the name, so both must outlive it. */
     struct ShaderBlob {
         /** @brief The compiled code. */
         std::span<const std::byte> Bytes;
@@ -61,7 +61,7 @@ export namespace Vulkyrie {
         /** @brief The stage it runs in. */
         ShaderStage Stage{ ShaderStage::Compute };
 
-        /** @brief The function the GPU starts at. */
+        /** @brief The name of the shader's entry point. */
         const char *EntryPoint = "main";
     };
 

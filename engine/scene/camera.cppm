@@ -85,7 +85,10 @@ export namespace Vulkyrie {
     /** @brief A class representing a camera for navigating a scene. */
     class Camera {
     public:
-        // Factory method to handle defaults and move-only semantics
+        /** @brief Creates a camera.
+         * @param settings The settings for the camera.
+         * @returns The camera.
+         */
         static Camera Create(const CameraSettings &settings = {}) {
             return Camera(settings);
         }
@@ -261,8 +264,8 @@ export namespace Vulkyrie {
             front.z = std::sin(glm::radians(_settings.Yaw)) * std::cos(glm::radians(_settings.Pitch));
             _settings.Front = glm::normalize(front);
 
-            // also re-calculate the Right and Up vector
-            // normalize the vectors, because their length gets closer to 0 the more
+            // Also recalculate the Right and Up vectors. Normalize them, because their length gets closer to 0 the more
+            // the camera looks up or down.
             _right = glm::normalize(glm::cross(_settings.Front, _settings.WorldUp));
             _up = glm::normalize(glm::cross(_right, _settings.Front));
         }

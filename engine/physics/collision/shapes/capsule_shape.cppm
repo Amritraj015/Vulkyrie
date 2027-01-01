@@ -12,16 +12,14 @@ import vulkyrie.physics.collision.shapes.convex_shape;
 
 export namespace Vulkyrie {
 
-    /** @brief The `CapsuleShape` class represents a capsule-shaped collision shape, which consists of a cylindrical part with hemispherical end caps. It is
-     * defined by its radius (the radius of the hemispherical end caps and the cylindrical part) and its height (the distance between the centers of the two
-     * hemispherical end caps). */
+    /** @brief A capsule, which is a cylinder with a hemisphere at each end. It is centered at the origin of its local
+     * space and aligned with the y-axis. */
     class CapsuleShape final : public ConvexShape {
     public:
-        /** @brief Construct a capsule shape with the specified radius and height.
-         * @param radius The radius of the capsule shape, which is the radius of the hemispherical end caps and the cylindrical part. Must be a positive
-         * value.
-         * @param height The height of the capsule shape, which is the distance between the centers of the two hemispherical end caps. Must be a positive
-         * value. */
+        /** @brief Creates a capsule.
+         * @param radius The radius of the cylinder and of both hemispheres. It must be positive.
+         * @param height The height of the cylinder, which is the distance between the centers of the two hemispheres.
+         * It must be positive. The whole capsule is height + 2 * radius high. */
         explicit CapsuleShape(f32 radius, f32 height);
 
         VE_DELETE_MOVE_AND_COPY(CapsuleShape);
@@ -93,9 +91,8 @@ export namespace Vulkyrie {
         /** @brief Get the volume of the collision shape.
          * @returns The volume of the collision shape. */
         [[nodiscard]] VE_INLINE f32 GetVolume() const override {
-            // The volume of a capsule can be calculated as the volume of the cylindrical part plus the volume of the two hemispherical end caps. The
-            // formula is: V = π * r² * h + (4/3) * π * r³, where r is the radius and h is the height of the cylindrical part (which is the total height
-            // minus the diameter of the end caps).
+            // The volume of the cylinder plus the volume of the two hemispheres, which form a sphere:
+            // V = π * r² * h + (4/3) * π * r³, where r is the radius and h is the height of the cylinder.
             constexpr f32 fourThirds = 4.0f / 3.0f;
             return glm::pi<f32>() * _margin * _margin * (fourThirds * _margin + f32(2.0f) * _halfHeight);
         }
@@ -105,12 +102,11 @@ export namespace Vulkyrie {
          * @returns True if the point is inside the collision shape, false otherwise. */
         bool ContainsPoint(const glm::vec3 &point) const override;
 
-        /** @brief Returns the local support point on the capsule's core (without margin) in the given direction.
-         * For a capsule aligned with the y-axis, this function returns the endpoint of the central spine (excluding the hemispherical radius)
-         * that is farthest in the specified direction. This is used in collision detection algorithms (e.g., GJK) to find the extreme point
-         * of the capsule's core along a direction, ignoring the margin/radius.
-         * @param direction The direction vector in which to search for the support point (does not need to be normalized).
-         * @returns The local-space position of the support point on the capsule's spine, without margin. */
+        /** @brief Returns the point of the capsule's inner segment that lies farthest in a direction. The inner segment
+         * is the line between the centers of the two hemispheres, which is the capsule without its margin.
+         * @param direction The direction in the shape's local space. It doesn't have to be normalized.
+         * @returns The support point in the shape's local space, which is always one of the two ends of the inner
+         * segment. */
         [[nodiscard]] VE_INLINE glm::vec3 GetLocalSupportPointWithoutMargin(const glm::vec3 &direction) const override {
             // Support point on the top hemisphere.
             const f32 dotProductTop = _halfHeight * direction.y;

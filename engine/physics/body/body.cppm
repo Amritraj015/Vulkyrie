@@ -16,17 +16,14 @@ import vulkyrie.physics.components.transform_component;
 
 export namespace Vulkyrie {
 
-    /** @brief The Body class represents a physical entity in the physics world. It is associated with an Entity and manages its colliders and transform. A Body
-     * can have multiple colliders attached to it, which define its collision geometry. The Body class provides methods to manipulate the body's transform, add
-     * and remove colliders, and query collision information. It serves as the main interface for interacting with physical entities in the physics simulation.
+    /** @brief A physical object in the physics world. It belongs to an Entity, has a transform and can have several
+     * colliders, which together define its collision geometry.
      */
     class Body {
     public:
-        /** @brief Constructs a Body instance associated with the given entity and physics world. The entity must have a TransformComponent associated with
-         * it in the physics world for the body to function correctly. The body will manage the colliders and transform of the entity within the physics
-         * simulation.
-         * @param entity The entity to which this body is associated. Must have a TransformComponent in the physics world.
-         * @param physicsWorld The physics world that this body belongs to. The body will interact with this world for collision detection and response. */
+        /** @brief Creates the body of an entity.
+         * @param entity The entity that this body belongs to. It must have a TransformComponent in the physics world.
+         * @param physicsWorld The physics world that this body belongs to. It must outlive the body. */
         Body(Entity entity, PhysicsWorld &physicsWorld);
 
         VE_DELETE_MOVE_AND_COPY(Body);
@@ -46,47 +43,37 @@ export namespace Vulkyrie {
             return _physicsWorld;
         }
 
-        /** @brief Checks whether this body is active in the physics simulation. An active body participates in collision detection and response, while an
-         * inactive body does not. The active state of a body can be used to temporarily disable its physical interactions without removing it from the
-         * physics world.
+        /** @brief Checks whether this body is active. An active body takes part in collision detection and response,
+         * and an inactive body doesn't.
          * @returns True if this body is active in the simulation, false otherwise. */
         [[nodiscard]] VE_INLINE bool IsActive() const {
             return _physicsWorld.GetBodyComponentStore().IsBodyActive(_entity);
         }
 
-        /** @brief Sets whether this body is active in the physics simulation. An active body participates in collision detection and response, while an
-         * inactive body does not. Setting a body to inactive can be used to temporarily disable its physical interactions without removing it from the
-         * physics world.
-         * @param active True to set this body as active in the simulation, false to set it as inactive. */
+        /** @brief Activates or deactivates this body. An inactive body stays in the physics world, but takes no part in
+         * collision detection or response.
+         * @param active True to activate this body, false to deactivate it. */
         virtual void SetIsActive(bool active);
 
-        /** @brief Retrieves the current transform of this body, which includes its position and rotation in world space. The transform defines the body's
-         * location and orientation in the physics world, and it affects how the body's colliders are positioned and how it interacts with other bodies. The
-         * returned transform is a reference to the TransformComponent associated with this body's entity in the physics world.
-         * @returns A const reference to the TransformComponent representing this body's transform in world space. */
+        /** @brief Returns the position and rotation of this body in world space.
+         * @returns A const reference to the body's TransformComponent in the physics world. */
         [[nodiscard]] VE_INLINE const TransformComponent &GetTransform() const {
             return _physicsWorld.GetTransformComponentStore().GetTransform(_entity);
         }
 
-        /** @brief Sets the transform of this body. The transform includes the position and rotation of the body in world space. Changing the body's
-         * transform will affect the positions of its colliders and how it interacts with other bodies in the physics simulation. The provided transform
-         * will be applied to the body, and any attached colliders will be updated accordingly to maintain their relative positions and orientations to the
-         * body.
-         * @param transform The new transform to be applied to this body, including its position and rotation in world space. */
+        /** @brief Moves and rotates this body. Its colliders keep their position and orientation relative to the body,
+         * so they move with it.
+         * @param transform The new position and rotation of the body in world space. */
         virtual void SetTransform(const TransformComponent &transform);
 
-        /** @brief Retrieves a reference to the Collider at the specified index in this body's collider list. The index must be less than the number of
-         * colliders currently attached to this body, as returned by GetColliderCount(). This method allows access to the colliders for manipulation or
-         * querying of their properties and collision geometry.
-         * @param colliderIndex The index of the collider to retrieve, which must be in the range [0, GetColliderCount()).
-         * @returns A reference to the Collider at the specified index in this body's collider list. */
+        /** @brief Returns one of the colliders that are attached to this body.
+         * @param colliderIndex The index of the collider, in the range [0, GetColliderCount()).
+         * @returns A reference to the Collider at this index. */
         [[nodiscard]] Collider &GetCollider(size_t colliderIndex);
 
-        /** @brief Retrieves a const reference to the Collider at the specified index in this body's collider list. The index must be less than the number
-         * of colliders currently attached to this body, as returned by GetColliderCount(). This method allows read-only access to the colliders for
-         * querying their properties and collision geometry without modifying them.
-         * @param colliderIndex The index of the collider to retrieve, which must be in the range [0, GetColliderCount()).
-         * @returns A const reference to the Collider at the specified index in this body's collider list. */
+        /** @brief Returns one of the colliders that are attached to this body, for reading only.
+         * @param colliderIndex The index of the collider, in the range [0, GetColliderCount()).
+         * @returns A const reference to the Collider at this index. */
         [[nodiscard]] const Collider &GetCollider(size_t colliderIndex) const;
 
         /** @brief Retrieves the number of colliders currently attached to this body.
@@ -95,97 +82,78 @@ export namespace Vulkyrie {
             return _physicsWorld.GetBodyComponentStore().GetColliders(_entity).size();
         }
 
-        /** @brief Adds a new collider to this body using the specified collision shape and local transform. This method creates a new Collider instance
-         * based on the provided collision shape and local transform, attaches it to this body, and adds it to the physics simulation. The new collider will
-         * be included in the body's collision geometry and will affect how the body interacts with other bodies in the simulation. The method returns a
-         * reference to the newly created Collider, which can be used for further manipulation or querying of its properties.
-         * @param collisionShape The CollisionShape that defines the geometric representation of the new collider to be added to this body.
-         * @param transform The local transform that specifies the position and rotation of the new collider relative to this body's origin.
-         * @returns A reference to the newly created Collider that has been added to this body. This collider will be part of the body's collision geometry
-         * and can be used for further manipulation or querying of its properties. */
+        /** @brief Creates a collider, attaches it to this body and adds it to the physics simulation.
+         * @param collisionShape The shape of the new collider.
+         * @param transform The position and rotation of the new collider in the body's local space.
+         * @returns A reference to the new collider. It stays valid until the collider is removed from the body. */
         [[nodiscard]] virtual Collider &AddCollider(CollisionShape &collisionShape, const TransformComponent &transform);
 
-        /** @brief Removes the specified collider from this body. This method detaches the collider from the body and removes it from the physics
-         * simulation, which will affect the body's collision geometry and interactions with other bodies. After calling this method, the specified collider
-         * will no longer be associated with this body, and the body's AABB will be updated accordingly to reflect the change in its colliders. The caller
-         * is responsible for ensuring that the collider being removed is currently attached to this body.
-         * @param collider The collider to be removed from this body. This collider must currently be attached to the body for the removal to be valid. */
+        /** @brief Detaches a collider from this body, removes it from the physics simulation and deletes it. References
+         * to the collider are invalid after this call.
+         * @param collider The collider to remove. It must be attached to this body. */
         virtual void RemoveCollider(Collider &collider);
 
-        /** @brief Removes all colliders currently attached to this body. This method iterates through all colliders associated with the body and removes
-         * them from the physics simulation, effectively clearing the body's collision geometry. After calling this method, the body will have no colliders
-         * attached to it, and its AABB will be empty until new colliders are added. */
+        /** @brief Removes and deletes all colliders of this body, as RemoveCollider() does for a single one. */
         void RemoveAllColliders();
 
-        /** @brief Checks if the specified point in world space is contained within any of the colliders attached to this body. This method iterates through
-         * all colliders associated with the body and checks if the point lies within any of them, returning true if it does and false otherwise.
-         * @param point The point in world space to be checked for containment within the body's colliders.
-         * @returns True if the specified point is contained within any of the colliders attached to this body, false otherwise. */
+        /** @brief Checks if a point is inside at least one of this body's colliders.
+         * @param point The point to check, in world space.
+         * @returns True if one of the colliders contains the point, false otherwise. */
         [[nodiscard]] bool ContainsPoint(const glm::vec3 &point) const;
 
-        /** @brief Checks if this body collides with the given axis-aligned bounding box (AABB). This method computes the AABB that encompasses all
-         * colliders attached to this body and tests it against the provided AABB for overlap. It returns true if there is any collision (overlap) between
-         * the body's AABB and the given AABB, and false otherwise.
-         * @param aabb The axis-aligned bounding box to test for collision against this body.
-         * @returns True if this body collides with the given AABB, false otherwise. */
+        /** @brief Checks if an axis-aligned bounding box (AABB) overlaps the AABB of this body. It compares only the
+         * two boxes, not the exact shapes of the colliders.
+         * @param aabb The box to test, in world space.
+         * @returns True if the two boxes overlap, false otherwise. */
         [[nodiscard]] VE_INLINE bool CollidesWith(const AABB &aabb) const {
             return aabb.CollidesWith(GetAABB());
         }
 
-        /** @brief Computes and retrieves the axis-aligned bounding box (AABB) that encompasses all colliders attached to this body. This method iterates
-         * through all colliders associated with the body, computes their world-space AABBs, and combines them to produce a single AABB that fully contains
-         * the body's collision geometry.
-         * @returns The AABB that encompasses all colliders attached to this body. */
+        /** @brief Computes the axis-aligned bounding box (AABB) that encloses all colliders of this body. The box is
+         * computed again on every call.
+         * @returns The box in world space. For a body without colliders, it is an empty box at the world's origin. */
         [[nodiscard]] AABB GetAABB() const;
 
-        /** @brief Transforms a point from the body's local space to world space using the body's current transform. This method applies the body's position
-         * and rotation to the given local point to compute its corresponding position in world space.
-         * @param localPoint The point in the body's local space to be transformed to world space.
-         * @returns The corresponding point in world space after applying the body's transform. */
+        /** @brief Transforms a point from the body's local space to world space.
+         * @param localPoint The point in the body's local space.
+         * @returns The same point in world space. */
         [[nodiscard]] VE_INLINE glm::vec3 GetWorldPoint(const glm::vec3 &localPoint) const {
             return GetTransform() * localPoint;
         }
 
-        /** @brief Transforms a vector from the body's local space to world space using the body's current rotation. This method applies the body's rotation
-         * to the given local vector to compute its corresponding direction in world space. Note that this transformation does not apply the body's
-         * position, as vectors represent directions rather than points.
-         * @param localVector The vector in the body's local space to be transformed to world space.
-         * @returns The corresponding vector in world space after applying the body's rotation. */
+        /** @brief Transforms a vector from the body's local space to world space. Only the body's rotation is applied,
+         * because a vector is a direction and has no position.
+         * @param localVector The vector in the body's local space.
+         * @returns The same vector in world space. */
         [[nodiscard]] VE_INLINE glm::vec3 GetWorldVector(const glm::vec3 &localVector) const {
             return GetTransform().Rotation * localVector;
         }
 
-        /** @brief Transforms a point from world space to the body's local space using the inverse of the body's current transform. This method applies the
-         * inverse of the body's position and rotation to the given world point to compute its corresponding position in the body's local space.
-         * @param worldPoint The point in world space to be transformed to the body's local space.
-         * @returns The corresponding point in the body's local space after applying the inverse of the body's transform. */
+        /** @brief Transforms a point from world space to the body's local space.
+         * @param worldPoint The point in world space.
+         * @returns The same point in the body's local space. */
         [[nodiscard]] glm::vec3 GetLocalPoint(const glm::vec3 &worldPoint) const;
 
-        /** @brief Transforms a vector from world space to the body's local space using the inverse of the body's current rotation. This method applies the
-         * inverse of the body's rotation to the given world vector to compute its corresponding direction in the body's local space. Note that this
-         * transformation does not apply the body's position, as vectors represent directions rather than points.
-         * @param worldVector The vector in world space to be transformed to the body's local space.
-         * @returns The corresponding vector in the body's local space after applying the inverse of the body's rotation. */
+        /** @brief Transforms a vector from world space to the body's local space. Only the inverse of the body's
+         * rotation is applied, because a vector is a direction and has no position.
+         * @param worldVector The vector in world space.
+         * @returns The same vector in the body's local space. */
         [[nodiscard]] glm::vec3 GetLocalVector(const glm::vec3 &worldVector) const;
 
-        /** @brief Scans all colliders attached to this body and sets the has-simulation-colliders flag to true on the body's component if at least one
-         * simulation collider is found. This method should be called whenever colliders are added to or removed from the body to keep the flag consistent
-         * with the current collider state. */
+        /** @brief Updates the body's "has simulation colliders" flag. It is set if at least one of the body's colliders
+         * is a simulation collider, and cleared otherwise. Call it after removing a collider or changing its type. */
         void UpdateHasSimulationCollidersFlag();
 
     protected:
-        /** @brief The Entity associated with this Body. This entity must have a TransformComponent in the physics world for the body to function correctly.
-         * The body manages the colliders and transform of this entity within the physics simulation. */
+        /** @brief The entity that this body belongs to. It has a TransformComponent in the physics world. */
         Entity _entity;
 
-        /** @brief Reference to the PhysicsWorld that this body belongs to. The body interacts with this world for collision detection and response, and it
-         * uses the physics world to access component stores and manage its colliders and transform. */
+        /** @brief The physics world that this body belongs to. Its component stores hold the data of the body, its
+         * colliders and its transform. */
         PhysicsWorld &_physicsWorld;
 
-        /** @brief Requests a broad-phase collision check for this body. This method should be called whenever the body's colliders are added, removed, or
-         * modified in a way that affects their AABBs, to ensure that the broad-phase collision detection system is updated with the latest information
-         * about the body's collision geometry. The physics world will handle the actual scheduling and execution of the broad-phase collision check based
-         * on this request. */
+        /** @brief Makes the next broad phase test all colliders of this body for overlaps again, even if they haven't
+         * moved. */
         void requestBroadPhaseCollisionCheck();
 
         void updateBroadPhaseState();

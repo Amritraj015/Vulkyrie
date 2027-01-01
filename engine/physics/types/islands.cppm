@@ -11,42 +11,39 @@ import vulkyrie.ecs.entity;
 
 export namespace Vulkyrie {
 
-    /**
-     * @brief Holds all simulation islands produced during a single physics frame.
+    /** @brief The islands of a simulation step.
      *
-     * An island is an isolated group of awake bodies connected to one another by contacts
-     * or joints. Bodies in separate islands cannot influence each other within a frame, so
-     * each island can be solved independently. The data is stored in parallel arrays indexed
-     * by island index, with body entities stored sequentially and accessed via
-     * `StartingBodyIndexForIsland` + `TotalBodiesInIsland`.
+     * An island is a group of awake bodies that are connected by contacts or joints. Bodies of different islands can't
+     * influence each other during the step, so each island can be solved on its own.
      *
-     * Typical per-frame usage:
-     *   1. Call `ReserveMemory()` once to pre-allocate based on last-frame counts.
-     *   2. Call `AddIsland()` to open a new island, then `AddBodyToIsland()` for each member body.
-     *   3. Process each island for constraint solving.
-     *   4. Call `Clear()` at the end of the frame to reset state while preserving capacity hints for the next frame.
+     * Every property has an array of its own, which is indexed with the index of the island. The bodies of all islands
+     * are in one array, and each island uses one continuous part of it.
+     *
+     * Usage in every step:
+     * 1. Call `ReserveMemory()` once.
+     * 2. Call `AddIsland()` to start an island, then `AddBodyToIsland()` for each of its bodies.
+     * 3. Solve the contacts and joints of each island.
+     * 4. Call `Clear()` at the end of the step.
      */
     struct Islands final {
     public:
-        /** @brief For each island: index of the island's first contact manifold in the global manifold array. */
+        /** @brief The index of each island's first contact manifold in the array of all contact manifolds. */
         std::vector<size_t> ContactManifoldIndices;
 
-        /** @brief For each island: total number of contact manifolds in the island. */
+        /** @brief The number of contact manifolds of each island. */
         std::vector<size_t> TotalContactManifolds;
 
-        /** @brief For each island: starting index into `BodyEntities` for this island's bodies. */
+        /** @brief The index of each island's first body in `BodyEntities`. */
         std::vector<size_t> StartingBodyIndexForIsland;
 
-        /** @brief For each island: total number of bodies belonging to the island. */
+        /** @brief The number of bodies of each island. */
         std::vector<size_t> TotalBodiesInIsland;
 
-        /** @brief Flat array of all body entities across all islands, stored sequentially per island. */
+        /** @brief The bodies of all islands. The bodies of one island are next to each other. */
         std::vector<Entity> BodyEntities;
 
-        /** @brief Constructs an `Islands` instance with sensible default capacity hints.
-         *
-         * Initial values of 16 islands and 32 body entities match the ReactPhysics3D defaults
-         * and provide a reasonable starting reservation before the first frame's data is available.
+        /** @brief Creates an object without islands. Because there is no previous step to take the numbers from, the
+         * first `ReserveMemory()` reserves memory for 16 islands and 32 bodies, like ReactPhysics3D does.
          */
         Islands()
             : _totalIslandsInLastFrame(16)
@@ -60,36 +57,30 @@ export namespace Vulkyrie {
         /** @brief Default destructor. */
         ~Islands() = default;
 
-        /**
-         * @brief Returns the number of islands created in the current frame.
-         * @returns The total island count for this frame.
+        /** @brief Returns the number of islands of the current step.
+         * @returns The number of islands.
          */
         [[nodiscard]] VE_INLINE size_t GetTotalIslands() const {
             return ContactManifoldIndices.size();
         }
 
-        /**
-         * @brief Returns the total number of body entities registered across all islands during the previous frame.
-         * Used to size `BodyEntities` reservations.
-         * @returns Total body entity count from the previous frame.
+        /** @brief Returns the number of bodies that all islands of the previous step had together.
+         * @returns The number of bodies.
          */
         [[nodiscard]] VE_INLINE size_t GetTotalBodiesInIslandInLastFrame() const {
             return _totalBodyEntitiesInLastFrame;
         }
 
-        /**
-         * @brief Returns the maximum number of bodies that any single island contained in the previous frame.
-         * Useful for sizing per-island scratch buffers in solvers.
-         * @returns Maximum per-island body count from the previous frame.
+        /** @brief Returns the number of bodies in the largest island of the previous step. It can be used to reserve
+         * memory for the data of one island.
+         * @returns The number of bodies.
          */
         [[nodiscard]] VE_INLINE size_t GetMaxBodiesInIslandInLastFrame() const {
             return _maxBodiesInIslandInLastFrame;
         }
 
-        /** @brief Adds a body entity to the most-recently created island.
-         *
-         * Must only be called after at least one island has been opened via `AddIsland()`.
-         * @param bodyEntity The entity handle of the body to add.
+        /** @brief Adds a body to the island that was added last. Call `AddIsland()` first.
+         * @param bodyEntity The entity of the body.
          */
         VE_INLINE void AddBodyToIsland(Entity bodyEntity) {
             const size_t islandIndex = ContactManifoldIndices.size();
@@ -98,14 +89,10 @@ export namespace Vulkyrie {
             TotalBodiesInIsland[islandIndex - 1]++;
         }
 
-        /** @brief Opens a new island and returns its index.
-         *
-         * Records the starting contact-manifold index for the new island, then updates the
-         * running maximum-bodies-per-island counter for the island that was just closed.
-         *
-         * @param contactManifoldStartIndex Index of the first contact manifold that belongs
-         * to this island in the global manifold array.
-         * @returns The zero-based index of the newly created island.
+        /** @brief Starts a new island. The following calls to `AddBodyToIsland()` add their bodies to it.
+         * @param contactManifoldStartIndex The index of the island's first contact manifold in the array of all contact
+         * manifolds.
+         * @returns The index of the new island.
          */
         [[nodiscard]] VE_INLINE size_t AddIsland(size_t contactManifoldStartIndex) {
             const size_t islandIndex = ContactManifoldIndices.size();
@@ -121,10 +108,8 @@ export namespace Vulkyrie {
             return islandIndex;
         }
 
-        /** @brief Pre-allocates internal arrays using counts from the previous frame.
-         *
-         * Call once at the start of each frame before any `AddIsland()` / `AddBodyToIsland()`
-         * calls to avoid repeated reallocations during island construction.
+        /** @brief Reserves memory for as many islands and bodies as the previous step had. Call it once in each step,
+         * before the first island is added.
          */
         VE_INLINE void ReserveMemory() {
             ContactManifoldIndices.reserve(_totalIslandsInLastFrame);
@@ -134,12 +119,8 @@ export namespace Vulkyrie {
             BodyEntities.reserve(_totalBodyEntitiesInLastFrame);
         }
 
-        /** @brief Resets all island data at the end of a frame while retaining capacity hints.
-         *
-         * Finalizes the per-island maximum-bodies tracking for the last island (whose count
-         * was not yet considered by `AddIsland()`), snapshots the current-frame statistics
-         * into last-frame fields for use by the next frame's `ReserveMemory()`, then clears
-         * all arrays.
+        /** @brief Removes all islands at the end of a step. It keeps the numbers that `ReserveMemory()` and the getters
+         * for the previous step need.
          */
         VE_INLINE void Clear() {
             const size_t totalIslands = TotalContactManifolds.size();
@@ -162,16 +143,17 @@ export namespace Vulkyrie {
         }
 
     private:
-        /** @brief Number of islands created in the previous frame; used to reserve `ContactManifoldIndices` et al. */
+        /** @brief The number of islands in the previous step. */
         size_t _totalIslandsInLastFrame;
 
-        /** @brief Total body entities registered in the previous frame; used to reserve `BodyEntities`. */
+        /** @brief The number of bodies in all islands of the previous step. */
         size_t _totalBodyEntitiesInLastFrame;
 
-        /** @brief Largest body count seen in any single island during the previous frame. */
+        /** @brief The number of bodies in the largest island of the previous step. */
         size_t _maxBodiesInIslandInLastFrame;
 
-        /** @brief Running maximum body count for any single island in the current frame. */
+        /** @brief The number of bodies in the largest island of the current step so far. The island that was added last
+         * isn't included yet. */
         size_t _maxBodiesInIslandInCurrentFrame;
     };
 

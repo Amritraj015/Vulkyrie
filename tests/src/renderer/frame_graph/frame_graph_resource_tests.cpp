@@ -24,8 +24,8 @@ namespace {
     constexpr ResourceUsage FILLED{ .Stages = PipelineStage::ComputeShader, .Access = AccessFlags::ShaderStorageWrite };
     constexpr ResourceUsage DRAWN_FROM{ .Stages = PipelineStage::DrawIndirect, .Access = AccessFlags::IndirectCommandRead };
 
-    /** @brief A graph fixture with the two descriptors these tests use already registered, the way a renderer
-     * registers at setup. Everything per-frame then declares by id. */
+    /** @brief A graph with the two descriptors that these tests use. They are registered once, as the renderer does
+     * when it starts, and each frame then only uses their ids. */
     template <RendererBackend B> struct ResourceFixtureFor final : GraphFixtureFor<B> {
         TransientTextureID Target = this->Dev.GetTransientRegistry().Register(TARGET_DESCRIPTOR);
         TransientBufferID Scratch = this->Dev.GetTransientRegistry().Register(SCRATCH_DESCRIPTOR);
@@ -33,8 +33,8 @@ namespace {
 
     using ResourceFixture = ResourceFixtureFor<Backend>;
 
-    /** @brief The fixture on a backend that shares memory. Its graphs can only be compiled: `FrameGraphTexture` and
-     * `FrameGraphBuffer` can't be placed in shared memory yet, and assert when they're acquired. */
+    /** @brief The same with a backend that shares memory. Its graphs can only be compiled. `FrameGraphTexture` and
+     * `FrameGraphBuffer` can't be placed in shared memory yet and assert if they are acquired. */
     using AliasingResourceFixture = ResourceFixtureFor<AliasingBackend>;
 
     using AliasedTexture = FrameGraphTexture<AliasingBackend>;
@@ -59,11 +59,12 @@ static_assert(!HasImage<Buffer, Backend>, "A pass can't draw into a buffer.");
 // ===========================================================================================
 
 TEST_CASE("FrameGraphTexture - Disjoint lifetimes share one pooled image", "[framegraph][transientpool][resources]") {
-    // The end-to-end claim: the graph derives lifetimes while compiling, hands them to the resource type at
-    // acquire time, and the pool turns two same-descriptor requests with disjoint intervals into one image.
+    // This tests the graph and the pool together. The graph calculates the lifetimes while it compiles and passes them
+    // to the resource type. The pool can then use one image for two textures with the same descriptor, if their
+    // lifetimes don't overlap.
     //
-    // Three stages, not two: a stage that reads its predecessor's output keeps that output live through its own
-    // pass, so consecutive stages always overlap. Only Stage0 and Stage2 are genuinely disjoint.
+    // That needs three stages. Each stage reads the texture of the previous one, so the textures of neighboring stages
+    // always overlap. Only the textures of Stage0 and Stage2 don't.
     ResourceFixture fixture;
     FrameGraph<Backend> &graph = fixture.Graph;
 
@@ -97,7 +98,7 @@ TEST_CASE("FrameGraphTexture - Disjoint lifetimes share one pooled image", "[fra
         },
         [](const StageData &, FrameGraphPassContext<Backend> &) {});
 
-    // Stage0's texture died at the end of Stage1, so this one can take it over.
+    // The texture of Stage0 isn't needed after Stage1, so this stage can use its image.
     graph.AddPass<StageData>(
         "Stage2",
         [&second, &fixture](FrameGraph<Backend>::Builder &builder, StageData &data) {
@@ -110,14 +111,15 @@ TEST_CASE("FrameGraphTexture - Disjoint lifetimes share one pooled image", "[fra
     graph.Compile();
     REQUIRE(graph.Execute(fixture.Frame));
 
-    // Two images for three textures. The pool only reaches that answer because the graph told it the intervals;
-    // without them every request looks live-forever and each texture gets its own image.
+    // There are two images for three textures. The pool can only do that because the graph has passed the lifetimes.
+    // Without them, every texture would need its own image.
     REQUIRE(fixture.Dev.Transients().GetStatistics().ImagesCreatedThisFrame == 2);
     REQUIRE(fixture.Dev.Context().ImagesCreated() == 2);
 }
 
 TEST_CASE("FrameGraphTexture - Disjoint lifetimes share bytes in the memory plan", "[framegraph][aliasing][resources]") {
-    // The same three stages on a backend that shares memory. Its byte-packing plan agrees with the pool on which pair can share.
+    // The same three stages with a backend that shares memory. The plan must let the same two textures share memory for
+    // which the pool used one image.
     AliasingResourceFixture fixture;
     FrameGraph<AliasingBackend> &graph = fixture.Graph;
 
@@ -181,8 +183,8 @@ TEST_CASE("FrameGraphTexture - An import needs no registered descriptor and stay
 }
 
 TEST_CASE("FrameGraphTexture - Overlapping lifetimes get separate pooled images", "[framegraph][transientpool][resources]") {
-    // The control for the test above: same descriptors, but both textures are live at once, so the pool must not
-    // hand the same image to both.
+    // The opposite of the test above: the descriptors are the same, but both textures are needed at the same time, so
+    // they must not get the same image.
     ResourceFixture fixture;
     FrameGraph<Backend> &graph = fixture.Graph;
 
@@ -215,7 +217,7 @@ TEST_CASE("FrameGraphTexture - Overlapping lifetimes get separate pooled images"
         },
         [](const ProduceData &, FrameGraphPassContext<Backend> &) {});
 
-    // Reading both at once is what forces their lifetimes to overlap.
+    // This pass reads both textures, so their lifetimes overlap.
     graph.AddPass<ConsumeData>(
         "Combine",
         [&first, &second](FrameGraph<Backend>::Builder &builder, ConsumeData &data) {
@@ -255,14 +257,15 @@ TEST_CASE("FrameGraphTexture - A pass binds the image the pool handed over", "[f
     graph.Compile();
     REQUIRE(graph.Execute(fixture.Frame));
 
-    // The mock context hands out ids from one, so a non-zero id means the pass saw a real acquisition rather than
-    // a default-constructed handle.
+    // The ids of the mock context start at 1. This id therefore proves that the pass received an acquired image, and
+    // not a handle that was never set.
     REQUIRE(boundImageId == 1);
 }
 
 TEST_CASE("FrameGraphTexture - A barrier names the pooled image", "[framegraph][barriers][resources]") {
-    // Entries count from 0 and pooled images from 1, and the last texture gets the first one's image back. So a
-    // barrier that named its entry would print another number for every one of these.
+    // The entries of the graph count from 0, and the images of the pool count from 1. The last texture also gets the
+    // image of the first one again. If a barrier used the id of the entry and not that of the image, every number below
+    // would be different.
     ResourceFixture fixture;
     FrameGraph<Backend> &graph = fixture.Graph;
 
@@ -311,7 +314,7 @@ TEST_CASE("FrameGraphTexture - A barrier names the pooled image", "[framegraph][
     REQUIRE(fixture.BarrierBatches()[1] == "Batch(2):" + Transition(1, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
                                                Transition(2, ImageLayout::Undefined, ImageLayout::ColorAttachment));
 
-    // Image 1 again: its old contents go, once Stage1 has finished sampling them.
+    // This is image 1 again. Its old contents are discarded after Stage1 has finished sampling them.
     REQUIRE(fixture.BarrierBatches()[2] == "Batch(2):" + Transition(2, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly) +
                                                Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(SAMPLED.Stages));
 }
@@ -346,7 +349,7 @@ TEST_CASE("FrameGraphBuffer - A barrier names the pooled buffer", "[framegraph][
     graph.Compile();
     REQUIRE(graph.Execute(fixture.Frame));
 
-    // The graph's only entry is 0, and the first pooled buffer is 1.
+    // The only entry of the graph has id 0, and the first buffer of the pool has id 1.
     REQUIRE(fixture.BarrierBatches().size() == 2);
     REQUIRE(fixture.BarrierBatches()[0] == "Batch(1):" + BufferTransition(1, PipelineStage::None, PipelineStage::ComputeShader));
     REQUIRE(fixture.BarrierBatches()[1] == "Batch(1):" + BufferTransition(1, PipelineStage::ComputeShader, PipelineStage::DrawIndirect));
@@ -399,12 +402,12 @@ TEST_CASE("FrameGraph - A reused texture and buffer wait for the frame before", 
 
     REQUIRE(fixture.BarrierBatches().size() == 4);
 
-    // Both are new in the first frame, so there is nothing to wait for.
+    // In the first frame, both resources are new, so there is nothing to wait for.
     REQUIRE(fixture.BarrierBatches()[0] == "Batch(2):" + Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment) +
                                                BufferTransition(1, PipelineStage::None, PipelineStage::ComputeShader));
     REQUIRE(fixture.BarrierBatches()[1] == writeToRead);
 
-    // The second frame gets the same two, and waits for the last pass of the first frame that used them.
+    // The second frame gets the same two resources. It must wait for the last pass of the first frame that used them.
     REQUIRE(fixture.BarrierBatches()[2] == "Batch(2):" + Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(SAMPLED.Stages) +
                                                BufferTransition(1, PipelineStage::DrawIndirect, PipelineStage::ComputeShader));
     REQUIRE(fixture.BarrierBatches()[3] == writeToRead);
@@ -412,8 +415,9 @@ TEST_CASE("FrameGraph - A reused texture and buffer wait for the frame before", 
 
 TEST_CASE("FrameGraphTexture - A reused image waits for its real last user, not for a texture that died earlier in the frame",
           "[framegraph][barriers][resources]") {
-    // The second texture starts after the first one's last use, so the two could share bytes. Without memory sharing they
-    // don't: the second one gets the image it had in the frame before, which a compute pass sampled last.
+    // The second texture starts after the last use of the first one, so they could share memory. This backend can't do
+    // that, so the second texture gets the image that it had in the previous frame, which was last sampled by a compute
+    // pass.
     constexpr ResourceUsage SAMPLED_BY_COMPUTE{ .Stages = PipelineStage::ComputeShader,
                                                 .Access = AccessFlags::ShaderSampledRead,
                                                 .Layout = ImageLayout::ShaderReadOnly };
@@ -468,7 +472,7 @@ TEST_CASE("FrameGraphTexture - A reused image waits for its real last user, not 
     REQUIRE(fixture.Dev.Context().ImagesCreated() == 2);
     REQUIRE(fixture.BarrierBatches().size() == 8);
 
-    // New in the first frame, so there is nothing to wait for.
+    // In the first frame, the image is new, so there is nothing to wait for.
     REQUIRE(fixture.BarrierBatches()[2] == "Batch(1):" + Transition(2, ImageLayout::Undefined, ImageLayout::ColorAttachment));
 
     REQUIRE(fixture.BarrierBatches()[6] ==
@@ -482,13 +486,13 @@ TEST_CASE("FrameGraphTexture - Only the first barrier waits for the image's last
     const ResourceBarrier firstUse{ .Before = {}, .After = ATTACHMENT };
     const ResourceBarrier laterUse{ .Before = ATTACHMENT, .After = SAMPLED };
 
-    // A new image: nothing to wait for, and a later barrier stays as planned.
+    // This image is new, so there is nothing to wait for. Later barriers stay as the graph planned them.
     Texture texture;
     texture.Acquire(fixture.Target, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 }, .FinalUsage = SAMPLED }, {}, fixture.Context);
     texture.AppendBarrier(firstUse, batch);
     texture.AppendBarrier(laterUse, batch);
 
-    // The same image, taken by a second texture later in the frame.
+    // A second texture uses the same image later in the frame.
     Texture reused;
     reused.Acquire(fixture.Target, TransientRequest{ .Lifetime = { .FirstUse = 2, .LastUse = 3 }, .FinalUsage = SAMPLED }, {}, fixture.Context);
     reused.AppendBarrier(firstUse, batch);
@@ -501,7 +505,8 @@ TEST_CASE("FrameGraphTexture - Only the first barrier waits for the image's last
     REQUIRE(batch.ImageBarriers[0].Before == ResourceUsage{});
     REQUIRE(batch.ImageBarriers[1].Before == ATTACHMENT);
 
-    // The last user's stages and access, but no layout, which is what drops the old contents.
+    // The barrier must wait for the stages and the access of the previous user. Its old layout is Undefined, which
+    // discards the old contents.
     REQUIRE(batch.ImageBarriers[2].Before == ResourceUsage{ .Stages = SAMPLED.Stages, .Access = SAMPLED.Access, .Layout = ImageLayout::Undefined });
     REQUIRE(batch.ImageBarriers[3].Before == ATTACHMENT);
 
@@ -518,13 +523,13 @@ TEST_CASE("FrameGraphBuffer - Only the first barrier waits for the buffer's last
     const ResourceBarrier firstUse{ .Before = {}, .After = FILLED };
     const ResourceBarrier laterUse{ .Before = FILLED, .After = DRAWN_FROM };
 
-    // A new buffer: nothing to wait for, and a later barrier stays as planned.
+    // This buffer is new, so there is nothing to wait for. Later barriers stay as the graph planned them.
     Buffer buffer;
     buffer.Acquire(fixture.Scratch, TransientRequest{ .Lifetime = { .FirstUse = 0, .LastUse = 1 }, .FinalUsage = DRAWN_FROM }, {}, fixture.Context);
     buffer.AppendBarrier(firstUse, batch);
     buffer.AppendBarrier(laterUse, batch);
 
-    // The same buffer, taken by a second one later in the frame.
+    // Another buffer of the graph uses the same one later in the frame.
     Buffer reused;
     reused.Acquire(fixture.Scratch, TransientRequest{ .Lifetime = { .FirstUse = 2, .LastUse = 3 }, .FinalUsage = DRAWN_FROM }, {}, fixture.Context);
     reused.AppendBarrier(firstUse, batch);
@@ -584,7 +589,7 @@ TEST_CASE("FrameGraph - Wrapped images and buffers are used as they are, and cos
     REQUIRE(fixture.Dev.Context().ImagesCreated() == 0);
     REQUIRE(fixture.Dev.Context().BuffersCreated() == 0);
 
-    // The graph hands both back: they are still there after the frame.
+    // The caller can get both imported resources back from the graph, because they still exist after the frame.
     REQUIRE(graph.GetResource(target).Image().Id == 7);
     REQUIRE(graph.GetResource(scratch).Buffer().Id == 9);
     REQUIRE(graph.GetResource(target).RequiresDiscard());
@@ -622,7 +627,8 @@ TEST_CASE("FrameGraph - Without memory for a texture, no pass runs and only the 
 
         graph.Compile();
 
-        // The caller's own work comes first, and stays if only memory is missing.
+        // The commands that the caller recorded itself must come first. They must also stay if only the memory for the
+        // graph is missing.
         fixture.Frame.AcquireCommandList(0, QueueType::Graphics).Commands.emplace_back("Upload");
 
         const bool drawn = parallel ? graph.RecordParallel(fixture.Frame) : graph.Execute(fixture.Frame);
@@ -640,7 +646,7 @@ TEST_CASE("FrameGraph - Without memory for a texture, no pass runs and only the 
     REQUIRE(firstDrawn);
     REQUIRE(std::ranges::contains(firstCommands, std::string("Body")));
 
-    // Until the pool only has the first of the two textures.
+    // Wait until the pool only contains the first of the two textures.
     for (u32 frame = 0; frame < 10; ++frame) {
         fixture.Dev.Transients().ResetFrame();
         REQUIRE(fixture.Dev.Transients().Acquire(fixture.Target).Image.Valid());
@@ -655,11 +661,11 @@ TEST_CASE("FrameGraph - Without memory for a texture, no pass runs and only the 
         REQUIRE_FALSE(drawn);
         REQUIRE(graph.GetExecutionOrder().empty());
 
-        // The pass didn't run, but nothing culled it.
+        // The pass didn't run, but it wasn't culled either.
         REQUIRE(graph.GetStatistics().PassesDeclared == 1);
         REQUIRE(graph.GetStatistics().PassesCulled == 0);
 
-        // The history texture is in its final state already.
+        // The imported history texture is already in its final state, so it needs no barrier.
         REQUIRE(commands == std::vector<std::string>{ "Begin",
                                                       "Upload",
                                                       "Batch(1):" + Transition(7, ImageLayout::Undefined, ImageLayout::Present) +
@@ -669,7 +675,7 @@ TEST_CASE("FrameGraph - Without memory for a texture, no pass runs and only the 
 
     fixture.Dev.Context().FailResourceCreates = false;
 
-    // The first texture was handed out in the failed frames, so nobody knows its real last use anymore. The second one is new.
+    // The first texture was acquired in the failed frames, so nobody knows its real last usage. The second one is new.
     const auto [drawn, commands] = record(false);
     REQUIRE(drawn);
     REQUIRE(commands.at(3) == "Batch(3):" + Transition(1, ImageLayout::Undefined, ImageLayout::ColorAttachment) + Discard(PipelineStage::AllCommands) +
@@ -714,7 +720,7 @@ namespace {
         TargetHandle Depth;
     };
 
-    /** @brief A pass body that only shows where it ran. */
+    /** @brief The body of a pass. It only shows at which point it ran. */
     template <typename TPassData> void WriteBody(const TPassData &, FrameGraphPassContext<Backend> &context) {
         context.Commands.Commands.emplace_back("Body");
     }
@@ -742,7 +748,7 @@ TEST_CASE("FrameGraph - Attachments are drawn into between their barriers and th
         },
         &WriteBody<DrawData>);
 
-    // Drawing into an image makes a new version, as `Write` does.
+    // Drawing into an image creates a new version of it, as `Write` does.
     REQUIRE(drawn.IsValid());
     REQUIRE(drawn != window);
 
@@ -846,7 +852,7 @@ TEST_CASE("FrameGraph - An attachment is kept only if something needs it later",
     REQUIRE(stores(renderings[0]) == std::vector{ StoreOp::Store, StoreOp::Store, StoreOp::Store, StoreOp::DontCare, StoreOp::DontCare, StoreOp::Store });
     REQUIRE(renderings[0].Depth.Store == StoreOp::Store);
 
-    // Nothing comes after the last pass that draws into them.
+    // Nothing uses the attachments after this last pass, so their contents don't have to be stored.
     REQUIRE(stores(renderings[1]) == std::vector{ StoreOp::DontCare });
     REQUIRE(renderings[1].Depth.Store == StoreOp::DontCare);
 }
@@ -925,7 +931,7 @@ TEST_CASE("FrameGraph - Every pass draws into its own attachments, however they 
     FrameGraph<RecordingBackend> graph{ device };
     const TransientTextureID target = device.GetTransientRegistry().Register(TARGET_DESCRIPTOR);
 
-    // The second frame shows that nothing is left of the first one's attachments.
+    // Run two frames. The second one shows that the attachments of the first one are gone.
     for (u32 frameIndex = 0; frameIndex < 2; ++frameIndex) {
         graph.Reset();
         device.Transients().ResetFrame();
@@ -934,7 +940,8 @@ TEST_CASE("FrameGraph - Every pass draws into its own attachments, however they 
         Commands expected;
 
         for (u32 pass = 0; pass < PASS_COUNT; ++pass) {
-            // 0 to 3 color attachments, with depth in every other group of four passes. The images' ids and size name the pass.
+            // The passes have 0 to 3 color attachments. Every second group of four passes also has a depth attachment.
+            // The ids and the sizes of the images show which pass they belong to.
             const u32 colorCount = pass % 4;
             const bool hasDepth = 0 != pass / 4 % 2;
             const Extent3D size{ pass + 1, pass + 2, 1 };
@@ -974,7 +981,7 @@ TEST_CASE("FrameGraph - Every pass draws into its own attachments, however they 
                 expected.push_back(std::format("Pass {}", pass));
             }
 
-            // A culled pass's attachments lie between those of its neighbors.
+            // The attachments of a culled pass are stored between those of its neighbors.
             graph.AddPass<PassData>(
                 "Culled",
                 [&](FrameGraph<RecordingBackend>::Builder &builder, PassData &) {
@@ -1063,7 +1070,7 @@ TEST_CASE("FrameGraph - An import that arrives with contents can keep them", "[f
 }
 
 TEST_CASE("FrameGraph - Attachments allocate nothing once warmed up", "[framegraph][attachments][alloc]") {
-    // Its command list does nothing. The one of `MockBackend` allocates text for every command.
+    // The command list of this backend does nothing. The one of `MockBackend` allocates text for every command.
     using SilentBackend = RendererTests::MockParallelBackend;
     using SilentTexture = FrameGraphTexture<SilentBackend>;
 
@@ -1073,7 +1080,7 @@ TEST_CASE("FrameGraph - Attachments allocate nothing once warmed up", "[framegra
     FrameContext<SilentBackend> frame{ device.Context(), 0, 8, 0 };
     REQUIRE(StatusCode::Successful == frame.Initialize());
 
-    // Fewer passes than are added, so the lists must grow in the first frame.
+    // This is fewer than the number of passes below, so the arrays must grow in the first frame.
     FrameGraph<SilentBackend> graph{ device, FrameGraphConfig{ .ExpectedPasses = 4, .ExpectedResources = 4 } };
     const TransientTextureID target = device.GetTransientRegistry().Register(TARGET_DESCRIPTOR);
 
@@ -1116,8 +1123,8 @@ TEST_CASE("FrameGraph - Attachments allocate nothing once warmed up", "[framegra
 
 namespace {
 
-    /** @brief Whether a callable is accepted as a pass body, i.e. whether it converts to the plain function pointer
-     * `AddPass` requires. Named so the check is a concept substitution rather than a hard error. */
+    /** @brief Whether a callable can be the body of a pass. `AddPass` needs a plain function pointer, so it must
+     * convert to one. This is a concept, so that a test can check the opposite without failing to compile. */
     template <typename TExecute, typename TPassData>
     concept UsableAsPassBody = std::convertible_to<TExecute, void (*)(const TPassData &, FrameGraphPassContext<Backend> &)>;
 
@@ -1125,15 +1132,15 @@ namespace {
         TargetHandle Target;
     };
 
-    /** @brief Stand-in for the state a pass body might be tempted to capture. */
+    /** @brief Stands for something that the body of a pass could try to capture. */
     inline i32 gCounter = 0;
 
 } // namespace
 
 TEST_CASE("FrameGraph - A capturing pass body is not a pass body", "[framegraph][typing]") {
-    // The rule AddPass enforces with a static_assert, checked here without having to fail a compile: a body that
-    // captures cannot become a function pointer, so it cannot be stored, so it cannot race under RecordParallel or
-    // dangle past the frame that declared it.
+    // AddPass checks this with a static_assert, which a test can't trigger without failing to compile. A lambda that
+    // captures something can't become a function pointer. The body of a pass therefore can't share captured state with
+    // other threads in RecordParallel, or use a captured reference after its frame has ended.
     const auto captureless = [](const ProbeData &, FrameGraphPassContext<Backend> &) { ++gCounter; };
     const auto capturing = [&](const ProbeData &, FrameGraphPassContext<Backend> &) { ++gCounter; };
 
@@ -1142,8 +1149,8 @@ TEST_CASE("FrameGraph - A capturing pass body is not a pass body", "[framegraph]
 }
 
 TEST_CASE("FrameGraph - A pass cannot drive a resource's lifetime", "[framegraph][typing]") {
-    // Both halves of the door being shut. There is no mutable resource accessor to reach at all, and what a pass
-    // does get is a const reference, through which the non-const `Acquire` is unreachable.
+    // No function returns a resource that can be changed. A pass only gets a const reference, and `Acquire` can't be
+    // called through that.
     STATIC_REQUIRE(std::is_same_v<decltype(std::declval<const FrameGraphResources<Backend> &>().Get(std::declval<TargetHandle>())), const Texture &>);
     STATIC_REQUIRE(std::is_same_v<decltype(std::declval<FrameGraph<Backend> &>().GetResource(std::declval<TargetHandle>())), const Texture &>);
     STATIC_REQUIRE(Acquirable<Texture, Backend>);
@@ -1154,12 +1161,13 @@ TEST_CASE("TransientRegistry - A frame costs no descriptor queries at all", "[fr
     ResourceFixture fixture;
     FrameGraph<Backend> &graph = fixture.Graph;
 
-    // Two descriptors registered by the fixture, so two questions asked of the backend. Ever.
+    // The fixture registered two descriptors, so the backend was asked twice for memory requirements. It must never be
+    // asked again.
     const u32 afterRegistration = fixture.Dev.Context().MemoryQueries();
 
     REQUIRE(afterRegistration == 2);
 
-    // Registering the same descriptor again is deduplicated to the same id and asks nothing further.
+    // Registering the same descriptor again must return the same id, without asking the backend.
     REQUIRE(fixture.Dev.GetTransientRegistry().Register(TARGET_DESCRIPTOR) == fixture.Target);
     REQUIRE(fixture.Dev.Context().MemoryQueries() == afterRegistration);
 
@@ -1190,12 +1198,11 @@ TEST_CASE("TransientRegistry - A frame costs no descriptor queries at all", "[fr
         runFrame();
     }
 
-    // Sixteen frames, each sizing two transients for the aliasing plan and taking two from the pool. The backend
-    // was not asked once: registration established the answer, and everything since has been an array index.
+    // Sixteen frames have each acquired two resources, but the backend wasn't asked again, because the registry already
+    // has the results.
     REQUIRE(fixture.Dev.Context().MemoryQueries() == afterRegistration);
 
-    // And the pool reused rather than creating, which is the other half of keying by id: one image and one
-    // buffer served all sixteen frames.
+    // The pool must also have used the same image and the same buffer in all sixteen frames.
     REQUIRE(fixture.Dev.Transients().GetStatistics().ImagesCreatedThisFrame == 0);
     REQUIRE(fixture.Dev.Context().ImagesCreated() == 1);
     REQUIRE(fixture.Dev.Context().BuffersCreated() == 1);

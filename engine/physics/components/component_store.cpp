@@ -47,15 +47,15 @@ namespace Vulkyrie {
         size_t lastIndex = _entities.size() - 1;
 
         if (wasActive) {
-            // Swap the removed component with the last active component to fill the gap in the active zone,
-            // then update index to point to where the removed component now sits (at the active/inactive boundary).
+            // Swap the removed component with the last enabled one, so that the enabled part has no gap. The removed
+            // component is then at the end of the enabled part.
             size_t lastActiveIndex = _activeCount - 1;
             if (index != lastActiveIndex) {
                 swapComponents(index, lastActiveIndex);
                 index = lastActiveIndex;
             }
 
-            // Shrink the active zone since the removed component is no longer active.
+            // The removed component doesn't count as enabled anymore.
             _activeCount--;
         }
 
@@ -67,7 +67,7 @@ namespace Vulkyrie {
         // Pop the last component off the vector and remove the corresponding entity from the _entities vector.
         removeLastComponentAndEntity();
 
-        // Remove the entity from the _entityToComponentIndex map since it no longer has an associated component.
+        // The entity has no component anymore, so remove it from the map.
         _entityToComponentIndex.erase(entity);
     }
 

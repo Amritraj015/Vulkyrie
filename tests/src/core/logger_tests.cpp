@@ -1,7 +1,8 @@
-// The logger must never heap-allocate: the memory tracker's global operator new/delete override
-// reports failures through it (VASSERT -> VERROR), and the shutdown memory report must not perturb
-// the very counters it is printing. These tests pin that guarantee, using the memory tracker itself
-// as the allocation detector.
+// The logger must never allocate heap memory, for two reasons:
+// - The global operators new and delete, which the memory tracker replaces, report errors through the logger.
+// - The memory report at shutdown must not change the numbers that it prints.
+//
+// These tests check that with the memory tracker itself.
 
 #include "vulkyrie_macros.hpp"
 
@@ -39,17 +40,17 @@ namespace {
 TEST_CASE("Console log sink formats and logs without heap allocation", "[core][logger]") {
     REQUIRE(Logger::InitializeLogger(LoggerType::Console) == StatusCode::Successful);
 
-    // Warm-up: the first write to stdout may lazily set up libc stream buffers (malloc-based, so
-    // invisible to the tracker anyway); keep it out of the measured region regardless.
+    // Write one line first. The first write to stdout may make the C library allocate its buffers. It uses malloc,
+    // which the tracker doesn't see, but that shouldn't be part of the measurement anyway.
     Logger::Log(LogLevel::Info, VE_LOG_SITE, "logger allocation test: warm-up");
 
     const i64 allocatedBefore = TotalAllocatedAcrossAllTags();
     const i64 liveBefore = LiveAllocationsAcrossAllTags();
 
-    // A representative formatted message (mirrors the shutdown memory report's row format).
+    // This is a typical formatted message. It has the same format as a row of the memory report.
     Logger::Log(LogLevel::Info, VE_LOG_SITE, "{:<12}{:>14}{:>14}", std::string_view{ "Subsystem" }, i64{ 123456 }, i64{ 789 });
 
-    // A message wider than the sink's 512-byte stack buffer, forcing the truncation path.
+    // This message is longer than the 512-byte stack buffer of the sink, so it is cut off.
     Logger::Log(LogLevel::Info, VE_LOG_SITE, "{:>600}", std::string_view{ "(truncation test)" });
 
     REQUIRE(TotalAllocatedAcrossAllTags() == allocatedBefore);

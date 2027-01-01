@@ -10,13 +10,14 @@ import std;
 
 export namespace Vulkyrie::Tests {
 
-    /** @brief A new, empty directory, deleted with everything in it at the end of the test. */
+    /** @brief A new, empty directory. It is deleted with everything in it at the end of the test. */
     class TemporaryDirectory final {
     public:
         TemporaryDirectory() {
             std::random_device random;
 
-            // `create_directory` returns false for one that exists, such as that of a test in another process.
+            // `create_directory` returns false if the directory already exists, for example because a test in another
+            // process has created it.
             do {
                 mPath = std::filesystem::temp_directory_path() / std::format("vulkyrie-tests-{:08x}{:08x}", random(), random());
             } while (!std::filesystem::create_directory(mPath));

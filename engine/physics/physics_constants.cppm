@@ -22,11 +22,11 @@ export namespace Vulkyrie {
     constexpr u8 MAX_POTENTIAL_CONTACT_MANIFOLDS = 64;
     constexpr f32 SAME_CONTACT_POINT_DISTANCE_THRESHOLD = 0.01f;
 
-    /** The type of the collision shape, used to categorize shapes into broad types for efficient processing. */
+    /** @brief The type of a collision shape. The narrow phase chooses its algorithm by this type. */
     enum class CollisionShapeType : u32 { Sphere, Capsule, ConvexPolyhedron, Concave };
     constexpr i32 SUPPORTED_COLLISION_SHAPE_TYPE_COUNT = 4;
 
-    /** The specific name of the collision shape, used to identify the exact type of shape. */
+    /** @brief The exact kind of a collision shape. */
     enum class CollisionShapeName : u32 { Triangle, Sphere, Capsule, Box, ConvexMesh, TriangleMesh, HeightField };
 
 } // namespace Vulkyrie

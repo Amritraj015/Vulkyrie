@@ -14,12 +14,13 @@ import vulkyrie.memory.memory_tracker;
 #include "allocators/allocation_block.hpp"
 
 // ----------------------------------------------------------------------------------------------
-// Linker anchor.
+// The linker anchor.
 //
-// Defined UNCONDITIONALLY (even when the overrides below are compiled out) so the reference in
-// `memory_scope.cppm` always resolves. This is what forces the linker to keep this translation unit —
-// and therefore the operator new/delete replacements — when the `vulkyrie_memory` static library is linked
-// into an executable. See memory_scope.cppm for the matching declaration + anchor variable.
+// The linker leaves out a file of a static library if nothing refers to it, and the operators below would then never
+// replace the standard ones. `memory_scope.cppm` contains a reference to this function, so the linker keeps this file
+// in every executable that links `vulkyrie_memory`.
+//
+// This function must exist even if the operators below are compiled out, because that reference always exists.
 // ----------------------------------------------------------------------------------------------
 namespace Vulkyrie::detail {
     int ForceLinkGlobalNewDelete() {
@@ -29,20 +30,20 @@ namespace Vulkyrie::detail {
 
 #if !defined(VE_MEMORY_DISABLE_GLOBAL_NEW)
 
-// Brings CurrentMemoryTag and the `detail::` block helpers into scope: this file's code sits at
-// global scope, not inside namespace Vulkyrie.
+// This makes CurrentMemoryTag and the block helpers in `detail::` visible, because the code in this file is at global
+// scope and not in namespace Vulkyrie.
 using namespace Vulkyrie;
 
 namespace {
 
-    /** @brief Allocates `size` payload bytes aligned to `alignment`, attributed to the calling thread's
-     * innermost memory scope.
-     * @returns The payload pointer, or nullptr on failure (including size overflow). */
+    /** @brief Allocates `size` payload bytes with the given `alignment`. They count for the innermost memory scope of
+     * the calling thread.
+     * @returns The payload pointer, or nullptr on failure, which includes a size that overflows. */
     [[nodiscard]] void *TrackedAlloc(std::size_t size, std::size_t alignment) {
         return detail::AllocateBlock(size, alignment, CurrentMemoryTag(), detail::BlockOwner::GlobalNew);
     }
 
-    /** @brief Frees a pointer produced by TrackedAlloc and updates the tracker. */
+    /** @brief Frees a pointer from TrackedAlloc and updates the tracker. */
     void TrackedFree(void *pointer) noexcept {
         if (nullptr == pointer) {
             return;
@@ -51,7 +52,8 @@ namespace {
         detail::ReleaseBlock(pointer, detail::BlockOwner::GlobalNew);
     }
 
-    /** @brief Throwing allocation with the standard new_handler retry loop. */
+    /** @brief Allocates memory, and calls the new_handler and tries again if that fails, as the standard requires.
+     * Throws if there is no handler. */
     [[nodiscard]] void *AllocateThrowing(std::size_t size, std::size_t alignment) {
         for (;;) {
             if (void *pointer = TrackedAlloc(size, alignment)) {
@@ -66,7 +68,7 @@ namespace {
         }
     }
 
-    /** @brief Non-throwing allocation; returns nullptr on failure. */
+    /** @brief Allocates memory, and returns nullptr on failure instead of throwing. */
     [[nodiscard]] void *AllocateNoThrow(std::size_t size, std::size_t alignment) noexcept {
         for (;;) {
             if (void *pointer = TrackedAlloc(size, alignment)) {
@@ -78,7 +80,7 @@ namespace {
                 return nullptr;
             }
 
-            // A new_handler is permitted to throw std::bad_alloc; treat that as failure here.
+            // A new_handler may throw std::bad_alloc. Here, that counts as a failed allocation.
             try {
                 handler();
             } catch (...) {
@@ -127,8 +129,8 @@ void *operator new[](std::size_t size, std::align_val_t alignment, const std::no
 }
 
 // ----------------------------------------------------------------------------------------------
-// Replacement operator delete (all plain / sized / over-aligned / nothrow forms). Every form
-// resolves to TrackedFree — the size and alignment arguments are redundant given the header.
+// The replacements for every form of operator delete: plain, sized, over-aligned and nothrow. All of them call
+// TrackedFree and ignore the size and the alignment, because the header of the block contains everything they need.
 // ----------------------------------------------------------------------------------------------
 void operator delete(void *pointer) noexcept {
     TrackedFree(pointer);

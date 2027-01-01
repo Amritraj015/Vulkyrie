@@ -22,17 +22,18 @@ namespace Vulkyrie {
         inline constexpr usize kReservedLists = 128;
         inline constexpr usize kReservedSemaphores = 16;
 
-        /** @brief How long `WaitValue` waits before it logs a warning and waits again. */
+        /** @brief How many seconds `WaitValue` waits before it logs a warning and waits again. */
         inline constexpr u64 kWaitSeconds = 5;
 
-        // Unused in Release, where the only log line that needs it is compiled out.
+        // This is unused in Release, because the only log message that needs it isn't compiled in there.
         [[maybe_unused]] inline constexpr std::array<StaticString, static_cast<usize>(QueueType::Count)> kRoleNames{
 #define X(name) #name,
             VE_RENDERER_QUEUE_TYPES(X)
 #undef X
         };
 
-        // One name per set of roles: bit 0 is graphics, bit 1 compute, bit 2 transfer.
+        // The name for each combination of roles. In the index, bit 0 is graphics, bit 1 is compute and bit 2 is
+        // transfer.
         inline constexpr std::array<StaticString, 8> kQueueNames{
             "",
             "GraphicsQueue",
@@ -65,9 +66,9 @@ namespace Vulkyrie {
             };
         }
 
-        /** @brief Replaces the contents of `out` with every non-null semaphore.
+        /** @brief Replaces the contents of `out` with every semaphore that isn't null.
          * @param semaphores The semaphores to convert.
-         * @param out Where to write them. */
+         * @param out The list to write to. */
         VE_INLINE void writeSemaphores(std::span<const VulkanSemaphoreSubmit> semaphores, RendererVector<VkSemaphoreSubmitInfo> &out) {
             out.clear();
 
@@ -135,7 +136,7 @@ namespace Vulkyrie {
             }
         }
 
-        // mNextValue must start above this: a signal has to raise the timeline.
+        // mNextValue must start above this value, because each signal must increase the value of the timeline.
         constexpr u64 kInitialValue = VulkanBackend::kFramesInFlight;
 
         const VkSemaphoreTypeCreateInfo semaphoreTypeCreateInfo{
@@ -166,7 +167,7 @@ namespace Vulkyrie {
             }
         }
 
-        // Every role that shares this GPU queue gives it the same name.
+        // If several roles share this GPU queue, each of them sets the same name.
         context->SetDebugName(QueueDebugName(capabilities.Queues, queueFamilyIndex), VK_OBJECT_TYPE_QUEUE, reinterpret_cast<u64>(queue));
         context->SetDebugName(toTimelineDebugName(mQueueType), VK_OBJECT_TYPE_SEMAPHORE, reinterpret_cast<u64>(timelineSemaphore));
 
@@ -180,7 +181,8 @@ namespace Vulkyrie {
 
         mListInfos.reserve(kReservedLists);
         mWaitInfos.reserve(kReservedSemaphores);
-        mSignalInfos.reserve(kReservedSemaphores + 1); // + 1 for this queue's timeline
+        // One more, for the timeline of this queue.
+        mSignalInfos.reserve(kReservedSemaphores + 1);
 
         return StatusCode::Successful;
     }
@@ -238,9 +240,8 @@ namespace Vulkyrie {
     void VulkanQueue::WaitValue(u64 value) {
         AssertThread();
 
-        // Synchronization validation takes a wait for a value that
-        // was already reached for a wait for the next submit,
-        // and then misses every hazard with that submit.
+        // Return without calling Vulkan. Synchronization validation would treat a wait for a value that was already
+        // reached as a wait for the next submit, and would then miss every hazard with that submit.
         if (value <= mReachedValue) {
             return;
         }

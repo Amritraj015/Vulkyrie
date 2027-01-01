@@ -45,7 +45,7 @@ export namespace Vulkyrie {
         void Stop(AudioHandle handle);
 
         /** @brief Sets the position of the audio listener in 3D space.
-         * @param postion The new position of the listener.
+         * @param position The new position of the listener.
          */
         void SetListenerPosition(const glm::vec3 &position);
 

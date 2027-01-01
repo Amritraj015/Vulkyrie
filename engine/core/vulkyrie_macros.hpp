@@ -1,7 +1,8 @@
 #pragma once
 
-// Every engine macro. Modules cannot export macros, so each module file includes this header in its global module
-// fragment, as does any plain file that uses one. Macros only: no declarations and no engine includes.
+// Contains every macro of the engine. Modules cannot export macros, so each module file includes this header in its
+// global module fragment, and so does any plain file that uses a macro. This file must only contain macros, and must
+// not include any other engine header.
 
 // -------------------------------------------------------------------------------------------------------------------
 // Platform and language helpers
@@ -90,7 +91,8 @@
 
 // clang-format off
 
-// Captures the file and line of the macro's expansion point. Kept as its own macro so every level agrees.
+// Captures the file and line in which the macro is used. All log levels share this macro, so that they all do it in the
+// same way.
 #define VE_LOG_SITE LogSite{ FileNameFromPath(__FILE__), __LINE__ }
 
 // Logs a fatal message.
@@ -99,28 +101,28 @@
 // Logs an error message.
 #define VERROR(fmt, ...) Logger::Log(LogLevel::Error, VE_LOG_SITE, fmt __VA_OPT__(,) __VA_ARGS__)
 
-// Logs a warning message if warning level logs are enabled else noop.
+// Logs a warning message if this level is compiled in. Otherwise, it does nothing.
 #if VE_LOG_LEVEL >= VULKYRIE_WARN_LEVEL_LOG
 #define VWARN(fmt, ...) Logger::Log(LogLevel::Warn, VE_LOG_SITE, fmt __VA_OPT__(,) __VA_ARGS__)
 #else
 #define VWARN(fmt, ...)
 #endif
 
-// Logs an info message if info level logs are enabled else noop.
+// Logs an info message if this level is compiled in. Otherwise, it does nothing.
 #if VE_LOG_LEVEL >= VULKYRIE_INFO_LEVEL_LOG
 #define VINFO(fmt, ...) Logger::Log(LogLevel::Info, VE_LOG_SITE, fmt __VA_OPT__(,) __VA_ARGS__)
 #else
 #define VINFO(fmt, ...)
 #endif
 
-// Logs a debug message if debug level logs are enabled else noop.
+// Logs a debug message if this level is compiled in. Otherwise, it does nothing.
 #if VE_LOG_LEVEL >= VULKYRIE_DEBUG_LEVEL_LOG
 #define VDEBUG(fmt, ...) Logger::Log(LogLevel::Debug, VE_LOG_SITE, fmt __VA_OPT__(,) __VA_ARGS__)
 #else
 #define VDEBUG(fmt, ...)
 #endif
 
-// Logs a trace message if trace level logs are enabled else noop.
+// Logs a trace message if this level is compiled in. Otherwise, it does nothing.
 #if VE_LOG_LEVEL >= VULKYRIE_TRACE_LEVEL_LOG
 #define VTRACE(fmt, ...) Logger::Log(LogLevel::Trace, VE_LOG_SITE, fmt __VA_OPT__(,) __VA_ARGS__)
 #else
@@ -184,17 +186,21 @@
 // Profiling
 // -------------------------------------------------------------------------------------------------------------------
 
-// VE_PROFILING says whether the profiler is in the build. CMake sets it for every file: 1 in Debug presets, 0 in Release presets, and 1 in those
-// named release-profiling. If it's 1, `Profiler::SetEnabled` turns the profiler on and off. If it's 0, none of its code is there: these macros are
-// empty, and `Profiler` doesn't exist, so a line that uses it directly needs an #if around it.
+// VE_PROFILING says whether the profiler is part of the build. CMake sets it for every file: to 1 in the Debug and
+// release-profiling presets, and to 0 in the Release presets.
+//
+// If it is 1, `Profiler::SetEnabled` turns the profiler on and off. If it is 0, the build contains none of its code.
+// These macros are then empty and `Profiler` doesn't exist, so a line that uses `Profiler` directly needs an #if around
+// it.
 //
 // VE_PROFILE_SCOPE("Physics - Broadphase") measures the time from here to the end of the block, if the profiler is on.
-// VE_PROFILE_WAIT("Renderer - Wait for the GPU") does the same for a block that only waits. If the main thread does, the
-// profiler doesn't count that time as work.
+// VE_PROFILE_WAIT("Renderer - Wait for the GPU") does the same for a block that only waits. Time that the main thread
+// spends in such a block isn't counted as work.
 //
 // The name must be a string literal. Every scope with that name, on any thread, adds to the same row.
 //
-// VE_PROFILE_END_FRAME() ends a frame, and VE_PROFILE_SKIP_FRAME() one that wasn't drawn. `Engine` does that for every app.
+// VE_PROFILE_END_FRAME() ends a frame, and VE_PROFILE_SKIP_FRAME() ends one that wasn't drawn. `Engine` calls them, so
+// an app doesn't have to.
 #if VE_PROFILING
 #define VE_PROFILE_CONCAT(a, b) a##b
 #define VE_PROFILE_LINE(line, ...) const ::Vulkyrie::ProfileScope VE_PROFILE_CONCAT(veProfileScope, line)(__VA_ARGS__)
@@ -229,8 +235,9 @@
     X(ThirdParty)                                                                                                                                              \
     X(Untagged)
 
-// Master switch for scope-based attribution. On by default (including release — the cheap tier is
-// release-safe). Define to 0 before including the engine to compile `VE_MEMORY_SCOPE` out entirely.
+// Turns `VE_MEMORY_SCOPE` on or off, which assigns allocations to a subsystem. It is on by default, in Release too,
+// because it only updates a few counters. To compile `VE_MEMORY_SCOPE` out completely, define this as 0 before
+// including the engine.
 #if !defined(VE_MEMORY_TRACKING)
 #define VE_MEMORY_TRACKING 1
 #endif
@@ -245,12 +252,12 @@
 #define VE_MEMORY_SCOPE(tag)
 #endif
 
-/** @brief Master switch for the deep tier: a per-allocation table recording address, size, tag, thread,
- * timestamp and (optionally) call site.
+/** @brief Turns on a table that records every allocation: its address, size, tag, thread and timestamp, and optionally
+ * the callstack that made it.
  *
- * On by default in Debug, off in Release. It costs a hashed insert and erase per allocation, which is fine for
- * a debug session and not for a shipping frame - the cheap counters stay exact either way, so turning this off
- * loses leak detection and hot spots but never loses attribution. */
+ * It is on by default in Debug and off in Release. Every allocation inserts an entry into a hash table, and every free
+ * removes one. That is fine in a debug session, but too slow for a shipped game. Without the table there is no leak
+ * detection and no list of hot spots, but the counters for each subsystem stay exact. */
 #if !defined(VE_MEMORY_DEEP_TRACKING)
 #if defined(VE_DEBUG)
 #define VE_MEMORY_DEEP_TRACKING 1
@@ -259,9 +266,9 @@
 #endif
 #endif
 
-/** @brief Master switch for per-allocation callstack capture. Off by default even in Debug: capturing a stack
- * costs hundreds of nanoseconds to microseconds per allocation, which is a different order of overhead from the
- * deep table itself. Turn it on when hunting a specific leak, not as a standing configuration. */
+/** @brief Turns on capturing the callstack of every allocation. It is off by default, even in Debug, because capturing
+ * one takes between hundreds of nanoseconds and a few microseconds, which is far more than the rest of the table costs.
+ * Turn it on while you are looking for a leak, and off again afterwards. */
 #define VE_MEMORY_CALLSTACKS 0
 
 #if !defined(VE_MEMORY_CALLSTACKS)

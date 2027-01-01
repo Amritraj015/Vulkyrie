@@ -9,22 +9,20 @@ import vulkyrie.core.types;
 
 namespace Vulkyrie {
 
-    /** @brief Computes the world-space inverse inertia tensor from a body's orientation and its local-space inverse
-     * inertia tensor diagonal. The local inertia tensor for common shapes is diagonal, so it is stored as a vec3.
-     * The result is computed as R * diag(inverseInertiaTensorLocal) * Rᵀ, which is a symmetric matrix, so only
-     * six unique elements are evaluated.
-     * @param orientation The rotation matrix representing the body's current world-space orientation.
-     * @param inverseInertiaTensorLocal The diagonal of the inverse inertia tensor in local space.
-     * @param outInverseInertiaTensorWorld The resulting world-space inverse inertia tensor. */
+    /** @brief Computes the inverse inertia tensor in world space: R * diag(inverseInertiaTensorLocal) * R^T.
+     * The result is symmetric, so only six of its elements are computed.
+     * @param orientation The orientation of the body as a rotation matrix (R).
+     * @param inverseInertiaTensorLocal The diagonal of the inverse inertia tensor in local space. The other elements
+     * are zero for all shapes.
+     * @param outInverseInertiaTensorWorld Receives the inverse inertia tensor in world space. */
     VE_INLINE void
     ComputeWorldSpaceInertiaTensorInverse(const glm::mat3 &orientation, const glm::vec3 &inverseInertiaTensorLocal, glm::mat3 &outInverseInertiaTensorWorld) {
-        // M = R * diag(inv): scale each column of R by the corresponding inverse inertia value.
+        // Multiply each column of R by its value of the diagonal: M = R * diag(inverseInertiaTensorLocal).
         const glm::vec3 m0 = orientation[0] * inverseInertiaTensorLocal.x;
         const glm::vec3 m1 = orientation[1] * inverseInertiaTensorLocal.y;
         const glm::vec3 m2 = orientation[2] * inverseInertiaTensorLocal.z;
 
-        // Result = M * R^T = R * diag(inv) * R^T. The result is symmetric, so compute
-        // only 6 unique elements: result_{i,j} = sum_k m_k[i] * orientation[k][j].
+        // Multiply M by R^T. Each element is result[i][j] = sum over k of m_k[i] * orientation[k][j].
         outInverseInertiaTensorWorld[0][0] = m0[0] * orientation[0][0] + m1[0] * orientation[1][0] + m2[0] * orientation[2][0];
         outInverseInertiaTensorWorld[1][1] = m0[1] * orientation[0][1] + m1[1] * orientation[1][1] + m2[1] * orientation[2][1];
         outInverseInertiaTensorWorld[2][2] = m0[2] * orientation[0][2] + m1[2] * orientation[1][2] + m2[2] * orientation[2][2];

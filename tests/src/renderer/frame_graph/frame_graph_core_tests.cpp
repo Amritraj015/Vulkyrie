@@ -14,7 +14,7 @@ using namespace Vulkyrie;
 
 namespace {
 
-    /** @brief The handles of one small graph. */
+    /** @brief The handles of a small graph. */
     struct Handles {
         FrameGraphUntypedHandle Imported;
         FrameGraphUntypedHandle Created;
@@ -26,7 +26,7 @@ namespace {
         }
     };
 
-    /** @brief Declares an import and three passes: one creates a resource, one reads it and one writes it. */
+    /** @brief Declares an import and three passes. One pass creates a resource, one reads it, and one writes it. */
     [[nodiscard]] Handles DeclareSmallGraph(detail::FrameGraphCore &core) {
         Handles handles;
         handles.Imported = core.DeclareImport("Imported", {}).Handle;
@@ -44,15 +44,16 @@ namespace {
 
     /** @brief One version of a resource in a random graph, and the passes that use it. */
     struct ModelVersion {
-        /** @brief Empty for an import that no pass has written yet. */
+        /** @brief The pass that wrote this version. It is empty for an import that no pass has written yet. */
         std::optional<u32> Writer;
         std::vector<u32> Readers;
 
-        /** @brief The pass that wrote the next version. Empty for the newest one. */
+        /** @brief The pass that wrote the next version. It is empty for the newest version. */
         std::optional<u32> Overwriter;
     };
 
-    /** @brief A resource of a random graph: the handle to its newest version, and that version in the model. */
+    /** @brief A resource in a random graph. It contains the handle of its newest version and the index of that version
+     * in the model. */
     struct ModelResource {
         FrameGraphUntypedHandle Handle;
         usize Version{ 0 };
@@ -60,8 +61,9 @@ namespace {
 
     /** @brief Fills an empty graph with random passes that create, read and write random resources.
      * @param core The graph to fill.
-     * @param random Where the numbers come from.
-     * @returns Every version of every resource, noted down independently of the graph. */
+     * @param random The source of the random numbers.
+     * @returns Every version of every resource. This model is stored independently of the graph, so that the graph can
+     * be compared with it. */
     [[nodiscard]] std::vector<ModelVersion> DeclareRandomGraph(detail::FrameGraphCore &core, std::mt19937 &random) {
         const auto below = [&random](usize count) { return static_cast<usize>(random() % count); };
 
@@ -79,7 +81,7 @@ namespace {
             PassNode &node = core.CreatePassNode("Pass");
             const usize usableCount = resources.size();
 
-            // Only what was there before this pass, because a pass can't read what it creates.
+            // A pass can't read what it creates, so only use resources that existed before this pass.
             for (usize i = usableCount > 0 ? below(4) : 0; i > 0; --i) {
                 ModelResource &resource = resources[below(usableCount)];
 
@@ -155,21 +157,22 @@ TEST_CASE("FrameGraphCore - Passes run in the order they were added, and every d
                     continue;
                 }
 
-                // What a pass reads must be there: its writer isn't culled, and runs first. A pass may read what it has written.
+                // The writer of everything that a pass reads must not be culled, and must run before that pass. A pass
+                // may also read what it has written itself.
                 if (version.Writer.has_value() && version.Writer != reader) {
                     REQUIRE(positions[*version.Writer].has_value());
                     REQUIRE(*positions[*version.Writer] < *positions[reader]);
                     ++dependencyCount;
                 }
 
-                // And it must still be there: nobody has overwritten it yet.
+                // No other pass may overwrite the contents before this pass has read them.
                 if (version.Overwriter.has_value() && version.Overwriter != reader && positions[*version.Overwriter].has_value()) {
                     REQUIRE(*positions[reader] < *positions[*version.Overwriter]);
                     ++dependencyCount;
                 }
             }
 
-            // Two passes that write the same resource keep their order.
+            // Two passes that write the same resource must keep their order.
             if (version.Writer.has_value() && version.Overwriter.has_value() && version.Writer != version.Overwriter &&
                 positions[*version.Overwriter].has_value()) {
                 REQUIRE(positions[*version.Writer].has_value());
@@ -179,7 +182,7 @@ TEST_CASE("FrameGraphCore - Passes run in the order they were added, and every d
         }
     }
 
-    // Otherwise the graphs above tested nothing.
+    // Make sure that the random graphs contained enough of each case. Otherwise, this test wouldn't prove anything.
     REQUIRE(survivorCount > 10'000);
     REQUIRE(culledCount > 10'000);
     REQUIRE(dependencyCount > 10'000);
@@ -193,7 +196,7 @@ TEST_CASE("FrameGraphCore - A handle carries the number of the pass that declare
     REQUIRE(core.GetPassNumber(1) == handles.Read.DeclaredBy);
     REQUIRE(core.GetPassNumber(2) == handles.Written.DeclaredBy);
 
-    // No pass declared the import, so no pass may use this handle.
+    // No pass declared the import, so the number in its handle must not belong to a pass.
     REQUIRE(handles.Imported.DeclaredBy < core.GetPassNumber(0));
     REQUIRE(0 != handles.Imported.DeclaredBy);
 
@@ -212,7 +215,7 @@ TEST_CASE("FrameGraphCore - A handle belongs to the frame that declared it", "[f
 
     REQUIRE_FALSE(core.IsFromThisFrame({}));
 
-    // The same graph every frame, so the ids repeat and only the numbers differ.
+    // The graph is the same in every frame. The ids are therefore the same too, and only the numbers differ.
     for (u32 frame = 0; frame < 4; ++frame) {
         CAPTURE(frame);
         const Handles handles = DeclareSmallGraph(core);
@@ -244,7 +247,7 @@ TEST_CASE("FrameGraphCore - A handle from a larger graph can't reach past the re
     detail::FrameGraphCore core{ FrameGraphConfig{} };
     const Handles handles = DeclareSmallGraph(core);
 
-    // Both graphs count from the same number, so only the id tells them apart.
+    // Both graphs start counting at the same number, so only the id shows which of them a handle belongs to.
     REQUIRE(handles.Imported.DeclaredBy == handle.DeclaredBy);
     REQUIRE(larger.IsFromThisFrame(handle));
     REQUIRE_FALSE(core.IsFromThisFrame(handle));

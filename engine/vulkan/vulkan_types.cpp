@@ -19,8 +19,8 @@ namespace Vulkyrie {
             std::string_view Name;
         };
 
-        // Decodes a VkFlags bitmask. Bits the table does not name are still reported, as a
-        // trailing hex remainder, so a log never silently drops a capability.
+        // Lists the names of all set bits. Bits that the table doesn't contain are added at the end as a hexadecimal
+        // number, so that the log never hides a capability.
         std::string decodeFlags(u32 flags, std::span<const FlagName> names) {
             if (0 == flags) return "None";
 
@@ -131,8 +131,8 @@ namespace Vulkyrie {
             return std::format("[{}, {}, {}]", values[0], values[1], values[2]);
         }
 
-        // Indents an already-formatted nested block so a list of heaps, types or queue families
-        // stays visually attached to its parent section.
+        // Indents the text of a nested section, such as a heap, a memory type or a queue family, so that it is easy to
+        // see which section it belongs to.
         std::string indent(const std::string &block) {
             std::string indented = "  ";
 
@@ -171,8 +171,8 @@ namespace Vulkyrie {
             text += indent(std::format("Type {:<2}        : {}\n", i, Types[i].ToString()));
         }
 
-        // The loops above always leave a trailing newline behind; heaps and types are never empty
-        // on a device that reached this point.
+        // The loops above always end with a newline, because every device that gets here has at least one heap and one
+        // type.
         if (!text.empty() && '\n' == text.back()) text.pop_back();
 
         return text;

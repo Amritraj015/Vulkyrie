@@ -31,10 +31,9 @@ namespace Vulkyrie {
         const glm::vec3 newCenterOfMass = transform * centerOfMassLocal;
         rigidBodyComponentStore.SetWorldCenterOfMass(_entity, newCenterOfMass);
 
-        // We need to adjust the linear velocity of the body to account for the change in the center of mass position.
-        // The angular velocity remains unchanged, but the linear velocity needs to be updated based on the change in the center of mass position and the
-        // current angular velocity of the body.
-        // The formula for adjusting the linear velocity is: newLinearVelocity = oldLinearVelocity + cross(angularVelocity, newCenterOfMass - oldCenterOfMass)
+        // The linear velocity is the velocity of the center of mass, so it changes when the center of mass moves. The
+        // angular velocity stays the same.
+        // newLinearVelocity = oldLinearVelocity + cross(angularVelocity, newCenterOfMass - oldCenterOfMass)
         glm::vec3 linearVelocity = rigidBodyComponentStore.GetLinearVelocity(_entity);
         const glm::vec3 angularVelocity = rigidBodyComponentStore.GetAngularVelocity(_entity);
         linearVelocity += glm::cross(angularVelocity, newCenterOfMass - oldCenterOfMass);
@@ -42,15 +41,14 @@ namespace Vulkyrie {
         // Set the new linear velocity in the component store to account for the change in center of mass position.
         rigidBodyComponentStore.SetLinearVelocity(_entity, linearVelocity);
 
-        // If the body is static, we need to update the constrained position and orientation to match the new transform,
-        // since static bodies do not have velocities and their position and orientation are effectively "locked" in place.
+        // A static body has no velocity that could move it to the new transform, so set its constrained position and
+        // orientation directly.
         if (BodyType::Static == GetBodyType()) {
             rigidBodyComponentStore.SetConstrainedPosition(_entity, transform.Position);
             rigidBodyComponentStore.SetConstrainedOrientation(_entity, transform.Rotation);
         }
 
-        // When we change the transform of a body, we need to wake it up if it's currently sleeping,
-        // since a change in transform implies that the body has been moved or rotated,
+        // The body was moved, so it must be simulated again.
         SetIsSleeping(false);
 
         // Finally, we can set the new transform in the TransformComponentStore
@@ -85,7 +83,7 @@ namespace Vulkyrie {
         // Else, set the new linear velocity in the component store.
         _physicsWorld.GetRigidBodyComponentStore().SetLinearVelocity(_entity, velocity);
 
-        // If the body is currently sleeping and the new velocity is non-zero, we need to wake it up,
+        // A velocity that isn't zero makes the body move, so wake it up.
         if (glm::dot(velocity, velocity) > 0.0f) {
             SetIsSleeping(false);
         }
@@ -101,7 +99,7 @@ namespace Vulkyrie {
         // Else, set the new angular velocity in the component store.
         _physicsWorld.GetRigidBodyComponentStore().SetAngularVelocity(_entity, angularVelocity);
 
-        // If the body is currently sleeping and the new angular velocity is non-zero, we need to wake it up,
+        // A velocity that isn't zero makes the body rotate, so wake it up.
         if (glm::dot(angularVelocity, angularVelocity) > 0.0f) {
             SetIsSleeping(false);
         }
@@ -134,10 +132,9 @@ namespace Vulkyrie {
         rigidBodyComponentStore.SetLocalCenterOfMass(_entity, localCenterOfMass);
         rigidBodyComponentStore.SetWorldCenterOfMass(_entity, newCenterOfMass);
 
-        // We need to adjust the linear velocity of the body to account for the change in the center of mass position.
-        // The angular velocity remains unchanged, but the linear velocity needs to be updated based on the change in the center of mass position and the
-        // current angular velocity of the body.
-        // The formula for adjusting the linear velocity is: newLinearVelocity = oldLinearVelocity + cross(angularVelocity, newCenterOfMass - oldCenterOfMass)
+        // The linear velocity is the velocity of the center of mass, so it changes when the center of mass moves. The
+        // angular velocity stays the same.
+        // newLinearVelocity = oldLinearVelocity + cross(angularVelocity, newCenterOfMass - oldCenterOfMass)
         if (BodyType::Dynamic == GetBodyType()) {
             glm::vec3 linearVelocity = rigidBodyComponentStore.GetLinearVelocity(_entity);
             const glm::vec3 angularVelocity = rigidBodyComponentStore.GetAngularVelocity(_entity);
@@ -160,8 +157,7 @@ namespace Vulkyrie {
             const f32 colliderVolume = colliderComponentStore.GetCollisionShape(colliderEntity).GetVolume();
             const f32 colliderDensity = colliderComponentStore.GetMaterial(colliderEntity).GetDensity();
 
-            // We can calculate the mass of the collider using its volume and density,
-            // and then use that mass to weight the position of the center of mass contribution from this collider.
+            // The mass of a collider is the weight of its position in the body's center of mass.
             const f32 colliderMass = colliderVolume * colliderDensity;
 
             const TransformComponent &localToBodyTransform = colliderComponentStore.GetLocalToBodyTransform(colliderEntity);
@@ -218,9 +214,9 @@ namespace Vulkyrie {
             inertiaTensor += bodyFrameTensor + parallelAxisTerm;
         }
 
-        // The result is a symmetric 3x3 matrix. We store only the diagonal (principal moments)
-        // as the local inertia tensor, which is exact when all collider axes are body-aligned and
-        // is a standard approximation for compound shapes in game physics.
+        // The result is a symmetric 3x3 matrix, of which only the diagonal is stored as the local inertia tensor. This
+        // is exact if the axes of all colliders are aligned with the axes of the body. For other bodies it is an
+        // approximation that is common in games.
         SetLocalInertiaTensor(glm::vec3(inertiaTensor[0][0], inertiaTensor[1][1], inertiaTensor[2][2]));
     }
 
@@ -231,8 +227,7 @@ namespace Vulkyrie {
         // Get all colliders associated with this body.
         const std::vector<Entity> &colliderEntities = _physicsWorld.GetBodyComponentStore().GetColliders(_entity);
 
-        // Iterate through each collider and accumulate the total mass by summing up the mass of each collider,
-        // which can be calculated using its volume and density from the collider component store.
+        // Add up the masses of the colliders. The mass of a collider is its volume multiplied by its density.
         for (Entity colliderEntity : colliderEntities) {
             const f32 colliderVolume = colliderComponentStore.GetCollisionShape(colliderEntity).GetVolume();
             const f32 colliderDensity = colliderComponentStore.GetMaterial(colliderEntity).GetDensity();
@@ -268,7 +263,7 @@ namespace Vulkyrie {
         // Commit mass (also updates inverse mass for dynamic bodies).
         SetMass(totalMass);
 
-        // Commit local/world center of mass and adjust linear velocity to account for the CoM shift.
+        // Store the local and the world center of mass, and adjust the linear velocity to the new center of mass.
         SetLocalCenterOfMass(centerOfMassLocal);
 
         // ── Pass 2: accumulate inertia tensor using the now-known center of mass ──
@@ -398,13 +393,12 @@ namespace Vulkyrie {
             return;
         }
 
-        // If the body is currently sleeping, we need to wake it up when a new force is applied,
+        // A sleeping body isn't simulated, so wake it up before the force is added.
         if (IsSleeping()) {
             SetIsSleeping(false);
         }
 
-        // First, we need to calculate the new accumulated external force by adding the new force to
-        // any existing external force in the component store, and update it in the component store.
+        // Add the new force to the accumulated external force.
         const glm::vec3 &externalForce = GetAccumulatedForce();
         _physicsWorld.GetRigidBodyComponentStore().SetExternalForce(_entity, externalForce + force);
     }
@@ -424,15 +418,14 @@ namespace Vulkyrie {
             return;
         }
 
-        // If the body is currently sleeping, we need to wake it up when a new force is applied,
+        // A sleeping body isn't simulated, so wake it up before the force is added.
         if (IsSleeping()) {
             SetIsSleeping(false);
         }
 
         RigidBodyComponentStore &rigidBodyComponentStore = _physicsWorld.GetRigidBodyComponentStore();
 
-        // First, we need to calculate the new accumulated external force by adding the new force to
-        // any existing external force in the component store, and update it in the component store.
+        // Add the new force to the accumulated external force.
         const glm::vec3 &externalForce = GetAccumulatedForce();
         rigidBodyComponentStore.SetExternalForce(_entity, externalForce + force);
 
@@ -460,15 +453,14 @@ namespace Vulkyrie {
             return;
         }
 
-        // If the body is currently sleeping, we need to wake it up when a new force is applied,
+        // A sleeping body isn't simulated, so wake it up before the force is added.
         if (IsSleeping()) {
             SetIsSleeping(false);
         }
 
         RigidBodyComponentStore &rigidBodyComponentStore = _physicsWorld.GetRigidBodyComponentStore();
 
-        // First, we need to calculate the new accumulated external force by adding the new force to
-        // any existing external force in the component store, and update it in the component store.
+        // Add the new force to the accumulated external force.
         const glm::vec3 &externalForce = GetAccumulatedForce();
         rigidBodyComponentStore.SetExternalForce(_entity, externalForce + force);
 
@@ -502,7 +494,7 @@ namespace Vulkyrie {
         const glm::vec3 newTorque = currentTorque + torque;
         rigidBodyComponentStore.SetExternalTorque(_entity, newTorque);
 
-        // If the body is currently sleeping and the new accumulated torque is non-zero, we need to wake it up,
+        // A torque that isn't zero makes the body rotate, so wake it up.
         if (glm::dot(newTorque, newTorque) > 0.0f) {
             SetIsSleeping(false);
         }
@@ -525,7 +517,7 @@ namespace Vulkyrie {
     }
 
     void RigidBody::SetCanSleep(bool canSleep) {
-        // If this is a static body, it should not be able to sleep or wake up since it's always inactive,
+        // A static body is never simulated, so it can't sleep.
         if (BodyType::Static == GetBodyType()) {
             return;
         }
@@ -576,16 +568,16 @@ namespace Vulkyrie {
             material // Default material
         };
 
-        // Register the collider component in the same enabled/disabled zone as the body: a body that is
-        // currently disabled (sleeping or static) gets its new collider added to the disabled zone too.
+        // Put the new collider into the same zone of its component store as the body. The collider of a sleeping or
+        // static body therefore goes into the disabled zone.
         const bool isDisabled = _physicsWorld.GetRigidBodyComponentStore().EntityDisabled(_entity);
         _physicsWorld.GetColliderComponentStore().AddComponent(colliderEntity, colliderComponent, !isDisabled);
         _physicsWorld.GetBodyComponentStore().AddColliderToBody(_entity, colliderEntity);
         _physicsWorld.RegisterCollider(colliderEntity, *collider);
 
-        // Only add the collider to the broad phase when the body is active. Note this keys off the active
-        // flag (not the disabled zone) so that a sleeping-but-active body still has its colliders in the
-        // broad phase and can be woken by collisions.
+        // Add the collider to the broad phase only if the body is active. This checks the active flag and not the
+        // disabled zone, because a sleeping body also needs its colliders in the broad phase: a collision can only wake
+        // it up if they are there.
         const bool isActive = IsActive();
 
         if (isActive) {
@@ -600,16 +592,15 @@ namespace Vulkyrie {
     }
 
     void RigidBody::RemoveCollider(Collider &collider) {
-        // Removing a collider changes this body's collision geometry, so wake up any disabled (sleeping)
-        // neighbors that were colliding with it, then defer the actual removal to the base Body class.
+        // Without this collider, a neighbor that sleeps against this body may start to move. So wake up the neighbors
+        // that were colliding with it before the collider is removed.
         awakeNeighborDisabledBodies();
 
         Body::RemoveCollider(collider);
     }
 
     void RigidBody::enableOverlappingPairs() {
-        // Re-enable every overlapping pair involving this body's colliders. This is called when the body is
-        // woken up; at that point all of its overlapping pairs should have been disabled while it slept.
+        // Enable all overlapping pairs of this body's colliders again. They were disabled while the body slept.
         const std::vector<Entity> &colliderEntities = _physicsWorld.GetBodyComponentStore().GetColliders(_entity);
         auto &colliderStore = _physicsWorld.GetColliderComponentStore();
         auto &collisionSystem = _physicsWorld.GetCollisionSystem();
@@ -628,8 +619,8 @@ namespace Vulkyrie {
     }
 
     void RigidBody::checkForDisabledOverlappingPairs() {
-        // For every overlapping pair involving this body's colliders, disable the pair when both bodies are
-        // disabled (sleeping or static). Two disabled bodies cannot move, so their contacts need not be solved.
+        // Disable the overlapping pairs of this body in which both bodies are disabled, which means asleep or static.
+        // Neither of them can move, so their contacts don't have to be solved.
         const std::vector<Entity> &colliderEntities = _physicsWorld.GetBodyComponentStore().GetColliders(_entity);
         auto &collisionSystem = _physicsWorld.GetCollisionSystem();
         auto &colliderStore = _physicsWorld.GetColliderComponentStore();
@@ -655,8 +646,8 @@ namespace Vulkyrie {
     }
 
     void RigidBody::awakeNeighborDisabledBodies() {
-        // When this body is modified (e.g. a collider is removed), any disabled neighbor that was colliding
-        // with it last frame must be woken up so the simulation stays consistent around the change.
+        // After a change of this body, such as a removed collider, a sleeping neighbor that touches it may start to
+        // move. So wake up every disabled body that was colliding with this one in the last frame.
         auto &colliderStore = _physicsWorld.GetColliderComponentStore();
         auto &rigidBodyStore = _physicsWorld.GetRigidBodyComponentStore();
         auto &collisionSystem = _physicsWorld.GetCollisionSystem();
@@ -669,7 +660,7 @@ namespace Vulkyrie {
             for (const u64 pairID : overlappingPairs) {
                 const OverlappingPair &pair = collisionSystem.GetOverlappingPair(pairID);
 
-                // Only consider pairs that were actually colliding on the previous frame.
+                // Skip pairs that weren't colliding in the last frame.
                 if (pair.WereCollidingLastFrame) {
                     const Entity body1Entity = colliderStore.GetBodyEntity(pair.ColliderOneEntity);
                     const Entity body2Entity = colliderStore.GetBodyEntity(pair.ColliderTwoEntity);

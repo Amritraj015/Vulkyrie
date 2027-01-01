@@ -9,14 +9,14 @@ import vulkyrie.core.status_codes;
 
 export namespace Vulkyrie {
 
-    /** @brief Where a log call was written. Captured by the logging macros so a message can name its origin
-     * without the caller repeating it in every format string. */
+    /** @brief Where a log call is in the source code. The logging macros fill it in, so that no message has to repeat
+     * it in its format string. */
     struct LogSite {
     public:
-        /** @brief File name only, with the directory already stripped. */
+        /** @brief The file name without its directory. */
         std::string_view FileName;
 
-        /** @brief Line the log call sits on. */
+        /** @brief The line of the log call. */
         int Line = 0;
     };
 

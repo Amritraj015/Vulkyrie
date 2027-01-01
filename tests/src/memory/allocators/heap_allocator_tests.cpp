@@ -120,12 +120,12 @@ TEST_CASE("HeapAllocator - Reallocation preserves contents when growing and when
 TEST_CASE("HeapAllocator - Reallocation handles the null and zero-size edges", "[memory][allocator][heap]") {
     HeapAllocator allocator{ TAG };
 
-    // A null original allocates.
+    // If the old pointer is null, this allocates memory.
     void *fresh = allocator.Reallocate(nullptr, 128);
     REQUIRE(fresh != nullptr);
     REQUIRE(HeapAllocator::SizeOf(fresh) == 128);
 
-    // A zero size frees and yields null.
+    // If the new size is 0, this frees the memory and returns null.
     REQUIRE(allocator.Reallocate(fresh, 0) == nullptr);
     REQUIRE(allocator.AllocationCount() == 0);
 }
@@ -161,7 +161,7 @@ TEST_CASE("HeapAllocator - Counters follow allocation and free", "[memory][alloc
     REQUIRE(allocator.Used() == 2000);
     REQUIRE(allocator.AllocationCount() == 1);
 
-    // The peak is a high-water mark, so freeing does not lower it.
+    // The peak is the highest value so far, so freeing memory must not lower it.
     REQUIRE(allocator.HighWaterMark() == 3000);
 
     allocator.Free(second);
@@ -221,7 +221,7 @@ TEST_CASE("HeapAllocator - Concurrent allocation and free stays consistent", "[m
                     continue;
                 }
 
-                // Write the whole block so an overlapping allocation would corrupt a neighbour.
+                // Fill the whole block. If it overlapped with another one, this would change the contents of that one.
                 std::memset(block, static_cast<int>(t + 1), size);
                 mine.push_back(block);
             }

@@ -6,11 +6,11 @@ import vulkyrie.core.types.application_types;
 
 namespace Vulkyrie {
 
-    /** @brief Takes the engine's own arguments, which every app has. They must never name a library, a program or a file, because a web page
-     * can pass arguments through a link that starts the game.
-     * @param settings What the application chose.
-     * @param commandLineArgs The arguments to take from.
-     * @returns The settings, with those replaced that were given on the command line. */
+    /** @brief Applies the engine's own command line arguments, which every app has. They must never name a library, a
+     * program or a file, because a web page can pass arguments through a link that starts the game.
+     * @param settings The settings that the application chose.
+     * @param commandLineArgs The arguments. The engine's own ones are taken out.
+     * @returns The settings, in which the values from the command line replace the application's. */
     [[nodiscard]] ApplicationSettings ApplyEngineArguments(ApplicationSettings settings, CommandLineArgs &commandLineArgs) {
         if (const std::optional<bool> validation = commandLineArgs.TakeSwitch("--validation"); validation.has_value()) {
             settings.GraphicsSettings.ValidationSettings.Enabled = *validation;

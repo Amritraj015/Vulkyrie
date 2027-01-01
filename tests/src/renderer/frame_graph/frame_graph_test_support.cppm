@@ -8,27 +8,27 @@ import std;
 import vulkyrie;
 import tests.support.mock_backend;
 
-// Mock resource types and the graph fixture shared by every frame graph test file. The resource types record what
-// the graph did to them through `context.Device.Context()` - the same route a real resource type takes to reach its
-// backend - so the tests exercise the typed context rather than a side channel.
+// The resource types and the graph fixture that all frame graph tests share. Each resource type records what the graph
+// does with it through `context.Device.Context()`, which is also how a real resource type reaches its backend.
 export namespace Vulkyrie::FrameGraphTests {
 
     using Backend = RendererTests::MockBackend;
     using AliasingBackend = RendererTests::MockAliasingBackend;
     using MockContext = RendererTests::MockContext;
 
-    /** @brief `MockBackend`, but recording in parallel. Its lists still write down their commands. */
+    /** @brief The same as `MockBackend`, except that it records in parallel. Its lists still write down their commands.
+     */
     struct RecordingBackend final : RendererTests::MockBackend {
         static constexpr bool kRecordsInParallel = true;
     };
 
-    /** @brief Appends an event to the device's log. */
+    /** @brief Adds an event to the log of the device. */
     template <RendererBackend B> void RecordEvent(const FrameGraphContext<B> &context, std::string event) {
         context.Device.Context().Events.push_back(std::move(event));
     }
 
-    // The two usages every barrier test moves a texture between. Kept at namespace scope because a pass's setup
-    // lambda would otherwise have to capture them.
+    // The two usages that most barrier tests use. They are global, because every setup function would otherwise have to
+    // capture them.
     inline constexpr ResourceUsage ATTACHMENT{ .Stages = PipelineStage::ColorAttachmentOutput,
                                                .Access = AccessFlags::ColorAttachmentWrite,
                                                .Layout = ImageLayout::ColorAttachment };
@@ -36,49 +36,51 @@ export namespace Vulkyrie::FrameGraphTests {
                                             .Access = AccessFlags::ShaderSampledRead,
                                             .Layout = ImageLayout::ShaderReadOnly };
 
-    /** @brief The number `MockCommandList` prints for a layout. Derived rather than written out, so a barrier
-     * expectation tracks the enum instead of pinning whatever value it happens to have today. */
+    /** @brief Returns the number that `MockCommandList` writes down for a layout. It is calculated from the enum, so
+     * that the tests don't depend on its current values. */
     [[nodiscard]] std::string LayoutID(ImageLayout layout) {
         return std::to_string(std::to_underlying(layout));
     }
 
-    /** @brief One image's transition, formatted the way `MockCommandList` renders it.
-     * @param image The image's id. `MockTexture` and `MockPlacedTextureFor` use their entry's id in the graph. */
+    /** @brief Returns the text that `MockCommandList` writes down for the barrier of an image.
+     * @param image The id of the image. `MockTexture` and `MockPlacedTextureFor` use the id of their entry in the
+     * graph. */
     [[nodiscard]] std::string Transition(u32 image, ImageLayout before, ImageLayout after) {
         return " e" + std::to_string(image) + "[" + LayoutID(before) + "->" + LayoutID(after) + "]";
     }
 
-    /** @brief One buffer's barrier, formatted the way `MockCommandList` renders it.
-     * @param buffer The buffer's id. */
+    /** @brief Returns the text that `MockCommandList` writes down for the barrier of a buffer.
+     * @param buffer The id of the buffer. */
     [[nodiscard]] std::string BufferTransition(u32 buffer, PipelineStage before, PipelineStage after) {
         return " b" + std::to_string(buffer) + "[" + std::to_string(std::to_underlying(before)) + "->" + std::to_string(std::to_underlying(after)) + "]";
     }
 
-    /** @brief The suffix a discard adds, naming the stages it waits on. */
+    /** @brief Returns the text that is added for a barrier that discards the old contents. It contains the stages that
+     * the barrier waits for. */
     [[nodiscard]] std::string Discard(PipelineStage waitStages) {
         return "{discard,waitStages=" + std::to_string(std::to_underlying(waitStages)) + "}";
     }
 
-    /** @brief Where a test pass body reports what ran.
+    /** @brief Receives what the body of a test pass reports.
      *
-     * Pass bodies cannot capture, so a test wires one of these up in `setup` - which may capture, because it runs
-     * immediately and is never stored - and the body reads it back out of the pass data. Every field is optional;
-     * a body touches only the ones its test cares about. */
+     * The body of a pass can't capture anything. A test therefore stores a probe in the pass data in `setup`, which may
+     * capture, and the body reads it from there. All members are optional, so a test only sets the ones that it needs.
+     */
     struct PassProbe {
     public:
-        /** @brief Bumped once per execution. */
+        /** @brief Increased by one each time the body runs. */
         i32 *Counter = nullptr;
 
-        /** @brief Bumped once per execution, for the parallel paths where several bodies run at once. */
+        /** @brief Increased by one each time the body runs. Use this one if several bodies can run at the same time. */
         std::atomic<i32> *AtomicCounter = nullptr;
 
-        /** @brief Set to true on execution. */
+        /** @brief Set to true when the body runs. */
         bool *Flag = nullptr;
 
-        /** @brief Appended with `Label` on execution, for asserting on the compiled order. */
+        /** @brief Receives `Label` when the body runs, so that a test can check the order of the passes. */
         std::vector<std::string> *Order = nullptr;
 
-        /** @brief Appended with `IntLabel` on execution. */
+        /** @brief Receives `IntLabel` when the body runs. */
         std::vector<int> *IntOrder = nullptr;
 
         const char *Label = "";
@@ -86,11 +88,10 @@ export namespace Vulkyrie::FrameGraphTests {
         int IntLabel = 0;
     };
 
-    /** @brief The shared captureless pass body: reports through whatever its probe has wired up.
+    /** @brief The pass body that the tests share. It reports to every member of its probe that is set.
      *
-     * Passed as `&RunProbe<PassData>` - a plain function pointer, which is exactly what the graph requires and what
-     * a capturing lambda could never be.
-     * @tparam B The backend the graph runs on. */
+     * Pass it as `&RunProbe<PassData>`. That is a plain function pointer, which the graph requires.
+     * @tparam B The backend of the graph. */
     template <typename TPassData, RendererBackend B = Backend> void RunProbe(const TPassData &data, FrameGraphPassContext<B> &) {
         const PassProbe &probe = data.Probe;
 
@@ -122,7 +123,8 @@ export namespace Vulkyrie::FrameGraphTests {
         std::string Format;
     };
 
-    /** @brief A texture that records when it's acquired and with what request, and reports memory requirements. */
+    /** @brief A texture that stores whether it was acquired and with which request. It reports its memory requirements.
+     */
     struct MockTexture {
     public:
         using Descriptor = MockTextureDescriptor;
@@ -137,7 +139,8 @@ export namespace Vulkyrie::FrameGraphTests {
             RecordEvent(context, "Acquire:" + std::to_string(descriptor.Width) + "x" + std::to_string(descriptor.Height));
         }
 
-        /** @brief Names the graph's entry instead of a real image, so a test can tell which resource a barrier is for. */
+        /** @brief Uses the id of the entry in the graph and not that of an image, so that a test can see which resource
+         * a barrier belongs to. */
         void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<Backend> &batch) const {
             batch.ImageBarriers.push_back({ .Image = { .Id = barrier.Entry.Get() }, .Before = barrier.Before, .After = barrier.After });
         }
@@ -149,8 +152,8 @@ export namespace Vulkyrie::FrameGraphTests {
         }
     };
 
-    /** @brief A minimal resource type: no barriers, no memory requirements. Exercises the paths where the graph
-     * must cope with a type that opts into nothing. */
+    /** @brief The smallest possible resource type. It has no barriers and doesn't report its memory requirements, so
+     * the graph must also work with types that only have `Acquire`. */
     template <RendererBackend B> struct MockBufferFor {
     public:
         using Descriptor = size_t; // Size in bytes.
@@ -165,11 +168,11 @@ export namespace Vulkyrie::FrameGraphTests {
 
     using MockBuffer = MockBufferFor<Backend>;
 
-    /** @brief The minimal type on a backend that shares memory. */
+    /** @brief The smallest resource type on a backend that shares memory. */
     using MockAliasedBuffer = MockBufferFor<AliasingBackend>;
 
-    /** @brief A resource type whose descriptor owns no heap memory, so a test can attribute every byte the graph
-     * allocates to the graph itself rather than to the descriptor. */
+    /** @brief A resource type whose descriptor doesn't allocate memory. If a test measures an allocation, it therefore
+     * comes from the graph itself. */
     template <RendererBackend B> struct MockPodTextureFor {
     public:
         struct Descriptor {
@@ -188,8 +191,8 @@ export namespace Vulkyrie::FrameGraphTests {
 
     using MockPodTexture = MockPodTextureFor<Backend>;
 
-    /** @brief A texture that takes the placed `Acquire`, so a test can assert on the offsets the aliasing plan
-     * hands the resource type rather than only on the totals the report publishes. */
+    /** @brief A texture whose `Acquire` also receives its placement, so that a test can check the offsets that the
+     * graph planned. */
     template <RendererBackend B> struct MockPlacedTextureFor {
     public:
         using Descriptor = MockTextureDescriptor;
@@ -205,7 +208,8 @@ export namespace Vulkyrie::FrameGraphTests {
             RecordEvent(context, "Acquire:" + std::to_string(descriptor.Width) + "@" + (placement.IsAliased ? std::to_string(placement.Offset) : "unplaced"));
         }
 
-        /** @brief Names the graph's entry instead of a real image, so a test can tell which resource a barrier is for. */
+        /** @brief Uses the id of the entry in the graph and not that of an image, so that a test can see which resource
+         * a barrier belongs to. */
         void AppendBarrier(const ResourceBarrier &barrier, BarrierBatch<B> &batch) const {
             batch.ImageBarriers.push_back({ .Image = { .Id = barrier.Entry.Get() }, .Before = barrier.Before, .After = barrier.After });
         }
@@ -217,16 +221,14 @@ export namespace Vulkyrie::FrameGraphTests {
         }
     };
 
-    /** @brief The placed texture on a backend that cannot honour an offset, so it is always handed an unplaced
-     * placement no matter what the plan computed. */
+    /** @brief The placed texture on a backend that can't share memory. Its placement is always empty. */
     using MockPlacedTexture = MockPlacedTextureFor<Backend>;
 
-    /** @brief The placed texture on a backend that can bind two resources to one allocation, so the plan's offsets
-     * actually reach it. */
+    /** @brief The placed texture on a backend that shares memory. It receives the offsets of the plan. */
     using MockAliasedTexture = MockPlacedTextureFor<AliasingBackend>;
 
-    /** @brief Everything a frame graph test needs to execute a graph: a mock device, one frame's command lists, and
-     * the typed context tying them together. */
+    /** @brief Everything that a test needs to run a graph: a mock device, a frame with its command lists, and the
+     * context that connects them. */
     template <RendererBackend B> struct GraphFixtureFor {
     public:
         explicit GraphFixtureFor(const FrameGraphConfig &config = {})
@@ -250,17 +252,17 @@ export namespace Vulkyrie::FrameGraphTests {
         FrameGraph<B> Graph;
         FrameGraphContext<B> Context{ Dev, Frame };
 
-        /** @brief Everything the mock resource types recorded, in order. */
+        /** @brief Everything that the mock resource types recorded, in order. */
         [[nodiscard]] const std::vector<std::string> &Events() const {
             return Dev.Context().Events;
         }
 
-        /** @brief Only the acquire events. */
+        /** @brief Only the events that acquire a resource. */
         [[nodiscard]] std::vector<std::string> Acquisitions() const {
             return Dev.Context().Acquisitions();
         }
 
-        /** @brief One entry per `EmitBarriers` call the graph made, describing the batch it carried. */
+        /** @brief One entry for each call to `EmitBarriers`, which describes all barriers of the call. */
         [[nodiscard]] const std::vector<std::string> &BarrierBatches() {
             return Frame.AcquireCommandList(0, QueueType::Graphics).BarrierBatches;
         }
@@ -285,8 +287,9 @@ export namespace Vulkyrie::FrameGraphTests {
     static_assert(FrameGraphResourceType<MockAliasedTexture, AliasingBackend>, "MockAliasedTexture must satisfy the resource concept.");
     static_assert(HasPlainAcquire<MockTexture, Backend> && !HasPlacedAcquire<MockTexture, Backend>, "MockTexture takes only the plain Acquire.");
 
-    /** @brief Whether `Acquire` can be called on a resource of this type. A pass body only gets a const one.
-     * @tparam TResource The resource type, const or not.
+    /** @brief Whether `Acquire` can be called on a resource of this type. The body of a pass only gets a const
+     * resource.
+     * @tparam TResource The resource type, which can be const.
      * @tparam B The backend. */
     template <typename TResource, typename B>
     concept Acquirable = requires(TResource &resource, const std::remove_const_t<TResource>::Descriptor &descriptor, const FrameGraphContext<B> &context) {

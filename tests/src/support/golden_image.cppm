@@ -7,39 +7,39 @@ import vulkyrie.rhi.captured_image;
 
 export namespace Vulkyrie::Tests {
 
-    /** @brief How two pictures of the same size differ. */
+    /** @brief How two images of the same size differ. */
     struct ImageDifference final {
-        /** @brief How many pixels differ by more than 4 out of 255 in any channel. */
+        /** @brief How many pixels differ by more than 4 of 255 in any channel. */
         usize Pixels{ 0 };
 
-        /** @brief White where they differ, black everywhere else. */
+        /** @brief An image that is white where the two differ, and black everywhere else. */
         CapturedImage Picture;
     };
 
-    /** @brief Compares two pictures of the same size, pixel by pixel. */
+    /** @brief Compares two images of the same size, pixel by pixel. */
     [[nodiscard]] ImageDifference CompareImages(const CapturedImage &actual, const CapturedImage &expected);
 
-    /** @brief Returns how many pixels of a picture may differ from its golden image: 0.5% from the software driver, which drew it, and 2%
-     * from a GPU.
-     * @param pixels How many pixels the picture has.
-     * @param device What drew the picture. */
+    /** @brief Returns how many pixels of an image may differ from its golden image. This is 0.5% for the software
+     * driver, which created the golden images, and 2% for a GPU.
+     * @param pixels How many pixels the image has.
+     * @param device The device that rendered the image. */
     [[nodiscard]] usize AllowedDifferences(usize pixels, DeviceType device);
 
-    /** @brief Saves a picture as a PNG, and creates its folder. Fails the test if it can't. */
+    /** @brief Saves an image as a PNG file, and creates its folder. The test fails if this isn't possible. */
     void SavePng(const std::filesystem::path &file, const CapturedImage &image);
 
-    /** @brief Loads a PNG.
-     * @returns The picture, or nothing if the file is missing or isn't a PNG. */
+    /** @brief Loads a PNG file.
+     * @returns The image, or nothing if the file doesn't exist or isn't a PNG. */
     [[nodiscard]] std::optional<CapturedImage> LoadPng(const std::filesystem::path &file);
 
-    /** @brief Fails the test unless a picture matches `tests/src/assets/golden/<name>.png`. A failure saves the picture and where it differs
-     * in `golden_failures/`, beside the tests.
+    /** @brief Fails the test if an image doesn't match `tests/src/assets/golden/<name>.png`. In that case, the image
+     * and its differences are saved in `golden_failures/`, next to the tests.
      *
-     * With `--update-golden` it saves the picture as the new golden image instead, which only the
-     * software driver may do. Look at it before committing it.
-     * @param name The golden image's file name, without `.png`.
-     * @param image The picture to check. At most 256x256.
-     * @param device What drew it. */
+     * With `--update-golden`, the image is saved as the new golden image instead. Only the software driver may do that.
+     * Look at the new image before you commit it.
+     * @param name The file name of the golden image, without `.png`.
+     * @param image The image to check. It may have at most 256x256 pixels.
+     * @param device The device that rendered the image. */
     void RequireGoldenImage(std::string_view name, const CapturedImage &image, DeviceType device);
 
 } // namespace Vulkyrie::Tests

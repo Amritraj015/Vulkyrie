@@ -10,7 +10,7 @@ namespace Vulkyrie {
         void LogMessage(LogLevel logLevel, LogSite site, std::string_view fmt, std::format_args args) override;
 
     private:
-        /** @brief Serializes the write+flush pair so messages from worker threads never interleave. */
+        /** @brief Keeps each write and its flush together, so that messages from different worker threads never mix. */
         std::mutex _mutex;
     };
 

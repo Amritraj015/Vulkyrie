@@ -10,7 +10,7 @@ import std;
 using namespace Vulkyrie;
 
 TEST_CASE("Log call sites render as \"<file> (<line>): \"", "[core][logger]") {
-    // Resolved at compile time - a log call must not pay to walk the absolute path __FILE__ expands to.
+    // __FILE__ is an absolute path. Shortening it must happen at compile time, so that a log call doesn't have to.
     STATIC_REQUIRE(FileNameFromPath("/home/user/vulkyrie/engine/src/core/logger.cpp") == "logger.cpp");
     STATIC_REQUIRE(FileNameFromPath("C:\\vulkyrie\\engine\\logger.cpp") == "logger.cpp");
     STATIC_REQUIRE(FileNameFromPath("logger.cpp") == "logger.cpp");
@@ -20,8 +20,8 @@ TEST_CASE("Log call sites render as \"<file> (<line>): \"", "[core][logger]") {
 
     REQUIRE(std::string_view(buffer.data(), written) == "logger.cpp (42): ");
 
-    // A buffer too small to hold the site truncates rather than overrunning, matching how the message itself
-    // behaves - the sinks share one bounded-write mechanism.
+    // If the buffer is too small for the location, the text must be cut off and must not write past the end. Messages
+    // behave the same way, because they use the same function.
     std::array<char, 8> tiny{};
     const std::size_t clipped = FormatSiteToBuffer(tiny.data(), tiny.size(), "a_very_long_file_name.cpp", 1234);
 

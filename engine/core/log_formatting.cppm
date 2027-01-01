@@ -2,26 +2,28 @@ export module vulkyrie.core.logger:internal.log_formatting;
 
 import std;
 
-// NOTE: Logging must never heap-allocate: the memory tracker's global operator new/delete override
-// logs through VASSERT/VERROR, and the shutdown memory report must not mutate the counters it is
-// printing. The standard provides no bounded `vformat_to_n`, so this module supplies a truncating
-// output iterator plus a helper that formats directly into a caller-provided stack buffer.
+// NOTE: Logging must never allocate heap memory. The memory tracker overrides the global operator new and delete, and
+// logs through VASSERT and VERROR itself. Also, the memory report at shutdown must not change the counters that it
+// prints.
+//
+// The standard library has no `vformat_to_n` that stops at the end of a buffer. This module therefore provides an
+// output iterator that cuts off the text, and a function that formats directly into the caller's stack buffer.
 namespace Vulkyrie {
 
-    /** @brief Output iterator that writes characters into a fixed-size buffer, silently discarding
-     * anything past its capacity while still counting every character the formatter emitted. */
+    /** @brief An output iterator that writes characters into a buffer of a fixed size. It drops everything that doesn't
+     * fit, but still counts every character that the formatter wrote. */
     class TruncatingBufferIterator {
     public:
         using difference_type = std::ptrdiff_t;
 
-        /** @brief Write proxy returned by `operator*`; drops writes once the buffer is full. */
+        /** @brief The proxy that `operator*` returns. It ignores writes once the buffer is full. */
         struct Reference {
             char *Buffer;
             std::size_t Capacity;
             std::size_t Index;
 
-            // Const-qualified and void-returning by design: `std::output_iterator` requires
-            // assignment through a const rvalue of the proxy (same idiom as flat_map/zip proxies).
+            // This must be const and return void, because `std::output_iterator` requires that a const rvalue of the
+            // proxy can be assigned to.
             void operator=(char character) const { // NOLINT(misc-unconventional-assign-operator)
                 if (Index < Capacity) {
                     Buffer[Index] = character;
@@ -31,7 +33,7 @@ namespace Vulkyrie {
 
         TruncatingBufferIterator() = default;
 
-        /** @brief Creates an iterator writing into `buffer`, dropping writes beyond `capacity`.
+        /** @brief Creates an iterator that writes into `buffer` and ignores everything after `capacity` characters.
          * @param buffer The destination character buffer.
          * @param capacity The maximum number of characters to store.
          */
@@ -55,7 +57,7 @@ namespace Vulkyrie {
             return copy;
         }
 
-        /** @brief Returns the total characters the formatter emitted, including discarded ones. */
+        /** @brief Returns how many characters the formatter wrote, including the dropped ones. */
         [[nodiscard]] std::size_t Emitted() const {
             return _index;
         }
@@ -68,30 +70,28 @@ namespace Vulkyrie {
 
     static_assert(std::output_iterator<TruncatingBufferIterator, const char &>);
 
-    /** @brief Formats `fmt`/`args` directly into `buffer` without heap allocation, truncating on
-     * overflow.
+    /** @brief Formats directly into `buffer` without allocating heap memory, and cuts off what doesn't fit.
      * @param buffer The destination character buffer.
      * @param capacity The maximum number of characters to write.
-     * @param fmt The std::format-style format string.
+     * @param fmt The format string, in the style of `std::format`.
      * @param args The type-erased format arguments.
-     * @returns The number of characters actually written (at most `capacity`).
+     * @returns The number of characters that were written, which is at most `capacity`.
      */
     [[nodiscard]] inline std::size_t FormatToBuffer(char *buffer, std::size_t capacity, std::string_view fmt, std::format_args args) {
         const TruncatingBufferIterator end = std::vformat_to(TruncatingBufferIterator(buffer, capacity), fmt, args);
         return end.Emitted() < capacity ? end.Emitted() : capacity;
     }
 
-    /** @brief Writes `"<file> (<line>): "` into `buffer` without heap-allocating, truncating on overflow.
+    /** @brief Writes `"<file> (<line>): "` into `buffer` without allocating heap memory, and cuts off what doesn't fit.
      *
-     * Goes through `TruncatingBufferIterator` and `std::to_chars` rather than `std::format` so the call-site
-     * prefix costs no more than the copy itself - the formatter is already being invoked once for the message,
-     * and every log line would otherwise pay for a second pass over a two-argument format string.
+     * It uses `TruncatingBufferIterator` and `std::to_chars` instead of `std::format`. The formatter already runs once
+     * for the message, and a second run for this prefix would make every log call slower.
      *
      * @param buffer The destination character buffer.
      * @param capacity The maximum number of characters to write.
-     * @param fileName The file name to write, directory already stripped.
+     * @param fileName The file name to write, without its directory.
      * @param line The line number to write.
-     * @returns The number of characters actually written (at most `capacity`).
+     * @returns The number of characters that were written, which is at most `capacity`.
      */
     [[nodiscard]] inline std::size_t FormatSiteToBuffer(char *buffer, std::size_t capacity, std::string_view fileName, int line) {
         TruncatingBufferIterator out(buffer, capacity);
@@ -106,7 +106,7 @@ namespace Vulkyrie {
         write(fileName);
         write(" (");
 
-        // Wide enough for any int; a line number cannot overflow it.
+        // This is wide enough for any `int`, so a line number always fits.
         std::array<char, 16> digits{};
         const std::to_chars_result result = std::to_chars(digits.data(), digits.data() + digits.size(), line);
         write(std::string_view{ digits.data(), static_cast<std::size_t>(result.ptr - digits.data()) });

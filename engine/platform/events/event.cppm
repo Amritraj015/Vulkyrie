@@ -17,7 +17,7 @@ export namespace Vulkyrie {
         /** @brief Gets the event type. */
         [[nodiscard]] virtual EventType GetEventType() const = 0;
 
-        /** @brief Gets the category flags for this vent. */
+        /** @brief Gets the category flags for this event. */
         [[nodiscard]] virtual i32 GetCategoryFlags() const = 0;
 
         /** @brief Checks if the event is in a specific category.

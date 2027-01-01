@@ -1,5 +1,5 @@
-// Apps and tests only: engine libraries don't link `Vulkyrie::Engine`.
-// Every public module under engine/renderer/ is listed here except `renderer_impl`, which only the backends import.
+// Only apps and tests may import this module, because engine libraries don't link `Vulkyrie::Engine`. It must list
+// every public module under engine/renderer/, except `renderer_impl`, which only the backends import.
 export module vulkyrie.renderer;
 
 export import vulkyrie.renderer.common.deletion_queue;

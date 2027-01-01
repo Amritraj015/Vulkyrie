@@ -16,16 +16,14 @@ import vulkyrie.physics.types.half_edge_mesh;
 
 export namespace Vulkyrie {
 
-    /** @brief The `BoxShape` class represents a box-shaped collision shape, which is a specific type of convex polyhedral shape defined by its half extents
-     * along the x, y, and z axes. This class provides an efficient implementation for box-specific operations such as vertex position retrieval and face normal
-     * calculation, taking advantage of the box's regular geometry to avoid unnecessary computations. It is designed to be used in collision detection and
-     * physics simulations where a simple and computationally inexpensive convex shape is required. */
+    /** @brief A box that is centered at the origin of its local space. It is defined by its half extents, which are
+     * half of its size along each axis. */
     class BoxShape final : public ConvexPolyhedronShape {
     public:
-        /** @brief Construct a box shape with the specified half extents.
-         * @param halfExtents The half extents of the box shape as a glm::vec3, where each component represents half the size of the box along that axis.
-         * All components must be positive.
-         * @param boxHalfEdgeMesh The edge mesh from `CreateBoxHalfEdgeMesh`. The shape keeps a reference to it, so it must outlive the shape.
+        /** @brief Creates a box.
+         * @param halfExtents Half of the box's size along each axis. All components must be positive.
+         * @param boxHalfEdgeMesh The edge mesh from `CreateBoxHalfEdgeMesh`. The shape keeps a reference to it, so it
+         * must outlive the shape.
          */
         explicit BoxShape(const glm::vec3 &halfExtents, HalfEdgeMesh &boxHalfEdgeMesh);
 
@@ -72,12 +70,10 @@ export namespace Vulkyrie {
             return 24;
         }
 
-        /** @brief Get the position of a specific vertex of the box shape.
-         * @param vertexIndex The index of the vertex for which to retrieve the position. The valid range for this index is from 0 to 7, since a box has 8
-         * vertices.
-         * @returns The position of the specified vertex as a glm::vec3. The position is given in the local coordinate space of the shape, where the origin
-         * is typically at the centroid of the shape. The vertices are ordered in a consistent manner, such as starting from one corner and proceeding in a
-         * specific order around the box.
+        /** @brief Returns the position of a vertex.
+         * @param vertexIndex The index of the vertex, from 0 to 7.
+         * @returns The position of the vertex in the shape's local space. The vertices are in the same order as in the
+         * edge mesh from `CreateBoxHalfEdgeMesh`.
          */
         [[nodiscard]] VE_INLINE glm::vec3 GetVertexPosition(size_t vertexIndex) const override {
             VASSERT(vertexIndex < GetVerticesCount(), "Vertex index out of bounds for box shape.");
@@ -106,12 +102,10 @@ export namespace Vulkyrie {
             return glm::vec3(0.0f);
         }
 
-        /** @brief Get the normal vector of a specific face of the box shape.
-         * @param faceIndex The index of the face for which to retrieve the normal vector. The valid range for this index is from 0 to 5, since a box has 6
-         * faces.
-         * @returns The normal vector of the specified face as a glm::vec3. The normal vector is a unit vector that is perpendicular to the face and points
-         * outward from the surface of the shape. The faces are ordered in a consistent manner, such as starting from one face and proceeding in a specific
-         * order around the box.
+        /** @brief Returns the normal of a face.
+         * @param faceIndex The index of the face, from 0 to 5.
+         * @returns The unit vector that points outward from the face, in the shape's local space. The faces are in the
+         * same order as in the edge mesh from `CreateBoxHalfEdgeMesh`.
          */
         [[nodiscard]] VE_INLINE glm::vec3 GetFaceNormal(size_t faceIndex) const override {
             VASSERT(faceIndex < GetFacesCount(), "Face index out of bounds for box shape.");
@@ -144,21 +138,19 @@ export namespace Vulkyrie {
             return glm::vec3(0.0f);
         }
 
-        /** @brief Compute the local-space AABB of the box shape (i.e. before any transform is applied).
-         * @returns An AABB centered at the origin with min corner at (-halfExtents) and max corner at (halfExtents), where halfExtents is the half extents
-         * of the box shape. This represents the axis-aligned bounding box of the box shape in its local coordinate space.
+        /** @brief Returns the AABB of the box in its local space.
+         * @returns The AABB with the minimum corner -halfExtents and the maximum corner halfExtents.
          */
         [[nodiscard]] VE_INLINE AABB GetLocalAABB() const override {
             return AABB(-_halfExtents, _halfExtents);
         }
 
-        /** @brief Compute the local-space inertia tensor diagonal for a solid box.
-         * @param mass The mass of the body this shape belongs to.
-         * @returns A vector whose components are given by the formula:
-         * (1/3) * mass * (halfExtents.y² + halfExtents.z²) for the x component,
-         * (1/3) * mass * (halfExtents.x² + halfExtents.z²) for the y component,
-         * (1/3) * mass * (halfExtents.x² + halfExtents.y²) for the z component.
-         * This gives a diagonal inertia tensor for a solid box, where halfExtents is the half extents of the box shape.
+        /** @brief Computes the inertia tensor of a solid box in its local space.
+         * @param mass The mass of the box.
+         * @returns The diagonal of the tensor:
+         * x = (1/3) * mass * (halfExtents.y² + halfExtents.z²)
+         * y = (1/3) * mass * (halfExtents.x² + halfExtents.z²)
+         * z = (1/3) * mass * (halfExtents.x² + halfExtents.y²)
          */
         [[nodiscard]] VE_INLINE glm::vec3 GetLocalInertiaTensor(f32 mass) const override {
             constexpr f32 oneThird = f32(1.0) / f32(3.0);
@@ -170,20 +162,16 @@ export namespace Vulkyrie {
             return glm::vec3(factor * (ySquare + zSquare), factor * (xSquare + zSquare), factor * (xSquare + ySquare));
         }
 
-        /** @brief Get the volume of the box shape.
-         * @returns The volume of the box shape, calculated using the formula V = 8 * halfExtents.x * halfExtents.y * halfExtents.z, where halfExtents is
-         * the half extents of the box shape. This formula accounts for the fact that the full extents of the box are twice the half extents along each
-         * axis.
+        /** @brief Returns the volume of the box.
+         * @returns The volume, which is 8 * halfExtents.x * halfExtents.y * halfExtents.z.
          */
         [[nodiscard]] VE_INLINE f32 GetVolume() const override {
             return 8.0f * _halfExtents.x * _halfExtents.y * _halfExtents.z;
         }
 
-        /** @brief Check if a given point is contained within the box shape.
-         * @param point The point to check for containment, specified as a glm::vec3 in the local coordinate space of the box shape. The local coordinate
-         * space is defined such that the center of the box is at the origin (0, 0, 0).
-         * @returns True if the point is contained within the box shape, false otherwise. A point is considered to be contained within the box if its
-         * coordinates along each axis are between -halfExtents and halfExtents, where halfExtents is the half extents of the box shape.
+        /** @brief Checks whether a point is inside the box.
+         * @param point The point to check, in the shape's local space.
+         * @returns True if every component of the point is between -halfExtents and halfExtents, false otherwise.
          */
         [[nodiscard]] VE_INLINE bool ContainsPoint(const glm::vec3 &point) const override {
             return (point.x < _halfExtents.x && point.x > -_halfExtents.x && point.y < _halfExtents.y && point.y > -_halfExtents.y &&
@@ -227,11 +215,10 @@ export namespace Vulkyrie {
             return _boxShapeHalfEdgeMesh.GetVertex(vertexIndex);
         }
 
-        /** @brief Compute the local support point of the box shape in a given direction, without considering the margin.
-         * @param direction The direction in which to compute the support point, specified as a glm::vec3. This vector does not need to be normalized.
-         * @returns The local support point of the box shape in the given direction, calculated by taking the sign of each component of the direction vector
-         * and multiplying it by the corresponding half extent of the box shape. This gives the vertex of the box that is furthest in the specified
-         * direction, without accounting for any margin that may be applied to the shape for collision detection purposes.
+        /** @brief Returns the point of the box that lies farthest in a direction, without the margin. This is always
+         * one of its vertices.
+         * @param direction The direction in the shape's local space. It doesn't have to be normalized.
+         * @returns The support point in the shape's local space.
          */
         [[nodiscard]] VE_INLINE glm::vec3 GetLocalSupportPointWithoutMargin(const glm::vec3 &direction) const override {
             return glm::vec3(direction.x < f32(0.0) ? -_halfExtents.x : _halfExtents.x,

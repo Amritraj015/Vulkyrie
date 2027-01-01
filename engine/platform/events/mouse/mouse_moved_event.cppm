@@ -18,10 +18,10 @@ export namespace Vulkyrie {
             , MouseY(y) {
         }
 
-        /** The X coordinate of the mouse cursor. */
+        /** @brief The X coordinate of the mouse cursor. */
         const f32 MouseX;
 
-        /** The Y coordinate of the mouse cursor. */
+        /** @brief The Y coordinate of the mouse cursor. */
         const f32 MouseY;
 
         [[nodiscard]] VE_INLINE i32 GetCategoryFlags() const override {

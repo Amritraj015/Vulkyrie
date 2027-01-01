@@ -25,7 +25,8 @@ namespace Vulkyrie {
 
     static_assert(RendererBackend<VulkanBackend>, "VulkanBackend does not satisfy RendererBackend concept.");
 
-    // Compiles every member function of these for Vulkan, so that an error in one that nothing calls yet fails the build.
+    // Compile every member function of these templates for Vulkan. Otherwise, an error in a function that nothing calls
+    // yet would stay unnoticed.
     // - Frame graph
     template class FrameGraph<VulkanBackend>;
     template class FrameGraphTexture<VulkanBackend>;

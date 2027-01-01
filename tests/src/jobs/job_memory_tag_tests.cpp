@@ -1,8 +1,7 @@
-// The Phase 0 seam: `MemoryScope`'s stack is thread_local, so without explicit propagation every
-// allocation inside a job would silently land in MemoryTag::Untagged the moment work moves to a
-// worker thread. `JobSystem::Create` captures the submitting thread's tag and execution re-enters
-// it, so a VE_MEMORY_SCOPE on the main thread follows the work onto every worker. This test keeps
-// that seam from rotting.
+// The stack of `MemoryScope` is thread-local. Without further work, the allocations of a job would count as
+// MemoryTag::Untagged as soon as a worker thread runs it. `JobSystem::Create` therefore stores the tag of the calling
+// thread, and the job runs inside a scope with that tag. This test checks that a VE_MEMORY_SCOPE on the main thread
+// also applies to the jobs that were created in it.
 
 #include "vulkyrie_macros.hpp"
 
@@ -20,8 +19,9 @@ using namespace Vulkyrie;
 
 namespace {
 
-    // Escapes the allocation so the compiler cannot elide the new/delete pair (C++ N3664), and
-    // launders the size so it is not a compile-time constant — both mirror memory_tracker_tests.cpp.
+    // Storing the pointer here makes it visible outside of the function. Otherwise, the compiler may remove the pair of
+    // new and delete (C++ N3664). The size is hidden from the compiler for the same reason. memory_tracker_tests.cpp
+    // does both in the same way.
     std::atomic<void *> gMemorySink{ nullptr };
 
     [[nodiscard]] std::size_t RuntimeSize(std::size_t value) {
@@ -41,12 +41,13 @@ TEST_CASE("Jobs inherit the submitting thread's memory tag across threads", "[jo
     {
         VE_MEMORY_SCOPE(MemoryTag::Physics);
         handle = JobSystem::Run([&observedTag, &observedPhysicsDelta, physicsBefore] {
-            // Runs on whichever thread picked the job up; the scope must have followed the work.
+            // Any thread may run this job. It must see the tag of the thread that created it.
             observedTag.store(CurrentMemoryTag(), std::memory_order_relaxed);
 
             const std::size_t size = RuntimeSize(1U << 20U);
             char *buffer = new char[size];
-            gMemorySink.store(buffer, std::memory_order_relaxed); // Escape to defeat allocation elision.
+            // Otherwise, the compiler may remove the allocation.
+            gMemorySink.store(buffer, std::memory_order_relaxed);
             buffer[0] = char{ 1 };
             buffer[size - 1] = char{ 2 };
 
@@ -59,8 +60,8 @@ TEST_CASE("Jobs inherit the submitting thread's memory tag across threads", "[jo
 
     REQUIRE(observedTag.load(std::memory_order_relaxed) == MemoryTag::Physics);
 #if !defined(VE_MEMORY_DISABLE_GLOBAL_NEW)
-    // The counter assertion needs the tracked operator new override, which sanitizer builds
-    // compile out via VE_MEMORY_DISABLE_GLOBAL_NEW; the tag-propagation check above is the seam.
+    // The counters only change if the operator new of the engine is installed. Builds with sanitizers leave it out
+    // (VE_MEMORY_DISABLE_GLOBAL_NEW). The check of the tag above also works without it.
     REQUIRE(observedPhysicsDelta.load(std::memory_order_relaxed) >= static_cast<i64>(1U << 20U));
 #endif
 }

@@ -8,9 +8,8 @@ import glm;
 
 export namespace Vulkyrie {
 
-    /** @brief Component that represents the position and orientation of an entity in 3D space.
-     *  Scale is intentionally excluded; collision shapes encode their own size. This keeps
-     *  transform composition numerically exact (no non-uniform scale / rotation interaction). */
+    /** @brief The position and rotation of an entity. It has no scale, because a collision shape stores its own size.
+     * Combining a non-uniform scale with a rotation could not be represented exactly. */
     struct TransformComponent final {
     public:
         /** Rotation of the entity represented as a quaternion. */
@@ -27,9 +26,8 @@ export namespace Vulkyrie {
             return Position + Rotation * point;
         }
 
-        /** @brief Computes the inverse of this transform component, which can be used to transform points from world space back into the local space of this
-         * transform. The inverse is computed by taking the conjugate of the rotation (which is equivalent to the inverse for unit quaternions) and applying it
-         * to the negated position. This allows for efficient composition of transforms and their inverses without needing to convert to matrices. */
+        /** @brief Returns the inverse of this transform. If this transform converts from local space to world space,
+         * the inverse converts from world space to local space. */
         [[nodiscard]] VE_INLINE TransformComponent Inverse() const {
             const glm::quat inverseRotation = glm::conjugate(Rotation);
             return { inverseRotation, inverseRotation * (-Position) };

@@ -12,7 +12,7 @@ import vulkyrie.rhi.device_creation_info;
 
 using namespace Vulkyrie;
 
-// The state Initialize() leaves behind when no device is suitable: no device function is loaded yet.
+// This is the state after Initialize() didn't find a suitable device. No device functions are loaded yet.
 TEST_CASE("VulkanContext - can be destroyed without a device", "[vulkan][vulkancontext]") {
     std::optional<VulkanContext> context;
     context.emplace(DeviceCreationInfo{});

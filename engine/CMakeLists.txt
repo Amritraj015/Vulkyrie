@@ -1,5 +1,5 @@
 # ---------------------------
-# Libraries, each after the ones it imports (docs/architecture.md)
+# Libraries. Each one comes after the libraries that it imports (docs/architecture.md).
 # ---------------------------
 add_subdirectory(core)
 add_subdirectory(memory)
@@ -19,7 +19,7 @@ add_subdirectory(main)
 # ---------------------------
 # Umbrella modules (engine/*.cppm), for apps and tests
 # ---------------------------
-# No engine library links this target, so engine code can't import an umbrella.
+# No engine library links this target, so the code of the engine can't import an umbrella module.
 file(GLOB VULKYRIE_UMBRELLA_MODULES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cppm)
 
 add_library(vulkyrie_engine STATIC)

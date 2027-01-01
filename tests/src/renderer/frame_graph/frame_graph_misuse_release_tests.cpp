@@ -1,5 +1,5 @@
-// What a Release build does with a wrong frame graph: it logs the first mistake, records nothing for that frame and goes on.
-// A Debug build stops at the mistake instead, so these tests exist only in Release.
+// Tests for wrong use of the frame graph in Release builds. A Release build logs the first mistake, records nothing for
+// that frame and then continues. A Debug build asserts at the mistake, so these tests only exist in Release.
 #if !defined(VE_DEBUG)
 
 #include "vulkyrie_macros.hpp"
@@ -33,11 +33,12 @@ namespace {
 
     const MockTextureDescriptor SIZE{ 64, 64, "RGBA8" };
 
-    /** @brief Sends the log to a file while it exists, and reads the lines about invalid graphs back. */
+    /** @brief Writes the log to a file while it exists, and returns the lines about invalid graphs. */
     class LogCapture final {
     public:
         LogCapture() {
-            // The logger writes into the current folder, and other test processes may run in the same one.
+            // The logger writes into the current folder, and other test processes may run in the same one. This folder
+            // is unique.
             std::filesystem::current_path(mFolder.Path());
             REQUIRE(StatusCode::Successful == Logger::InitializeLogger(LoggerType::File));
         }
@@ -49,9 +50,9 @@ namespace {
             std::filesystem::current_path(mOldFolder);
         }
 
-        /** @brief Returns every line about an invalid graph since the capture began. */
+        /** @brief Returns every line about an invalid graph since this object was created. */
         [[nodiscard]] std::vector<std::string> Lines() const {
-            // Replacing the logger closes the file, which writes out what is still buffered.
+            // Replacing the logger closes the file, which also writes the text that is still buffered.
             REQUIRE(StatusCode::Successful == Logger::InitializeLogger(LoggerType::File));
 
             std::ifstream file{ "vulkyrie_log.txt" };
@@ -71,7 +72,7 @@ namespace {
         TemporaryDirectory mFolder;
     };
 
-    /** @brief What a pass body looks up, and what it got. */
+    /** @brief The data of a pass: the handle to look up, and the function that does it. */
     struct Lookup {
         Handle Texture;
         void (*Run)(const Lookup &, PassContext &) = nullptr;
@@ -88,24 +89,25 @@ namespace {
     }
 
     void GetTexture(const Lookup &data, PassContext &context) {
-        // An empty or old handle must not reach memory that isn't a texture.
+        // An empty or an old handle must not lead to memory that isn't a texture.
         const bool acquired = context.Resources.Get(data.Texture).Acquired;
         context.Commands.Commands.push_back(acquired ? "Got a texture" : "Got nothing");
     }
 
     struct Fixture;
 
-    /** @brief One way to use the graph wrongly. */
+    /** @brief One way in which the graph can be used wrongly. */
     struct Mistake {
         std::string_view Name;
 
-        /** @brief What the log has to say. */
+        /** @brief The text that the log must contain. */
         std::string_view Message;
 
-        /** @brief Whether the mistake only shows once the passes run. */
+        /** @brief Whether the mistake is only detected while the passes run. */
         bool IsInPassBody = false;
 
-        /** @brief Declares and compiles a graph with the mistake. The graph already has a pass that created `Fixture::Color`. */
+        /** @brief Declares and compiles a graph with the mistake. The graph already contains a pass that created
+         * `Fixture::Color`. */
         void (*Declare)(Fixture &) = nullptr;
     };
 
@@ -117,9 +119,9 @@ namespace {
 
         VE_DELETE_MOVE_AND_COPY(Fixture);
 
-        /** @brief Adds a pass that is always kept.
-         * @param name Its name.
-         * @param setup Declares its accesses and may choose what its body looks up. */
+        /** @brief Adds a pass that is never culled.
+         * @param name The name of the pass.
+         * @param setup Declares what the pass uses, and can choose what its body looks up. */
         template <typename TSetup> const Lookup &AddPass(StaticString name, TSetup &&setup) {
             return Graph.AddPass<Lookup>(
                 name,
@@ -131,7 +133,7 @@ namespace {
                 &RunLookup);
         }
 
-        /** @brief Opens a frame whose first pass creates `Color`. */
+        /** @brief Starts a frame whose first pass creates `Color`. */
         void Begin() {
             Runs = 0;
             Graph.Reset();
@@ -142,7 +144,7 @@ namespace {
         }
 
         /** @brief Records the frame and ends it.
-         * @returns What the graph returned, and every command that would reach the GPU. */
+         * @returns The return value of the graph, and every command that the GPU would receive. */
         [[nodiscard]] std::pair<bool, std::vector<std::string>> Finish() {
             const bool recorded = InParallel ? Graph.RecordParallel(Frame) : Graph.Execute(Frame);
             Frame.EndFrame();
@@ -157,7 +159,7 @@ namespace {
             return { recorded, commands };
         }
 
-        /** @brief Runs a frame without a mistake, and keeps its handle for the next one. */
+        /** @brief Runs a frame without a mistake, and keeps its handle for the next frame. */
         void RunValidFrame() {
             Begin();
             AddPass("User", [&](Builder &builder, Lookup &data) {
@@ -173,11 +175,11 @@ namespace {
             REQUIRE(std::ranges::contains(commands, std::string{ "Got a texture" }));
         }
 
-        /** @brief Runs a frame with a mistake, and checks that nothing of it is left. */
+        /** @brief Runs a frame with a mistake, and checks that the GPU receives nothing from it. */
         void RunWrongFrame(const Mistake &mistake) {
             Begin();
 
-            // Work that the caller recorded before the graph must not reach the GPU on its own either.
+            // Commands that the caller recorded before the graph must not be submitted on their own either.
             Frame.AcquireCommandList(3, QueueType::Compute).Commands.push_back("Upload");
 
             mistake.Declare(*this);
@@ -194,7 +196,7 @@ namespace {
         FrameContext<RecordingBackend> Frame{ Dev.Context(), 0, 4, 0 };
         ::Graph Graph{ Dev };
 
-        /** @brief The first version of the resource that this frame's first pass creates. */
+        /** @brief The first version of the resource that the first pass of this frame creates. */
         Handle Color;
 
         /** @brief `Color` of the last valid frame. */
@@ -203,7 +205,7 @@ namespace {
         std::atomic<u32> Runs = 0;
     };
 
-    /** @brief Adds one pass and compiles. */
+    /** @brief Adds one pass and compiles the graph. */
     template <typename TSetup> void CompileWith(Fixture &fixture, TSetup &&setup) {
         fixture.AddPass("Wrong", setup);
         fixture.Graph.Compile();
@@ -343,7 +345,7 @@ namespace {
                          const Lookup &nested = fixture.AddPass("Nested", [](Builder &, Lookup &) { FAIL("The nested pass must not be set up."); });
                          REQUIRE(nullptr == nested.Runs);
 
-                         // The outer pass's builder still works.
+                         // The builder of the outer pass must still work.
                          REQUIRE(builder.Read(fixture.Color, SAMPLED).IsValid());
                      });
                      REQUIRE(2 == fixture.Graph.GetPassCount());
@@ -365,7 +367,7 @@ namespace {
                      const Handle late = fixture.Graph.Import("Late", Texture{}, {});
                      REQUIRE_FALSE(late.IsValid());
 
-                     // What a caller would do next with the empty handle.
+                     // This is how a caller would use the empty handle.
                      REQUIRE_FALSE(fixture.Graph.GetResource(late).Acquired);
                      REQUIRE(0 == fixture.Graph.GetDescriptor(late).Width);
                  } },
@@ -400,7 +402,7 @@ TEST_CASE("Release: a frame graph with a mistake records nothing, and says why o
             fixture.RunValidFrame();
             REQUIRE(log.Lines().empty());
 
-            // The same mistake every frame is logged once.
+            // If the same mistake happens in every frame, it must only be logged once.
             for (u32 frame = 0; frame < 3; ++frame) {
                 fixture.RunWrongFrame(mistake);
             }
@@ -410,11 +412,11 @@ TEST_CASE("Release: a frame graph with a mistake records nothing, and says why o
             REQUIRE(1 == lines.size());
             REQUIRE(lines.front().contains(mistake.Message));
 
-            // A correct frame isn't affected by the wrong ones before it.
+            // The wrong frames must not affect a correct one after them.
             fixture.RunValidFrame();
             REQUIRE(1 == log.Lines().size());
 
-            // After a correct frame, the mistake is news again.
+            // After a correct frame, the same mistake must be logged again.
             fixture.RunWrongFrame(mistake);
             lines = log.Lines();
             REQUIRE(2 == lines.size());
@@ -429,14 +431,15 @@ using Vulkyrie::Tests::GetRow;
 using Vulkyrie::Tests::ProfilerSession;
 
 TEST_CASE("Release: a frame with a mistake reports no times", "[framegraph][invalid][profiler]") {
-    // Found before anything is recorded, or only once the passes run and have written their timestamps into lists that are thrown away.
+    // One mistake is found before anything is recorded. The other one is only found while the passes run. They have
+    // then already written timestamps into lists that are discarded.
     const bool isInPassBody = GENERATE(false, true);
     const Mistake &mistake = *std::ranges::find(MISTAKES, isInPassBody, &Mistake::IsInPassBody);
     CAPTURE(mistake.Name);
 
     Fixture fixture;
     fixture.InParallel = GENERATE(false, true);
-    // Two passes, and up to two lists.
+    // The timestamps of two passes in up to two lists.
     fixture.Display.TimestampMs = { 0.0F, 1.0F, 3.0F, 3.0F };
     const LogCapture log;
 
@@ -450,7 +453,7 @@ TEST_CASE("Release: a frame with a mistake reports no times", "[framegraph][inva
     REQUIRE(Profiler::Frame().Gpu.Count() == 1);
     REQUIRE(Profiler::Frame().Gpu.Latest() == 3.0F);
 
-    // As `Engine` does for a frame that wasn't drawn.
+    // This is what `Engine` does for a frame that wasn't drawn.
     fixture.RunWrongFrame(mistake);
     timer.BeginSlot(0);
     Profiler::SkipFrame();
@@ -520,7 +523,7 @@ TEST_CASE("Release: a barrier that a resource type can't emit makes the graph in
     fixture.Frame.EndFrame();
     REQUIRE(fixture.Frame.Lists(QueueType::Graphics).empty());
 
-    // Without a usage there is no barrier to lose.
+    // Without a usage, there is no barrier that could be missing.
     fixture.Graph.Reset();
     fixture.Dev.Transients().ResetFrame();
     fixture.Frame.BeginFrame(1);
@@ -543,7 +546,7 @@ TEST_CASE("Release: an invalid frame still leaves the window's image ready to pr
     const LogCapture log;
     u64 frame = 0;
 
-    // Returns what was submitted.
+    // Returns the commands that were submitted.
     const auto runFrame = [&](Kind mistake) {
         fixture.Graph.Reset();
         fixture.Dev.Transients().ResetFrame();
@@ -583,7 +586,7 @@ TEST_CASE("Release: an invalid frame still leaves the window's image ready to pr
         return commands;
     };
 
-    // What a frame records whose depth texture gets the image of the frame before.
+    // Returns the commands of a valid frame. Its depth texture gets the image that the previous frame used.
     const auto validFrame = [](PipelineStage depthWaitsFor) {
         return std::vector<std::string>{ "Begin",
                                          "BeginLabel(Draw)",
@@ -606,7 +609,8 @@ TEST_CASE("Release: an invalid frame still leaves the window's image ready to pr
                                                                "End" });
         REQUIRE(fixture.Dev.Transients().Failed() == (Kind::InBody == mistake));
 
-        // A frame that was dropped after its passes ran had taken the image, so nobody knows its real last use anymore.
+        // If a frame is discarded after its passes have run, its images were already acquired. Nobody then knows their
+        // real last usage, so the next frame must wait for everything.
         REQUIRE(runFrame(Kind::None) == validFrame(Kind::InBody == mistake ? PipelineStage::AllCommands : PipelineStage::FragmentShader));
         REQUIRE(runFrame(Kind::None) == validFrame(PipelineStage::FragmentShader));
     }
@@ -619,12 +623,12 @@ TEST_CASE("Release: a mistake with an attachment makes the graph invalid", "[fra
 
     struct PassData {};
 
-    /** @brief What a pass can draw into. */
+    /** @brief The textures that a pass can draw into. */
     struct Images {
         TransientTextureID Large;
         TransientTextureID Small;
 
-        /** @brief An import that arrives without contents. */
+        /** @brief An import whose initial contents are undefined. */
         TargetHandle Window;
     };
 

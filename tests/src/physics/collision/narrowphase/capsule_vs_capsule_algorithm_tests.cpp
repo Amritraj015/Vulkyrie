@@ -16,8 +16,8 @@ namespace {
         return t;
     }
 
-    // Rotation that aligns the capsule's Y axis (its symmetry axis) with the world X axis.
-    // i.e., 90 degrees around the world Z axis.
+    // A rotation by 90 degrees around the Z axis, which turns the Y axis of the capsule (its axis of symmetry) to the X
+    // axis.
     glm::quat RotZ90() {
         return glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
     }
@@ -112,7 +112,7 @@ TEST_CASE("CapsuleVsCapsule - parallel capsules with full segment overlap are de
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // Perpendicular distance = 0.8, radiusSum = 1.0 → overlap.
+    // The distance between the segments is 0.8 and the sum of the radii is 1.0, so the capsules overlap.
     CapsuleShape c1(0.5f, 2.0f), c2(0.5f, 2.0f);
     AddCapsulePair(batch, lastFrame, c1, MakeTransform({0.0f, 0.0f, 0.0f}),
                                     c2, MakeTransform({0.8f, 0.0f, 0.0f}));
@@ -141,7 +141,7 @@ TEST_CASE("CapsuleVsCapsule - parallel fully-overlapping capsules penetration de
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // distance = 0.8, radiusSum = 1.0 → penetration = 0.2
+    // The distance is 0.8 and the sum of the radii is 1.0, so the penetration depth is 0.2.
     CapsuleShape c1(0.5f, 2.0f), c2(0.5f, 2.0f);
     AddCapsulePair(batch, lastFrame, c1, MakeTransform({0.0f, 0.0f, 0.0f}),
                                     c2, MakeTransform({0.8f, 0.0f, 0.0f}));
@@ -233,7 +233,7 @@ TEST_CASE("CapsuleVsCapsule - coaxial capsules penetration depth equals radius s
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // depth = radiusSum - sqrt(0) = 1.0
+    // The distance is 0, so the penetration depth is the sum of the radii.
     CapsuleShape c1(0.5f, 2.0f), c2(0.5f, 2.0f);
     AddCapsulePair(batch, lastFrame, c1, MakeTransform({0.0f, 0.0f, 0.0f}),
                                     c2, MakeTransform({0.0f, 0.5f, 0.0f}));
@@ -252,8 +252,8 @@ TEST_CASE("CapsuleVsCapsule - non-parallel capsules with inner segments close en
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // c1 along Y at origin. c2 along X (rotated 90 deg around Z) at (0.3, 0, 0.1).
-    // Closest points on the inner segments are 0.1 apart in Z → distance = 0.1 < radiusSum = 1.0.
+    // c1 is at the origin and points along Y. c2 is at (0.3, 0, 0.1) and points along X. The segments have a distance
+    // of 0.1 along Z, which is less than the sum of the radii (1.0).
     CapsuleShape c1(0.5f, 2.0f), c2(0.5f, 2.0f);
     AddCapsulePair(batch, lastFrame, c1, MakeTransform({0.0f, 0.0f, 0.0f}),
                                     c2, MakeTransform({0.3f, 0.0f, 0.1f}, RotZ90()));
@@ -269,7 +269,7 @@ TEST_CASE("CapsuleVsCapsule - non-parallel capsules general case penetration dep
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // Closest segment distance = 0.1 (Z separation only). depth = radiusSum - dist = 1.0 - 0.1 = 0.9.
+    // The segments have a distance of 0.1 along Z, so the penetration depth is 1.0 - 0.1 = 0.9.
     CapsuleShape c1(0.5f, 2.0f), c2(0.5f, 2.0f);
     AddCapsulePair(batch, lastFrame, c1, MakeTransform({0.0f, 0.0f, 0.0f}),
                                     c2, MakeTransform({0.3f, 0.0f, 0.1f}, RotZ90()));
@@ -303,8 +303,8 @@ TEST_CASE("CapsuleVsCapsule - perpendicular capsules crossing at their axes dete
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // c1 along Y at origin, c2 along X at origin. Inner segments cross at (0,0,0).
-    // closestPointsDistanceSquare = 0 → degenerate non-parallel path.
+    // Both capsules are at the origin. c1 points along Y and c2 along X, so the segments cross at the origin. Their
+    // distance is 0, which is the degenerate case for segments that aren't parallel.
     CapsuleShape c1(0.5f, 2.0f), c2(0.5f, 2.0f);
     AddCapsulePair(batch, lastFrame, c1, MakeTransform({0.0f, 0.0f, 0.0f}),
                                     c2, MakeTransform({0.0f, 0.0f, 0.0f}, RotZ90()));
@@ -394,7 +394,7 @@ TEST_CASE("CapsuleVsCapsule - parallel capsules endpoint-to-endpoint: penetratio
     NarrowPhaseDataBatch batch;
     LastFrameCollisionData lastFrame;
 
-    // distance ≈ 0.583, radiusSum = 1.0 → depth ≈ 0.417.
+    // The distance is about 0.583 and the sum of the radii is 1.0, so the penetration depth is about 0.417.
     CapsuleShape c1(0.5f, 2.0f), c2(0.5f, 2.0f);
     AddCapsulePair(batch, lastFrame, c1, MakeTransform({0.0f, 0.0f, 0.0f}),
                                     c2, MakeTransform({0.3f, 2.5f, 0.0f}));
@@ -527,15 +527,15 @@ TEST_CASE("CapsuleVsCapsule - batch subset: batchStartIndex and batchItemsCount 
 
     CapsuleShape c(0.5f, 2.0f);
 
-    // Pair 0: colliding — should be skipped by batchStartIndex=1
+    // Pair 0 collides, but it is skipped because batchStartIndex is 1.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), c, c,
                              MakeTransform({0.0f, 0.0f, 0.0f}), MakeTransform({0.8f, 0.0f, 0.0f}),
                              true, lf0);
-    // Pair 1: not colliding — the only pair processed
+    // Pair 1 doesn't collide. It is the only pair that is processed.
     batch.AddNarrowPhaseData(1, Entity(2, 0), Entity(3, 0), c, c,
                              MakeTransform({0.0f, 0.0f, 0.0f}), MakeTransform({2.0f, 0.0f, 0.0f}),
                              true, lf1);
-    // Pair 2: colliding — should be skipped by batchItemsCount=1
+    // Pair 2 collides, but it is skipped because batchItemsCount is 1.
     batch.AddNarrowPhaseData(2, Entity(4, 0), Entity(5, 0), c, c,
                              MakeTransform({0.0f, 0.0f, 0.0f}), MakeTransform({0.0f, 0.5f, 0.0f}),
                              true, lf2);

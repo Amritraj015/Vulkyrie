@@ -12,15 +12,17 @@ import vulkyrie.rhi.device_creation_info;
 
 namespace Vulkyrie {
 
-    /** @brief Builds what the renderer needs to start from the application's settings.
-     * @param settings The application's settings. `WindowDimensions` is ignored: it is the requested size, which differs from the
-     * framebuffer's on high-DPI screens.
+    /** @brief Creates the renderer's creation info from the application's settings, with default resource limits.
+     *
+     * If the settings name no cache folder, a Debug build uses `.cache/` beside the executable, and a Release build
+     * uses the application's own folder in the user's cache folder. If they name no shader folder, `assets/shaders/`
+     * beside the executable is used.
+     * @param settings The application's settings. `WindowDimensions` is ignored, because it is the requested size,
+     * which differs from the size of the framebuffer on high-DPI screens.
      * @param window The window to draw into.
-     * @param framebufferSize The window's size in pixels.
-     * @param workerCount How many threads may record commands, including the main thread.
-     * @returns The creation info, with default resource limits. If the settings name no cache folder, it is `.cache/` beside the
-     * executable in a Debug build, and the application's own folder in the user's cache folder in a Release build. If they name no
-     * shader folder, it is `assets/shaders/` beside the executable.
+     * @param framebufferSize The size of the window in pixels.
+     * @param workerCount The number of threads that may record commands, including the main thread.
+     * @returns The creation info.
      */
     [[nodiscard]] DeviceCreationInfo
     MakeDeviceCreationInfo(const ApplicationSettings &settings, WindowHandle window, Extent2D framebufferSize, u32 workerCount) {
@@ -30,7 +32,7 @@ namespace Vulkyrie {
         };
 
         if (!settings.DirectorySettings.CacheDirectory.has_value()) {
-            // Always empty in a Debug build, which keeps its files beside the executable.
+            // This is always empty in a Debug build, which keeps its files beside the executable.
             std::filesystem::path userCacheDirectory{};
 
 #if !defined(VE_DEBUG) && defined(VE_PLATFORM_LINUX)

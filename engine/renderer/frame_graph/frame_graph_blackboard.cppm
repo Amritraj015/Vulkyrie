@@ -17,17 +17,17 @@ import vulkyrie.core.types.static_string;
 
 export namespace Vulkyrie {
 
-    /** @brief Type-keyed storage for data shared between passes, so a pass can publish its outputs (a G-buffer's
-     * handles, the shadow atlas) without the graph having to know about them.
+    /** @brief Stores data that passes share with each other, such as the handles of a G-buffer or of the shadow atlas.
+     * Each value is found by its type, and the graph doesn't have to know about it.
      *
-     * A blackboard holds a handful of entries, so a flat array with a linear search beats a hash map on every axis
-     * that matters here: `unordered_map<type_index, any>` allocated a node per `Set` plus a second allocation
-     * whenever the payload outgrew `std::any`'s small buffer - which most pass-data structs do. Entries live in an
-     * internal bump arena instead, whose chunked storage keeps references stable as the blackboard grows. */
+     * A blackboard only contains a few entries, so it uses an array with a linear search, which is faster here than a
+     * hash map. An `unordered_map<type_index, any>` would allocate a node for every `Set`, and a second time for every
+     * value that is too large for the buffer inside `std::any`, which is true for most pass data. The values are stored
+     * in an arena instead. It grows by adding chunks, so references stay valid. */
     class FrameGraphBlackboard final {
     public:
-        /** @brief Constructs an empty blackboard.
-         * @param arenaBytes Initial size of the internal arena; it grows by chunking if a frame needs more. */
+        /** @brief Creates an empty blackboard.
+         * @param arenaBytes The initial size of the arena. It grows if a frame needs more. */
         explicit FrameGraphBlackboard(size_t arenaBytes = 4096)
             : mArena{ arenaBytes, MemoryTag::Rendering } {
             mEntries.reserve(INITIAL_ENTRY_CAPACITY);
@@ -42,8 +42,8 @@ export namespace Vulkyrie {
         FrameGraphBlackboard(FrameGraphBlackboard &&) = default;
         FrameGraphBlackboard &operator=(FrameGraphBlackboard &&) = default;
 
-        /** @brief Stores a value of type T in the blackboard, constructed in place. It must not already exist.
-         * @returns A reference to the stored value, valid until the blackboard is cleared or destroyed. */
+        /** @brief Constructs a value of type T in the blackboard. There must not be one yet.
+         * @returns A reference to the stored value, which is valid until the blackboard is cleared or destroyed. */
         template <typename T, typename... TArgs> T &Set(TArgs &&...args) {
             VASSERT(!Contains<T>(), "Blackboard already contains an entry for this type.");
 
@@ -60,12 +60,12 @@ export namespace Vulkyrie {
             return *value;
         }
 
-        /** @brief Retrieves the value of type T. It must exist in the blackboard. */
+        /** @brief Returns the value of type T. It must exist in the blackboard. */
         template <typename T> [[nodiscard]] T &Get() {
             return const_cast<T &>(std::as_const(*this).template Get<T>());
         }
 
-        /** @brief Retrieves the value of type T. It must exist in the blackboard. */
+        /** @brief Returns the value of type T. It must exist in the blackboard. */
         template <typename T> [[nodiscard]] const T &Get() const {
             const T *value = TryGet<T>();
 
@@ -74,13 +74,13 @@ export namespace Vulkyrie {
             return *value;
         }
 
-        /** @brief Retrieves a pointer to the value of type T stored in the blackboard, or nullptr if absent. */
+        /** @brief Returns a pointer to the value of type T, or nullptr if the blackboard has none. */
         template <typename T> [[nodiscard]] T *TryGet() {
             return const_cast<T *>(std::as_const(*this).template TryGet<T>());
         }
 
         // TODO: This needs to be re-written, this sucks!
-        /** @brief Retrieves a pointer to the value of type T stored in the blackboard, or nullptr if absent. */
+        /** @brief Returns a pointer to the value of type T, or nullptr if the blackboard has none. */
         template <typename T> [[nodiscard]] const T *TryGet() const {
             const u16 typeID = FrameGraphTypeID<T>();
 
@@ -93,29 +93,28 @@ export namespace Vulkyrie {
             return nullptr;
         }
 
-        /** @brief Checks if the blackboard contains a value of type T. */
+        /** @brief Returns whether the blackboard has a value of type T. */
         template <typename T> [[nodiscard]] bool Contains() const {
             return TryGet<T>() != nullptr;
         }
 
-        /** @brief Destroys every entry and rewinds the arena, keeping its chunks so the next frame allocates
-         * nothing. */
+        /** @brief Destroys every value. The memory of the arena is kept, so the next frame doesn't allocate. */
         void Clear() {
             runDestructors();
             mEntries.clear();
             mArena.Reset();
         }
 
-        /** @brief Returns the number of entries currently stored. */
+        /** @brief Returns the number of stored values. */
         [[nodiscard]] VE_INLINE size_t Size() const {
             return mEntries.size();
         }
 
     private:
-        /** @brief Entries expected before the vector needs to grow; a blackboard with more than this is unusual. */
+        /** @brief The number of entries to reserve memory for. More than this is unusual. */
         static constexpr size_t INITIAL_ENTRY_CAPACITY = 16;
 
-        /** @brief One stored value: its type id, its arena address, and how to destroy it. */
+        /** @brief A stored value: its type id, its address in the arena, and the function that destroys it. */
         struct Entry {
         public:
             u16 TypeID = 0;
@@ -123,7 +122,7 @@ export namespace Vulkyrie {
             void (*Destroy)(void *) = nullptr;
         };
 
-        /** @brief Destroys every stored value. The arena storage is released separately. */
+        /** @brief Destroys every stored value. The memory in the arena is freed separately. */
         void runDestructors() {
             for (Entry &entry : mEntries) {
                 if (entry.Destroy != nullptr) {
@@ -132,10 +131,10 @@ export namespace Vulkyrie {
             }
         }
 
-        /** @brief The stored entries, searched linearly. */
+        /** @brief The stored entries. A lookup searches them one after another. */
         std::vector<Entry> mEntries;
 
-        /** @brief Bump storage for the entry payloads; chunked, so references stay valid as it grows. */
+        /** @brief The memory of the stored values. It grows by adding chunks, so references stay valid. */
         ArenaAllocator mArena;
     };
 

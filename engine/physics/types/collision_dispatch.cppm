@@ -14,12 +14,11 @@ import vulkyrie.physics.types.narrow_phase_algorithm;
 
 export namespace Vulkyrie {
 
-    /** @brief Responsible for dispatching the correct narrow-phase collision detection algorithm based on the types of the two shapes involved in a potential
-     * collision.
+    /** @brief Selects the narrow phase algorithm for a pair of collision shapes, based on their types. It also owns one
+     * object of each algorithm.
      *
-     * The CollisionDispatch class maintains a collision matrix that maps pairs of CollisionShapeType to the appropriate NarrowPhaseAlgorithm. It also holds
-     * instances of each narrow-phase algorithm implementation, which can be used by the collision system when processing overlapping pairs. The
-     * SelectNarrowPhaseAlgorithm method is used to query the matrix and retrieve the correct algorithm for any given pair of shape types.
+     * The selection is a lookup in a matrix with one row and one column for each CollisionShapeType. The constructor
+     * fills it.
      */
     class CollisionDispatch {
     public:
@@ -31,11 +30,10 @@ export namespace Vulkyrie {
         /** @brief Default destructor for CollisionDispatch. */
         ~CollisionDispatch() = default;
 
-        /** @brief Selects the appropriate narrow-phase algorithm for the given pair of collision shape types.
-         *
-         * @param shapeOne The type of the first collision shape in the pair.
-         * @param shapeTwo The type of the second collision shape in the pair.
-         * @returns The narrow-phase algorithm to use for this pair of shape types, as determined by the collision matrix.
+        /** @brief Returns the narrow phase algorithm for a pair of shape types.
+         * @param shapeOne The type of the first shape.
+         * @param shapeTwo The type of the second shape.
+         * @returns The algorithm to use for this pair.
          */
         NarrowPhaseAlgorithm SelectNarrowPhaseAlgorithm(CollisionShapeType shapeOne, CollisionShapeType shapeTwo) const;
 
@@ -64,10 +62,7 @@ export namespace Vulkyrie {
         }
 
     private:
-        /** @brief A 2D array mapping pairs of CollisionShapeType indices to their corresponding NarrowPhaseAlgorithm. This matrix is initialized in the
-         * constructor and used by SelectNarrowPhaseAlgorithm to quickly determine the correct algorithm for any pair of shape types. The indices correspond to
-         * the enum values of CollisionShapeType, and the matrix is symmetric (i.e., the algorithm for (shapeOne, shapeTwo) is the same as for (shapeTwo,
-         * shapeOne)). */
+        /** @brief The algorithm for each pair of shape types, indexed with two CollisionShapeType values. */
         NarrowPhaseAlgorithm _collisionMatrix[SUPPORTED_COLLISION_SHAPE_TYPE_COUNT][SUPPORTED_COLLISION_SHAPE_TYPE_COUNT];
 
         /** @brief Instance of the capsule-vs-capsule narrow-phase algorithm, used for collision checks between pairs of capsule shapes. */
@@ -91,11 +86,10 @@ export namespace Vulkyrie {
         /** @brief Instance of the sphere-vs-sphere narrow-phase algorithm, used for collision checks between pairs of sphere shapes. */
         SphereVsSphereAlgorithm _sphereVsSphereAlgorithm;
 
-        /** @brief Helper function to determine the narrow-phase algorithm for a given pair of shape type indices.
-         *
-         * @param shapeOne The index of the first shape type (corresponding to CollisionShapeType enum values).
-         * @param shapeTwo The index of the second shape type (corresponding to CollisionShapeType enum values).
-         * @returns The narrow-phase algorithm to use for this pair of shape type indices, used to populate the collision matrix during initialization. */
+        /** @brief Determines the algorithm for a pair of shape types. The constructor uses it to fill the matrix.
+         * @param shapeOne The type of the first shape, as the integer value of its CollisionShapeType.
+         * @param shapeTwo The type of the second shape, as the integer value of its CollisionShapeType.
+         * @returns The algorithm to use for this pair. */
         static NarrowPhaseAlgorithm selectAlgorithm(i32 shapeOne, i32 shapeTwo);
     };
 

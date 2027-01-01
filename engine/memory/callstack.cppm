@@ -9,42 +9,41 @@ import vulkyrie.memory.memory_record;
 
 namespace Vulkyrie {
 
-    /** @brief A captured stack, small enough to live inside an allocation record. */
+    /** @brief A captured callstack. It is small enough to be stored in each allocation record. */
     struct Callstack {
     public:
-        /** @brief Captured return addresses, innermost first. */
+        /** @brief The captured return addresses, starting with the innermost frame. */
         std::array<void *, VE_MEMORY_CALLSTACK_DEPTH> Frames{};
 
         /** @brief Number of valid entries in `Frames`. */
         std::uint32_t FrameCount = 0;
 
-        /** @brief Order-sensitive hash of the frames, used to group allocations by call site. Zero when nothing
+        /** @brief A hash of the frames and their order, which groups allocations by call site. It is zero if nothing
          * was captured. */
         std::uint64_t Hash = 0;
     };
 
-    /** @brief Captures the calling thread's stack, skipping the innermost frames.
+    /** @brief Captures the callstack of the calling thread, without the innermost frames.
      *
-     * Returns an empty callstack when `VE_MEMORY_CALLSTACKS` is off, and is safe to call from inside the
-     * allocation path: the platform capture routines are invoked under a re-entrancy guard so any allocation they
-     * make themselves cannot recurse back into the tracker.
+     * The result is empty if `VE_MEMORY_CALLSTACKS` is off. This function is safe to call during an allocation. A guard
+     * makes sure that allocations made by the platform's own capture functions aren't captured again.
      *
-     * @param skipFrames Innermost frames to drop, so the allocator plumbing does not dominate every stack.
-     * @returns The captured stack, or an empty one if capture is disabled or unavailable. */
+     * @param skipFrames The number of innermost frames to leave out, so that the callstacks don't all start with the
+     * functions of the allocator.
+     * @returns The captured callstack. It is empty if capturing is turned off or not available. */
     [[nodiscard]] Callstack CaptureCallstack(std::uint32_t skipFrames = 0);
 
-    /** @brief Resolves a captured stack to human-readable frames.
+    /** @brief Converts a captured callstack to readable text.
      *
-     * Symbol quality depends on the build: on Linux this needs `-rdynamic` (or a non-stripped binary) to name
-     * anything beyond the module, and inlined frames are never recoverable. Addresses are always printed, so an
-     * unresolved stack is still usable with `addr2line`.
+     * The quality of the names depends on the build. On Linux, function names require `-rdynamic` or a binary that
+     * isn't stripped. Inlined frames never appear. The addresses are always printed, so `addr2line` can still resolve a
+     * callstack without names.
      *
-     * @param callstack The stack to resolve.
-     * @returns One newline-separated line per frame; empty when the stack has no frames. */
+     * @param callstack The callstack to convert.
+     * @returns One line per frame, or an empty string if the callstack has no frames. */
     [[nodiscard]] std::string FormatCallstack(const Callstack &callstack);
 
-    /** @brief Reports whether callstack capture is compiled in, so callers can explain an empty result rather than
-     * silently reporting nothing. */
+    /** @brief Returns whether the build can capture callstacks. Callers can use it to explain why a report is empty. */
     [[nodiscard]] constexpr bool CallstacksEnabled() {
         return VE_MEMORY_CALLSTACKS != 0;
     }

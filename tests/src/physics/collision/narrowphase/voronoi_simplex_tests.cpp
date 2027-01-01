@@ -893,7 +893,7 @@ TEST_CASE("VoronoiSimplex - RemovePoint swaps last vertex into removed index", "
     simplex.AddPoint(b, b, glm::vec3(0.0f));
     simplex.AddPoint(c, c, glm::vec3(0.0f));
 
-    // Remove the middle element; last element should be swapped into its place
+    // Remove the middle element. The last element must take its place.
     simplex.RemovePoint(1);
 
     glm::vec3 suppA[4], suppB[4], vertices[4];

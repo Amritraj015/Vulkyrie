@@ -43,12 +43,12 @@ export namespace Vulkyrie {
 
     /** @brief Returns a display name for a device type.
      * @param deviceType The type to name.
-     * @returns A static string; never empty. */
+     * @returns A static string, which is never empty. */
     [[nodiscard]] std::string_view DeviceTypeName(DeviceType deviceType);
 
     /** @brief Returns a display name for a hardware vendor.
      * @param vendor The vendor to name.
-     * @returns A static string; never empty. */
+     * @returns A static string, which is never empty. */
     [[nodiscard]] std::string_view VendorName(VendorID vendor);
 
     struct DeviceIdentity {

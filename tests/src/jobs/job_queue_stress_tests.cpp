@@ -1,14 +1,14 @@
-// White-box exactly-once stress of the job system's Chase-Lev deque. ThreadSanitizer proves
-// the deque's relaxed atomics are race-free, but it does not model the two standalone seq_cst fences the algorithm's *ordering* rests on — a
-// clean TSan run is weak evidence for the deque specifically. This test checks the contract that
-// actually matters: every pushed value is taken exactly once, by the owner or by a thief, with
-// none lost and none duplicated.
+// A stress test for the Chase-Lev deque of the job system. It checks that each value is taken exactly once, either by
+// the owner or by a thief, so that none is lost and none is taken twice.
+//
+// ThreadSanitizer can't replace this test. It shows that the relaxed atomics contain no data race, but it doesn't model
+// the two seq_cst fences that the order of the operations depends on.
 
 module;
 
 #include <catch2/catch_test_macros.hpp>
 
-// Part of the job system's module, so that it can import its internal `job_queue` partition.
+// This file belongs to the module of the job system, so that it can import its private `job_queue` partition.
 module vulkyrie.jobs.job_system;
 
 import std;
@@ -38,7 +38,7 @@ TEST_CASE("JobQueue delivers every pushed value exactly once under owner/thief c
                         std::this_thread::yield();
                     }
                 }
-                // Drain whatever is left after the owner stops producing.
+                // Take everything that is left after the owner has stopped pushing.
                 while (const auto value = queue.TrySteal()) {
                     stolen.push_back(*value);
                 }
@@ -46,13 +46,14 @@ TEST_CASE("JobQueue delivers every pushed value exactly once under owner/thief c
         }
 
         for (u64 i = 0; i < kItems; ++i) {
-            // On a full queue the owner pops (mirroring the scheduler's inline fallback pressure).
+            // If the queue is full, the owner takes a value itself. The scheduler does the same when it runs a job
+            // immediately.
             while (!queue.TryPush(i)) {
                 if (const auto value = queue.TryPop()) {
                     ownerTaken.push_back(*value);
                 }
             }
-            // Interleave owner pops with pushes to exercise the bottom/top race paths.
+            // Mix pushes and pops of the owner, so that it also competes with the thieves for the last value.
             if ((i & 1U) == 0U) {
                 if (const auto value = queue.TryPop()) {
                     ownerTaken.push_back(*value);
@@ -65,9 +66,11 @@ TEST_CASE("JobQueue delivers every pushed value exactly once under owner/thief c
         }
 
         stop.store(true, std::memory_order_relaxed);
-    } // jthreads join here; each thief drains before exiting.
+        // The jthreads are joined here. Each thief empties the queue before it ends.
+    }
 
-    // Post-join sweep in case the last element was abandoned in a lost pop/steal race.
+    // Check once more after the threads have ended, in case a pop and a steal competed for the last value and both gave
+    // up.
     while (const auto value = queue.TryPop()) {
         ownerTaken.push_back(*value);
     }

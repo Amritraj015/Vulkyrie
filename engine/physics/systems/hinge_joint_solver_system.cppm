@@ -18,32 +18,33 @@ import vulkyrie.ecs.entity;
 
 namespace Vulkyrie {
 
-    /** @brief Sequential-impulse solver for all active hinge joints.
+    /** @brief Solves all enabled hinge joints.
      *
-     * A hinge (revolute) joint lets two bodies rotate relative to each other around a single axis, like a door
-     * hinge or a wheel axle. It removes five of the six relative degrees of freedom via two coupled constraint
-     * groups: three translation constraints (the anchor points must coincide) and two rotation constraints (the
-     * body-one hinge axis a1 must stay aligned with the body-two hinge axis a2). The remaining rotational degree
-     * of freedom can optionally be bounded by angle limits (one-sided constraints keeping the hinge angle within
-     * [lowerLimit, upperLimit]) and/or driven by a motor (a torque-capped constraint pushing the relative angular
-     * speed around the axis toward a target). This system implements the standard solver pipeline:
-     * InitializeBeforeSolving() precomputes the per-joint constraint data once per step, WarmStart() re-applies
-     * the previous step's accumulated impulses, SolveVelocityConstraint() is iterated to enforce the
-     * velocity-level constraints, and SolvePositionConstraint() is iterated to correct residual position and
-     * orientation drift (Non-Linear Gauss-Seidel).
+     * A hinge joint lets two bodies only rotate around a common axis, like a door and its frame. It has 3 translation
+     * constraints, which keep the anchor points at the same position, and 2 rotation constraints, which keep the hinge
+     * axes of both bodies (a1 and a2) parallel.
      *
-     * The system holds references to the component stores owned by the PhysicsWorld and operates on the active
-     * components of the HingeJointComponentStore. It owns no state of its own; all per-joint solver data lives
-     * in the store. It is non-copyable and non-movable. */
+     * Two optional constraints act on the rotation around the axis. The limits keep the angle between the lower and the
+     * upper limit. The motor drives the rotation to a given speed, with a limited torque.
+     *
+     * Usage in every step:
+     * 1. InitializeBeforeSolving() computes the data that stays the same during the step.
+     * 2. WarmStart() applies the impulses of the previous step again, which makes the solver converge faster.
+     * 3. SolveVelocityConstraint() is called several times. Each call corrects the velocities with impulses (sequential
+     *    impulses).
+     * 4. SolvePositionConstraint() is called several times. Each call moves the bodies to correct the remaining
+     *    position error (non-linear Gauss-Seidel).
+     *
+     * The data of each joint is in the HingeJointComponentStore. */
     class HingeJointSolverSystem final {
     public:
-        /** @brief Constructs the solver, binding it to the stores it operates on.
-         * @param rigidBodyStore The bodies the joints constrain.
-         * @param transformStore The transforms of those bodies.
-         * @param jointStore The two bodies and the settings of every joint.
-         * @param hingeJointStore The solver data of the joints this system solves.
-         * @param enableWarmStartup Reference to the world's warm-start toggle; when false, accumulated
-         *        impulses are reset each step instead of being carried over by WarmStart(). */
+        /** @brief Creates the solver. Everything that is passed in must outlive it.
+         * @param rigidBodyStore The bodies that the joints connect.
+         * @param transformStore The transforms of these bodies.
+         * @param jointStore The bodies and settings of every joint.
+         * @param hingeJointStore The solver data of the joints that this system solves.
+         * @param enableWarmStartup The setting of the world for warm starting. If it is false, every step starts with
+         * impulses of zero instead of those of the previous step. */
         explicit HingeJointSolverSystem(RigidBodyComponentStore &rigidBodyStore,
                                         TransformComponentStore &transformStore,
                                         JointComponentStore &jointStore,
@@ -54,120 +55,107 @@ namespace Vulkyrie {
 
         ~HingeJointSolverSystem() = default;
 
-        /** @brief Precomputes per-joint solver data for every active joint at the start of a simulation step.
+        /** @brief Computes the data that stays the same during the step, for every enabled joint. Call it once per
+         * step, before WarmStart().
          *
-         * Computes the world-space lever arms (r1, r2), caches the world-space inverse inertia tensors, derives
-         * the world-space hinge axis a1 and the b2/c2 basis of the two axis-alignment constraints, and builds
-         * and inverts the constraint mass matrices (K=JM^-1J^t): the 3x3 translation matrix, the 2x2 rotation
-         * matrix and, when the motor or a violated limit needs it, the shared 1x1 limit/motor matrix. Also
-         * evaluates the Baumgarte bias terms, re-evaluates the current hinge angle to update the limit-violation
-         * states (resetting a limit's accumulated impulse when its violation state changes), and resets all
-         * accumulated impulses when warm-starting is disabled. Must be called once per step before WarmStart()
-         * and SolveVelocityConstraint().
-         * @param biasFactor The Baumgarte stabilization factor (BETA / timestep) scaling position error into
-         *        the velocity-constraint bias. */
+         * This is:
+         * - The vectors from the centers of mass to the anchor points (r1 and r2), and the inverse inertia tensors in
+         *   world space.
+         * - The hinge axis a1 in world space, and the two vectors b2 and c2 that the rotation constraint needs.
+         * - The inverse mass matrices and the biases of the translation constraint and the rotation constraint.
+         * - The inverse mass that the limits and the motor share, if one of them acts in this step.
+         * - Whether the current angle is beyond one of the limits. If this has changed, the accumulated impulse of the
+         *   limit is reset.
+         *
+         * It also resets all accumulated impulses if warm starting is disabled.
+         * @param biasFactor The Baumgarte factor (BETA / duration of the step). It is multiplied with the position
+         * error to get the bias of the velocity constraints. */
         void InitializeBeforeSolving(f32 biasFactor);
 
-        /** @brief Re-applies the previous step's accumulated impulses.
-         *
-         * Seeds the solver with the translation, rotation, limit and motor impulses retained from the prior
-         * step so the iterative solve converges faster. Has an effect only when warm-starting is enabled;
-         * otherwise the impulses were reset by InitializeBeforeSolving(). Must be called after
-         * InitializeBeforeSolving() and before SolveVelocityConstraint(). */
+        /** @brief Applies the impulses of the previous step again, so that the solver starts close to the solution and
+         * needs fewer iterations. It does nothing if warm starting is disabled. Call it after InitializeBeforeSolving()
+         * and before SolveVelocityConstraint(). */
         void WarmStart();
 
-        /** @brief Performs one velocity-constraint solver iteration over all active joints.
+        /** @brief Performs one iteration of the velocity solver for all enabled joints. It solves the limits, the
+         * motor, the rotation constraint and the translation constraint in this order. Each of them uses the velocities
+         * that result from the one before (Gauss-Seidel).
          *
-         * Solves the constraints in sequence - limits, motor, rotation, translation - with each block reusing
-         * the velocities updated by the previous one (Gauss-Seidel). The limit impulses are clamped to stay
-         * non-negative (one-sided constraints), the motor impulse is clamped to the per-step torque budget
-         * maxMotorTorque * timestep, and the rotation/translation impulses are unclamped equality constraints.
-         * Typically called multiple times per step by the constraint solver.
-         * @param timestep The duration of the current simulation step, used to convert the maximum motor
-         *        torque into a per-step impulse budget. */
+         * The impulse of a limit can't be negative, because a limit only acts in one direction. The impulse of the
+         * motor is limited by maxMotorTorque * timestep.
+         * @param timestep The duration of the step. */
         void SolveVelocityConstraint(Timestep timestep);
 
-        /** @brief Performs one position-constraint solver iteration over all active joints.
-         *
-         * Corrects residual drift using the Non-Linear Gauss-Seidel technique: recomputes the lever arms,
-         * inertia tensors, hinge-axis basis and mass matrices from the current constrained state, then applies
-         * pseudo-velocities to nudge the bodies' positions/orientations toward satisfying the violated angle
-         * limits, the hinge-axis alignment and the anchor-point coincidence. Skips joints not configured for
-         * Non-Linear Gauss-Seidel correction. */
+        /** @brief Performs one iteration of the position solver for all enabled joints. It moves and rotates the bodies
+         * so that the angle is within the limits, the hinge axes are parallel and the anchor points come together.
+         * Joints with another position correction technique are skipped. */
         void SolvePositionConstraint();
 
-        /** @brief Computes the joint's current rotation angle around the hinge axis.
+        /** @brief Computes the current angle of a joint around its hinge axis. The angle is 0 for the relative
+         * orientation that the bodies had when the joint was created.
          *
-         * Extracts the angle of the bodies' relative rotation (measured from the rest orientation captured at
-         * joint creation) around the world-space hinge axis, normalized into [-pi; pi] and then remapped near
-         * the configured limits so limit errors are measured against the closest equivalent angle (modulo
-         * 2*pi). Reads the joint's cached world-space hinge axis, so the axis must be up to date;
-         * InitializeBeforeSolving() and SolvePositionConstraint() refresh it before calling.
-         * @param jointEntity The entity of the joint whose angle to compute.
-         * @param bodyOneOrientation The current orientation of body 1.
-         * @param bodyTwoOrientation The current orientation of body 2.
-         * @returns The current hinge angle in radians. */
+         * The same orientation has several angles that differ by a full turn. This function returns the one that is
+         * closest to the limits, so that the error of a limit is as small as possible. It uses the hinge axis in world
+         * space from the store, which must be up to date.
+         * @param jointEntity The entity of the joint.
+         * @param bodyOneOrientation The current orientation of body one.
+         * @param bodyTwoOrientation The current orientation of body two.
+         * @returns The angle in radians. */
         [[nodiscard]] VE_INLINE f32 ComputeCurrentHingeAngle(Entity jointEntity, const glm::quat &bodyOneOrientation, const glm::quat &bodyTwoOrientation) {
             return ComputeCurrentHingeAngleAtIndex(_hingeJointStore.GetEntityIndex(jointEntity), bodyOneOrientation, bodyTwoOrientation);
         }
 
-        /** @brief Computes the joint's current rotation angle around the hinge axis (see ComputeCurrentHingeAngle()).
-         *
-         * Index-based variant used by the solver loops, which already hold the component index and so avoid
-         * the entity-to-index hash lookup of the entity-based overload.
-         * @param jointComponentIndex The component index of the joint in the hinge joint store.
-         * @param bodyOneOrientation The current orientation of body 1.
-         * @param bodyTwoOrientation The current orientation of body 2.
-         * @returns The current hinge angle in radians. */
+        /** @brief Does the same as ComputeCurrentHingeAngle(), but takes the index of the joint. The solver uses it,
+         * because it already knows the index.
+         * @param jointComponentIndex The index of the joint in the hinge joint store.
+         * @param bodyOneOrientation The current orientation of body one.
+         * @param bodyTwoOrientation The current orientation of body two.
+         * @returns The angle in radians. */
         f32 ComputeCurrentHingeAngleAtIndex(size_t jointComponentIndex, const glm::quat &bodyOneOrientation, const glm::quat &bodyTwoOrientation);
 
     private:
-        /** @brief Per-joint component indices resolved by InitializeBeforeSolving(). */
+        /** @brief The indices of a joint's components in the other stores. */
         struct JointIndices {
             size_t JointIndex;
             size_t BodyOneIndex;
             size_t BodyTwoIndex;
         };
 
-        /** @brief Per-joint component indices, parallel to the joint store's active components. Resolved once
-         * per step by InitializeBeforeSolving() and reused by the other phases, so the per-iteration solver
-         * loops avoid repeating the entity-to-index hash lookups. Only valid for the current step. */
+        /** @brief The component indices of every enabled joint, in the same order as in the joint store.
+         * InitializeBeforeSolving() looks them up once per step, so that the solver iterations don't have to. They are
+         * only valid during this step. */
         std::vector<JointIndices> _jointIndices;
 
-        /** @brief A reference to RigidBodyComponentStore. */
+        /** @brief The bodies that the joints connect. */
         RigidBodyComponentStore &_rigidBodyStore;
 
-        /** @brief A reference to TransformComponentStore. */
+        /** @brief The transforms of the bodies. */
         TransformComponentStore &_transformStore;
 
-        /** @brief A reference to JointComponentStore. */
+        /** @brief The bodies and settings of every joint. */
         JointComponentStore &_jointStore;
 
-        /** @brief A reference to HingeJointComponentStore. */
+        /** @brief The solver data of the joints that this system solves. */
         HingeJointComponentStore &_hingeJointStore;
 
-        /** @brief Reference to the world's warm-start toggle; when false, accumulated impulses are reset each step. */
+        /** @brief Whether warm starting is enabled. This setting belongs to the world. */
         bool &_enableWarmStartup;
 
-        /** @brief A full turn (2*pi), used when normalizing hinge angles. */
+        /** @brief A full turn in radians (2 * pi). */
         constexpr static f32 TWICE_PI = 2 * std::numbers::pi_v<f32>;
 
-        /** @brief Maps an angle to the equivalent angle in the range [-pi; pi].
-         * @param angle The angle to normalize, in radians.
-         * @returns The equivalent angle in [-pi; pi]. */
+        /** @brief Converts an angle to the equivalent angle between -pi and pi.
+         * @param angle The angle in radians.
+         * @returns The equivalent angle between -pi and pi. */
         f32 computeNormalizedAngle(f32 angle) const;
 
-        /** @brief Remaps an angle to the equivalent angle (modulo 2*pi) closest to the joint's limit range.
-         *
-         * Given an input angle in [-pi; pi] that falls outside [lowerLimitAngle, upperLimitAngle], returns the
-         * representation of the same physical angle - shifted by a full turn when appropriate, so the result
-         * lies in [-2*pi; 2*pi] - that is nearest to one of the two limits, so the limit constraints correct
-         * toward the closer limit. Angles already inside the limits, or any angle when the limit range is
-         * degenerate (upper <= lower), are returned unchanged.
-         * @param inputAngle The angle to remap, in the range [-pi; pi].
-         * @param lowerLimitAngle The joint's lower angle limit in radians.
-         * @param upperLimitAngle The joint's upper angle limit in radians.
-         * @returns The equivalent angle closest to the limit range. */
+        /** @brief Converts an angle to the equivalent angle that is closest to the limits, by adding or subtracting a
+         * full turn if necessary. An angle within the limits isn't changed. If the upper limit isn't greater than the
+         * lower one, no angle is changed.
+         * @param inputAngle The angle in radians, between -pi and pi.
+         * @param lowerLimitAngle The lower limit in radians.
+         * @param upperLimitAngle The upper limit in radians.
+         * @returns The equivalent angle, between -2 * pi and 2 * pi. */
         f32 computeCorrespondingAngleNearLimits(f32 inputAngle, f32 lowerLimitAngle, f32 upperLimitAngle) const;
     };
 

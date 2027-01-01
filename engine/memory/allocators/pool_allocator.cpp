@@ -30,8 +30,8 @@ namespace Vulkyrie {
         , _tag{ tag } {
         VASSERT(blockAlignment > 0 && (blockAlignment & (blockAlignment - 1)) == 0, "Pool allocator block alignment must be a power of two.");
 
-        // A free block has to hold the list link, and consecutive blocks have to stay aligned, so the effective
-        // block size is the requested size rounded up past both constraints.
+        // A free block must have room for the link of the free list, and every block must be aligned. The block size is
+        // therefore the requested size, rounded up to fulfill both.
         _blockSize = AlignUp(std::max(blockSize, sizeof(FreeBlock)), _blockAlignment);
 
         addChunk();
@@ -71,8 +71,8 @@ namespace Vulkyrie {
             _peakUsedBlocks = other._peakUsedBlocks;
             _tag = other._tag;
 
-            // The adopted chunks were already reported as reserved under the same tag; only the in-use bytes
-            // change owner.
+            // The adopted chunks are already reported as reserved under the same tag, so only the bytes in use get a
+            // new owner.
             MemoryTracker::OnPoolAllocate(_tag, static_cast<i64>(_usedBlocks * _blockSize));
 
             other._chunks.clear();
@@ -107,8 +107,8 @@ namespace Vulkyrie {
 
         VASSERT(_usedBlocks > 0, "Pool allocator freed a block while none were handed out.");
 
-        // The free list is threaded through the blocks themselves, so a foreign pointer would not just be
-        // rejected late - it would be linked in and handed out again by a later Allocate.
+        // The links of the free list are stored in the blocks themselves. A foreign pointer would therefore be added to
+        // the list, and a later Allocate would return it.
         VASSERT(ownsBlock(block), "Pool allocator freed a pointer that is not one of its blocks.");
 
         auto *node = static_cast<FreeBlock *>(block);
@@ -126,8 +126,8 @@ namespace Vulkyrie {
         _freeList = nullptr;
         _usedBlocks = 0;
 
-        // Rebuild front to back so the free list walks chunks in address order, which keeps a freshly reset pool
-        // handing out blocks in a cache-friendly sequence.
+        // Rebuild the free list so that it goes through the chunks in address order. The blocks after a reset are then
+        // close together in memory.
         for (auto chunk = _chunks.rbegin(); chunk != _chunks.rend(); ++chunk) {
             threadChunkOntoFreeList(*chunk);
         }
@@ -148,8 +148,8 @@ namespace Vulkyrie {
     void PoolAllocator::addChunk() {
         const size_t capacity = _blockSize * _blocksPerChunk;
 
-        // Untracked on purpose: reported below through the reserved-pool channel instead, so a pool's reservation
-        // is not conflated with bytes a subsystem has handed out.
+        // This allocation is deliberately untracked. It is reported below as a reserved pool, so that the pool's
+        // reservation isn't mixed up with the bytes that the subsystem really uses.
         auto *memory = static_cast<std::byte *>(std::aligned_alloc(_blockAlignment, AlignUp(capacity, _blockAlignment)));
         VASSERT(memory != nullptr, "Pool allocator failed to reserve a chunk.");
 
@@ -168,7 +168,7 @@ namespace Vulkyrie {
     }
 
     void PoolAllocator::threadChunkOntoFreeList(const Chunk &chunk) {
-        // Back to front, so the head ends up being the chunk's first block.
+        // Go from back to front, so that the first block of the chunk ends up at the head of the list.
         for (size_t index = chunk.BlockCount; index > 0; --index) {
             auto *node = reinterpret_cast<FreeBlock *>(chunk.Memory + (index - 1) * _blockSize);
             node->Next = _freeList;

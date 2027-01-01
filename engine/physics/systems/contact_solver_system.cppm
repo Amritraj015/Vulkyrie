@@ -20,171 +20,188 @@ import vulkyrie.physics.types.material;
 
 namespace Vulkyrie {
 
-    /** @brief Sequential-impulse solver for all contact constraints of the world.
+    /** @brief Solves all contacts of the world, so that bodies don't move into each other.
      *
-     * For every contact manifold produced by collision detection, the solver enforces one non-penetration
-     * constraint per contact point plus three friction constraints applied at the center of the manifold
-     * (two tangential directions and a twist around the contact normal, clamped to the Coulomb cone).
-     * The solver follows the standard pipeline shared with the joint solvers: Initialize() builds the
-     * internal constraint data for every island and warm-starts it with the impulses accumulated during
-     * the previous step, Solve() is iterated (Gauss-Seidel) to drive the relative velocities to zero,
-     * StoreImpulses() saves the accumulated impulses back into the external contacts for the next step's
-     * warm start, and Reset() clears the external contacts once the step is done.
+     * Each contact point has one penetration constraint. Each contact manifold also has three friction constraints at
+     * its center: two for sliding along the surface, and one for turning around the contact normal (twist). The
+     * friction impulses are limited by the penetration impulses (Coulomb friction).
      *
-     * Residual penetration is corrected either with Baumgarte stabilization (folded into the velocity
-     * constraint) or with split impulses solved against separate pseudo velocities, depending on the
-     * split-impulse flag. The system holds references to the component stores owned by the PhysicsWorld
-     * and is non-copyable and non-movable. */
+     * Usage in every step:
+     * 1. Initialize() creates the constraints from the contacts, and applies the impulses of the previous step again
+     *    (warm starting).
+     * 2. Solve() is called several times. Each call corrects the velocities with impulses.
+     * 3. StoreImpulses() saves the impulses in the contacts for the next step.
+     * 4. Reset() lets go of the contacts.
+     *
+     * There are two ways to correct the remaining penetration. Split impulses use separate velocities that only move
+     * the bodies apart. Baumgarte stabilization adds the correction to the real velocities instead. See
+     * SetSplitImpulseActive(). */
     class ContactSolverSystem {
-        /** @brief Internal solver state of a single contact point (one non-penetration constraint). */
+        /** @brief The penetration constraint of a contact point. */
         struct ContactPointConstraint {
-            /** @brief World-space contact normal of the point. */
+            /** @brief The contact normal in world space. */
             glm::vec3 Normal;
 
-            /** @brief Lever arm from body one's center of mass to the contact point, in world space. */
+            /** @brief The vector from the center of mass of body one to the contact point, in world space. */
             glm::vec3 R1;
 
-            /** @brief Lever arm from body two's center of mass to the contact point, in world space. */
+            /** @brief The vector from the center of mass of body two to the contact point, in world space. */
             glm::vec3 R2;
 
-            /** @brief The external contact point this constraint was built from; used to persist the accumulated impulse across steps. */
+            /** @brief The contact point that this constraint was created from. StoreImpulses() saves the accumulated
+             * impulse there. */
             ContactPoint *ExternalPoint;
 
-            /** @brief Penetration depth of the contact point at the beginning of the step. */
+            /** @brief The penetration depth at the beginning of the step. */
             f32 PenetrationDepth;
 
-            /** @brief Restitution velocity bias, computed from the relative normal velocity at the beginning of the step. */
+            /** @brief The velocity that the bodies need for a bounce, computed from their relative velocity at the
+             * beginning of the step. */
             f32 RestitutionBias;
 
-            /** @brief Accumulated impulse along the contact normal (always non-negative). */
+            /** @brief The accumulated impulse along the contact normal. It is never negative. */
             f32 PenetrationImpulse;
 
-            /** @brief Accumulated split impulse used for the position correction (always non-negative). */
+            /** @brief The accumulated split impulse, which corrects the position. It is never negative. */
             f32 PenetrationSplitImpulse;
 
-            /** @brief Inverse effective mass 1/K of the non-penetration constraint (0 when both bodies are immovable). */
+            /** @brief The inverse mass matrix 1/K of the penetration constraint. It is 0 if neither of the bodies can
+             * move. */
             f32 InversePenetrationMass;
 
-            /** @brief Precomputed I1^-1 * (R1 x N), applied to body one's angular velocity on every solver iteration. */
+            /** @brief I1^-1 * (R1 x N), which every iteration needs for the angular velocity of body one. */
             glm::vec3 i1TimesR1CrossN;
 
-            /** @brief Precomputed I2^-1 * (R2 x N), applied to body two's angular velocity on every solver iteration. */
+            /** @brief I2^-1 * (R2 x N), which every iteration needs for the angular velocity of body two. */
             glm::vec3 i2TimesR2CrossN;
 
-            /** @brief Whether the contact point already existed during the previous step; only resting contacts are warm-started. */
+            /** @brief Whether the contact point already existed in the previous step. Warm starting only uses the
+             * impulses of these points. */
             bool IsRestingContact;
         };
 
-        /** @brief Internal solver state of a contact manifold: per-body data shared by its contact points and
-         * the three friction constraints applied at the center of the manifold. */
+        /** @brief The friction constraints of a contact manifold, and the properties of the two bodies that all of its
+         * contact points need. */
         struct ContactManifoldConstraint {
-            /** @brief World-space inverse inertia tensor of body one. */
+            /** @brief The inverse inertia tensor of body one in world space. */
             glm::mat3 InverseInertiaTensorOfBody1;
 
-            /** @brief World-space inverse inertia tensor of body two. */
+            /** @brief The inverse inertia tensor of body two in world space. */
             glm::mat3 InverseInertiaTensorOfBody2;
 
-            /** @brief Per-axis factor (0 or 1) masking body one's linear velocity response along locked axes. */
+            /** @brief The linear lock factor of body one. Each axis is 1 if the body can move along it, and 0 if it is
+             * locked. */
             glm::vec3 LinearLockAxisFactorOfBody1;
 
-            /** @brief Per-axis factor (0 or 1) masking body two's linear velocity response along locked axes. */
+            /** @brief The linear lock factor of body two. Each axis is 1 if the body can move along it, and 0 if it is
+             * locked. */
             glm::vec3 LinearLockAxisFactorOfBody2;
 
-            /** @brief Per-axis factor (0 or 1) masking body one's angular velocity response around locked axes. */
+            /** @brief The angular lock factor of body one. Each axis is 1 if the body can rotate around it, and 0 if it
+             * is locked. */
             glm::vec3 AngularLockAxisFactorOfBody1;
 
-            /** @brief Per-axis factor (0 or 1) masking body two's angular velocity response around locked axes. */
+            /** @brief The angular lock factor of body two. Each axis is 1 if the body can rotate around it, and 0 if it
+             * is locked. */
             glm::vec3 AngularLockAxisFactorOfBody2;
 
-            /** @brief The external contact manifold this constraint was built from; used to persist the friction impulses across steps. */
+            /** @brief The contact manifold that this constraint was created from. StoreImpulses() saves the friction
+             * impulses there. */
             ContactManifold *ExternalContactManifold;
 
-            /** @brief Index of body one in the RigidBodyComponentStore. */
+            /** @brief The index of body one in the RigidBodyComponentStore. */
             size_t RigidBodyComponentIndexOfBody1;
 
-            /** @brief Index of body two in the RigidBodyComponentStore. */
+            /** @brief The index of body two in the RigidBodyComponentStore. */
             size_t RigidBodyComponentIndexOfBody2;
 
-            /** @brief Inverse mass of body one. */
+            /** @brief The inverse mass of body one. */
             f32 MassInverseOfBody1;
 
-            /** @brief Inverse mass of body two. */
+            /** @brief The inverse mass of body two. */
             f32 MassInverseOfBody2;
 
-            /** @brief Mixed friction coefficient of the two colliders' materials. */
+            /** @brief The friction coefficient that results from the materials of both colliders. */
             f32 FrictionCoefficient;
 
             // ---- Data of the friction constraints applied at the center of the manifold. ---- //
 
-            /** @brief Average contact normal of the manifold (normalized); the friction and twist constraints act around it. */
+            /** @brief The normalized average of the contact normals of the manifold. */
             glm::vec3 Normal;
 
-            /** @brief Average of the manifold's world-space contact points on body one; the friction constraints are applied here. */
+            /** @brief The average of the contact points on body one, in world space. The friction acts at this point.
+             */
             glm::vec3 FrictionPointBody1;
 
-            /** @brief Average of the manifold's world-space contact points on body two; the friction constraints are applied here. */
+            /** @brief The average of the contact points on body two, in world space. The friction acts at this point.
+             */
             glm::vec3 FrictionPointBody2;
 
-            /** @brief Lever arm from body one's center of mass to the friction point, in world space. */
+            /** @brief The vector from the center of mass of body one to its friction point, in world space. */
             glm::vec3 r1Friction;
 
-            /** @brief Lever arm from body two's center of mass to the friction point, in world space. */
+            /** @brief The vector from the center of mass of body two to its friction point, in world space. */
             glm::vec3 r2Friction;
 
-            /** @brief Precomputed r1Friction x FrictionVector1. */
+            /** @brief r1Friction x FrictionVector1. */
             glm::vec3 r1CrossT1;
 
-            /** @brief Precomputed r1Friction x FrictionVector2. */
+            /** @brief r1Friction x FrictionVector2. */
             glm::vec3 r1CrossT2;
 
-            /** @brief Precomputed r2Friction x FrictionVector1. */
+            /** @brief r2Friction x FrictionVector1. */
             glm::vec3 r2CrossT1;
 
-            /** @brief Precomputed r2Friction x FrictionVector2. */
+            /** @brief r2Friction x FrictionVector2. */
             glm::vec3 r2CrossT2;
 
-            /** @brief First friction direction, aligned with the tangential sliding velocity when there is one. */
+            /** @brief The first friction direction. It is the direction in which the bodies slide, if they do. */
             glm::vec3 FrictionVector1;
 
-            /** @brief Second friction direction; (FrictionVector1, FrictionVector2, Normal) forms an orthonormal basis. */
+            /** @brief The second friction direction. Both directions and the normal are orthogonal to each other. */
             glm::vec3 FrictionVector2;
 
-            /** @brief First friction direction of the previous step, used to project the warm-started friction impulses. */
+            /** @brief The first friction direction of the previous step. Warm starting needs it to convert the old
+             * impulses to the new directions. */
             glm::vec3 OldFrictionVector1;
 
-            /** @brief Second friction direction of the previous step, used to project the warm-started friction impulses. */
+            /** @brief The second friction direction of the previous step. Warm starting needs it to convert the old
+             * impulses to the new directions. */
             glm::vec3 OldFrictionVector2;
 
-            /** @brief Inverse effective mass 1/K of the first tangential friction constraint (0 when both bodies are immovable). */
+            /** @brief The inverse mass matrix 1/K of the first friction constraint. It is 0 if neither of the bodies
+             * can move. */
             f32 InverseFriction1Mass;
 
-            /** @brief Inverse effective mass 1/K of the second tangential friction constraint (0 when both bodies are immovable). */
+            /** @brief The inverse mass matrix 1/K of the second friction constraint. It is 0 if neither of the bodies
+             * can move. */
             f32 InverseFriction2Mass;
 
-            /** @brief Inverse effective mass 1/K of the twist friction constraint (0 when both bodies are immovable). */
+            /** @brief The inverse mass matrix 1/K of the twist friction constraint. It is 0 if neither of the bodies
+             * can rotate. */
             f32 InverseTwistFrictionMass;
 
-            /** @brief Accumulated impulse along the first friction direction. */
+            /** @brief The accumulated impulse along the first friction direction. */
             f32 Friction1Impulse;
 
-            /** @brief Accumulated impulse along the second friction direction. */
+            /** @brief The accumulated impulse along the second friction direction. */
             f32 Friction2Impulse;
 
-            /** @brief Accumulated twist friction impulse around the manifold normal. */
+            /** @brief The accumulated impulse of the twist friction around the contact normal. */
             f32 FrictionTwistImpulse;
 
-            /** @brief Number of contact points in the manifold. */
+            /** @brief The number of contact points in the manifold. */
             u8 TotalContactPoints;
         };
 
     public:
-        /** @brief Constructs the solver, binding it to the stores it operates on.
-         * @param bodyStore The bodies, used to tell which ones have simulation colliders.
-         * @param rigidBodyStore The velocities and masses the solver reads and writes.
-         * @param colliderStore The colliders, which hold the contact materials.
-         * @param islands Reference to the world's islands, used to iterate the contact manifolds island by island.
-         * @param restitutionVelocityThreshold Reference to the world's threshold below which an impact velocity
-         *        produces no restitution (the contact is treated as resting). */
+        /** @brief Creates the solver. Everything that is passed in must outlive it.
+         * @param bodyStore The bodies. It tells which of them have simulation colliders.
+         * @param rigidBodyStore The velocities and masses of the bodies.
+         * @param colliderStore The colliders, which have the materials.
+         * @param islands The islands of the world. They contain the contact manifolds to solve.
+         * @param restitutionVelocityThreshold The setting of the world for the smallest impact velocity that makes a
+         * body bounce. */
         explicit ContactSolverSystem(BodyComponentStore &bodyStore,
                                      RigidBodyComponentStore &rigidBodyStore,
                                      ColliderComponentStore &colliderStore,
@@ -195,136 +212,120 @@ namespace Vulkyrie {
 
         ~ContactSolverSystem() = default;
 
-        /** @brief Tells whether the split-impulse position correction is active.
-         * @returns True when residual penetration is corrected with split impulses, false when Baumgarte
-         *          stabilization is folded into the velocity constraint instead. */
+        /** @brief Checks how the remaining penetration is corrected.
+         * @returns True if split impulses are used, false if Baumgarte stabilization is used. */
         [[nodiscard]] VE_INLINE bool IsSplitImpulseActive() const {
             return _splitImpulseActive;
         }
 
-        /** @brief Enables or disables the split-impulse position correction.
-         * @param active True to correct residual penetration with split impulses, false to use Baumgarte stabilization. */
+        /** @brief Sets how the remaining penetration is corrected.
+         * @param active True to use split impulses, false to use Baumgarte stabilization. */
         VE_INLINE void SetSplitImpulseActiveFlag(bool active) {
             _splitImpulseActive = active;
         }
 
-        /** @brief Builds the internal solver constraints from the external contacts and warm-starts them.
-         *
-         * Clears the solver data of the previous step, builds one manifold constraint per contact manifold and
-         * one point constraint per contact point for every island (see initializeForIsland()), then re-applies
-         * the impulses accumulated during the previous step. Must be called once per step before Solve().
-         * @param contactManifolds The contact manifolds of the step, owned by the CollisionSystem. Must stay
-         *        alive and unmodified until Reset() is called.
-         * @param contactPoints The contact points of the step, owned by the CollisionSystem. Must stay alive
-         *        and unmodified until Reset() is called. */
+        /** @brief Creates the constraints for the contacts of all islands, and applies the impulses of the previous
+         * step again. Call it once per step, before Solve().
+         * @param contactManifolds The contact manifolds of this step. They must stay alive and unchanged until Reset()
+         * is called.
+         * @param contactPoints The contact points of this step. They must stay alive and unchanged until Reset() is
+         * called. */
         void Initialize(std::vector<ContactManifold> *contactManifolds, std::vector<ContactPoint> *contactPoints);
 
-        /** @brief Saves the accumulated impulses back into the external contacts.
-         *
-         * Writes the penetration impulse of every contact point and the friction impulses and friction vectors
-         * of every manifold back to the external contacts, so the next step can warm start from them. Must be
-         * called after the last Solve() iteration of the step. */
+        /** @brief Saves the accumulated impulses and the friction directions in the contacts, so that the next step can
+         * start with them. Call it after the last call to Solve(). */
         void StoreImpulses();
 
-        /** @brief Performs one velocity-constraint solver iteration over all contact constraints.
-         *
-         * For each manifold, solves the non-penetration constraint of every contact point (plus its split-impulse
-         * counterpart when active), then the two tangential friction constraints and the twist friction constraint
-         * at the center of the manifold, clamping the friction impulses to the Coulomb cone. Typically called
-         * multiple times per step by the constraint solver.
-         * @param timestep The duration of the current simulation step, used by the Baumgarte bias. */
+        /** @brief Performs one iteration of the velocity solver for all contacts. For each manifold, it solves the
+         * penetration constraints of the contact points first, then the three friction constraints. More iterations
+         * make the result more accurate.
+         * @param timestep The duration of the step. Baumgarte stabilization needs it. */
         void Solve(Timestep timestep);
 
-        /** @brief Clears the external contacts of the step that was just solved.
-         *
-         * The external vectors are owned by the CollisionSystem, which refills them during the next collision
-         * detection; the internal solver data is cleared by the next Initialize() call. */
+        /** @brief Lets go of the contacts of this step. The collision system owns them and fills them again in the next
+         * step. */
         void Reset();
 
     private:
-        /** @brief Baumgarte position-correction factor: the fraction of the residual penetration corrected per step. */
+        /** @brief The part of the penetration that Baumgarte stabilization corrects in each step. */
         static constexpr f32 BETA = f32(0.2);
 
-        /** @brief Position-correction factor used by the split-impulse constraint when split impulses are active. */
+        /** @brief The part of the penetration that split impulses correct in each step. */
         static constexpr f32 BETA_SPLIT_IMPULSE = f32(0.2);
 
-        /** @brief Penetration depth tolerated without position correction, to avoid jitter on resting contacts. */
+        /** @brief The penetration depth that isn't corrected. Without it, resting bodies would lose contact and jitter.
+         */
         static constexpr f32 SLOP = f32(0.01);
 
-        /** @brief Internal manifold constraints of the current step, rebuilt by Initialize(). */
+        /** @brief The friction constraints of this step, one for each contact manifold. */
         std::vector<ContactManifoldConstraint> _contactConstraints;
 
-        /** @brief Internal contact point constraints of the current step, rebuilt by Initialize(). Points of the
-         * same manifold are contiguous and ordered like _contactConstraints. */
+        /** @brief The penetration constraints of this step, one for each contact point. The points of a manifold are
+         * next to each other, in the same order as the manifolds in _contactConstraints. */
         std::vector<ContactPointConstraint> _contactPoints;
 
-        /** @brief Reference to the world's threshold below which an impact velocity produces no restitution. */
+        /** @brief The smallest impact velocity that makes a body bounce. This setting belongs to the world. */
         f32 &_restitutionVelocityThreshold;
 
-        /** @brief Reference to the world's islands. */
+        /** @brief The islands of the world. */
         Islands &_islands;
 
-        /** @brief The external contact manifolds of the step, owned by the CollisionSystem. Set by Initialize(). */
+        /** @brief The contact manifolds of this step. The collision system owns them. */
         std::vector<ContactManifold> *_allContactManifolds;
 
-        /** @brief The external contact points of the step, owned by the CollisionSystem. Set by Initialize(). */
+        /** @brief The contact points of this step. The collision system owns them. */
         std::vector<ContactPoint> *_allContactPoints;
 
-        /** @brief A reference to BodyComponentStore. */
+        /** @brief The bodies. It tells which of them have simulation colliders. */
         BodyComponentStore &_bodyStore;
 
-        /** @brief A reference to RigidBodyComponentStore. */
+        /** @brief The velocities and masses of the bodies. */
         RigidBodyComponentStore &_rigidBodyStore;
 
-        /** @brief A reference to ColliderComponentStore. */
+        /** @brief The colliders, which have the materials. */
         ColliderComponentStore &_colliderStore;
 
-        /** @brief Whether residual penetration is corrected with split impulses instead of Baumgarte stabilization. */
+        /** @brief Whether split impulses correct the remaining penetration. If it is false, Baumgarte stabilization
+         * does. */
         bool _splitImpulseActive;
 
-        /** @brief Mixes the restitution coefficients of two colliding materials.
+        /** @brief Computes the restitution between two materials, which is the larger one of the two restitution
+         * coefficients.
          * @param material1 The material of the first collider.
          * @param material2 The material of the second collider.
-         * @returns The mixed restitution coefficient used for the contact. */
+         * @returns The restitution coefficient of the contact. */
         [[nodiscard]] VE_INLINE f32 computeMixedRestitutionFactor(const Material &material1, const Material &material2) const {
             const f32 restitution1 = material1.GetRestitutionCoefficient();
             const f32 restitution2 = material2.GetRestitutionCoefficient();
 
-            // The most bouncy of the two materials dominates the collision.
             return (restitution1 > restitution2) ? restitution1 : restitution2;
         }
 
-        /** @brief Mixes the friction coefficients of two colliding materials.
+        /** @brief Computes the friction between two materials, which is the geometric mean of the two friction
+         * coefficients.
          * @param material1 The material of the first collider.
          * @param material2 The material of the second collider.
-         * @returns The mixed friction coefficient used for the contact. */
+         * @returns The friction coefficient of the contact. */
         [[nodiscard]] VE_INLINE f32 computeMixedFrictionCoefficient(const Material &material1, const Material &material2) const {
-            // Geometric mean of the two friction coefficients.
+            // The materials store the square roots, so their product is the geometric mean.
             return material1.GetFrictionCoefficientSquareRoot() * material2.GetFrictionCoefficientSquareRoot();
         }
 
-        /** @brief Builds the internal solver constraints for every contact manifold of one island.
-         *
-         * Snapshots the per-body data shared by the manifold's contact points, precomputes the per-point
-         * constraint data (lever arms, effective masses, restitution bias), and derives the friction data at
-         * the center of the manifold (friction point, friction vectors, effective masses).
-         * @param islandIndex The index of the island whose contact manifolds are initialized. */
+        /** @brief Creates the constraints for all contact manifolds of an island. It computes everything that stays the
+         * same during the step, such as the inverse masses and the friction directions.
+         * @param islandIndex The index of the island. */
         void initializeForIsland(size_t islandIndex);
 
-        /** @brief Computes the two friction vectors of a manifold from the tangential relative velocity.
-         *
-         * The first friction vector points along the tangential velocity when there is one (so the first
-         * friction constraint directly opposes sliding); otherwise an arbitrary unit vector orthogonal to the
-         * normal is used. The second vector completes the (t1, t2, n) orthonormal basis.
+        /** @brief Computes the two friction directions of a manifold. The first one is the direction in which the
+         * bodies slide, so that the first friction constraint acts directly against it. If they don't slide, it is any
+         * direction that is orthogonal to the normal. The second one is orthogonal to the first one and to the normal.
          * @param deltaVelocity The relative velocity of the two bodies at the friction point.
-         * @param contactManifold The manifold constraint whose FrictionVector1/FrictionVector2 are written. */
+         * @param contactManifold The constraint whose FrictionVector1 and FrictionVector2 are set. */
         void computeFrictionVectors(const glm::vec3 &deltaVelocity, ContactManifoldConstraint &contactManifold) const;
 
-        /** @brief Re-applies the impulses accumulated during the previous step to converge faster.
-         *
-         * For resting contact points, re-applies the penetration impulse; for manifolds with at least one
-         * resting point, projects the old friction impulses onto the new friction vectors and re-applies them.
-         * Impulses of new contacts are reset to zero instead. Called by Initialize(). */
+        /** @brief Applies the impulses of the previous step again, so that the solver starts close to the solution. New
+         * contact points start with an impulse of zero. The old friction impulses are converted to the new friction
+         * directions. Initialize() calls it. */
         void warmStart();
     };
 

@@ -28,10 +28,8 @@ namespace Vulkyrie {
         // Update the body's transform component in the physics world with the new transform.
         _physicsWorld.GetTransformComponentStore().SetTransform(_entity, transform);
 
-        // After updating the body's transform, we need to update the state of all colliders
-        // attached to this body in the broad-phase system so that their AABBs
-        // are updated based on the new transform and any overlapping pairs
-        // involving these colliders will be tested for overlap again.
+        // Move the colliders in the broad phase as well, so that their AABBs match the new transform and their
+        // overlapping pairs are tested again.
         updateBroadPhaseState();
     }
 
@@ -71,7 +69,7 @@ namespace Vulkyrie {
         // Get all colliders entities associated with this body.
         const std::vector<Entity> &colliderEntities = _physicsWorld.GetBodyComponentStore().GetColliders(_entity);
 
-        // If there are no colliders, return an empty AABB at the body's position.
+        // A body without colliders has an empty AABB at the world's origin.
         if (colliderEntities.empty()) {
             return AABB(glm::vec3(0.0f), glm::vec3(0.0f));
         }
@@ -83,8 +81,7 @@ namespace Vulkyrie {
         Collider &firstCollider = _physicsWorld.GetCollider(colliderEntities[0]);
         AABB bodyAABB = firstCollider.GetCollisionShape().ComputeTransformedAABB(bodyTransform * firstCollider.GetLocalToBodyTransform());
 
-        // Merge the body's AABB with the world-space AABBs of the remaining colliders. We start at index 1
-        // because the first collider already seeded bodyAABB above, avoiding a redundant transform + merge.
+        // Start at index 1, because the AABB already holds the first collider's box.
         for (size_t i = 1; i < colliderEntities.size(); ++i) {
             Collider &collider = _physicsWorld.GetCollider(colliderEntities[i]);
             AABB colliderAABB = collider.GetCollisionShape().ComputeTransformedAABB(bodyTransform * collider.GetLocalToBodyTransform());
@@ -114,8 +111,7 @@ namespace Vulkyrie {
         // Get all collider entities associated with this body.
         const std::vector<Entity> &colliderEntities = bodyComponentStore.GetColliders(_entity);
 
-        // Iterate through the colliders and check if any of them are simulation colliders.
-        // If at least one is found, set the flag to true and return early.
+        // One simulation collider is enough to set the flag, so stop at the first one.
         for (Entity colliderEntity : colliderEntities) {
             const bool isSimulationCollider = _physicsWorld.GetColliderComponentStore().IsSimulationCollider(colliderEntity);
 
@@ -124,13 +120,13 @@ namespace Vulkyrie {
                 return;
             }
         }
+
+        bodyComponentStore.SetHasSimulationColliders(_entity, false);
     }
 
     void Body::RemoveAllColliders() {
-        // We must copy the list of collider entities here (note: no reference). RemoveCollider() below
-        // mutates the body's collider list in the component store via swap-erase, which would invalidate
-        // the iterators of a range-for over the live list and cause colliders to be skipped. Iterating over
-        // a snapshot keeps the traversal stable while the underlying list shrinks to empty.
+        // Iterate over a copy of the list, not over a reference. RemoveCollider() erases from the list in the component
+        // store, which would invalidate the iterators of this loop and make it skip colliders.
         const std::vector<Entity> colliderEntities = _physicsWorld.GetBodyComponentStore().GetColliders(_entity);
 
         // TODO: This can be optimized by batching the removal of colliders from the
@@ -146,11 +142,11 @@ namespace Vulkyrie {
         // If the body is already in the desired active state, do nothing.
         if (bodyComponentStore.IsBodyActive(_entity) == active) return;
 
-        // Else update the body's active flag. We deliberately do not move the body between the enabled and
-        // disabled component zones here: that transition is driven by the sleeping state in
-        // RigidBody::SetIsActive() (via SetIsSleeping() -> PhysicsWorld::SetActiveStatusForBody()). This
-        // mirrors ReactPhysics3D, whose Body::setIsActive() only updates the active flag and the body's
-        // colliders, leaving the enabled/disabled partition to the sleeping machinery.
+        // Update only the body's active flag. This function doesn't move the body between the enabled and the disabled
+        // components of the store, because that depends on whether the body sleeps: RigidBody::SetIsActive() does it
+        // through SetIsSleeping() and PhysicsWorld::SetActiveStatusForBody().
+        // ReactPhysics3D works in the same way: its Body::setIsActive() updates only the active flag and the body's
+        // colliders.
         bodyComponentStore.SetBodyActive(_entity, active);
 
         // When activating the body, we need to add its colliders to the collision system so that it can participate in collision detection.
@@ -167,7 +163,7 @@ namespace Vulkyrie {
                 _physicsWorld.GetCollisionSystem().AddCollider(colliderEntity, aabb);
             }
         } else {
-            // When deactivating the body, we need to remove its colliders from the collision system so that it no longer participates in collision detection.
+            // An inactive body takes no part in collision detection, so take its colliders out of the collision system.
             const std::vector<Entity> &colliderEntities = bodyComponentStore.GetColliders(_entity);
 
             for (Entity colliderEntity : colliderEntities) {
@@ -236,8 +232,8 @@ namespace Vulkyrie {
         // Get all collider entities associated with this body.
         const std::vector<Entity> &colliderEntities = _physicsWorld.GetBodyComponentStore().GetColliders(_entity);
 
-        // Request a broad phase collision check for each collider to update their positions in the broad phase system
-        // and ensure that any new or moved colliders are correctly accounted for in the next collision detection phase.
+        // Ask the broad phase to test every collider again, so that the next collision detection includes colliders
+        // that are new or have moved.
         for (Entity colliderEntity : colliderEntities) {
             _physicsWorld.GetCollisionSystem().RequestBroadPhaseCollisionCheck(colliderEntity);
         }

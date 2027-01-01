@@ -49,8 +49,8 @@ export namespace Vulkyrie {
         friend constexpr bool operator==(const Extent3D &, const Extent3D &) = default;
     };
 
-    // Uses the defaulted `operator==` here, so the module defines it: GCC 16 crashes when a plain file that imports this
-    // module is the first to compare two of these.
+    // The defaulted `operator==` is used here so that this module defines it. GCC 16 crashes if a plain file that
+    // imports this module is the first one to compare two of these.
     static_assert(Extent2D{} == Extent2D{});
     static_assert(Extent3D{} == Extent3D{});
 
@@ -75,8 +75,8 @@ export namespace Vulkyrie {
     };
 
     struct ValidationSettings {
-        /** @brief Whether the graphics API checks every call the renderer makes: on in Debug builds, off in Release.
-         * Running an app with `--validation=on` or `--validation=off` overrides it. */
+        /** @brief Whether the graphics API checks every call that the renderer makes. It is on in Debug builds and off
+         * in Release. Running an app with `--validation=on` or `--validation=off` overrides it. */
 #if defined(VE_DEBUG)
         bool Enabled = true;
 #else
@@ -100,13 +100,13 @@ export namespace Vulkyrie {
         GraphicsAPI API{ GraphicsAPI::Vulkan };
         bool EnableVSync{ false };
 
-        /** @brief Only GPUs whose name contains this are used, ignoring case. Empty allows every GPU.
-         * Running an app with `--device=<part of the name>` overrides it. */
+        /** @brief Only GPUs whose name contains this text are used, ignoring case. If it is empty, every GPU is
+         * allowed. Running an app with `--device=<part of the name>` overrides it. */
         std::string DeviceName{};
 
-        /** @brief Whether tools such as RenderDoc show GPU objects and passes by name: on in Debug builds, off in Release.
-         * Always on while validation is on, because its messages use the names.
-         * Running an app with `--debug-names=on` or `--debug-names=off` overrides it. */
+        /** @brief Whether tools such as RenderDoc show GPU objects and passes by name. It is on in Debug builds and off
+         * in Release. It is always on while validation is on, because the messages use the names. Running an app with
+         * `--debug-names=on` or `--debug-names=off` overrides it. */
 #if defined(VE_DEBUG)
         bool EnableDebugNames{ true };
 #else

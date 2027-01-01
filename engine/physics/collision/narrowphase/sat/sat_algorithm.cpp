@@ -61,8 +61,8 @@ namespace Vulkyrie {
             size_t minFaceIndex = 0;
             bool noContact = false;
 
-            // Test every face normal as a candidate separating axis.
-            // A non-positive penetration depth means this face normal separates the shapes — early out immediately.
+            // Test the normal of every face. If the penetration depth isn't positive, the normal separates the shapes
+            // and the other faces don't have to be tested.
             for (size_t f = 0; f < polyhedronShape->GetFacesCount(); ++f) {
                 f32 penetrationDepth = computePolyhedronFaceVsSpherePenetrationDepth(f, *polyhedronShape, *sphereShape, sphereCenter);
 
@@ -81,20 +81,21 @@ namespace Vulkyrie {
                 continue;
             }
 
-            // All face normals show penetration — the shapes are overlapping. Build contact information.
+            // None of the normals separates the shapes, so they overlap. Compute the contact.
             if (data.ReportContacts) {
                 const glm::vec3 minFaceNormal = polyhedronShape->GetFaceNormal(minFaceIndex);
                 const glm::vec3 minFaceNormalWorld = polyhedronToWorldTransform.Rotation * minFaceNormal;
 
-                // Contact point on the sphere surface in sphere local space: move from center by radius in the
-                // direction of the face normal (the face normal points into the sphere at the contact).
+                // The contact point on the sphere, in the sphere's local space. It is the point of the sphere that lies
+                // deepest inside the polyhedron, which is against the face normal.
                 glm::vec3 contactPointSphereLocal = sphereToWorldTransform.Inverse().Rotation * (-minFaceNormalWorld * sphereShape->GetRadius());
 
-                // Contact point on the polyhedron surface in polyhedron local space: move inward from the sphere
-                // center by the amount the sphere protrudes past the face.
+                // The contact point on the polyhedron, in its local space. It is the sphere's center moved onto the
+                // face along the normal.
                 glm::vec3 contactPointPolyhedronLocal = sphereCenter + minFaceNormal * (minPenetrationDepth - sphereShape->GetRadius());
 
-                // The contact normal points from the polyhedron toward the sphere (i.e. toward shape one when shape one is the sphere).
+                // The contact normal must point from shape one to shape two, but the face normal points from the
+                // polyhedron to the sphere.
                 glm::vec3 contactNormal = isShapeOneSphere ? -minFaceNormalWorld : minFaceNormalWorld;
 
                 TriangleShape::ComputeSmoothTriangleMeshContact(&data.ShapeOne,
@@ -150,8 +151,8 @@ namespace Vulkyrie {
         glm::vec3 separatingPolyhedronEdgeVertexOne(0.0f);
         glm::vec3 separatingPolyhedronEdgeVertexTwo(0.0f);
 
-        // Test every face normal as a candidate separating axis.
-        // A non-positive penetration depth means this face normal separates the shapes — early out immediately.
+        // Test the normal of every face. If the penetration depth isn't positive, the normal separates the shapes and
+        // nothing else has to be tested.
         for (size_t f = 0; f < polyhedronShape->GetFacesCount(); ++f) {
             glm::vec3 outFaceNormalCapsuleSpace;
 
@@ -170,9 +171,9 @@ namespace Vulkyrie {
             }
         }
 
-        // Test each unique polyhedron edge against the capsule inner segment. Iterate with step 2 to visit
-        // only one half-edge per geometric edge and avoid testing each edge twice via its twin.
-        // The Gauss Map test filters out edge pairs whose cross product cannot be a separating axis.
+        // Test the cross product of each edge and the capsule's inner segment. Every edge consists of two half-edges
+        // that are stored next to each other, so steps of two visit each edge only once. The Gauss map test sorts out
+        // the edges whose cross product can't be a separating axis.
         for (size_t e = 0; e < polyhedronShape->GetHalfEdgesCount(); e += 2) {
             const HalfEdgeMesh::Edge &edge = polyhedronShape->GetHalfEdge(e);
             const glm::vec3 edgeVertexOne = polyhedronShape->GetVertexPosition(edge.StartVertexIndex);
@@ -204,14 +205,15 @@ namespace Vulkyrie {
             }
         }
 
-        // No separating axis found — the shapes are overlapping. Convert the capsule segment endpoints to
-        // polyhedron local space and the separating axis (which is in capsule space) to world space.
+        // None of the axes separates the shapes, so they overlap. Convert the ends of the capsule's segment to the
+        // polyhedron's local space, and the axis from the capsule's local space to world space.
         const TransformComponent capsuleToPolyhedron = polyhedronToCapsule.Inverse();
         const glm::vec3 capsuleSegmentStartPolyhedronSpace = capsuleToPolyhedron * capsuleSegmentStart;
         const glm::vec3 capsuleSegmentEndPolyhedronSpace = capsuleToPolyhedron * capsuleSegmentEnd;
         glm::vec3 contactNormal = capsuleToWorld.Rotation * separatingAxisCapsuleSpace;
 
-        // The contact normal must point from shape two toward shape one.
+        // The contact normal must point from shape one to shape two, but the axis points from the polyhedron to the
+        // capsule.
         if (isShapeOneCapsule) {
             contactNormal = -contactNormal;
         }
@@ -306,9 +308,9 @@ namespace Vulkyrie {
             LastFrameCollisionData &lastFrameCollisionData = data.LastFrameCollisionData;
 
             if (lastFrameCollisionData.IsValid && lastFrameCollisionData.WasUsingSATAlgorithm) {
-                // We perform temporal coherence, we check if there is still an overlapping along the previous minimum separating
-                // axis. If it is the case, we directly report the collision without executing the whole SAT algorithm again. If
-                // the shapes are still separated along this axis, we directly exit with no collision.
+                // Test the axis of the last frame first, because it is likely to still give the result. If it still
+                // separates the shapes, there is no collision. If the shapes still overlap on it, the contacts can be
+                // computed on it. In both cases, the other axes don't have to be tested.
 
                 // If the previous separating axis (or axis with minimum penetration depth)
                 // was a face normal of polyhedron 1
@@ -446,11 +448,9 @@ namespace Vulkyrie {
                             glm::vec3 closestPointPolyhedron1Edge, closestPointPolyhedron2Edge;
                             ComputeClosestPointBetweenTwoSegments(edge1A, edge1B, edge2A, edge2B, closestPointPolyhedron1Edge, closestPointPolyhedron2Edge);
 
-                            // Here we try to project the closest point on edge1 onto the segment of edge 2 to see if
-                            // the projected point falls onto the segment. We also try to project the closest point
-                            // on edge 2 to see if it falls onto the segment of edge 1. If one of the point does not
-                            // fall onto the opposite segment, it means the edges are not colliding (the contact manifold
-                            // is empty). Therefore, we need to run the whole SAT algorithm again.
+                            // Check that the closest point of each edge lies next to the other edge and not beyond one
+                            // of its ends. Otherwise the edges don't touch, there is no contact point, and all axes
+                            // must be tested again.
                             const glm::vec3 vec1 = closestPointPolyhedron1Edge - edge2A;
                             const glm::vec3 vec2 = closestPointPolyhedron2Edge - edge1A;
                             const f32 edge1LengthSquare = glm::length2(edge1Direction);
@@ -526,15 +526,11 @@ namespace Vulkyrie {
                 continue;
             }
 
-            // Here we know that we have found penetration along both axis of a face of polyhedronOne and a face of
-            // polyhedronTwo. If the two penetration depths are almost the same, we need to make sure we always prefer
-            // one axis to the other for consistency between frames. This is to prevent the contact manifolds to switch
-            // from one reference axis to the other for a face to face resting contact for instance. This is better for
-            // stability. To do this, we use a relative and absolute bias to move penetrationDepth2 a little bit to the right.
-            // Now if:
-            //  penetrationDepth1 < penetrationDepth2: Nothing happens and we use axis of polygon 1
-            //  penetrationDepth1 ~ penetrationDepth2: Until penetrationDepth2 becomes significantly less than penetrationDepth1 we still use axis of polygon 1
-            //  penetrationDepth1 >> penetrationDepth2: penetrationDepth2 is now significantly less than penetrationDepth1 and we use polygon 2 axis
+            // No face normal of either polyhedron separates the shapes. Use the one with the smaller penetration depth.
+            // If both depths are almost the same, as for two faces that rest on each other, tiny changes would make the
+            // result switch between the two polyhedra, and the contacts would change with it from frame to frame. So
+            // polyhedron 1 is preferred: polyhedron 2 is used only if its depth is smaller by more than the relative
+            // and the absolute tolerance.
             if (penetrationDepth1 < penetrationDepth2 * SEPARATING_AXIS_RELATIVE_TOLERANCE + SEPARATING_AXIS_ABSOLUTE_TOLERANCE) {
 
                 // We use penetration axis of polygon 1
@@ -601,14 +597,10 @@ namespace Vulkyrie {
                             break;
                         }
 
-                        // If the current minimum penetration depth is along a face normal axis (isMinPenetrationFaceNormal=true) and we have found a new
-                        // smaller penetration depth along an edge-edge cross-product axis we want to favor the face normal axis because contact manifolds
-                        // between faces have more contact points and therefore more stable than the single contact point of an edge-edge collision. It means
-                        // that if the new minimum penetration depth from the edge-edge contact is only a little bit smaller than the current
-                        // minPenetrationDepth (from a face contact), we favor the face contact and do not generate an edge-edge contact. However, if the new
-                        // penetration depth from the edge-edge contact is really smaller than the current one, we generate an edge-edge contact. To do this, we
-                        // use a relative and absolute bias to increase a little bit the new penetration depth from the edge-edge contact during the comparison
-                        // test
+                        // This pair of edges has a smaller penetration depth than the best axis so far. If that axis is
+                        // a face normal, replace it only if the new depth is smaller by more than the relative and the
+                        // absolute tolerance. A contact between faces has several contact points, so it is more stable
+                        // than the single contact point between two edges.
                         if ((isMinPenetrationFaceNormal &&
                              penetrationDepth * SEPARATING_AXIS_RELATIVE_TOLERANCE + SEPARATING_AXIS_ABSOLUTE_TOLERANCE < minPenetrationDepth) ||
                             (!isMinPenetrationFaceNormal && penetrationDepth < minPenetrationDepth)) {
@@ -736,9 +728,8 @@ namespace Vulkyrie {
         planesPoints.reserve(face.FaceVertices.size());
         planesNormals.reserve(face.FaceVertices.size());
 
-        // Build one clipping plane per edge of the reference face. Each plane passes through the edge's start
-        // vertex and has a normal perpendicular to both the edge direction and the reference face normal, so it
-        // cuts off the region outside that edge's lateral boundary.
+        // Build one clipping plane for each edge of the reference face. It contains the edge and is perpendicular to
+        // the face, so it cuts off everything that lies beyond that edge.
         do {
 
             const HalfEdgeMesh::Edge &edge = polyhedron.GetHalfEdge(edgeIndex);
@@ -767,7 +758,7 @@ namespace Vulkyrie {
 
         if (!ClipSegmentWithPlanes(
                 capsuleSegAPolyhedronSpace, capsuleSegBPolyhedronSpace, planesPoints, planesNormals, clippedSegmentStart, clippedSegmentEnd)) {
-            // The segment lies entirely outside the face's footprint — no contact points to generate.
+            // The segment lies entirely beside the face, so there are no contact points.
             return false;
         }
 
@@ -778,9 +769,8 @@ namespace Vulkyrie {
 
         bool contactFound = false;
 
-        // Keep only the clipped points whose penetration depth is consistent with the minimum depth for this
-        // separating axis. Points that are far from the face (e.g. endpoints outside the clipping region that
-        // were not fully trimmed) are discarded.
+        // Keep only the clipped points that are about as deep as the penetration depth of this axis. The other ones are
+        // too far away from the face to be a contact.
         for (size_t i = 0; i < clipSegment.size(); i++) {
 
             // Measure how far the clipped point is below the reference face plane.
@@ -846,8 +836,8 @@ namespace Vulkyrie {
         const glm::vec3 edgeTwoVertexTwo = polyhedronTwo.GetVertexPosition(polyhedronTwo.GetHalfEdge(edgeTwo.TwinEdgeIndex).StartVertexIndex);
         const glm::vec3 dCrossC = edgeTwoVertexOne - edgeTwoVertexTwo;
 
-        // Negate the normals of the second polyhedron because we work with the Gauss map of the Minkowski
-        // difference (A - B), where B's Gauss map is reflected.
+        // The Gauss map of the Minkowski difference (A - B) contains the normals of B with the opposite sign, so negate
+        // them.
         return testGaussMapArcsIntersect(a, b, -c, -d, bCrossA, dCrossC);
     }
 
@@ -861,9 +851,9 @@ namespace Vulkyrie {
         const f32 adc = glm::dot(a, dCrossC);
         const f32 bdc = glm::dot(b, dCrossC);
 
-        // The arcs intersect if and only if C and D straddle arc AB's great circle (cba * dba < 0),
-        // A and B straddle arc CD's great circle (adc * bdc < 0), and the arcs lie on the same hemisphere
-        // (cba * bdc > 0) rather than being antipodal.
+        // The arcs cross if three conditions are true: C and D are on different sides of the great circle of AB (cba *
+        // dba < 0), A and B are on different sides of the great circle of CD (adc * bdc < 0), and both arcs are on the
+        // same half of the sphere (cba * bdc > 0).
         return cba * dba < f32(0.0) && adc * bdc < f32(0.0) && cba * bdc > f32(0.0);
     }
 
@@ -888,16 +878,14 @@ namespace Vulkyrie {
 
         if (isShapeOneTriangle) {
 
-            // The shape 1 is a triangle. It is safer to use a vector from
-            // centroid to edge of the shape 2 because for a triangle, we
-            // can have a vector that is orthogonal to the axis
+            // Shape 1 is a triangle. The vector from its centroid to its edge lies in its plane, so it can be
+            // orthogonal to the axis and say nothing about the direction. Use shape 2 instead.
 
             dotProduct = glm::dot(axis, edgeTwoA - polyhedronTwoCentroid);
         } else {
 
-            // The shape 2 might be a triangle. It is safer to use a vector from
-            // centroid to edge of the shape 2 because for a triangle, we
-            // can have a vector that is orthogonal to the axis
+            // Shape 2 may be a triangle. The vector from its centroid to its edge lies in its plane, so it can be
+            // orthogonal to the axis and say nothing about the direction. Use shape 1 instead.
 
             dotProduct = glm::dot(axis, polyhedronOneCentroid - edgeOneA);
         }
@@ -1043,7 +1031,8 @@ namespace Vulkyrie {
                                                                       size_t minFaceIndex,
                                                                       NarrowPhaseDataBatch &batch,
                                                                       size_t batchIndex) const {
-        // The reference polyhedron owns the minimum-penetration face normal; the incident polyhedron is clipped against it.
+        // The reference polyhedron is the one whose face normal has the smallest penetration depth. The incident
+        // polyhedron is clipped against that face.
         const ConvexPolyhedronShape *referencePolyhedron;
         const ConvexPolyhedronShape *incidentPolyhedron;
 
@@ -1063,36 +1052,36 @@ namespace Vulkyrie {
 
         NarrowPhaseData &data = batch.Data[batchIndex];
 
-        // The world-space contact normal points from the reference polyhedron toward the incident polyhedron
-        // (i.e. from shape one toward shape two when shape one is the reference).
+        // The contact normal must point from shape one to shape two, but the face normal points from the reference
+        // polyhedron to the incident one.
         const glm::vec3 contactNormal = isMinPenetrationFaceNormalPolyhedronOne ? data.ShapeOneToWorldTransform.Rotation * axisReferenceSpace
                                                                                 : -(data.ShapeTwoToWorldTransform.Rotation * axisReferenceSpace);
 
         const HalfEdgeMesh::Face &referenceFace = referencePolyhedron->GetFace(minFaceIndex);
 
-        // Find the incident face: the face on the incident polyhedron most anti-parallel to the reference face normal.
+        // The incident face is the face of the other polyhedron whose normal is most opposed to the normal of the
+        // reference face.
         size_t incidentFaceIndex = incidentPolyhedron->FindMostAntiParallelFaceIndex(axisIncidentSpace);
         const HalfEdgeMesh::Face &incidentFace = incidentPolyhedron->GetFace(incidentFaceIndex);
 
         const size_t incidentFaceVerticesCount = incidentFace.FaceVertices.size();
         const size_t maxElementsCount = incidentFaceVerticesCount * 2 * referenceFace.FaceVertices.size();
 
-        // Two vertex buffers are ping-ponged during Sutherland-Hodgman clipping so that each clip pass reads
-        // from one and writes into the other without allocating a new vector per pass.
+        // Each clipping step reads the vertices from one buffer and writes the result into the other one. Using the
+        // same two buffers for all steps avoids an allocation per step.
         std::vector<glm::vec3> tempVerticesOne;
         std::vector<glm::vec3> tempVerticesTwo;
         tempVerticesOne.reserve(maxElementsCount);
         tempVerticesTwo.reserve(maxElementsCount);
 
-        // Seed the clipping input with the incident face vertices transformed into reference local space.
+        // Start with the vertices of the incident face, in the local space of the reference polyhedron.
         for (size_t i = 0; i < incidentFaceVerticesCount; i++) {
             const glm::vec3 faceVertexIncidentSpace = incidentPolyhedron->GetVertexPosition(incidentFace.FaceVertices[i]);
             tempVerticesOne.push_back(incidentToReferenceTransform * faceVertexIncidentSpace);
         }
 
-        // Clip the incident face polygon against each lateral side plane of the reference face in turn
-        // (Sutherland-Hodgman algorithm). Each side plane passes through one reference face edge and has
-        // a normal perpendicular to the edge direction and the reference face normal.
+        // Clip the incident face against each side plane of the reference face with the Sutherland-Hodgman algorithm. A
+        // side plane contains one edge of the reference face and is perpendicular to the face.
         const size_t firstEdgeIndex = referenceFace.EdgeIndex;
         bool areVerticesOneInput = false;
         size_t outputVerticesCount;
@@ -1130,14 +1119,14 @@ namespace Vulkyrie {
             }
         } while (currentEdgeIndex != firstEdgeIndex && outputVerticesCount > 0);
 
-        // After all clip passes, the surviving vertices are in whichever buffer was last written.
+        // The buffer that was written last holds the remaining vertices.
         std::vector<glm::vec3> &clippedPolygonVertices = areVerticesOneInput ? tempVerticesTwo : tempVerticesOne;
         const glm::vec3 referenceFaceVertex = referencePolyhedron->GetVertexPosition(referencePolyhedron->GetHalfEdge(firstEdgeIndex).StartVertexIndex);
 
         bool contactPointsFound = false;
 
-        // Keep only clipped vertices that lie on or below the reference face plane (penetrationDepth > 0).
-        // Vertices above the plane are outside the reference shape and do not correspond to real contacts.
+        // Keep only the vertices that lie below the plane of the reference face, which have a positive penetration
+        // depth. The other ones don't touch the reference polyhedron.
         for (size_t i = 0; i < clippedPolygonVertices.size(); ++i) {
             const f32 penetrationDepth = glm::dot(referenceFaceVertex - clippedPolygonVertices[i], axisReferenceSpace);
 

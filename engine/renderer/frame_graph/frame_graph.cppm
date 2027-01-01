@@ -36,32 +36,35 @@ export import :pass_node;
 export import :resource_entry;
 export import :resource_node;
 
-// Private: nothing in these is exported.
+// These modules are private. Nothing in them is exported.
 export import :internal.frame_graph_core;
 
 export namespace Vulkyrie {
 
-    /** @brief A directed acyclic graph of rendering passes and their resource dependencies.
+    /** @brief A directed acyclic graph of rendering passes and the resources that they use.
      *
-     * `AddPass` declares passes and the resources they touch; `Compile` culls everything that cannot affect the
-     * frame, and works out resource lifetimes and barriers; `Execute` or `RecordParallel` records the survivors into
-     * command lists, in the order they were added. `Reset` returns the graph to empty while keeping every buffer
-     * and the frame arena, so a graph rebuilt each frame stops allocating entirely once it reaches steady state.
+     * - `AddPass` declares a pass and the resources that it uses.
+     * - `Compile` removes everything that can't affect the frame, and works out the resource lifetimes and the
+     *   barriers.
+     * - `Execute` or `RecordParallel` records the remaining passes into command lists, in the order in which they were
+     *   added.
+     * - `Reset` empties the graph but keeps its memory, so a graph that is rebuilt in every frame soon stops
+     *   allocating.
      *
-     * This is the backend-typed half. Everything that works purely in ids - culling, ordering, lifetimes, the
-     * aliasing plan, the barrier batches - lives in `detail::FrameGraphCore`, which is compiled once rather than
-     * instantiated per backend. This layer owns the frame arena, the typed resource objects and the pass bodies,
-     * and is what turns the core's plan into `Acquire` calls and command-list work.
+     * This class is the part that depends on the backend. It owns the frame arena, the resource objects and the
+     * functions of the passes, and turns the plan into `Acquire` calls and recorded commands. Everything that only
+     * works with ids, such as culling, the lifetimes, the aliasing plan and the barriers, is in
+     * `detail::FrameGraphCore`. That class isn't a template, so it is only compiled once.
      *
-     * @tparam B The renderer backend trait struct this graph acquires resources against. */
+     * @tparam B The renderer backend that the graph acquires resources from. */
     template <RendererBackend B> class FrameGraph final {
         struct TypedPass;
 
     public:
-        /** @brief Constructs a graph sized for the expected per-frame workload.
-         * @param device The device this graph acquires resources from and sizes its transients against.
-         * @param config Reserve hints only; all three affect how many frames it takes to reach an allocation-free
-         * steady state, not what the graph can hold. */
+        /** @brief Creates a graph that is sized for the expected workload of a frame.
+         * @param device The device that the graph acquires resources from.
+         * @param config How much memory to reserve. These values aren't limits. If they are too small, the graph only
+         * needs a few more frames until it stops allocating. */
         explicit FrameGraph(Vulkyrie::Device<B> &device, const FrameGraphConfig &config = {})
             : mDevice(device)
             , mCore(config)
@@ -79,9 +82,9 @@ export namespace Vulkyrie {
             runDestructors();
         }
 
-        /** @brief Defines what a single pass does with resources. Handed to a pass's setup function, which uses it
-         * to create resources and declare reads and writes; those declarations are the only thing the graph knows
-         * about the pass's dependencies. */
+        /** @brief Declares what a single pass does with resources. The setup function of a pass receives it, and uses
+         * it to create resources and to declare reads and writes. The graph knows nothing else about the dependencies
+         * of the pass. */
         class Builder final {
             friend class FrameGraph;
 
@@ -92,20 +95,18 @@ export namespace Vulkyrie {
 
             ~Builder() = default;
 
-            /** @brief Declares a new transient resource owned by the graph, and registers this pass as its
-             * producer. The resource is not acquired here - `Compile` decides its lifetime first, and recording
-             * acquires it from the transient pool before the first pass runs.
+            /** @brief Declares a new transient resource that the graph owns and that this pass writes first. The
+             * resource isn't acquired here. `Compile` works out its lifetime, and recording acquires it from the
+             * transient pool before the first pass runs.
              *
-             * Declaring a resource implies writing it, so a pass that only creates still counts as producing one
-             * output. This is what makes the common `builder.Write(builder.Create<T>(...))` spelling behave
-             * identically to a bare `Create` rather than double-counting the output and defeating culling.
+             * Creating a resource also declares a write to it. `builder.Write(builder.Create<T>(...))` therefore does
+             * the same as `Create` alone, and still counts as a single output for culling.
              *
              * @tparam T The resource type.
-             * @param name A human-readable identifier; must be a string literal, or an element of a literal table
-             * for a name that varies (`MIP_NAMES[level]`).
-             * @param descriptor The descriptor the resource is acquired with.
-             * @param usage How this pass writes the resource; defaults to an unspecified usage, which produces no
-             * barrier.
+             * @param name The name of the resource. It must be a string literal. For a name that varies, use an element
+             * from a table of literals, such as `MIP_NAMES[level]`.
+             * @param descriptor The descriptor of the resource.
+             * @param usage How this pass writes the resource. Without a usage, there is no barrier.
              * @returns A typed handle to the new resource. */
             template <FrameGraphResourceType<B> T>
             [[nodiscard]] FrameGraphHandle<T> Create(StaticString name, const typename T::Descriptor &descriptor, const ResourceUsage &usage = {}) {
@@ -117,13 +118,17 @@ export namespace Vulkyrie {
                 return FrameGraphHandle<T>{ handle };
             }
 
-            /** @brief Makes the pass draw into an image. This declares the write too, so no `Write` is needed. The graph starts and ends the
-             * drawing around the execute function, and sets the viewport and the scissor to the whole image. The first call is for
-             * the shader's output 0, the next one for output 1, and so on.
+            /** @brief Makes the pass draw into an image. This also declares the write, so no separate `Write` is
+             * needed.
+             *
+             * The graph calls `BeginRendering` and `EndRendering` around the execute function, and sets the viewport
+             * and the scissor to the whole image. The first call is for output 0 of the shader, the second one for
+             * output 1, and so on.
              * @tparam T The resource type.
-             * @param handle The image to draw into. Every attachment of a pass must have the same size.
-             * @param options What the image holds at the start.
-             * @returns This pass's own handle to the new version, as from `Write`. Empty if the graph is invalid. */
+             * @param handle The image to draw into. All attachments of a pass must have the same size.
+             * @param options What the image contains at the start.
+             * @returns This pass's own handle to the new version, as `Write` returns it. It is empty if the graph is
+             * invalid. */
             template <FrameGraphResourceType<B> T>
                 requires HasImage<T, B>
             [[nodiscard]] FrameGraphHandle<T> AddColorAttachment(FrameGraphHandle<T> handle, const ColorAttachmentOptions &options = {}) {
@@ -155,11 +160,13 @@ export namespace Vulkyrie {
                 return written;
             }
 
-            /** @brief Makes the pass test and write depth in an image. Otherwise like `AddColorAttachment`. A pass has at most one.
+            /** @brief Makes the pass test and write depth in an image. Apart from that, it works like
+             * `AddColorAttachment`. A pass can have at most one depth attachment.
              * @tparam T The resource type.
              * @param handle The depth image. It must have the same size as the color attachments.
-             * @param options What the image holds at the start.
-             * @returns This pass's own handle to the new version, as from `Write`. Empty if the graph is invalid. */
+             * @param options What the image contains at the start.
+             * @returns This pass's own handle to the new version, as `Write` returns it. It is empty if the graph is
+             * invalid. */
             template <FrameGraphResourceType<B> T>
                 requires HasImage<T, B>
             [[nodiscard]] FrameGraphHandle<T> SetDepthAttachment(FrameGraphHandle<T> handle, const DepthAttachmentOptions &options = {}) {
@@ -183,31 +190,31 @@ export namespace Vulkyrie {
                 return written;
             }
 
-            /** @brief Registers a read access to a resource.
+            /** @brief Declares that the pass reads a resource.
              * @tparam T The resource type.
              * @param handle The resource to read.
-             * @param usage How this pass reads it; the graph turns a change of usage into a barrier.
-             * @returns This pass's own handle to the same version. The execute function must use this one. Empty if the graph is
-             * invalid. */
+             * @param usage How this pass reads it. The graph adds a barrier when the usage changes.
+             * @returns This pass's own handle to the same version. The execute function must use this one. It is empty
+             * if the graph is invalid. */
             template <typename T> [[nodiscard]] FrameGraphHandle<T> Read(FrameGraphHandle<T> handle, const ResourceUsage &usage = {}) {
                 return FrameGraphHandle<T>{ mFrameGraph.mCore.ReadImpl(mPassNode, handle, usage) };
             }
 
-            /** @brief Registers a write access to a resource. Writing a resource this pass did not create renames
-             * it: the pass reads the current version and produces a new one, which is what forces passes that
-             * modify the same resource into a defined order.
+            /** @brief Declares that the pass writes a resource. If this pass didn't create the resource, the write
+             * produces a new version of it. The pass then depends on the current version, which puts all passes that
+             * modify the same resource in a fixed order.
              * @tparam T The resource type.
              * @param handle The resource to write.
              * @param usage How this pass writes it.
-             * @returns This pass's own handle to the new version. The old one must not be used afterwards, and the execute function must
-             * use this one. Empty if the graph is invalid. */
+             * @returns This pass's own handle to the new version. The execute function must use this one, and the old
+             * handle must not be used anymore. It is empty if the graph is invalid. */
             template <typename T> [[nodiscard]] FrameGraphHandle<T> Write(FrameGraphHandle<T> handle, const ResourceUsage &usage = {}) {
                 return FrameGraphHandle<T>{ mFrameGraph.mCore.WriteImpl(mPassNode, handle, usage) };
             }
 
-            /** @brief Marks the pass as having side effects, exempting it from culling. Needed for passes whose
-             * result is not consumed by any other pass in the graph - presenting, read-back, anything touching
-             * external state.
+            /** @brief Marks the pass as having side effects, so that it is never culled. Use this for a pass whose
+             * result isn't used by another pass in the graph, such as presenting, reading data back to the CPU, or
+             * changing anything outside of the graph.
              * @returns This builder, for chaining. */
             Builder &MarkSideEffect() {
                 mPassNode.MarkSideEffect();
@@ -226,9 +233,10 @@ export namespace Vulkyrie {
             PassNode &mPassNode;
             TypedPass &mTypedPass;
 
-            /** @brief Declares the write of an attachment, and reports one that should keep its old contents but has none. */
+            /** @brief Declares the write of an attachment. Reports an error if the attachment should keep its old
+             * contents but has none. */
             template <typename T> [[nodiscard]] FrameGraphHandle<T> writeAttachment(FrameGraphHandle<T> handle, const ResourceUsage &usage, LoadOp load) {
-                // `Write` reports a handle that is empty or from an earlier frame.
+                // `Write` reports an error if the handle is empty or comes from an earlier frame.
                 if (LoadOp::Load == load && mFrameGraph.mCore.IsFromThisFrame(handle) && !mFrameGraph.mCore.HasContents(mPassNode, handle.ID)) [[unlikely]] {
                     reportAttachment("loads an attachment that nothing has drawn into. Use `Clear` or `DontCare`");
                 }
@@ -237,37 +245,39 @@ export namespace Vulkyrie {
             }
 
             /** @brief Reports a mistake with an attachment.
-             * @param mistake What the pass does, to follow its name. It has no period at the end. */
+             * @param mistake What the pass does wrong. The message puts the name of the pass in front of it. It must
+             * not end with a period. */
             void reportAttachment(std::string_view mistake) const {
                 mFrameGraph.mCore.ReportInvalid(std::format("The pass \"{}\" {}.", mFrameGraph.GetPassName(mPassNode.GetPassID()), mistake));
             }
         };
 
-        /** @brief The one shape a pass body may take. A plain function pointer, never a closure. */
+        /** @brief The type of every execute function. It is a plain function pointer and never a closure. */
         template <typename TPassData> using ExecuteFn = void (*)(const TPassData &, FrameGraphPassContext<B> &);
 
         /** @brief Adds a pass to the graph.
          *
-         * The setup function runs immediately and declares the pass's resource dependencies through the `Builder`.
-         * The execute function runs during `Execute` or `RecordParallel`, and receives the pass data and the pass context -
-         * the command list to record into, the device, and the resources the handles in the pass data refer to.
+         * The setup function runs immediately and uses the `Builder` to declare the resources of the pass. The execute
+         * function runs later, during `Execute` or `RecordParallel`. It receives the pass data and the pass context,
+         * which contains the command list, the device, and the resources behind the handles in the pass data.
          *
-         * The execute function **must not capture**. It has to convert to a plain function pointer, so everything a
-         * pass needs must travel in `TPassData` - which is the struct that exists for exactly that. Two reasons,
-         * both of which a capture silently defeats: under `RecordParallel` pass bodies run concurrently, and a
-         * captured reference to shared state is a data race the graph cannot see; and a pass body outlives the
-         * scope that declared it, so a captured reference can dangle by the time the frame executes.
+         * The execute function **must not capture** anything, because it has to convert to a plain function pointer.
+         * Put everything that it needs into `TPassData`. There are two reasons for this rule:
+         * - `RecordParallel` runs several execute functions at the same time. A captured reference to shared state
+         *   would be a data race that the graph can't detect.
+         * - The execute function runs after the code that added the pass has returned. A captured reference could then
+         *   point to something that no longer exists.
          *
-         * @tparam TPassData Data the setup function fills in and the execute function reads.
-         * @tparam TSetup Invocable as `setup(Builder &, TPassData &)`. Runs immediately and is never stored, so
-         * unlike the execute function it may capture freely.
+         * @tparam TPassData The data that the setup function fills in and the execute function reads.
+         * @tparam TSetup Callable as `setup(Builder &, TPassData &)`. It runs immediately and is never stored, so it
+         * may capture anything.
          * @tparam TExecute Convertible to `void (*)(const TPassData &, FrameGraphPassContext<B> &)`.
-         * @param name A human-readable identifier; must be a string literal, or an element of a literal table for
-         * a name that varies (`CASCADE_NAMES[cascade]`).
+         * @param name The name of the pass. It must be a string literal. For a name that varies, use an element from a
+         * table of literals, such as `CASCADE_NAMES[cascade]`.
          * @param setup The setup function.
          * @param execute The execute function.
-         * @returns A reference to the pass data, valid until the next `Reset`. If the pass can't be added, which makes the graph
-         * invalid, a default-constructed one. */
+         * @returns A reference to the pass data, which is valid until the next `Reset`. If the pass can't be added, the
+         * graph becomes invalid and this is a default-constructed object. */
         template <typename TPassData, FrameGraphSetupFn<Builder, TPassData> TSetup, FrameGraphExecuteFn<TPassData, B> TExecute>
         const TPassData &AddPass(StaticString name, TSetup &&setup, TExecute &&execute) {
             VE_MEMORY_SCOPE(MemoryTag::Rendering);
@@ -276,7 +286,8 @@ export namespace Vulkyrie {
                           "A frame graph execute function must not capture: it has to convert to a plain function pointer. Put everything the pass needs in "
                           "TPassData instead. Captured state is a data race under RecordParallel, and can dangle by the time the frame executes.");
 
-            // A nested pass would mix its accesses with the outer one's, and one added after `Compile` would never run.
+            // A pass that is added inside another one would mix up the resources of both. A pass that is added after
+            // `Compile` would never run.
             if (mCore.InSetup() || mCore.IsCompiled()) [[unlikely]] {
                 mCore.ReportInvalid(
                     std::format("The pass \"{}\" was added {}.", name, mCore.InSetup() ? "in the setup function of another pass" : "after `Compile`"));
@@ -299,8 +310,7 @@ export namespace Vulkyrie {
                 block->Execute(std::as_const(block->Data), passContext);
             };
 
-            // The execute function is a pointer and the payload holds nothing else that needs tearing down unless
-            // the pass data itself does, which is the only case that costs a destructor.
+            // The execute function is a pointer, so the block only needs a destructor if the pass data has one.
             if constexpr (!std::is_trivially_destructible_v<TPassData>) {
                 typed.Destroy = [](void *p) { std::destroy_at(static_cast<Payload *>(p)); };
             }
@@ -312,7 +322,7 @@ export namespace Vulkyrie {
             setup(builder, payload->Data);
             mCore.SetInSetup(false);
 
-            // The following function is just used for debug assertions.
+            // The following function is only used for assertions in Debug builds.
 #if defined(VE_DEBUG)
             mCore.AssertContiguousRanges(passNode);
 #endif
@@ -320,14 +330,16 @@ export namespace Vulkyrie {
             return payload->Data;
         }
 
-        /** @brief Brings an externally owned resource into the graph. The graph will schedule around it but never
-         * acquire it, and any pass that writes it is automatically treated as having side effects.
-         * `GetDescriptor` returns an empty descriptor for it.
+        /** @brief Adds a resource to the graph that the graph doesn't own. The graph orders its passes and adds its
+         * barriers, but never acquires it. A pass that writes it always counts as having side effects. `GetDescriptor`
+         * returns an empty descriptor for it.
          * @tparam T The resource type.
-         * @param name A human-readable identifier. Must be a string literal; see `AddPass` for names that vary.
-         * @param resource The existing resource object, moved into the graph.
-         * @param state How the resource arrives, and how the graph must leave it.
-         * @returns A typed handle to the imported resource. Empty after `Compile`, when it's too late to import anything. */
+         * @param name The name of the resource. It must be a string literal. `AddPass` explains how to use names that
+         * vary.
+         * @param resource The existing resource object, which is moved into the graph.
+         * @param state The usage in which the resource arrives, and the usage in which the graph must leave it.
+         * @returns A typed handle to the imported resource. It is empty after `Compile`, because nothing can be
+         * imported anymore. */
         template <FrameGraphResourceType<B> T> [[nodiscard]] FrameGraphHandle<T> Import(StaticString name, T &&resource, const ImportState &state) {
             VE_MEMORY_SCOPE(MemoryTag::Rendering);
 
@@ -346,12 +358,13 @@ export namespace Vulkyrie {
             return FrameGraphHandle<T>{ declared.Handle };
         }
 
-        /** @brief Culls and analyzes the graph: reference counting, dead-pass removal, resource lifetimes, the transient aliasing plan if
-         * the backend shares memory, and the barriers of each pass. Call once per frame; `Reset` starts the next one. */
+        /** @brief Analyzes the graph. It removes unused passes and works out the resource lifetimes and the barriers of
+         * each pass. If the backend supports memory aliasing, it also plans which transient resources share memory.
+         * Call it once per frame. `Reset` starts the next frame. */
         void Compile() {
             VE_MEMORY_SCOPE(MemoryTag::Rendering);
 
-            // If the graph has already been compiled, then there is nothing to do, return early.
+            // The graph was already compiled, so there is nothing to do.
             if (mCore.IsCompiled()) {
                 return;
             }
@@ -361,32 +374,33 @@ export namespace Vulkyrie {
             mCore.Compile();
         }
 
-        /** @brief Records every surviving pass into one command list, on the calling thread.
+        /** @brief Records every remaining pass into a single command list, on the calling thread.
          * @param frame The frame in flight to record into.
-         * @returns False if no pass is drawn, because the graph is invalid or a texture or buffer couldn't be created. Submit the frame
-         * anyway: its command lists still take every import to its `Final` state. If the graph is invalid, that's all they do, whatever
-         * was recorded into them before. */
+         * @returns False if no pass is drawn, either because the graph is invalid or because a texture or buffer
+         * couldn't be created. Submit the frame anyway, because its command lists still bring every import into its
+         * `Final` state. For an invalid graph, they contain nothing else, even if something was recorded into them
+         * before. */
         [[nodiscard]] bool Execute(FrameContext<B> &frame) {
             return record(frame, 1);
         }
 
-        /** @brief Records the same commands as `Execute`, but split over several command lists that the job system's threads fill at
-         * the same time. `FrameContext::Lists` returns them in the order of the passes.
-         * @param frame The frame in flight to record into. Its worker count limits how many lists are used.
-         * @returns What `Execute` returns. */
+        /** @brief Records the same commands as `Execute`, but splits them over several command lists, which the threads
+         * of the job system fill at the same time. `FrameContext::Lists` returns the lists in the order of the passes.
+         * @param frame The frame in flight to record into. Its worker count is the maximum number of lists.
+         * @returns The same as `Execute`. */
         [[nodiscard]] bool RecordParallel(FrameContext<B> &frame) {
             return record(frame, std::clamp(static_cast<u32>(mCore.GetExecutionOrder().size()), 1U, frame.GetWorkerCount()));
         }
 
-        /** @brief Returns the graph to empty while keeping every buffer's capacity and the frame arena's chunks,
-         * so the next frame runs without allocating. Runs the destructors of pass data and resource storage. */
+        /** @brief Empties the graph for the next frame. The destructors of the pass data and the resources run, but all
+         * memory is kept, so the next frame doesn't have to allocate. */
         void Reset() {
             runDestructors();
 
             mCore.Reset();
 
-            // clear() rather than shrinking: every buffer keeps its capacity, and the arena keeps its chunks,
-            // which is what makes the next frame allocation-free.
+            // clear() keeps the capacity of every vector, and the arena keeps its chunks. The next frame therefore
+            // doesn't allocate.
             mEntries.clear();
             mTypedPasses.clear();
             mColorAttachments.clear();
@@ -394,15 +408,15 @@ export namespace Vulkyrie {
             mArena.Reset();
         }
 
-        /** @brief Resolves a typed handle to the resource object it refers to.
+        /** @brief Returns the resource object that a handle refers to.
          *
-         * Const, and there is deliberately no mutable counterpart: `Acquire` is a non-const member of
-         * every resource type, so nothing outside the graph can drive a resource's lifetime. Pass bodies do not use
-         * this at all - they get a `FrameGraphResources<B>` view instead.
-         * @tparam T The resource type; validated against the entry's recorded type in Debug builds.
-         * @param handle The resource to resolve.
-         * @returns The resource. With a handle that is empty or from an earlier frame, which makes the graph invalid, a
-         * default-constructed one. */
+         * It is const, and there is deliberately no version that isn't. `Acquire` is a non-const function of every
+         * resource type, so no code outside of the graph can acquire a resource. Execute functions don't use this
+         * function. They receive a `FrameGraphResources<B>` instead.
+         * @tparam T The resource type. Debug builds check that it matches the resource.
+         * @param handle The resource to look up.
+         * @returns The resource. If the handle is empty or from an earlier frame, the graph becomes invalid and this is
+         * a default-constructed object. */
         template <FrameGraphResourceType<B> T> [[nodiscard]] const T &GetResource(FrameGraphHandle<T> handle) const {
             if (!mCore.IsFromThisFrame(handle)) [[unlikely]] {
                 mCore.ReportInvalid("`GetResource` got a handle that is empty or from an earlier frame.");
@@ -414,11 +428,11 @@ export namespace Vulkyrie {
             return entry(handle.ID).template GetResource<T>();
         }
 
-        /** @brief Returns the descriptor a resource was declared with.
+        /** @brief Returns the descriptor that a resource was declared with.
          * @tparam T The resource type.
          * @param handle The resource to look up.
-         * @returns The descriptor. With a handle that is empty or from an earlier frame, which makes the graph invalid, a
-         * default-constructed one. */
+         * @returns The descriptor. If the handle is empty or from an earlier frame, the graph becomes invalid and this
+         * is a default-constructed object. */
         template <FrameGraphResourceType<B> T> [[nodiscard]] const typename T::Descriptor &GetDescriptor(FrameGraphHandle<T> handle) const {
             if (!mCore.IsFromThisFrame(handle)) [[unlikely]] {
                 mCore.ReportInvalid("`GetDescriptor` got a handle that is empty or from an earlier frame.");
@@ -430,43 +444,43 @@ export namespace Vulkyrie {
             return entry(handle.ID).template GetDescriptor<T>();
         }
 
-        /** @brief Returns the compiled execution order as pass indices, empty until `Compile` has run. */
+        /** @brief Returns the indices of the remaining passes in the order in which they run. It is empty until
+         * `Compile`. */
         [[nodiscard]] VE_INLINE std::span<const u32> GetExecutionOrder() const {
             return mCore.GetExecutionOrder();
         }
 
-        /** @brief Returns what the transient aliasing plan achieved, valid after `Compile`. All zeros on a backend that
-         * doesn't share memory, because nothing is planned there. */
+        /** @brief Returns how much memory the aliasing plan saves. It is valid after `Compile`. All values are 0 if the
+         * backend doesn't support memory aliasing, because there is no plan then. */
         [[nodiscard]] VE_INLINE const FrameGraphAliasingReport &GetAliasingReport() const {
             return mCore.GetAliasingReport();
         }
 
-        /** @brief Returns the graph's per-frame arena for inspection - how much it holds, how often it has grown.
+        /** @brief Returns the frame arena, to check how much memory it uses and how often it has grown.
          *
-         * Const on purpose. The arena backs pass data and resource storage, and is not synchronized; handing out a
-         * mutable reference would let a pass body allocate from it, which is a data race the moment
-         * `RecordParallel` runs those bodies concurrently. */
+         * It is deliberately const. The arena contains the pass data and the resources, and isn't thread-safe. If an
+         * execute function could allocate from it, `RecordParallel` would cause a data race. */
         [[nodiscard]] VE_INLINE const ArenaAllocator &GetFrameArena() const {
             return mArena;
         }
 
-        /** @brief Returns the number of passes declared this frame, culled ones included. */
+        /** @brief Returns the number of passes that were added in this frame, including culled ones. */
         [[nodiscard]] VE_INLINE size_t GetPassCount() const {
             return mCore.GetPassCount();
         }
 
-        /** @brief Returns the number of resource versions declared this frame. */
+        /** @brief Returns the number of resource versions that were declared in this frame. */
         [[nodiscard]] VE_INLINE size_t GetResourceVersionCount() const {
             return mCore.GetResourceVersionCount();
         }
 
-        /** @brief Returns a pass by index, for tooling and tests.
+        /** @brief Returns a pass by its index, for tools and tests.
          * @param passID The pass to look up. */
         [[nodiscard]] VE_INLINE const PassNode &GetPassNode(FrameGraphPassID passID) const {
             return mCore.GetPassNode(passID);
         }
 
-        /** @brief Returns a resource version by id, for tooling and tests.
+        /** @brief Returns a resource version by its id, for tools and tests.
          * @param resourceID The resource version to look up. */
         [[nodiscard]] VE_INLINE const ResourceNode &GetResourceNode(FrameGraphResourceID resourceID) const {
             return mCore.GetResourceNode(resourceID);
@@ -484,15 +498,16 @@ export namespace Vulkyrie {
             return mCore.GetResourceName(resourceID);
         }
 
-        /** @brief Renders the compiled graph as a GraphViz DOT document: passes as boxes, resource versions as
-         * ellipses, culled nodes greyed out, edges labelled by access. Feeds `dot -Tpng` and the editor's frame
-         * graph view.
+        /** @brief Returns the compiled graph as a GraphViz DOT document. Passes are boxes, resource versions are
+         * ellipses, culled nodes are gray, and edges are labeled with the access. `dot -Tpng` and the frame graph view
+         * of the editor can display it.
          * @returns The DOT source. */
         [[nodiscard]] std::string ToDot() const {
             return mCore.ToDot();
         }
 
-        /** @brief Returns how many passes the graph has. All zeros until `Compile`, and then the same until `Reset`. */
+        /** @brief Returns how many passes the graph has. The values are 0 until `Compile`, and then don't change until
+         * `Reset`. */
         [[nodiscard]] VE_INLINE FrameGraphStatistics GetStatistics() const {
             return mCore.GetStatistics();
         }
@@ -500,7 +515,8 @@ export namespace Vulkyrie {
     private:
         friend class Builder;
 
-        /** @brief How a pass uses its attachments. It always reads them, because blending, the depth test and `LoadOp::Load` do. */
+        /** @brief How a pass uses its attachments. This always includes reading them, because blending, the depth test
+         * and `LoadOp::Load` read the image. */
         static constexpr ResourceUsage kColorAttachmentUsage{
             .Stages = PipelineStage::ColorAttachmentOutput,
             .Access = AccessFlags::ColorAttachmentRead | AccessFlags::ColorAttachmentWrite,
@@ -513,57 +529,60 @@ export namespace Vulkyrie {
             .Layout = ImageLayout::DepthStencilAttachment,
         };
 
-        /** @brief One image that a pass draws into, as the pass declared it.
+        /** @brief An attachment of a pass, as the pass declared it.
          * @tparam TOptions `ColorAttachmentOptions` or `DepthAttachmentOptions`. */
         template <typename TOptions> struct DeclaredAttachment final {
         public:
-            /** @brief Points into the resource in the frame arena, so it stays valid until `Reset`. The resource fills it in when
-             * recording starts. */
+            /** @brief Points to the image inside the resource object, which is in the frame arena, so it stays valid
+             * until `Reset`. The image itself is only filled in when recording starts. */
             const typename B::Image *Image{ nullptr };
 
-            /** @brief The resource, for deciding whether it must be kept. */
+            /** @brief The resource of the image. It is needed to decide whether the image must be kept after the pass.
+             */
             FrameGraphResourceEntryID Entry{};
 
             TOptions Options{};
         };
 
-        /** @brief The arena block a pass owns: its data struct followed by its execute function pointer. */
+        /** @brief The data that a pass stores in the arena: its pass data and its execute function. */
         template <typename TPassData> struct PassPayload final {
         public:
             explicit PassPayload(ExecuteFn<TPassData> execute)
                 : Execute(execute) {
             }
 
-            /** @brief Written by the setup function, read at execute time. */
+            /** @brief The setup function fills this in, and the execute function reads it. */
             TPassData Data{};
 
-            /** @brief The pass body. A pointer, never a closure - see `AddPass`. */
+            /** @brief The execute function. It is a pointer and never a closure, as `AddPass` explains. */
             ExecuteFn<TPassData> Execute;
         };
 
-        /** @brief A pass's typed half, in a side array indexed by pass id. Kept out of `PassNode` so the topology
-         * walks - culling, lifetimes, barriers - do not drag it through cache for data they never read. */
+        /** @brief The part of a pass that depends on its types, in an array that is indexed by pass id. It is separate
+         * from `PassNode`, because culling, the lifetimes and the barriers never read it, and it would only take up
+         * space in the cache. */
         struct TypedPass final {
         public:
-            /** @brief Range into `mColorAttachments`. */
+            /** @brief The range of this pass in `mColorAttachments`. */
             u32 ColorBegin{ 0 };
             u32 ColorCount{ 0 };
 
-            /** @brief Without an image if the pass has no depth. */
+            /** @brief The depth attachment. It has no image if the pass doesn't use depth. */
             DeclaredAttachment<DepthAttachmentOptions> Depth{};
 
             void *Payload = nullptr;
             void (*Invoke)(void *payload, FrameGraphPassContext<B> &passContext) = nullptr;
 
-            /** @brief Null unless the pass data itself needs a destructor. */
+            /** @brief Destroys the pass data. It is null if the data doesn't need a destructor. */
             void (*Destroy)(void *payload) = nullptr;
         };
 
-        /** @brief Declares a resource that the graph owns: its object in the arena, and its entry in the core.
-         * @param name A human-readable identifier, stored by pointer.
-         * @param descriptor The descriptor the resource is acquired with.
+        /** @brief Declares a resource that the graph owns. It creates the object in the arena and the entry in the
+         * core.
+         * @param name The name of the resource. Only the pointer is stored.
+         * @param descriptor The descriptor of the resource.
          * @param producer The pass that creates the resource.
-         * @returns The creating pass's handle to the first version. */
+         * @returns The handle of that pass to the first version. */
         template <FrameGraphResourceType<B> T>
         [[nodiscard]] FrameGraphUntypedHandle declareTransient(StaticString name, const typename T::Descriptor &descriptor, FrameGraphPassID producer) {
             VE_MEMORY_SCOPE(MemoryTag::Rendering);
@@ -573,7 +592,7 @@ export namespace Vulkyrie {
 
             ResourceMemoryRequirements memory{};
 
-            // A resource is only planned if the backend shares memory.
+            // Only a backend that supports memory aliasing needs the memory requirements.
             if constexpr (B::kHasMemoryAliasing && HasMemoryRequirements<T, B>) {
                 memory = storage->Resource.GetMemoryRequirements(storage->Descriptor, mDevice);
             }
@@ -587,14 +606,13 @@ export namespace Vulkyrie {
             return declared.Handle;
         }
 
-        /** @brief Acquires one resource, handing its type the request for the pool and - on a backend that can
-         * bind two resources to one allocation - the offset the plan gave it.
+        /** @brief Acquires one resource.
          *
-         * The two aliasing systems meet here. `TransientRequest` is what `TransientPool` reuses whole resources by,
-         * and works on every backend; `ResourcePlacement` is the graph's own byte packing, and is only meaningful
-         * where the backend can honour an offset. A backend without memory aliasing is handed an unplaced
-         * placement, so a resource type taking the placed `Acquire` falls back to taking its own storage.
-         * @param entryID The resource to acquire. Never an import: those already exist.
+         * There are two kinds of aliasing. With the `TransientRequest`, `TransientPool` can use a whole resource again
+         * for another one, which works on every backend. The `ResourcePlacement` is the position that the graph's own
+         * plan gave the resource inside a shared block of memory. It is only set if the backend supports memory
+         * aliasing. Otherwise, the resource type allocates its own memory.
+         * @param entryID The resource to acquire. It must not be an import, because those already exist.
          * @param context The device and the frame. */
         VE_INLINE void acquireEntry(FrameGraphResourceEntryID entryID, const FrameGraphContext<B> &context) {
             const detail::EntryState &state = mCore.GetEntryState(entryID);
@@ -605,7 +623,8 @@ export namespace Vulkyrie {
 
         /** @brief Records the whole graph into `groupCount` command lists.
          * @param frame The frame in flight to record into.
-         * @param groupCount How many groups of neighboring passes to split the graph into. Each gets its own list.
+         * @param groupCount How many groups of consecutive passes to split the graph into. Each group gets its own
+         * list.
          * @returns False if the passes were dropped. */
         [[nodiscard]] bool record(FrameContext<B> &frame, u32 groupCount) {
             VE_MEMORY_SCOPE(MemoryTag::Rendering);
@@ -619,7 +638,7 @@ export namespace Vulkyrie {
                 mBarrierBatches.resize(groupCount);
             }
 
-            // A pass of an invalid graph may hold an empty handle, so none of them may run.
+            // A pass of an invalid graph may contain an empty handle, so none of its passes may run.
             if (!mCore.IsInvalid() && acquireTransients(frame)) [[likely]] {
 #if VE_PROFILING
                 const std::span<const u32> order = mCore.GetExecutionOrder();
@@ -630,7 +649,8 @@ export namespace Vulkyrie {
 
                 ParallelFor(groupCount, 1, [this, &frame, groupCount](u32 group) { recordGroup(frame, group, groupCount); });
 
-                // A pass may have used a resource that it didn't declare. The barriers then don't fit what was recorded.
+                // An execute function may have used a resource that its pass didn't declare. The barriers are then
+                // wrong for the recorded commands.
                 if (!mCore.IsInvalid()) [[likely]] {
                     return true;
                 }
@@ -641,7 +661,7 @@ export namespace Vulkyrie {
 #endif
             }
 
-            // Only the final barriers are left to record, into a list without any commands from an invalid graph.
+            // Record only the final barriers, into a list that contains no commands of the invalid graph.
             if (mCore.IsInvalid()) {
                 frame.BeginFrame(frame.GetFrameIndex());
             }
@@ -652,13 +672,14 @@ export namespace Vulkyrie {
             return false;
         }
 
-        /** @brief Acquires every transient, on the calling thread: the pool has no lock.
+        /** @brief Acquires every transient resource. This runs on the calling thread, because the pool has no lock.
          * @param frame The frame in flight to acquire them for.
          * @returns False if one of them couldn't be created. */
         [[nodiscard]] bool acquireTransients(FrameContext<B> &frame) {
             const FrameGraphContext<B> context{ mDevice, frame };
 
-            // In first-use order: the pool tells each resource who used its image last, and that may be an earlier pass.
+            // Acquire them in the order of their first use. The pool tells each resource how its image was last used,
+            // and that may have been by an earlier pass of this frame.
             for (const u32 passIndex : mCore.GetExecutionOrder()) {
                 for (const FrameGraphResourceID resourceID : mCore.GetCreates(passIndex)) {
                     acquireEntry(mCore.GetEntryID(resourceID), context);
@@ -668,11 +689,12 @@ export namespace Vulkyrie {
             return !mDevice.Transients().Failed();
         }
 
-        /** @brief Records one group of neighboring passes into the frame's list number `group`, and the final barriers after the last
-         * group. Groups are recorded at the same time, so a group may only write to its own list and its own barrier batch.
+        /** @brief Records one group of consecutive passes into the frame's list number `group`. The last group also
+         * records the final barriers. Several groups are recorded at the same time, so a group may only write to its
+         * own list and its own barrier batch.
          * @param frame The frame in flight to record into.
-         * @param group Which group to record.
-         * @param groupCount How many groups there are. */
+         * @param group The index of the group.
+         * @param groupCount The number of groups. */
         void recordGroup(FrameContext<B> &frame, u32 group, u32 groupCount) {
             VE_MEMORY_SCOPE(MemoryTag::Rendering);
 
@@ -696,7 +718,8 @@ export namespace Vulkyrie {
             for (usize i = begin; i < end; ++i) {
                 const u32 passIndex = order[i];
 
-                // Around the barriers too, like the times: waiting for them is part of what the pass costs.
+                // The label also includes the barriers, like the measured time, because waiting for them is part of the
+                // cost of the pass.
                 commands.BeginLabel(mCore.GetPassName(FrameGraphPassID{ passIndex }));
                 emitBarriers(mCore.GetBarriers(passIndex), mBarrierBatches[group], commands);
 
@@ -724,9 +747,10 @@ export namespace Vulkyrie {
             emitBarriers(finalBarriers, mBarrierBatches[group], commands);
         }
 
-        /** @brief Starts drawing into a pass's attachments, with the viewport and the scissor covering all of them.
-         * @param passIndex The pass, which has at least one attachment.
-         * @param commands The list to record into. */
+        /** @brief Starts to draw into the attachments of a pass. The viewport and the scissor cover the whole
+         * attachments.
+         * @param passIndex The pass, which must have at least one attachment.
+         * @param commands The command list to record into. */
         void beginRendering(u32 passIndex, typename B::CommandList &commands) {
             const TypedPass &pass = mTypedPasses[passIndex];
             const std::span declared = colorAttachments(pass);
@@ -771,16 +795,16 @@ export namespace Vulkyrie {
             commands.SetScissor({ .Width = extents.Width, .Height = extents.Height });
         }
 
-        /** @brief Returns a pass's color attachments, in the order of the shader's outputs.
-         * @param pass The pass, which can still be in its setup function. */
+        /** @brief Returns the color attachments of a pass, in the order of the shader outputs.
+         * @param pass The pass. Its setup function may still be running. */
         [[nodiscard]] VE_INLINE std::span<const DeclaredAttachment<ColorAttachmentOptions>> colorAttachments(const TypedPass &pass) const {
             return std::span{ mColorAttachments }.subspan(pass.ColorBegin, pass.ColorCount);
         }
 
-        /** @brief Emits barriers in one call, or does nothing if there are none.
+        /** @brief Records all given barriers with a single call. It does nothing if there are none.
          * @param barriers The planned barriers.
-         * @param batch Refilled with the real images and buffers.
-         * @param commands The list to record into. */
+         * @param batch Filled with the barriers for the real images and buffers. Its old contents are replaced.
+         * @param commands The command list to record into. */
         void emitBarriers(std::span<const ResourceBarrier> barriers, BarrierBatch<B> &batch, typename B::CommandList &commands) {
             batch.ImageBarriers.clear();
             batch.BufferBarriers.clear();
@@ -797,13 +821,13 @@ export namespace Vulkyrie {
             }
         }
 
-        /** @brief Returns the entry backing a resource version. */
+        /** @brief Returns the entry that a resource version belongs to. */
         [[nodiscard]] VE_INLINE const ResourceEntry<B> &entry(FrameGraphResourceID resourceID) const {
             return mEntries[mCore.GetEntryID(resourceID).Get()];
         }
 
-        /** @brief Runs the destructors of every pass payload and resource storage block. The arena memory they
-         * occupy is released separately by `ArenaAllocator::Reset`. */
+        /** @brief Runs the destructors of all pass data and resources. `ArenaAllocator::Reset` frees their memory
+         * afterwards. */
         void runDestructors() {
             for (TypedPass &pass : mTypedPasses) {
                 if (nullptr != pass.Destroy) {
@@ -816,25 +840,28 @@ export namespace Vulkyrie {
             }
         }
 
-        /** @brief The device every transient is acquired from and sized against. */
+        /** @brief The device that transient resources are acquired from. */
         Vulkyrie::Device<B> &mDevice;
 
-        /** @brief Topology, culling, ordering, lifetimes, aliasing and barriers - none of which need a backend. */
+        /** @brief The part of the graph that doesn't depend on the backend: the passes and resources, culling, the
+         * execution order, the lifetimes, the aliasing plan and the barriers. */
         detail::FrameGraphCore mCore;
 
-        /** @brief Per-frame bump allocator backing pass payloads and resource storage. */
+        /** @brief The bump allocator for the pass data and the resources of a frame. */
         ArenaAllocator mArena;
 
-        /** @brief Scratch: one per group of passes, because groups are recorded at the same time. Refilled for every pass. */
+        /** @brief Temporary lists of barriers, which are refilled for every pass. Each group of passes has its own,
+         * because groups are recorded at the same time. */
         std::vector<BarrierBatch<B>> mBarrierBatches;
 
-        /** @brief Every resource entry declared this frame, at the same indices as the core's entry states. */
+        /** @brief Every resource entry of this frame, with the same indices as the entry states in the core. */
         std::vector<ResourceEntry<B>> mEntries;
 
-        /** @brief Every pass's data and body, indexed by pass id. */
+        /** @brief The data and the execute function of every pass, indexed by pass id. */
         std::vector<TypedPass> mTypedPasses;
 
-        /** @brief What each pass draws colors into, as the range `TypedPass::ColorBegin` names. */
+        /** @brief The color attachments of all passes. `TypedPass::ColorBegin` is the start of a pass's range in here.
+         */
         std::vector<DeclaredAttachment<ColorAttachmentOptions>> mColorAttachments;
     };
 

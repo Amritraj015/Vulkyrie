@@ -10,8 +10,8 @@ using Vulkyrie::Tests::TemporaryDirectory;
 
 namespace {
 
-    /** @brief Returns the arguments as `main` would receive them, behind the program's own name.
-     * @param arguments The arguments, whose text the result points to. */
+    /** @brief Returns the arguments as `main` would receive them, with the name of the program first.
+     * @param arguments The arguments. The result points to their text, so they must outlive it. */
     [[nodiscard]] std::vector<const char *> started(std::initializer_list<const char *> arguments) {
         std::vector<const char *> all{ "./sandbox" };
         all.append_range(arguments);
@@ -19,19 +19,20 @@ namespace {
         return all;
     }
 
-    /** @brief Checks that nothing is left, and returns what was logged about it.
+    /** @brief Calls `CheckAllTaken` and returns everything that it logged.
      * @param commandLineArgs The arguments.
-     * @param expected What the check has to return. */
+     * @param expected The status that the call must return. */
     [[nodiscard]] std::string logOfCheck(const CommandLineArgs &commandLineArgs, StatusCode expected) {
         const TemporaryDirectory folder;
         const std::filesystem::path oldFolder = std::filesystem::current_path();
 
-        // The logger writes into the current folder. Nothing may throw until both are put back.
+        // The logger writes into the current folder, so change that first. Nothing may throw until the folder and the
+        // logger are restored.
         std::filesystem::current_path(folder.Path());
         const StatusCode opened = Logger::InitializeLogger(LoggerType::File);
         const StatusCode status = commandLineArgs.CheckAllTaken();
 
-        // Replacing the logger closes the file, which writes out what is still buffered.
+        // Replacing the logger closes the file, which also writes the text that is still buffered.
         const StatusCode closed = Logger::InitializeLogger(LoggerType::Console);
         std::filesystem::current_path(oldFolder);
 
@@ -48,7 +49,7 @@ namespace {
 } // namespace
 
 TEST_CASE("CommandLineArgs - has nothing without arguments", "[application][commandline]") {
-    // Some systems can start a program without even its own name.
+    // Some systems can start a program without any arguments, not even the name of the program.
     const std::vector<const char *> arguments = GENERATE(std::vector<const char *>{}, std::vector<const char *>{ "./sandbox" });
 
     CommandLineArgs commandLineArgs(arguments);
@@ -82,7 +83,8 @@ TEST_CASE("CommandLineArgs - an argument can be taken once", "[application][comm
 }
 
 TEST_CASE("CommandLineArgs - returns a value unchanged", "[application][commandline]") {
-    // Among them a value with equals signs, one like another argument, a path out of the folder, braces, control characters and broken UTF-8.
+    // The cases contain a value with equals signs, a value that looks like another argument, a path that leaves the
+    // folder, braces, control characters and invalid UTF-8.
     const auto [argument, expected] = GENERATE(std::pair{ "--level=town", "town" },
                                                std::pair{ "--level==", "=" },
                                                std::pair{ "--level=a=b=c", "a=b=c" },
@@ -177,7 +179,7 @@ TEST_CASE("CommandLineArgs - what it logs can't harm the terminal or fake a line
 
     const std::string log = logOfCheck(commandLineArgs, StatusCode::InvalidCommandLineArgs);
 
-    // One line, and nothing in it but visible characters.
+    // The log must be a single line that only contains printable characters.
     REQUIRE(log.ends_with('\n'));
     REQUIRE(std::ranges::all_of(log.substr(0, log.size() - 1), [](char c) { return c >= ' ' && c <= '~'; }));
     REQUIRE(log.contains("[INFO] all is well"));

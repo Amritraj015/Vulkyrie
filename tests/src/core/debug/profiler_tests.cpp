@@ -19,7 +19,7 @@ using Vulkyrie::Tests::TemporaryDirectory;
 
 namespace {
 
-    /** @brief How much a time can be off because it was rounded. */
+    /** @brief How much a time can differ because of rounding. */
     constexpr f32 kRounding = 0.01F;
 
     /** @brief Returns how many bytes were allocated since the program started. */
@@ -38,7 +38,7 @@ namespace {
 } // namespace
 
 TEST_CASE("Profiler - measures nothing while it's off", "[core][profiler]") {
-    // Forgets what other tests measured.
+    // This deletes the times that other tests measured.
     Profiler::SetEnabled(true);
     Profiler::SetEnabled(false);
     REQUIRE_FALSE(Profiler::Enabled());
@@ -79,7 +79,7 @@ TEST_CASE("Profiler - a scope measures the rest of its block", "[core][profiler]
     REQUIRE(outer.Cpu.Count() == 1);
     REQUIRE(outer.Gpu.Count() == 0);
 
-    // Sleeping may take longer than asked for, but never less.
+    // Sleeping may take longer than requested, but never less.
     REQUIRE(inner.Cpu.Latest() >= 10.0F - kRounding);
     REQUIRE(outer.Cpu.Latest() >= inner.Cpu.Latest());
     REQUIRE(Profiler::Frame().Total.Latest() >= outer.Cpu.Latest());
@@ -99,7 +99,7 @@ TEST_CASE("Profiler - its milliseconds are real ones", "[core][profiler]") {
     Profiler::EndFrame();
     const auto afterEnd = now();
 
-    // Off by 1 in 1,000 at most.
+    // The two clocks may differ by up to 0.1%.
     REQUIRE(Profiler::Frame().Total.Latest() >= Milliseconds{ beforeEnd - afterStart }.count() * 0.999F);
     REQUIRE(Profiler::Frame().Total.Latest() <= Milliseconds{ afterEnd - beforeStart }.count() * 1.001F);
 }
@@ -133,7 +133,7 @@ TEST_CASE("Profiler - any number of threads can measure, one after another", "[c
     const ProfilerSession session;
     Profiler::EndFrame();
 
-    // More than there is room for at the same time.
+    // This is more threads than can have a table at the same time.
     for (u32 i = 0; i < 300; ++i) {
         std::jthread([] { VE_PROFILE_SCOPE("Test - Short thread"); }).join();
     }
@@ -151,7 +151,7 @@ TEST_CASE("Profiler - a wait is part of the frame, but isn't work", "[core][prof
         std::this_thread::sleep_for(milliseconds{ 20 });
     }
 
-    // Another thread's waiting costs the main thread nothing.
+    // Waiting on another thread must not reduce the CPU time of the main thread.
     std::this_thread::sleep_for(milliseconds{ 5 });
     std::jthread([] {
         VE_PROFILE_WAIT("Test - Wait");
@@ -185,7 +185,8 @@ TEST_CASE("Profiler - a skipped frame is in no row, and not in the next frame", 
     REQUIRE(nullptr == FindRow("Test - Skipped"));
     REQUIRE(Profiler::Frame().Total.Count() == 1);
 
-    // Without the 30 ms, however long the machine took for the rest.
+    // The time must not contain the 30 ms of waiting. The limit depends on how long the machine took for everything
+    // else.
     REQUIRE(Profiler::Frame().Total.Latest() <= std::chrono::duration<f32, std::milli>(end - start).count() + 20.0F);
 }
 
@@ -214,7 +215,7 @@ TEST_CASE("Profiler - keeps its times when it's turned off, and forgets them whe
     REQUIRE(Profiler::Rows().empty());
     REQUIRE(Profiler::Frame().Total.Count() == 0);
 
-    // The time without measuring isn't a frame.
+    // The time during which the profiler was off must not count as a frame.
     runFrames(3);
     REQUIRE(Profiler::Frame().Total.Count() == 2);
     REQUIRE(GetRow("Test - Frame").Cpu.Count() == 2);
@@ -240,7 +241,7 @@ TEST_CASE("Profiler - can be turned on and off inside a scope", "[core][profiler
     Profiler::EndFrame();
     REQUIRE(nullptr == FindRow("Test - Started while off"));
 
-    // It counts for the frame that it ends in.
+    // This scope counts for the frame in which it ends.
     {
         VE_PROFILE_SCOPE("Test - Over two frames");
         Profiler::EndFrame();
@@ -255,7 +256,7 @@ TEST_CASE("Profiler - can be turned on and off inside a scope", "[core][profiler
         Profiler::SetEnabled(false);
     }
 
-    // What it added isn't in the next times.
+    // What was measured before must not appear in the new times.
     Profiler::SetEnabled(true);
     Profiler::EndFrame();
     Profiler::EndFrame();
@@ -314,18 +315,18 @@ TEST_CASE("Profiler - allocates nothing once every name has run", "[core][profil
                 VE_PROFILE_WAIT("Test - Wait");
             }
 
-            // Also while the history isn't full yet, and when it starts over.
+            // This must also be true while the history isn't full yet, and when it overwrites its oldest times.
             Profiler::EndFrame();
         }
     };
 
-    // Until every thread of the job system has measured something.
+    // Run enough frames first, so that every thread of the job system has measured something.
     runFrames(200);
     const i64 before = allocatedBytes();
     runFrames(1'500);
     REQUIRE(allocatedBytes() == before);
 
-    // Nor does looking at the rows, from the second time on.
+    // Reading the rows must not allocate either, starting with the second call.
     REQUIRE(Profiler::Rows().size() >= 2);
     runFrames(1);
     const i64 beforeRows = allocatedBytes();
@@ -369,10 +370,10 @@ TEST_CASE("Profiler - saves a timeline of every thread", "[core][profiler]") {
     REQUIRE_FALSE(text.contains("Test - Before the timeline"));
     REQUIRE_FALSE(text.contains("Test - After the timeline"));
 
-    // The first frame started before the timeline, so only the second is in it.
+    // The first frame started before the timeline did, so only the second one is in the file.
     REQUIRE(1 == std::ranges::distance(text | std::views::split(std::string_view{ R"("name":"Frame"})" })) - 1);
 
-    // A timeline doesn't change the rows.
+    // Recording a timeline must not change the rows.
     REQUIRE(GetRow("Test - Main thread").Calls == 0);
     REQUIRE(GetRow("Test - Main thread").Cpu.Count() == 2);
     REQUIRE(nullptr == FindRow("Frame"));
@@ -393,7 +394,7 @@ TEST_CASE("Profiler - a timeline that can't be saved ends all the same", "[core]
         VE_PROFILE_SCOPE("Test - Not recorded");
     }
 
-    // An older file is replaced.
+    // An existing file must be replaced completely.
     const std::filesystem::path file = directory.Path() / "profile.json";
     std::ofstream(file) << "An older file, which is longer than the one that replaces it. An older file, which is longer than the one that replaces it.";
     REQUIRE(Profiler::EndTrace(file));
@@ -405,7 +406,7 @@ TEST_CASE("Profiler - a timeline that can't be saved ends all the same", "[core]
 #define TO_TEXT(...) TO_TEXT_AS_IT_IS(__VA_ARGS__)
 #define TO_TEXT_AS_IT_IS(...) #__VA_ARGS__
 
-// If the engine had one of these too, its name below would be ambiguous, and this file wouldn't compile.
+// If the engine also declared these classes, their names would be ambiguous below, and this file wouldn't compile.
 namespace Absent {
 
     class Profiler;

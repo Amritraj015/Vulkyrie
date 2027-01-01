@@ -67,15 +67,12 @@ namespace Vulkyrie {
             return _vertexCount == 0;
         }
 
-        /**
-         * @brief Computes the point on the simplex closest to the origin.
+        /** @brief Computes the point on the simplex that is closest to the origin.
          *
-         * This method determines which subset of the simplex vertices contributes to the
-         * closest point using Voronoi region analysis. The simplex is automatically reduced
-         * to only include the vertices that participate in the closest point computation.
+         * Only some of the vertices contribute to this point. The other ones are removed from the simplex.
          *
-         * @param[out] v The computed closest point on the simplex
-         * @return true if a valid closest point was computed, false otherwise (e.g., degenerate simplex)
+         * @param[out] v The point on the simplex that is closest to the origin.
+         * @return True if the point is valid, false otherwise, for example if the simplex is degenerate.
          */
         [[nodiscard]] VE_INLINE bool ComputeClosestPoint(glm::vec3 &v) {
             bool isValid = recomputeClosestPoint();
@@ -125,19 +122,10 @@ namespace Vulkyrie {
          */
         void RemovePoint(size_t index);
 
-        /**
-         * @brief Reduces the simplex by removing vertices that don't contribute to the closest point.
+        /** @brief Removes the vertices that don't contribute to the closest point.
          *
-         * The bitsUsedPoints parameter is a bitmask where each bit indicates whether the
-         * corresponding vertex is used in the closest point calculation:
-         * - Bit 0 (0x1): Vertex 0 is used
-         * - Bit 1 (0x2): Vertex 1 is used
-         * - Bit 2 (0x4): Vertex 2 is used
-         * - Bit 3 (0x8): Vertex 3 is used
-         *
-         * Vertices with their corresponding bit set to 0 are removed from the simplex.
-         *
-         * @param bitsUsedPoints Bitmask indicating which vertices participate in the closest point
+         * @param bitsUsedPoints One bit for each vertex, with bit 0 for vertex 0 up to bit 3 for vertex 3. The vertices
+         * whose bit is 0 are removed.
          */
         void ReduceSimplex(i32 bitsUsedPoints);
 
@@ -174,18 +162,15 @@ namespace Vulkyrie {
          */
         void BackupClosestPointInSimplex(glm::vec3 &point);
 
-        /**
-         * @brief Computes the closest points on shapes A and B.
+        /** @brief Computes the points on the shapes A and B that are closest to each other.
          *
-         * These points are computed using the barycentric coordinates from the closest
-         * point calculation, applied to the support points from each shape:
+         * The closest point of the simplex is a weighted sum of its vertices. The same weights (its barycentric
+         * coordinates, lambda_i) are applied to the support points of each shape:
          * - pA = sum(lambda_i * supportPointsA_i)
          * - pB = sum(lambda_i * supportPointsB_i)
          *
-         * where lambda_i are the barycentric coordinates.
-         *
-         * @param[out] pA Closest point on shape A
-         * @param[out] pB Closest point on shape B
+         * @param[out] pA The closest point on shape A.
+         * @param[out] pB The closest point on shape B.
          */
         void ComputeClosestPointsOfAandB(glm::vec3 &pA, glm::vec3 &pB) const;
 
@@ -327,18 +312,16 @@ namespace Vulkyrie {
          */
         i32 testOriginOutsideOfPlane(const glm::vec3 &a, const glm::vec3 &b, const glm::vec3 &c, const glm::vec3 &d) const;
 
-        /**
-         * @brief Maps triangle vertex usage bits to tetrahedron vertex usage bits.
+        /** @brief Converts the used vertices of a triangle into the used vertices of a tetrahedron.
          *
-         * When computing the closest point on a triangular face of a tetrahedron,
-         * we need to remap which triangle vertices (0,1,2) correspond to which
-         * tetrahedron vertices (0,1,2,3).
+         * A face of the tetrahedron is handled as a triangle with the vertices 0, 1 and 2. This function converts them
+         * back to the vertices 0 to 3 of the tetrahedron.
          *
-         * @param triangleUsedVertices Bitmask of triangle vertices used (0-7)
-         * @param first Tetrahedron vertex index corresponding to triangle vertex 0
-         * @param second Tetrahedron vertex index corresponding to triangle vertex 1
-         * @param third Tetrahedron vertex index corresponding to triangle vertex 2
-         * @return Bitmask of tetrahedron vertices used
+         * @param triangleUsedVertices One bit for each used vertex of the triangle (0-7).
+         * @param first The tetrahedron vertex that is vertex 0 of the triangle.
+         * @param second The tetrahedron vertex that is vertex 1 of the triangle.
+         * @param third The tetrahedron vertex that is vertex 2 of the triangle.
+         * @return One bit for each used vertex of the tetrahedron.
          */
         i32 mapTriangleUsedVerticesToTetrahedron(i32 triangleUsedVertices, i32 first, i32 second, i32 third) const;
     };

@@ -13,16 +13,17 @@ export import :engine;
 export import :layer;
 export import :layer_stack;
 
-// Private: nothing in these is exported.
+// These modules are private. Nothing in them is exported.
 export import :internal.device_creation_info;
 export import :internal.engine_arguments;
 
 export namespace Vulkyrie {
 
-    /** @brief A program that runs on the engine, such as a game or the editor. It holds the layers that the engine calls every frame.
+    /** @brief A program that runs on the engine, such as a game or the editor. It holds the layers that the engine
+     * calls every frame.
      *
-     * The engine creates it once the window and the renderer run, and destroys it before them. So its constructor is the place to push the first
-     * layers and to create whatever they share. */
+     * The engine creates it after the window and the renderer have started, and destroys it before them. Its
+     * constructor is the place to push the first layers and to create everything that they share. */
     class Application {
     public:
         Application() = default;
@@ -108,29 +109,33 @@ export namespace Vulkyrie {
         }
 
     private:
-        // Calls the layers every frame, and destroys them first when the program ends.
+        // The engine calls the layers every frame, and destroys them first when the program ends.
         friend class Engine;
 
-        /** @brief The layers in the stack. */
+        /** @brief The layers of the application. */
         LayerStack mLayers;
     };
 
-    /** @brief What the engine needs to know about an app before it starts anything. */
+    /** @brief What the engine needs to know about an app before it starts. */
     struct ApplicationDescription final {
-        /** @brief What the engine starts with. The engine's own command line arguments override it. */
+        /** @brief The settings that the engine starts with. The engine's own command line arguments override them. */
         ApplicationSettings Settings;
 
-        /** @brief Creates the application. The engine calls it once, when the window and the renderer run. If it is empty or returns null, the
-         * program ends with `StatusCode::InvalidApplication`, or with the failure that it gave to `Engine::Stop`. */
+        /** @brief Creates the application. The engine calls it once, after the window and the renderer have started. If
+         * it is empty or returns null, the program ends with `StatusCode::InvalidApplication`, or with the failure that
+         * was passed to `Engine::Stop`. */
         std::move_only_function<Scope<Application>()> Create;
     };
 
 } // namespace Vulkyrie
 
-// Defined outside this module: `extern "C++"` attaches it to the global module, or the definition doesn't link.
-/** @brief Describes the app. Every program that uses `Engine` defines it, and `Engine::Run` calls it once, before anything else.
- * @param commandLineArgs The program's arguments. Take the app's own here, use them for the settings, and hand the rest to the application through
- * `ApplicationDescription::Create`. If any is left afterwards, the program ends with `StatusCode::InvalidCommandLineArgs`, before a window opens.
- * @returns The app's settings, and how to create it.
+// Each app defines this function outside of this module. `extern "C++"` attaches the declaration to the global module,
+// because otherwise the definition wouldn't link.
+/** @brief Describes the app. Every program that uses `Engine` must define this function, and `Engine::Run` calls it
+ * once, before anything else.
+ * @param commandLineArgs The program's arguments. Take the app's own arguments here. Use them for the settings, or pass
+ * them on to the application through `ApplicationDescription::Create`. If an unknown argument is left afterwards, the
+ * program ends with `StatusCode::InvalidCommandLineArgs` before a window opens.
+ * @returns The settings of the app, and the function that creates it.
  */
 export extern "C++" Vulkyrie::ApplicationDescription DescribeApplication(Vulkyrie::CommandLineArgs &commandLineArgs);

@@ -9,8 +9,8 @@ import vulkyrie;
 export namespace Sandbox {
     using namespace Vulkyrie;
 
-    /** @brief Shows where the time of a frame goes. F3 starts measuring, and pressing it again prints the times and stops. F4 does the same for a
-     * timeline, which it saves as `profile.json` in the working directory. */
+    /** @brief Shows where the time of a frame goes. F3 starts measuring. Pressing it again prints the times and stops
+     * measuring. F4 does the same for a timeline, which is saved as `profile.json` in the working directory. */
     class FrameTimesLayer final : public Layer {
     public:
         void OnEvent(Event &event) override {
@@ -57,7 +57,7 @@ export namespace Sandbox {
             if (mRecordsTimeline) {
                 std::println("Recording a timeline. Press F4 again to save it.");
 
-                // Turning it on again would forget the times that F3 is measuring.
+                // Don't turn the profiler on a second time, because that would delete the times that F3 is measuring.
                 if (!Profiler::Enabled()) {
                     Profiler::SetEnabled(true);
                 }

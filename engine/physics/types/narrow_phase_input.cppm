@@ -15,21 +15,14 @@ import vulkyrie.physics.types.narrow_phase_algorithm;
 
 export namespace Vulkyrie {
 
-    /**
-     * @brief Aggregates narrow-phase test inputs, routing each overlapping pair to the correct algorithm-specific batch.
+    /** @brief The collider pairs that the narrow phase has to test, sorted into one batch for each algorithm.
      *
-     * Populated during broad-phase processing: each overlapping pair that requires a collision check is
-     * submitted via AddNarrowPhaseTest, which dispatches it to one of six NarrowPhaseDataBatch instances
-     * based on the pair's NarrowPhaseAlgorithm. The narrow-phase solver then processes each batch
-     * independently, running the appropriate algorithm (e.g. sphere-sphere, GJK/EPA) against all pairs
-     * in that batch.
+     * The collision system adds each pair with AddNarrowPhaseTest(). The narrow phase then processes one batch after
+     * the other, so that it runs the same algorithm for many pairs in a row.
      */
     class NarrowPhaseInput {
     public:
-        /**
-         * @brief Constructs a NarrowPhaseInput, forwarding the overlapping pairs reference to each batch.
-         * @param overlappingPairs The set of overlapping pairs managed by the broad phase.
-         */
+        /** @brief Creates an input without any pairs. */
         explicit NarrowPhaseInput();
 
         /**
@@ -80,22 +73,19 @@ export namespace Vulkyrie {
             return _convexPolyhedronVsConvexPolyhedronBatch;
         }
 
-        /**
-         * @brief Submits a narrow-phase test for an overlapping pair, routing it to the correct algorithm batch.
-         *
-         * Dispatches the pair's data to the NarrowPhaseDataBatch that corresponds to @p narrowPhaseAlgorithm.
-         * Triggers a failed assertion if the algorithm is not supported.
-         *
-         * @param pairID The unique identifier of the overlapping pair.
+        /** @brief Adds a pair to the batch of its algorithm.
+         * @param pairID The ID of the overlapping pair.
          * @param colliderOne The entity of the first collider.
          * @param colliderTwo The entity of the second collider.
          * @param shapeOne The collision shape of the first collider.
          * @param shapeTwo The collision shape of the second collider.
-         * @param shapeOneTransform World-space transform of the first shape.
-         * @param shapeTwoTransform World-space transform of the second shape.
-         * @param narrowPhaseAlgorithm The algorithm to use, which determines the target batch.
-         * @param reportContacts Whether contact point data should be generated for this pair.
-         * @param lastFrameInfo Cached collision info from the previous frame, used by warm-starting algorithms.
+         * @param shapeOneTransform The transform from the local space of the first shape to world space.
+         * @param shapeTwoTransform The transform from the local space of the second shape to world space.
+         * @param narrowPhaseAlgorithm The algorithm that tests the pair. It can't be NoCollisionCheck.
+         * @param reportContacts Whether the algorithm creates contact points, or only checks whether the shapes
+         * collide.
+         * @param lastFrameInfo The result of the previous frame, which some algorithms use as their starting point.
+         * They also write the new result to it.
          */
         VE_INLINE void AddNarrowPhaseTest(u64 pairID,
                                           Entity colliderOne,

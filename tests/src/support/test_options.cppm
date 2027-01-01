@@ -4,12 +4,14 @@ import std;
 
 export namespace Vulkyrie::Tests {
 
-    /** @brief What the person who runs the tests asked for. Only `main` sets these. */
+    /** @brief The command line options of the tests. Only `main` sets them. */
     struct TestOptions final {
-        /** @brief `--device`: tests that need a GPU use only one whose name contains this. Empty allows every GPU. */
+        /** @brief The value of `--device`. Tests that need a GPU only use one whose name contains this text. If it is
+         * empty, they can use any GPU. */
         static inline std::string sDeviceName{};
 
-        /** @brief `--update-golden`: save new golden images instead of comparing with the old ones. */
+        /** @brief Whether `--update-golden` was given. The tests then save new golden images and don't compare them
+         * with the old ones. */
         static inline bool sUpdateGolden{ false };
     };
 

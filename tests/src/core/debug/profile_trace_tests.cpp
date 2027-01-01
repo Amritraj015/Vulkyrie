@@ -16,7 +16,7 @@ using Vulkyrie::detail::ProfileTrace;
 
 namespace {
 
-    /** @brief A timeline that started at tick 1,000, and the names for it. A tick is half a microsecond. */
+    /** @brief A timeline that started at tick 1,000, and the names for it. One tick is half a microsecond. */
     struct Fixture final {
         Fixture() {
             Trace.NameThread(0, "Main");
@@ -24,7 +24,7 @@ namespace {
         }
 
         /** @brief Ends the timeline.
-         * @returns The file's text, without what every file starts and ends with. */
+         * @returns The text of the file, without the beginning and the end that every file has. */
         [[nodiscard]] std::string End() {
             std::ostringstream out;
             Trace.End(out, 0.5, *Core);
@@ -38,14 +38,14 @@ namespace {
             return text.substr(start.size(), text.size() - start.size() - end.size());
         }
 
-        // On the heap, because the core takes 4 MB.
+        // This is on the heap, because the core takes 4 MB.
         Scope<ProfilerCore> Core = CreateScope<ProfilerCore>();
         ProfileTrace Trace;
         u32 Physics{ Core->RowOf("Physics", false) };
         u32 Animation{ Core->RowOf("Animation", false) };
     };
 
-    /** @brief Counts the scopes in a file instead of keeping its text. */
+    /** @brief Counts the scopes in a file instead of storing its text. */
     class ScopeCounter final : public std::streambuf {
     public:
         [[nodiscard]] u32 Count() const {
@@ -63,7 +63,8 @@ namespace {
         std::streamsize xsputn(const char *text, std::streamsize size) override {
             const std::string_view part{ text, static_cast<usize>(size) };
 
-            // Each scope has one, and the name of a thread has none. A search, because looking at every character takes a second in Debug.
+            // Each scope contains an X, and the entry for the name of a thread doesn't. This uses a search, because
+            // checking every character takes a second in Debug.
             for (usize i = part.find('X'); std::string_view::npos != i; i = part.find('X', i + 1)) {
                 ++mCount;
             }
@@ -75,7 +76,7 @@ namespace {
         u32 mCount{ 0 };
     };
 
-    /** @brief Sets a flag at the end of the scope, also if the test fails. */
+    /** @brief Sets a flag at the end of the scope, even if the test fails. */
     struct FlagAtEnd final {
         std::atomic<bool> &Flag;
 
@@ -106,7 +107,7 @@ TEST_CASE("ProfileTrace - a scope comes before the ones inside it, which ended e
     fixture.Trace.Add(0, fixture.Animation, 1'020, 1'040);
     fixture.Trace.Add(0, fixture.Animation, 1'000, 1'020);
 
-    // Starts with its first inner scope.
+    // This scope starts at the same time as the first scope inside of it.
     fixture.Trace.Add(0, fixture.Physics, 1'000, 1'060);
 
     REQUIRE(fixture.End() == R"(
@@ -120,7 +121,7 @@ TEST_CASE("ProfileTrace - holds only what started and ended between Begin and En
     Fixture fixture;
     REQUIRE(fixture.Trace.Active());
 
-    // Started one tick too early.
+    // This scope started one tick before the timeline did, so it must be left out.
     fixture.Trace.Add(0, fixture.Physics, 999, 1'010);
     fixture.Trace.Add(0, fixture.Animation, 1'000, 1'010);
     REQUIRE(fixture.End() == R"(
@@ -128,13 +129,13 @@ TEST_CASE("ProfileTrace - holds only what started and ended between Begin and En
 {"ph":"X","pid":1,"tid":0,"ts":0.000,"dur":5.000,"name":"Animation"})");
     REQUIRE_FALSE(fixture.Trace.Active());
 
-    // Too late. Not in the next timeline either.
+    // The timeline has already ended, so this scope must be left out. It must not appear in the next timeline either.
     fixture.Trace.Add(0, fixture.Physics, 2'000, 2'010);
     REQUIRE(fixture.End().empty());
     fixture.Trace.Begin(2'000);
     REQUIRE(fixture.End().empty());
 
-    // A timeline that was never saved is dropped by the next one.
+    // If a timeline was never saved, starting the next one discards it.
     fixture.Trace.Begin(3'000);
     fixture.Trace.Add(0, fixture.Physics, 3'000, 3'010);
     fixture.Trace.Begin(4'000);
@@ -181,7 +182,7 @@ TEST_CASE("ProfileTrace - a thread keeps its first million scopes", "[core][prof
         fixture.Trace.Add(0, fixture.Physics, 1'000 + i, 1'001 + i);
     }
 
-    // Another thread isn't affected.
+    // The limit applies to each thread separately, so this one can still add scopes.
     fixture.Trace.Add(1, fixture.Physics, 1'000, 1'001);
 
     ScopeCounter counter;
@@ -210,7 +211,7 @@ TEST_CASE("ProfileTrace - threads can write while the main thread begins and end
             });
         }
 
-        // Destroyed before the threads, which wait for it.
+        // This is destroyed before the threads. They only end once the flag is set.
         const FlagAtEnd stopThreads{ stop };
 
         for (u32 round = 0; round < 50; ++round) {
@@ -218,7 +219,7 @@ TEST_CASE("ProfileTrace - threads can write while the main thread begins and end
             const std::string text = fixture.End();
             count += static_cast<u32>(std::ranges::count(text, 'X'));
 
-            // No scope started before its timeline did, which would be a negative number.
+            // A scope that started before its timeline would have a negative time.
             REQUIRE_FALSE(text.contains(R"("ts":-)"));
             fixture.Trace.Begin(now);
         }

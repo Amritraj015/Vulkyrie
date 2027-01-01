@@ -12,14 +12,14 @@ export namespace Vulkyrie {
 
     /** @brief One entry point of a loaded shader file. */
     struct ShaderEntry final {
-        /** @brief What a shader module is created from. Points into the library that loaded it. */
+        /** @brief What a shader module is created from. It points to memory of the library that loaded it. */
         ShaderBlob Blob;
 
-        /** @brief What identifies the shader. Changes when the file's bytes do. */
+        /** @brief Identifies the shader. It changes when the bytes of the file change. */
         ShaderKey Key;
     };
 
-    /** @brief The compiled shaders, found by name. */
+    /** @brief The compiled shaders, which are found by name or by key. */
     class ShaderLibrary final {
     public:
         /** @brief Creates an empty library. */
@@ -27,10 +27,13 @@ export namespace Vulkyrie {
 
         VE_DELETE_MOVE_AND_COPY(ShaderLibrary);
 
-        /** @brief Loads every SPIR-V shader (`.spv`) in a directory. Call it once. If a file is bad, the shaders loaded before it stay.
+        /** @brief Loads every SPIR-V shader (`.spv`) in a directory. Call it once. If a file is invalid, the shaders
+         * that were loaded before it stay in the library.
          * @param directory The directory to load from. Its subdirectories are skipped.
-         * @returns `Successful`, `FailedToLoadSpirvShaders` if the directory or a file can't be read, `FailedToReflectSpirvShader` if a file isn't a valid
-         * shader, or `ShaderLibraryAlreadyLoaded` if the library already holds shaders, which it keeps. */
+         * @returns `Successful`, or one of these errors:
+         * - `FailedToLoadSpirvShaders` if the directory or a file can't be read.
+         * - `FailedToReflectSpirvShader` if a file isn't a valid shader.
+         * - `ShaderLibraryAlreadyLoaded` if the library already contains shaders. They stay loaded. */
         [[nodiscard]] StatusCode Load(const std::filesystem::path &directory);
 
         /** @brief Finds a loaded shader by its name.
@@ -44,13 +47,13 @@ export namespace Vulkyrie {
         [[nodiscard]] const ShaderEntry *Find(const ShaderKey &key) const;
 
     private:
-        /** @brief The contents of every loaded file. The blobs point into them. */
+        /** @brief The contents of every loaded file. The blobs point to them. */
         std::vector<std::vector<std::byte>> mFileBytes;
 
-        /** @brief Holds `"{shaderFileName}.{entryPointName}"` -> `ShaderEntry`. */
+        /** @brief The loaded shaders, with `"{shaderFileName}.{entryPointName}"` as the key. */
         std::unordered_map<std::string, ShaderEntry> mLibrary;
 
-        /** @brief Holds `ShaderKey` -> `ShaderEntry`. Points into `mLibrary`. */
+        /** @brief The loaded shaders, with their `ShaderKey` as the key. The values point into `mLibrary`. */
         std::unordered_map<ShaderKey, const ShaderEntry *, ShaderKeyHasher> mEntriesByKey;
     };
 

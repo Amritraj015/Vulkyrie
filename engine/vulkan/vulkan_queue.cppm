@@ -19,21 +19,22 @@ namespace Vulkyrie {
 
     class VulkanContext;
 
-    /** @brief Names a family's queue after every role it serves, such as "GraphicsQueue | TransferQueue".
-     * @param families The family that serves each role.
-     * @param familyIndex The family the queue belongs to.
-     * @returns The name, empty if the family serves no role. */
+    /** @brief Returns a name for the queue of a family that lists all of its roles, such as "GraphicsQueue |
+     * TransferQueue".
+     * @param families The family for each role.
+     * @param familyIndex The family that the queue belongs to.
+     * @returns The name. It is empty if the family has no role. */
     [[nodiscard]] StaticString QueueDebugName(const VulkanDeviceQueueCapabilities &families, u32 familyIndex);
 
-    /** @brief The GPU queue for one role, and the timeline semaphore that counts this object's submits.
+    /** @brief The GPU queue for one role, and the timeline semaphore that counts the submits of this object.
      *
-     * Several objects can use the same `VkQueue`, on a GPU with fewer queues than roles. Vulkan lets only one thread at a time
-     * use a `VkQueue`, so only the thread that called `Initialize` may use any of them. Pinned in place, because `VulkanContext`
-     * hands out references to it. */
+     * If the GPU has fewer queues than there are roles, several of these objects use the same `VkQueue`. Vulkan only
+     * allows one thread at a time to use a `VkQueue`, so only the thread that called `Initialize` may use any of them.
+     * A queue can't be copied or moved, because `VulkanContext` returns references to it. */
     class VulkanQueue final {
     public:
-        /** @brief Constructs an empty queue type; only `Initialize` makes it usable.
-         * @param queueType The queue type.
+        /** @brief Creates an object without a queue. It can't be used before `Initialize`.
+         * @param queueType The type of the queue.
          */
         explicit VulkanQueue(QueueType queueType) noexcept;
 
@@ -42,52 +43,55 @@ namespace Vulkyrie {
         /** @brief Calls `Release`. */
         ~VulkanQueue();
 
-        /** @brief Gets one role's queue from the device, names it and creates its timeline.
-         * @param context Owner of the device.
-         * @returns A `StatusCode` representing the operation status. */
+        /** @brief Gets the queue for this role from the device, sets its name and creates its timeline.
+         * @param context The context that owns the device.
+         * @returns `Successful`, or the status code of the step that failed. */
         [[nodiscard]] StatusCode Initialize(VulkanContext *context);
 
-        /** @brief Destroys the timeline. Must run before the device is destroyed, with the queue idle. */
+        /** @brief Destroys the timeline. Call this before the device is destroyed, and when the queue is idle. */
         void Release();
 
-        /** @brief Submits the lists, then signals this queue's timeline. Submits even without any lists.
+        /** @brief Submits the lists, and then signals the timeline of this queue. This also works without any lists.
          *
-         * Only call it from the thread that called `Initialize`. A failed submit marks the device lost, and its value is never signalled.
-         * Allocates only when a submit is larger than every one before it and than the space `Initialize` reserves.
-         * @param lists The recorded lists, in execution order.
-         * @param waits What the GPU waits for before it starts.
-         * @param signals What the GPU signals besides the timeline.
-         * @returns The timeline value this submit signals, for `WaitValue`. */
+         * Only the thread that called `Initialize` may call it. If a submit fails, the device is marked as lost, and
+         * the value of that submit is never signaled. Memory is only allocated if a submit has more elements than any
+         * before it, and more than `Initialize` has reserved.
+         * @param lists The recorded lists, in the order in which they run.
+         * @param waits The semaphores that the GPU waits for before it starts.
+         * @param signals The semaphores that the GPU signals in addition to the timeline.
+         * @returns The timeline value that this submit signals. `WaitValue` can wait for it. */
         [[nodiscard]] u64
         Submit(std::span<const VulkanCommandList *const> lists, std::span<const VulkanSemaphoreSubmit> waits, std::span<const VulkanSemaphoreSubmit> signals);
 
-        /** @brief Blocks until the timeline reaches `value`. Returns immediately once the device is lost. Logs a warning every few
-         * seconds while it waits, so a hung GPU shows in the log. Only call it from the thread that called `Initialize`.
-         * @param value A value returned by `Submit`, or 0, which needs no wait. */
+        /** @brief Blocks until the timeline reaches `value`. It returns immediately if the device is lost. While it
+         * waits, it logs a warning every few seconds, so that a GPU that hangs is visible in the log. Only the thread
+         * that called `Initialize` may call it.
+         * @param value A value that `Submit` returned, or 0, which never waits. */
         void WaitValue(u64 value);
 
-        /** @brief Asserts that the calling thread is the one that called `Initialize`. Call it before anything that uses a `VkQueue`:
-         * submitting, presenting or waiting for the device to be idle. Every role has the same thread, so checking one is enough. */
+        /** @brief Asserts that the calling thread is the one that called `Initialize`. Call this before everything that
+         * uses a `VkQueue`, such as submitting, presenting or waiting until the device is idle. All roles are
+         * initialized on the same thread, so checking one of them is enough. */
         VE_INLINE void AssertThread() const {
             VASSERT(std::this_thread::get_id() == mSubmitThread, "Only the thread that created the GPU queues may use them.");
         }
 
-        /** @brief Returns the role the queue serves. */
+        /** @brief Returns the role of the queue. */
         [[nodiscard]] VE_INLINE QueueType Type() const noexcept {
             return mQueueType;
         }
 
-        /** @brief Returns the family the queue belongs to. */
+        /** @brief Returns the family that the queue belongs to. */
         [[nodiscard]] VE_INLINE u32 FamilyIndex() const noexcept {
             return mFamilyIndex;
         }
 
-        /** @brief Returns the Vulkan queue, null before `Initialize`. */
+        /** @brief Returns the Vulkan queue. It is null before `Initialize`. */
         [[nodiscard]] VE_INLINE VkQueue Handle() const noexcept {
             return mVkQueueHandle;
         }
 
-        /** @brief Returns the timeline semaphore, null before `Initialize`. */
+        /** @brief Returns the timeline semaphore. It is null before `Initialize`. */
         [[nodiscard]] VE_INLINE VkSemaphore Timeline() const noexcept {
             return mVkTimelineSemaphore;
         }
@@ -97,12 +101,12 @@ namespace Vulkyrie {
         VkQueue mVkQueueHandle{ VK_NULL_HANDLE };
         VkSemaphore mVkTimelineSemaphore{ VK_NULL_HANDLE };
 
-        /** @brief What `Submit` hands to Vulkan. Members only to keep their capacity between calls. */
+        /** @brief Everything that `Submit` passes to Vulkan. These are members so that their memory is used again. */
         RendererVector<VkCommandBufferSubmitInfo> mListInfos;
         RendererVector<VkSemaphoreSubmitInfo> mWaitInfos;
         RendererVector<VkSemaphoreSubmitInfo> mSignalInfos;
 
-        /** @brief The value the next `Submit` signals. */
+        /** @brief The value that the next `Submit` signals. */
         u64 mNextValue{ 0 };
 
         /** @brief The highest value that `WaitValue` has seen the timeline reach. */

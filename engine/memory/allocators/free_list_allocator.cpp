@@ -25,12 +25,12 @@ namespace Vulkyrie {
 
     FreeListAllocator::FreeListAllocator(size_t capacityBytes, MemoryTag tag)
         : _tag{ tag } {
-        // Every allocation needs a header, an offset word and a minimum payload, so a region smaller than one
-        // block could never serve anything.
+        // Every allocation needs a header, an offset and a minimum payload. A region that is smaller than one such
+        // block could never be used.
         _capacity = std::max(capacityBytes, BLOCK_OVERHEAD + MIN_PAYLOAD);
 
-        // Untracked on purpose: reported below through the reserved-pool channel instead, so a bounded budget
-        // reads as memory reserved rather than memory handed out.
+        // This allocation is deliberately untracked. It is reported below as a reserved pool, so that the report shows
+        // the fixed budget as reserved memory and not as memory in use.
         _memory = static_cast<std::byte *>(std::malloc(_capacity));
         VASSERT(_memory != nullptr, "Free list allocator failed to reserve its region.");
 
@@ -70,8 +70,8 @@ namespace Vulkyrie {
             _highWaterMark = other._highWaterMark;
             _tag = other._tag;
 
-            // The adopted region was already reported as reserved under the same tag; only the in-use bytes
-            // change owner.
+            // The adopted region is already reported as reserved under the same tag, so only the bytes in use get a new
+            // owner.
             MemoryTracker::OnPoolAllocate(_tag, static_cast<i64>(_used));
 
             other._memory = nullptr;
@@ -100,7 +100,7 @@ namespace Vulkyrie {
     void *FreeListAllocator::Allocate(size_t size, size_t alignment) {
         VASSERT(alignment > 0 && (alignment & (alignment - 1)) == 0, "Free list allocator alignment must be a power of two.");
 
-        // Zero-sized requests still get a distinct address, matching operator new.
+        // Every allocation gets its own address, even one of 0 bytes. `operator new` does the same.
         const size_t requested = std::max<size_t>(size, 1);
 
         for (FreeNode *node = _freeList; node != nullptr; node = node->Next) {
@@ -116,8 +116,8 @@ namespace Vulkyrie {
 
             popFree(block);
 
-            // Split the tail off when what is left could serve another allocation; otherwise leave the slack
-            // inside this block, because a fragment too small to use is worse than a slightly fat block.
+            // If the rest of the block is large enough for another allocation, split it off. Otherwise, leave it in
+            // this block, because a fragment that is too small to use is worse than a slightly larger block.
             const size_t consumed = payloadEnd - blockStart;
             const size_t remainder = block->Size - consumed;
 
@@ -127,7 +127,7 @@ namespace Vulkyrie {
                 auto *tail = reinterpret_cast<BlockHeader *>(reinterpret_cast<std::byte *>(block) + consumed);
                 *tail = BlockHeader{ .Size = remainder, .PrevSize = consumed, .Free = true };
 
-                // The block after the tail now has a new physical predecessor.
+                // The block after the split-off part now has a new physical predecessor.
                 if (BlockHeader *afterTail = nextBlock(tail); afterTail != nullptr) {
                     afterTail->PrevSize = remainder;
                 }
@@ -137,8 +137,7 @@ namespace Vulkyrie {
 
             block->Free = false;
 
-            // Record how far back the header is, so Free can find it through whatever alignment padding we
-            // inserted here.
+            // Store the distance to the header, so that Free can find it behind the alignment padding.
             const auto offset = static_cast<PayloadOffset>(payload - blockStart);
             std::memcpy(reinterpret_cast<void *>(payload - sizeof(PayloadOffset)), &offset, sizeof(offset));
 
@@ -159,8 +158,8 @@ namespace Vulkyrie {
             return;
         }
 
-        // Checked before `headerFromPayload`, which reads the offset stored below the payload - itself an
-        // out-of-bounds read for a pointer that never came from this region.
+        // Check this before `headerFromPayload`. That function reads the offset in front of the payload, which would be
+        // out of bounds for a pointer that isn't from this region.
         VASSERT(static_cast<std::byte *>(pointer) >= _memory + BLOCK_OVERHEAD && static_cast<std::byte *>(pointer) < _memory + _capacity,
                 "Free list allocator freed a pointer from outside its region.");
 
@@ -170,8 +169,8 @@ namespace Vulkyrie {
                 "Free list allocator freed a pointer whose recorded header offset lands outside its region.");
         VASSERT(!block->Free, "Free list allocator freed the same pointer twice.");
 
-        // The payload size is recoverable from the block: everything between the returned pointer and the block's
-        // end was charged to the caller.
+        // The payload size follows from the block, because everything from the returned pointer to the end of the block
+        // was counted for the caller.
         const auto payloadAddress = reinterpret_cast<size_t>(pointer);
         const auto blockStart = reinterpret_cast<size_t>(block);
         const size_t charged = blockStart + block->Size - payloadAddress;
@@ -253,8 +252,8 @@ namespace Vulkyrie {
     }
 
     FreeListAllocator::BlockHeader *FreeListAllocator::coalesce(BlockHeader *block) {
-        // Merge forward first, so the backward merge below sees the largest possible successor and the physical
-        // chain only has to be fixed up once.
+        // Merge with the next block first. The merge with the previous block then already sees the final size, and the
+        // chain of blocks only has to be corrected once.
         if (BlockHeader *next = nextBlock(block); next != nullptr && next->Free) {
             popFree(next);
             block->Size += next->Size;

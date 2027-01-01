@@ -24,10 +24,11 @@ namespace {
             JobSystem::Shutdown();
 
             if (workerCount > 1) {
-                // The main thread is a worker too, so the pool has one fewer.
+                // The main thread also counts as a worker, so start one fewer.
                 REQUIRE(JobSystem::Initialize(JobSystemConfig{ .WorkerCount = workerCount - 1, .PinToCores = false }) == StatusCode::Successful);
             } else {
-                // `Initialize` can't start an empty pool: 0 means one worker per core. Running a job without it can.
+                // `Initialize` can't start a job system without workers, because 0 means one worker per core there.
+                // Running a job first starts one without workers.
                 JobSystem::Wait(JobSystem::Run([] {}));
             }
 
@@ -42,7 +43,7 @@ namespace {
 
     /** @brief Calls `function(workerIndex)` once on every thread of the job system, all at the same time. */
     template <typename TFunction> void OnEveryWorker(const TFunction &function) {
-        // Holds every thread until all of them have a job, so that none can take two.
+        // Each job waits until all of them are running, so no thread can take two.
         std::barrier start{ static_cast<std::ptrdiff_t>(JobSystem::WorkerCount()) };
         std::vector<JobHandle> jobs;
 
@@ -71,14 +72,14 @@ TEMPLATE_TEST_CASE("DeletionQueue - an object is freed only when its own slot co
     const u32 workerCount = GENERATE(1U, 4U, 16U);
     Fixture<TestType> fixture{ workerCount };
 
-    // What every worker pushed in each frame. Enough frames to use every slot more than once.
+    // What each worker pushed in each frame. There are enough frames to use every slot more than once.
     std::vector<std::vector<u32>> pushed;
 
     for (u32 frame = 0; frame < kSlots * 3; ++frame) {
         fixture.Context.DestroyedImages.clear();
         fixture.Queue.BeginSlot(frame % kSlots);
 
-        // The GPU has only finished the frame that used this slot last, so nothing newer may be freed.
+        // The GPU has only finished the previous frame of this slot, so nothing from a later frame may be freed.
         const std::vector<u32> expected = frame < kSlots ? std::vector<u32>{} : pushed[frame - kSlots];
         REQUIRE(Sorted(fixture.Context.DestroyedImages) == expected);
 
@@ -99,7 +100,7 @@ TEMPLATE_TEST_CASE("DeletionQueue - pushing after a skipped frame frees nothing 
     fixture.Queue.BeginSlot(0);
     fixture.Queue.Push(MockImage{ .Id = 1 });
 
-    // A skipped frame doesn't begin a slot, so what is deleted next still belongs to slot 0.
+    // A skipped frame doesn't start a new slot, so whatever is deleted next still belongs to slot 0.
     fixture.Queue.Push(MockImage{ .Id = 2 });
 
     for (u32 slot = 1; slot < kSlots; ++slot) {
@@ -115,7 +116,8 @@ TEMPLATE_TEST_CASE("DeletionQueue - pushing after a skipped frame frees nothing 
 
 TEST_CASE("DeletionQueue - every worker can push at the same time", "[renderer][deletionqueue]") {
     constexpr u32 kWorkers = 8;
-    constexpr u32 kImagesPerWorker = 500; // past the initial capacity, so buckets grow while others are written
+    // This is more than the initial capacity, so some workers grow their array while others write to theirs.
+    constexpr u32 kImagesPerWorker = 500;
     Fixture<MockBackend> fixture{ kWorkers };
 
     OnEveryWorker([&fixture](u32 worker) {

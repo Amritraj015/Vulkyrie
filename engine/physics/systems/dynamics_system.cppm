@@ -12,29 +12,25 @@ import vulkyrie.core.time_step;
 
 namespace Vulkyrie {
 
-    /**
-     * @brief Computes and applies Newtonian dynamics for all active rigid bodies each simulation step.
+    /** @brief Moves all enabled rigid bodies according to their forces and velocities.
      *
-     * The intended call order within a single physics step is:
-     *   1. IntegrateVelocities  — integrate external forces/torques into constrained velocities,
-     *                             then apply gravity and damping.
-     *   2. <constraint / contact solver>  — correct the constrained velocities to satisfy constraints.
-     *   3. IntegratePositions   — advance positions and orientations from the corrected velocities.
-     *   4. UpdateStates         — commit constrained state back to the body and collider stores.
-     *   5. ResetForcesAndTorques — clear accumulated forces/torques ready for the next step.
+     * The functions are called in this order in every step:
+     * 1. IntegrateVelocities() computes the new velocities from the forces, torques, gravity and damping.
+     * 2. The contact solver and the joint solvers correct these velocities.
+     * 3. IntegratePositions() computes the new positions and orientations from the corrected velocities.
+     * 4. UpdateStates() copies the results to the bodies and colliders.
+     * 5. ResetForcesAndTorques() clears the forces and torques for the next step.
      *
-     * Split-impulse position correction (used to resolve penetration without affecting velocities)
-     * is supported by IntegratePositions via the @p isSplitImpulseActive flag.
+     * Until UpdateStates() is called, the results are in the "constrained" properties of the RigidBodyComponentStore.
      */
     class DynamicsSystem {
     public:
-        /**
-         * @brief Constructs a DynamicsSystem that operates on the stores owned by @p physicsWorld.
-         * @param colliderStore  The colliders whose world transforms follow their bodies.
-         * @param rigidBodyStore The bodies to integrate.
-         * @param transformStore The transforms of those bodies.
-         * @param enableGravity  Reference to the world-level gravity toggle; read each step.
-         * @param gravity        Reference to the world gravity vector; read each step.
+        /** @brief Creates the system. Everything that is passed in must outlive it.
+         * @param colliderStore The colliders, which follow their bodies.
+         * @param rigidBodyStore The bodies to move.
+         * @param transformStore The transforms of these bodies.
+         * @param enableGravity The setting of the world that enables gravity. It is read in every step.
+         * @param gravity The gravity of the world. It is read in every step.
          */
         explicit DynamicsSystem(ColliderComponentStore &colliderStore,
                                 RigidBodyComponentStore &rigidBodyStore,
@@ -47,87 +43,64 @@ namespace Vulkyrie {
         /** @brief Default destructor for DynamicsSystem. */
         ~DynamicsSystem() = default;
 
-        /**
-         * @brief Integrates constrained velocities to produce new constrained positions and orientations.
+        /** @brief Computes the new positions and orientations from the velocities, with semi-implicit Euler
+         * integration:
+         * - Position: p' = p + v * dt
+         * - Orientation: q' = normalize(q + 0.5 * dt * ω_q * q), where ω_q is the quaternion (0, ω)
          *
-         * Uses symplectic (semi-implicit) Euler integration:
-         *   - position:    p' = p + v * dt
-         *   - orientation: q' = normalize(q + 0.5 * dt * ω_q * q)  where ω_q = {0, ω}
-         *
-         * When @p isSplitImpulseActive is true, the split-impulse velocities (which correct penetration
-         * without affecting the primary velocity state) are added before integration.
-         *
-         * Results are written to the constrained position/orientation slots and are not yet committed
-         * to the live state; call UpdateStates() to do that.
-         *
-         * @param timeStep            Duration of the current simulation step.
-         * @param isSplitImpulseActive Whether to include split-impulse velocities in the integration.
+         * The results are stored in the constrained positions and orientations. Call UpdateStates() to copy them to the
+         * bodies.
+         * @param timeStep The duration of the step.
+         * @param isSplitImpulseActive Whether to add the split velocities. They move overlapping bodies apart without
+         * changing their real velocities.
          */
         void IntegratePositions(Timestep timeStep, bool isSplitImpulseActive);
 
-        /**
-         * @brief Integrates external forces and torques into constrained velocities for the current step.
+        /** @brief Computes the new velocities from the forces that act on the bodies, in this order:
+         * 1. Forces and torques: v' = v + dt * (1/m) * lockFactor * F and ω' = ω + dt * lockFactor * I⁻¹ * τ
+         * 2. Gravity, if it is enabled for the body: v' += dt * lockFactor * g
+         * 3. Damping: v' *= 1 / (1 + c * dt), which is an approximation of e^(-c * dt) (Padé)
          *
-         * For each active rigid body the method performs three operations in a single pass:
-         *   1. Force/torque integration:  v' = v + dt * (1/m) * lockFactor * F
-         *                                 ω' = ω + dt * lockFactor * I⁻¹ * τ
-         *   2. Gravity application (if enabled for the body): Δv = dt * lockFactor * g
-         *   3. Velocity damping (Padé approximation of e^(-c*dt)):  v' *= 1 / (1 + c * dt)
-         *
-         * The resulting velocities are stored as constrained velocities and will be further corrected
-         * by the constraint/contact solver before being committed by UpdateStates().
-         *
-         * Also resets split velocities to zero at the start of the call.
-         *
-         * @param timeStep Duration of the current simulation step.
+         * The results are stored in the constrained velocities, which the solvers then correct. This function also sets
+         * the split velocities to zero.
+         * @param timeStep The duration of the step.
          */
         void IntegrateVelocities(Timestep timeStep);
 
-        /**
-         * @brief Commits constrained positions, orientations, and velocities back to the live body state.
+        /** @brief Copies the results of the step to the bodies and colliders.
+         * - The constrained velocities become the velocities of the body.
+         * - The constrained position becomes its center of mass in world space.
+         * - The constrained orientation becomes the rotation of its transform.
+         * - The origin of the transform follows from them: origin = center of mass - rotation * local center of mass.
          *
-         * For each active rigid body:
-         *   - Copies constrained linear/angular velocities to the live velocity fields.
-         *   - Copies the constrained position to the world center-of-mass.
-         *   - Normalises and writes the constrained orientation to the transform component.
-         *   - Recomputes the transform origin: origin = worldCoM - rotation * localCoM.
-         *
-         * After updating all body transforms, recomputes the local-to-world transform of every active
-         * collider so that collision detection sees correct geometry in the next step.
+         * It then computes the new transform from local space to world space for every enabled collider.
          */
         void UpdateStates();
 
-        /**
-         * @brief Clears accumulated external forces and torques on all rigid bodies (active and inactive).
-         *
-         * Should be called at the end of each simulation step so that forces applied via the public API
-         * do not carry over to subsequent steps unless explicitly reapplied.
+        /** @brief Sets the forces and torques of all bodies to zero, including the disabled ones. Call it at the end of
+         * a step, so that a force only acts for one step unless it is applied again.
          */
         void ResetForcesAndTorques();
 
-        /**
-         * @brief Zeroes the split-impulse linear and angular velocities of all active rigid bodies.
-         *
-         * Split velocities are used exclusively for penetration correction and must be cleared at the
-         * start of each velocity integration pass. This method is called automatically by
-         * IntegrateVelocities(); there is generally no need to call it directly.
+        /** @brief Sets the split velocities of all enabled bodies to zero, so that the corrections of the previous step
+         * aren't applied again. IntegrateVelocities() calls it.
          */
         void ResetSplitVelocities();
 
     private:
-        /** @brief Store that holds collider components; used to update local-to-world transforms in UpdateStates(). */
+        /** @brief The colliders. UpdateStates() computes their transforms. */
         ColliderComponentStore &_colliderStore;
 
-        /** @brief Store that holds all rigid body state: velocities, masses, inertia tensors, constrained values, etc. */
+        /** @brief The bodies, with their velocities, masses, inertia tensors and constrained properties. */
         RigidBodyComponentStore &_rigidBodyStore;
 
-        /** @brief Store that holds the position/rotation transform for each body entity. */
+        /** @brief The transforms of the bodies. */
         TransformComponentStore &_transformStore;
 
-        /** @brief World-level gravity toggle; when false the gravity step in IntegrateVelocities() is skipped entirely. */
+        /** @brief Whether gravity is enabled in the world. */
         bool &_enableGravity;
 
-        /** @brief World gravity acceleration vector (m/s²), applied to every body with per-body gravity enabled. */
+        /** @brief The gravity of the world in m/s². It acts on every body for which gravity is enabled. */
         glm::vec3 &_gravity;
     };
 

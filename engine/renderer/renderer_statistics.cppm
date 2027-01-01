@@ -6,20 +6,21 @@ import vulkyrie.renderer.frame_graph.frame_graph_types;
 
 export namespace Vulkyrie {
 
-    /** @brief The frame count and what the last of these frames consisted of. How long it took is in `Profiler`. */
+    /** @brief The number of frames, and what the last one consisted of. `Profiler` provides how long it took. */
     struct RendererStatistics final {
-        /** @brief How many frames were submitted. A skipped frame counts only if it was submitted without its passes; see
-         * `Renderer::Render`. */
+        /** @brief How many frames were submitted. A skipped frame only counts if it was submitted without its passes,
+         * which `Renderer::Render` explains. */
         u64 FrameIndex{ 0 };
 
-        /** @brief Frame graph statistics. */
+        /** @brief The frame graph statistics. */
         FrameGraphStatistics Graph{};
 
-        /** @brief The GPU memory of the images and buffers that the frame graph created itself, also of those that the frame didn't use. */
+        /** @brief The GPU memory of the images and buffers that the frame graph created, including those that the last
+         * frame didn't use. */
         u64 TransientBytes{ 0 };
 
-        /** @brief Command statistics for all the command lists combined. */
-        CommandCounts Commands{};
+        /** @brief The command statistics of all command lists together. */
+        CommandStatistics Commands{};
     };
 
 } // namespace Vulkyrie

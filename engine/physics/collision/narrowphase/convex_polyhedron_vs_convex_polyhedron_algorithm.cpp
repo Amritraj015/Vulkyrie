@@ -14,10 +14,9 @@ namespace Vulkyrie {
                                                                             size_t batchItemsCount,
                                                                             bool clipWithPreviousAxisIfStillColliding) {
 
-        // For convex polyhedron vs convex polyhedron collision checks, we will directly use the SAT algorithm without attempting GJK first, since GJK does not
-        // provide contact information and would require additional steps to compute it (e.g. EPA or MPR) if a collision is detected. By contrast, SAT can
-        // compute contact information directly as part of the algorithm, so we can avoid the overhead of running two separate algorithms and potentially
-        // redundant computations.
+        // Two convex polyhedra go straight to SAT, without trying GJK first. GJK only says whether they overlap, so a
+        // second algorithm such as EPA or MPR would have to compute the contacts. SAT finds the contacts while it tests
+        // the axes.
         SATAlgorithm satAlgorithm(clipWithPreviousAxisIfStillColliding);
         const bool collisionDetected = satAlgorithm.PerformConvexPolyhedronVsConvexPolyhedronCollisionCheck(batch, batchStartIndex, batchItemsCount);
 

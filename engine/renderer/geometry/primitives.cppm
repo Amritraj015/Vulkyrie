@@ -11,11 +11,11 @@ import vulkyrie.renderer.geometry.mesh;
 
 export namespace Vulkyrie {
 
-    /** @brief Builds a sphere centred on the origin, with its poles on the Y axis. Triangles are counter-clockwise seen from outside.
-     * Each vertex is 8 floats: position, unit normal, then texture coordinates.
-     * @param radius The radius of the sphere. Must be finite and greater than 0.
-     * @param stacks The number of horizontal bands from pole to pole. Must be at least 2.
-     * @param sectors The number of divisions around the Y axis. Must be at least 3.
+    /** @brief Builds a sphere centered on the origin, with its poles on the Y axis. The triangles are counter-clockwise
+     * when seen from outside. Each vertex has 8 floats: the position, the unit normal and the texture coordinates.
+     * @param radius The radius of the sphere. It must be finite and greater than 0.
+     * @param stacks The number of horizontal bands from pole to pole. It must be at least 2.
+     * @param sectors The number of divisions around the Y axis. It must be at least 3.
      * @returns The mesh, with (stacks + 1) * (sectors + 1) vertices and stacks * sectors * 6 indices.
      */
     [[nodiscard]] Mesh MakeSphere(f32 radius, u32 stacks, u32 sectors) {

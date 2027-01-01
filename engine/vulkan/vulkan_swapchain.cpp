@@ -26,7 +26,7 @@ namespace Vulkyrie {
             VK_FORMAT_R8G8B8A8_UNORM,
         };
 
-        // Limits a wait for the window system, which may never answer.
+        // The maximum time to wait for the window system, because it may never answer.
         constexpr inline u64 kPresentTimeoutNs = 1'000'000'000;
 
         [[nodiscard]] std::expected<VkSurfaceFormatKHR, StatusCode> tryChooseSurfaceFormat(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface) {
@@ -92,8 +92,9 @@ namespace Vulkyrie {
             return semaphore;
         }
 
-        /** @brief Creates a signalled fence, as if its image had been presented already.
-         * @returns The fence, or null if it can't be created, which only means presenting without one. */
+        /** @brief Creates a fence that is already signaled, as if its image had already been presented.
+         * @returns The fence, or null if it couldn't be created. In that case, the image is presented without a fence.
+         */
         [[nodiscard]] VkFence tryCreatePresentFence(VulkanContext *context) {
             const VkFenceCreateInfo fenceCreateInfo{
                 .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
@@ -135,9 +136,7 @@ namespace Vulkyrie {
             return *this;
         }
 
-        // Since another swapchain is being move assigned to this object,
-        // we need to make sure that the "this" swapchain is destroyed
-        // before the "other" swapchain is moved to "this" one.
+        // This object is about to take over another swapchain, so destroy its own one first.
         Destroy();
 
         mVkSwapchainImages = std::move(other.mVkSwapchainImages);
@@ -167,7 +166,7 @@ namespace Vulkyrie {
 
         const StatusCode code = swapchain.Recreate(extents, vsync);
 
-        // A window can start hidden. Its swapchain stays empty until it has a size.
+        // A window can start hidden. Its swapchain then stays empty until the window has a size.
         if (StatusCode::Successful != code && StatusCode::InvalidSizeForVulkanSwapchain != code) {
             return std::unexpected(code);
         }
@@ -177,10 +176,10 @@ namespace Vulkyrie {
 
     StatusCode VulkanSwapchain::Recreate(Extent2D extents, bool vsync) {
         if (mSurfaceLost) {
-            // A surface can't be destroyed while it has a swapchain.
+            // A surface can't be destroyed while it still has a swapchain.
             Destroy();
 
-            // Try and re-create the surface.
+            // Try to recreate the surface.
             VE_RETURN_ON_FAILURE(pContext->RecreateSurface());
 
             mSurfaceLost = false;
@@ -206,15 +205,14 @@ namespace Vulkyrie {
             imageExtents.height = std::clamp(extents.Height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
         }
 
-        // The resolved extent, not the caller's: a minimized window reports 0x0
-        // while the caller still holds the last non-zero size. The existing
-        // swapchain is left intact and every accessor keeps describing it, so the
-        // caller sees one consistent state and skips the frame on this status.
+        // Check the size that the surface reports and not the one that the caller passed. If a window is minimized, the
+        // surface reports 0x0, while the caller still passes the last size. The existing swapchain and its properties
+        // stay unchanged, so the caller only has to skip the frame.
         if (0 == imageExtents.width || 0 == imageExtents.height) {
             return StatusCode::InvalidSizeForVulkanSwapchain;
         }
 
-        // Try to figure out the surface image format and present mode to use.
+        // Try to choose a surface format and a present mode.
         const std::expected<VkSurfaceFormatKHR, StatusCode> surfaceFormat = tryChooseSurfaceFormat(physicalDevice, surface);
         const std::expected<VkPresentModeKHR, StatusCode> presentMode = tryChoosePresentMode(physicalDevice, surface, vsync);
 
@@ -230,12 +228,12 @@ namespace Vulkyrie {
             imageCount = std::min(imageCount, capabilities.maxImageCount);
         }
 
-        // TRANSFER_DST for a blit-to-screen path, and TRANSFER_SRC so the frame can
-        // be read back for a screenshot.
+        // TRANSFER_DST allows copying into the image, and TRANSFER_SRC allows reading the frame back for a screenshot.
         constexpr VkImageUsageFlags kRequiredImageUsage =
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
-        // Only COLOR_ATTACHMENT is guaranteed; creation is invalid if any other is missing.
+        // Only COLOR_ATTACHMENT is always supported. If the surface doesn't support the others, the swapchain can't be
+        // created.
         if (kRequiredImageUsage != (capabilities.supportedUsageFlags & kRequiredImageUsage)) {
             VERROR("Surface does not support the required swapchain image usage flags.");
 
@@ -250,7 +248,8 @@ namespace Vulkyrie {
 
         VkSwapchainKHR oldSwapchain = mVkSwapchain;
 
-        // Part of the extension for present fences, and only valid with it. The mode never changes without a new swapchain.
+        // This structure belongs to the extension for present fences and may only be used with it. It only lists one
+        // mode, because the swapchain is recreated whenever the mode changes.
         const VkSwapchainPresentModesCreateInfoKHR presentModesInfo{
             .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_MODES_CREATE_INFO_KHR,
             .pNext = VK_NULL_HANDLE,
@@ -258,7 +257,7 @@ namespace Vulkyrie {
             .pPresentModes = &*presentMode,
         };
 
-        // New swapchain creation info.
+        // Describe the new swapchain.
         const VkSwapchainCreateInfoKHR swapchainCreateInfo{
             .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
             .pNext = pContext->HasPresentFences() ? &presentModesInfo : VK_NULL_HANDLE,
@@ -288,7 +287,8 @@ namespace Vulkyrie {
         if (VK_SUCCESS != result) {
             handleSwapchainResult(result);
 
-            // Vulkan retires the old swapchain even when this fails, so the next try can't pass it again.
+            // The old swapchain can't be used again even if this fails, because Vulkan has retired it. Destroy it, so
+            // that the next attempt doesn't pass it again.
             Destroy();
 
             return StatusCode::FailedToCreateVulkanSwapchain;
@@ -301,8 +301,8 @@ namespace Vulkyrie {
         mSwapchainExtents = Extent2D{ imageExtents.width, imageExtents.height };
         mVSync = vsync;
 
-        // In-flight submissions and the presentation engine can still reference the
-        // retired views and semaphores.
+        // Submitted work and the presentation engine may still use the old image views and semaphores, so wait before
+        // destroying them.
         if (VK_NULL_HANDLE != oldSwapchain) {
             pContext->WaitIdle();
 
@@ -324,7 +324,7 @@ namespace Vulkyrie {
 
         mVkSwapchainImages.resize(swapchainImageCount);
 
-        // Re-create new image views.
+        // Recreate the image views.
         for (usize i = 0; i < mVkSwapchainImages.size(); ++i) {
             const VkImageViewCreateInfo imageViewCreateInfo{
                 .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -370,19 +370,15 @@ namespace Vulkyrie {
             };
         }
 
-        // Present semaphores are indexed BY IMAGE INDEX: the wait belongs to the
-        // image being presented, and a present may still be pending on any image
-        // the driver has not reclaimed.
+        // There is one present semaphore for each image, at the index of the image. Presenting an image waits for its
+        // semaphore, and that wait may still be pending for any image that hasn't been acquired again.
         //
-        // Acquire semaphores are NOT, and this is the asymmetry worth remembering:
-        // vkAcquireNextImageKHR needs the semaphore BEFORE it returns the index, so
-        // indexing them by image is impossible. They cycle on their own cursor,
-        // sized one deeper than the image count so a cursor wrap can never reuse a
-        // semaphore whose acquire has not yet been waited on.
+        // The acquire semaphores can't work this way, because vkAcquireNextImageKHR needs a semaphore before it returns
+        // the index of the image. They are used in turn instead. There is one more of them than there are images, so a
+        // semaphore is never used again before its last acquire has been waited for.
         //
-        // Both sets are rebuilt on every recreate, never reused on a matching count:
-        // a dropped frame leaves its acquire semaphore signalled forever, and
-        // vkAcquireNextImageKHR requires an un-signalled one.
+        // Both sets are always recreated, even if the number of images stays the same. If a frame was dropped, its
+        // acquire semaphore stays signaled forever, but vkAcquireNextImageKHR requires one that isn't signaled.
         mVkPresentSemaphores.reserve(swapchainImageCount);
         mVkPresentFences.assign(swapchainImageCount, VK_NULL_HANDLE);
 
@@ -423,7 +419,7 @@ namespace Vulkyrie {
     }
 
     VulkanSwapchain::AcquiredImage VulkanSwapchain::Acquire(u64 timeoutNs) {
-        // A failed Recreate leaves neither swapchain nor semaphores.
+        // After a failed Recreate, there is no swapchain or there are no semaphores.
         if (VK_NULL_HANDLE == mVkSwapchain || mVkAcquireSemaphores.empty()) {
             return AcquiredImage{};
         }
@@ -433,7 +429,7 @@ namespace Vulkyrie {
 
         const VkResult result = vkAcquireNextImageKHR(pContext->Device(), mVkSwapchain, timeoutNs, acquireSemaphore, VK_NULL_HANDLE, &index);
 
-        // Suboptimal still hands back a usable image; the caller decides when to recreate.
+        // A suboptimal image can still be used. The caller decides when to recreate the swapchain.
         if (VK_SUCCESS == result || VK_SUBOPTIMAL_KHR == result) {
             mSemaphoreCursor = (mSemaphoreCursor + 1) % static_cast<u32>(mVkAcquireSemaphores.size());
 
@@ -446,9 +442,8 @@ namespace Vulkyrie {
             };
         }
 
-        // The cursor stays put below: nothing signalled the semaphore, so it is still
-        // pristine. Advancing here is the leak that shows up as a hang after enough
-        // resizes, the next acquire waiting on a semaphore nothing will ever signal.
+        // Don't advance the cursor here. The semaphore wasn't signaled, so the next acquire can use it. If this skipped
+        // it, its turn would come again later, and a wait for it could hang forever.
         handleSwapchainResult(result);
 
         return AcquiredImage{};
@@ -461,8 +456,8 @@ namespace Vulkyrie {
 
         VkFence fence = mVkPresentFences[image.Index];
 
-        // The image could be acquired again, so its last present is done and this rarely waits. If the fence is still in use,
-        // present without one.
+        // This image was acquired again, so its last present is done and this rarely waits. If the fence still can't be
+        // used, present without one.
         if (VK_NULL_HANDLE != fence && (VK_SUCCESS != vkWaitForFences(pContext->Device(), 1, &fence, VK_TRUE, kPresentTimeoutNs) ||
                                         VK_SUCCESS != vkResetFences(pContext->Device(), 1, &fence))) {
             fence = VK_NULL_HANDLE;
@@ -488,10 +483,10 @@ namespace Vulkyrie {
 
         const VkResult result = vkQueuePresentKHR(pContext->GraphicsQueue().Handle(), &presentInfo);
 
-        // These still queue the present, so its semaphore is waited on and its fence is signalled.
+        // With these results, the present was still queued, so it waits for its semaphore and signals its fence.
         const bool queued = VK_SUCCESS == result || VK_SUBOPTIMAL_KHR == result || VK_ERROR_OUT_OF_DATE_KHR == result || VK_ERROR_SURFACE_LOST_KHR == result;
 
-        // Nothing will signal this fence, so nothing may wait for it.
+        // Nothing will ever signal this fence, so destroy it before something waits for it.
         if (!queued && VK_NULL_HANDLE != fence) {
             vkDestroyFence(pContext->Device(), fence, pContext->HostAllocator().Callbacks());
             mVkPresentFences[image.Index] = VK_NULL_HANDLE;
@@ -536,7 +531,8 @@ namespace Vulkyrie {
                 pContext->MarkDeviceLost();
                 break;
             default:
-                break; // The caller recreates the swapchain on the next frame.
+                // The caller recreates the swapchain in the next frame.
+                break;
         }
 
         VERROR("Vulkan Error Code: {}", std::to_underlying(result));

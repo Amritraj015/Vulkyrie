@@ -19,54 +19,51 @@ import vulkyrie.physics.types.narrow_phase_algorithm;
 
 namespace Vulkyrie {
 
-    /**
-     * @brief Base struct representing a broad-phase overlapping pair.
-     *
-     * Produced by the broad-phase AABB tree when two collider bounding volumes overlap.
-     * Stores the shared state used by all narrow-phase algorithms. Derived structs add
-     * per-algorithm cached data for warm-starting the solver across frames.
+    /** @brief Two colliders whose bounding boxes overlap in the broad phase. The narrow phase tests whether the shapes
+     * inside these boxes really collide.
      */
     struct OverlappingPair {
-        /** @brief Unique pair identifier computed as PairNumbers(max(bp1, bp2), min(bp1, bp2)). */
+        /** @brief The ID of the pair, computed with PairNumbers() from the larger and the smaller one of the two broad
+         * phase IDs. The order of the colliders therefore doesn't matter. */
         u64 PairID;
 
-        /** @brief Broad-phase AABB tree ID of the first collider. */
+        /** @brief The ID of the first collider in the AABB tree of the broad phase. */
         u32 ColliderOneBroadPhaseID;
 
-        /** @brief Broad-phase AABB tree ID of the second collider. */
+        /** @brief The ID of the second collider in the AABB tree of the broad phase. */
         u32 ColliderTwoBroadPhaseID;
 
-        /** @brief Entity handle for the first collider component. */
+        /** @brief The entity of the first collider. */
         Entity ColliderOneEntity;
 
-        /** @brief Entity handle for the second collider component. */
+        /** @brief The entity of the second collider. */
         Entity ColliderTwoEntity;
 
-        /** @brief True if this pair requires a narrow-phase test this frame. */
+        /** @brief Whether one of the colliders has moved, so that the broad phase must test again whether the bounding
+         * boxes still overlap. If they don't, the pair is removed. */
         bool RequiresCollisionCheck;
 
-        /** @brief Algorithm selected by the collision dispatcher for this shape-type combination. */
+        /** @brief The algorithm that tests this pair in the narrow phase. */
         NarrowPhaseAlgorithm NarrowPhaseAlgorithmToUse;
 
-        /** @brief True if the pair was colliding during the previous simulation step. */
+        /** @brief Whether the shapes collided in the previous step. */
         bool WereCollidingLastFrame;
 
-        /** @brief True if the pair is colliding during the current simulation step. */
+        /** @brief Whether the shapes collide in the current step. */
         bool AreCollidingThisFrame;
 
-        /** @brief False if collision response is suppressed (e.g., trigger volume or filtered pair). */
+        /** @brief Whether the collision system tests this pair. It is false while neither of the two bodies can move,
+         * because each of them is asleep or static. */
         bool IsEnabled;
 
-        /**
-         * @brief Constructs an OverlappingPair with all required fields.
-         *
-         * @param pairID                    Unique pair identifier (see PairNumbers).
-         * @param colliderOneBroadPhaseID   Broad-phase ID of the first collider.
-         * @param colliderTwoBroadPhaseID   Broad-phase ID of the second collider.
-         * @param colliderOneEntity         Entity handle for the first collider.
-         * @param colliderTwoEntity         Entity handle for the second collider.
-         * @param narrowPhaseAlgorithmToUse Algorithm chosen by the collision dispatcher.
-         * @param isEnabled                 Whether this pair participates in collision resolution.
+        /** @brief Creates the pair.
+         * @param pairID The ID of the pair, see `PairID`.
+         * @param colliderOneBroadPhaseID The broad phase ID of the first collider.
+         * @param colliderTwoBroadPhaseID The broad phase ID of the second collider.
+         * @param colliderOneEntity The entity of the first collider.
+         * @param colliderTwoEntity The entity of the second collider.
+         * @param narrowPhaseAlgorithmToUse The algorithm that tests the pair in the narrow phase.
+         * @param isEnabled Whether the pair is enabled, see `IsEnabled`.
          */
         explicit OverlappingPair(u64 pairID,
                                  u32 colliderOneBroadPhaseID,
@@ -90,28 +87,21 @@ namespace Vulkyrie {
         virtual ~OverlappingPair() = default;
     };
 
-    /**
-     * @brief Overlapping pair for two convex collision shapes.
-     *
-     * Extends OverlappingPair with a single LastFrameCollisionData entry that caches
-     * the previous frame's GJK/EPA result, enabling warm-starting of the narrow-phase
-     * solver for faster convergence.
-     */
+    /** @brief An overlapping pair of two convex shapes. */
     struct ConvexOverlappingPair : public OverlappingPair {
     public:
-        /** @brief Cached GJK/EPA result from the previous frame, used to warm-start the narrow-phase solver. */
+        /** @brief The result of the narrow phase in the previous step. GJK and SAT start with its separating axis,
+         * which makes them faster because the axis rarely changes much between two steps. */
         Vulkyrie::LastFrameCollisionData LastFrameCollisionInfo;
 
-        /**
-         * @brief Constructs a ConvexOverlappingPair.
-         *
-         * @param pairID                    Unique pair identifier (see PairNumbers).
-         * @param colliderOneBroadPhaseID   Broad-phase ID of the first collider.
-         * @param colliderTwoBroadPhaseID   Broad-phase ID of the second collider.
-         * @param colliderOneEntity         Entity handle for the first collider.
-         * @param colliderTwoEntity         Entity handle for the second collider.
-         * @param narrowPhaseAlgorithmToUse Algorithm chosen by the collision dispatcher.
-         * @param isEnabled                 Whether this pair participates in collision resolution.
+        /** @brief Creates the pair.
+         * @param pairID The ID of the pair, see `PairID`.
+         * @param colliderOneBroadPhaseID The broad phase ID of the first collider.
+         * @param colliderTwoBroadPhaseID The broad phase ID of the second collider.
+         * @param colliderOneEntity The entity of the first collider.
+         * @param colliderTwoEntity The entity of the second collider.
+         * @param narrowPhaseAlgorithmToUse The algorithm that tests the pair in the narrow phase.
+         * @param isEnabled Whether the pair is enabled, see `IsEnabled`.
          */
         explicit ConvexOverlappingPair(u64 pairID,
                                        u32 colliderOneBroadPhaseID,
@@ -125,34 +115,30 @@ namespace Vulkyrie {
             , LastFrameCollisionInfo() {};
     };
 
-    /**
-     * @brief Overlapping pair where one collision shape is a concave triangle mesh.
+    /** @brief An overlapping pair of a convex shape and a concave shape, such as a triangle mesh.
      *
-     * Because a concave mesh decomposes into many convex triangles, each overlapping
-     * sub-shape (triangle) must be tested independently in the narrow phase. A map of
-     * LastFrameCollisionData keyed by a canonical sub-shape pair ID enables per-triangle
-     * warm-starting of GJK/EPA across frames. Stale entries are pruned each frame by
-     * ClearObsoleteLastFrameCollisionData().
+     * The narrow phase tests the convex shape against each triangle that it overlaps. The result of the previous step
+     * is therefore stored for each triangle. ClearObsoleteLastFrameCollisionData() removes the results of triangles
+     * that don't overlap anymore.
      */
     struct ConcaveOverlappingPair : public OverlappingPair {
     public:
-        /** @brief True if collider one is the convex shape; false if collider two is the convex shape. */
+        /** @brief Whether the first collider has the convex shape. If it is false, the second collider has it. */
         bool IsFirstShapeConvex;
 
-        /** @brief Per-sub-shape-pair collision cache. Key = PairNumbers(max, min) of sub-shape IDs. Owns the raw pointers. */
+        /** @brief The result of the previous step for each pair of sub-shapes. The key is computed with PairNumbers()
+         * from the larger and the smaller sub-shape ID. This map owns the objects that it points to. */
         std::unordered_map<size_t, LastFrameCollisionData *> LastFrameCollisionDataMap;
 
-        /**
-         * @brief Constructs a ConcaveOverlappingPair.
-         *
-         * @param pairID                    Unique pair identifier (see PairNumbers).
-         * @param colliderOneBroadPhaseID   Broad-phase ID of the first collider.
-         * @param colliderTwoBroadPhaseID   Broad-phase ID of the second collider.
-         * @param colliderOneEntity         Entity handle for the first collider.
-         * @param colliderTwoEntity         Entity handle for the second collider.
-         * @param narrowPhaseAlgorithmToUse Algorithm chosen by the collision dispatcher.
-         * @param isFirstShapeConvex        True if collider one is the convex shape.
-         * @param isEnabled                 Whether this pair participates in collision resolution.
+        /** @brief Creates the pair.
+         * @param pairID The ID of the pair, see `PairID`.
+         * @param colliderOneBroadPhaseID The broad phase ID of the first collider.
+         * @param colliderTwoBroadPhaseID The broad phase ID of the second collider.
+         * @param colliderOneEntity The entity of the first collider.
+         * @param colliderTwoEntity The entity of the second collider.
+         * @param narrowPhaseAlgorithmToUse The algorithm that tests the pair in the narrow phase.
+         * @param isFirstShapeConvex Whether the first collider has the convex shape.
+         * @param isEnabled Whether the pair is enabled, see `IsEnabled`.
          */
         explicit ConcaveOverlappingPair(u64 pairID,
                                         u32 colliderOneBroadPhaseID,
@@ -167,7 +153,7 @@ namespace Vulkyrie {
             , IsFirstShapeConvex(isFirstShapeConvex) {
         }
 
-        /** @brief Frees all LastFrameCollisionData entries owned by this pair and clears the map. */
+        /** @brief Deletes the results of the previous step for all pairs of sub-shapes. */
         void DestroyLastFrameCollisionData() {
             for (auto &entry : LastFrameCollisionDataMap) {
                 delete entry.second;
@@ -176,16 +162,12 @@ namespace Vulkyrie {
             LastFrameCollisionDataMap.clear();
         }
 
-        /**
-         * @brief Retrieves or creates the LastFrameCollisionData for a sub-shape pair.
-         *
-         * The lookup key is canonicalized as PairNumbers(max(shapeOneID, shapeTwoID), min(shapeOneID, shapeTwoID))
-         * so the same entry is found regardless of argument order. If an existing entry is found
-         * it is marked non-obsolete; otherwise a new entry is heap-allocated and inserted.
-         *
-         * @param shapeOneID Sub-shape ID of the first shape (e.g., triangle index).
-         * @param shapeTwoID Sub-shape ID of the second shape.
-         * @returns Pointer to the existing or newly created LastFrameCollisionData.
+        /** @brief Returns the result of the previous step for a pair of sub-shapes, and creates it if it doesn't exist
+         * yet. The result is marked as still in use, so the next ClearObsoleteLastFrameCollisionData() keeps it. The
+         * order of the two IDs doesn't matter.
+         * @param shapeOneID The ID of the first sub-shape, such as the index of a triangle.
+         * @param shapeTwoID The ID of the second sub-shape.
+         * @returns A pointer to the result. The pair owns it.
          */
         LastFrameCollisionData *AddLastFrameCollisionDataIfNecessary(u32 shapeOneID, u32 shapeTwoID) {
             u32 maxShapeID = shapeOneID;
@@ -210,11 +192,8 @@ namespace Vulkyrie {
             }
         }
 
-        /**
-         * @brief Removes stale sub-shape collision cache entries and marks surviving entries obsolete.
-         *
-         * Any entry with IsObsolete == true is deleted and erased from the map. All remaining
-         * entries are then marked obsolete so they will be pruned if not refreshed next frame.
+        /** @brief Deletes the results that weren't used since the previous call. All others are marked as obsolete, so
+         * that the next call deletes them if they aren't used until then.
          */
         void ClearObsoleteLastFrameCollisionData() {
             for (auto it = LastFrameCollisionDataMap.begin(); it != LastFrameCollisionDataMap.end();) {
@@ -229,130 +208,103 @@ namespace Vulkyrie {
         }
     };
 
-    /**
-     * @brief Manages all broad-phase overlapping pairs produced by the AABB tree.
+    /** @brief Holds all overlapping pairs that the broad phase has found.
      *
-     * Pairs are sorted into four pools: active convex, active concave, disabled convex,
-     * and disabled concave. Disabled pairs are suppressed from collision response
-     * (e.g., trigger volumes, filtered body pairs) but remain tracked to allow
-     * re-enabling without re-running the broad phase.
+     * There are four lists, because convex and concave pairs are stored separately, and each kind has one list for the
+     * active pairs and one for the disabled ones. A pair is disabled while neither of its bodies can move. It stays in
+     * the disabled list, so that it can be enabled again without searching for it in the broad phase.
      *
-     * All pools use swap-and-pop removal backed by unordered index maps for O(1)
-     * lookup, insertion, and removal.
+     * Each list has a map from the ID of a pair to its index. Adding, finding and removing a pair therefore takes
+     * constant time. When a pair is removed, the last pair of the list takes its place, so the order of the pairs
+     * changes.
      */
     class OverlappingPairs final {
     public:
-        /**
-         * @brief Constructs the OverlappingPairs manager.
-         *
-         * @param colliderStore     The colliders the pairs are made of. Each collider keeps the IDs of its own pairs.
-         * @param collisionDispatch Dispatch table mapping shape-type pairs to narrow-phase algorithms.
+        /** @brief Creates an object without pairs.
+         * @param colliderStore The colliders that the pairs consist of. Each collider keeps the IDs of its own pairs.
+         * @param collisionDispatch Selects the narrow phase algorithm for two shapes.
          */
         explicit OverlappingPairs(ColliderComponentStore &colliderStore, CollisionDispatch &collisionDispatch);
 
         VE_DELETE_MOVE_AND_COPY(OverlappingPairs);
 
-        /** @brief Default destructor for OverlappingPairs. */
+        /** @brief Removes all pairs. */
         ~OverlappingPairs();
 
-        /**
-         * @brief Moves the pair with the given ID from the disabled pool to the active pool.
-         * @param pairID The unique identifier of the pair to enable.
+        /** @brief Enables a disabled pair, which moves it to the list of active pairs.
+         * @param pairID The ID of the pair. The pair must be disabled.
          */
         void EnablePair(u64 pairID);
 
-        /**
-         * @brief Moves the pair with the given ID from the active pool to the disabled pool.
-         * @param pairID The unique identifier of the pair to disable.
+        /** @brief Disables an active pair, which moves it to the list of disabled pairs.
+         * @param pairID The ID of the pair. The pair must be active.
          */
         void DisablePair(u64 pairID);
 
-        /**
-         * @brief Moves the convex pair at the given index from the disabled pool to the active convex pool.
-         * @param pairIndex Index into the disabled convex pairs vector.
+        /** @brief Enables a disabled convex pair.
+         * @param pairIndex The index of the pair in the list of disabled convex pairs.
          */
         void EnableConvexPairWithIndex(size_t pairIndex);
 
-        /**
-         * @brief Moves the convex pair at the given index from the active pool to the disabled convex pool.
-         * @param pairIndex Index into the active convex pairs vector.
+        /** @brief Disables an active convex pair.
+         * @param pairIndex The index of the pair in the list of active convex pairs.
          */
         void DisableConvexPairWithIndex(size_t pairIndex);
-        /**
-         * @brief Moves the concave pair at the given index from the disabled pool to the active concave pool.
-         * @param pairIndex Index into the disabled concave pairs vector.
+        /** @brief Enables a disabled concave pair.
+         * @param pairIndex The index of the pair in the list of disabled concave pairs.
          */
         void EnableConcavePairWithIndex(size_t pairIndex);
 
-        /**
-         * @brief Moves the concave pair at the given index from the active pool to the disabled concave pool.
-         * @param pairIndex Index into the active concave pairs vector.
+        /** @brief Disables an active concave pair.
+         * @param pairIndex The index of the pair in the list of active concave pairs.
          */
         void DisableConcavePairWithIndex(size_t pairIndex);
 
-        /**
-         * @brief Creates a new overlapping pair from two collider component-store indices.
-         *
-         * Selects the appropriate narrow-phase algorithm via the collision dispatcher, inserts
-         * the pair into the correct pool (convex or concave), and records the pair ID in both
-         * colliders' overlapping-pairs lists.
-         *
-         * @param colliderOneIndex Component-store index of the first collider.
-         * @param colliderTwoIndex Component-store index of the second collider.
-         * @param isConvexPair     True if both shapes are convex; false if one shape is a concave mesh.
-         * @returns The unique pair ID of the newly created pair.
+        /** @brief Adds a pair, selects its narrow phase algorithm, and adds its ID to the list of pairs of both
+         * colliders.
+         * @param colliderOneIndex The index of the first collider in the collider store.
+         * @param colliderTwoIndex The index of the second collider in the collider store.
+         * @param isConvexPair True if both shapes are convex, false if one of them is concave.
+         * @returns The ID of the new pair.
          */
         size_t AddPair(size_t colliderOneIndex, size_t colliderTwoIndex, bool isConvexPair);
 
-        /**
-         * @brief Removes the pair with the given ID from whichever pool it resides in.
-         *
-         * Searches active convex → active concave → disabled convex → disabled concave in order
-         * and also removes the pair ID from both colliders' overlapping-pairs lists.
-         *
-         * @param pairID The pair ID to remove.
+        /** @brief Removes an active or disabled pair, and removes its ID from the lists of both colliders.
+         * @param pairID The ID of the pair.
          */
         void RemovePair(u64 pairID);
 
-        /**
-         * @brief Removes the active convex pair at the given pool index.
-         *
-         * Uses swap-and-pop to maintain a packed array. O(1) removal.
-         *
-         * @param pairIndex           Index into the active convex pairs vector.
-         * @param removeFromColliders If true, removes the pair ID from both colliders' overlapping-pairs lists.
+        /** @brief Removes an active convex pair. The last active convex pair takes its index.
+         * @param pairIndex The index of the pair in the list of active convex pairs.
+         * @param removeFromColliders Whether to remove the ID of the pair from the lists of both colliders.
          */
         void RemoveConvexPairWithIndex(size_t pairIndex, bool removeFromColliders = true);
 
-        /**
-         * @brief Removes the active concave pair at the given pool index.
-         *
-         * Destroys the pair's LastFrameCollisionDataMap before swapping. O(1) removal.
-         *
-         * @param pairIndex           Index into the active concave pairs vector.
-         * @param removeFromColliders If true, removes the pair ID from both colliders' overlapping-pairs lists.
+        /** @brief Removes an active concave pair and its results of the previous step. The last active concave pair
+         * takes its index.
+         * @param pairIndex The index of the pair in the list of active concave pairs.
+         * @param removeFromColliders Whether to remove the ID of the pair from the lists of both colliders.
          */
         void RemoveConcavePairWithIndex(size_t pairIndex, bool removeFromColliders = true);
 
-        /** @brief Prunes stale per-sub-shape collision cache entries across all active concave pairs. */
+        /** @brief Deletes the results of the previous step that aren't used anymore, for all active concave pairs. See
+         * ConcaveOverlappingPair::ClearObsoleteLastFrameCollisionData(). */
         void ClearObsoleteLastFrameCollisionData();
 
-        /** @brief Rolls AreCollidingThisFrame into WereCollidingLastFrame for all active pairs. */
+        /** @brief Ends a step for all active pairs, by copying AreCollidingThisFrame to WereCollidingLastFrame. */
         void UpdateCollidingInLastFrame();
 
-        /**
-         * @brief Returns true if the pair with the given ID exists in either disabled pool.
-         * @param pairID The unique identifier of the pair to query.
-         * @returns True if the pair is in the disabled convex or disabled concave pool.
+        /** @brief Checks whether a pair is disabled.
+         * @param pairID The ID of the pair.
+         * @returns True if the pair exists and is disabled, false otherwise.
          */
         [[nodiscard]] VE_INLINE bool IsPairDisabled(u64 pairID) const {
             return _disabledConvexPairIDToPairIndexMap.contains(pairID) || _disabledConcavePairIDToPairIndexMap.contains(pairID);
         }
 
-        /**
-         * @brief Sets whether the active pair with the given ID needs a narrow-phase test this frame.
-         * @param pairID                 The pair ID to update.
-         * @param requiresCollisionCheck True to schedule a narrow-phase check; false to skip it.
+        /** @brief Sets whether the broad phase must test again if the bounding boxes of a pair still overlap.
+         * @param pairID The ID of the pair. The pair must be active.
+         * @param requiresCollisionCheck True if one of the colliders has moved, false if the boxes were just tested.
          */
         VE_INLINE void SetRequiresCollisionCheck(u64 pairID, bool requiresCollisionCheck) {
             VASSERT(_convexPairIDToPairIndexMap.contains(pairID) || _concavePairIDToPairIndexMap.contains(pairID),
@@ -367,13 +319,10 @@ namespace Vulkyrie {
             }
         }
 
-        /**
-         * @brief Returns a pointer to the OverlappingPair with the given ID, or nullptr if not found.
-         *
-         * Searches all four pools: active convex, active concave, disabled convex, disabled concave.
-         *
-         * @param pairID The unique identifier of the pair to look up.
-         * @returns Pointer to the matching OverlappingPair, or nullptr if the ID is not found in any pool.
+        /** @brief Returns an active or disabled pair.
+         * @param pairID The ID of the pair.
+         * @returns A pointer to the pair, or nullptr if there is no pair with this ID. Adding, removing, enabling or
+         * disabling a pair invalidates it.
          */
         [[nodiscard]] VE_INLINE OverlappingPair *GetOverlappingPair(u64 pairID) {
             auto it = _convexPairIDToPairIndexMap.find(pairID);
@@ -455,15 +404,11 @@ namespace Vulkyrie {
             return _concavePairs[it->second];
         }
 
-        /**
-         * @brief Returns a canonically ordered pair of body entities.
-         *
-         * The entity with the lower ID is always placed first, ensuring a consistent
-         * pair key regardless of the order in which the two bodies are passed.
-         *
-         * @param bodyOneEntity First body entity.
-         * @param bodyTwoEntity Second body entity.
-         * @returns Ordered pair with the lower-ID entity first.
+        /** @brief Returns two bodies in a fixed order, so that the result is the same for (a, b) and (b, a). It can
+         * therefore be used as a key for the two bodies.
+         * @param bodyOneEntity The entity of one body.
+         * @param bodyTwoEntity The entity of the other body.
+         * @returns Both entities. The one with the lower ID comes first.
          */
         VE_INLINE static Pair<Entity, Entity> ComputeBodiesIndexPair(Entity bodyOneEntity, Entity bodyTwoEntity) {
             VASSERT(bodyOneEntity != bodyTwoEntity, "Cannot compute bodies index pair for the same entity.");

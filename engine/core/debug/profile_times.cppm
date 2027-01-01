@@ -13,12 +13,13 @@ import vulkyrie.core.types.static_string;
 
 export namespace Vulkyrie {
 
-    /** @brief What a list of times has in common, in milliseconds. All 0 if the list is empty. */
+    /** @brief The average, the 99th percentile and the maximum of a list of times, in milliseconds. All values are 0 if
+     * the list is empty. */
     struct TimeSummary final {
-        /** @brief The sum divided by the count. Hides single slow frames. */
+        /** @brief The average, which hides single slow frames. */
         f32 Average{ 0.0f };
 
-        /** @brief 99 of 100 times are at most this. */
+        /** @brief The 99th percentile: 99 of 100 times are at most this long. */
         f32 Percentile99{ 0.0f };
 
         /** @brief The longest time. */
@@ -31,7 +32,7 @@ export namespace Vulkyrie {
         /** @brief How many times are kept. */
         static constexpr u32 kCapacity = 1000;
 
-        /** @brief Adds a time, in place of the oldest once `kCapacity` are kept.
+        /** @brief Adds a time. Once `kCapacity` times are stored, it replaces the oldest one.
          * @param milliseconds The time. */
         VE_INLINE void Add(f32 milliseconds) noexcept {
             mTimes[mNext] = milliseconds;
@@ -45,7 +46,7 @@ export namespace Vulkyrie {
         }
 
         /** @brief Returns one time.
-         * @param index 0 is the oldest; must be below `Count()`. */
+         * @param index The position, where 0 is the oldest time. It must be below `Count()`. */
         [[nodiscard]] VE_INLINE f32 At(u32 index) const noexcept {
             VASSERT(index < mCount, "TimeHistory::At: there is no time {}, only {}.", index, mCount);
 
@@ -57,30 +58,32 @@ export namespace Vulkyrie {
             return 0 == mCount ? 0.0f : At(mCount - 1);
         }
 
-        /** @brief Reads every time, so call it only when somebody looks at the result.
-         * @returns The average, the time that 99 of 100 stay under, and the worst. */
+        /** @brief Calculates the summary. It reads every time, so call it only when somebody looks at the result.
+         * @returns The average, the 99th percentile and the maximum. */
         [[nodiscard]] TimeSummary Summarize() const;
 
     private:
-        /** @brief The times. The oldest is at 0 until all are filled in, and at `mNext` from then on. */
+        /** @brief The times, as a ring buffer. The oldest one is at 0 until the buffer is full, and at `mNext` after
+         * that. */
         std::array<f32, kCapacity> mTimes{};
 
-        /** @brief How many of them are filled in. */
+        /** @brief How many times are stored. */
         u32 mCount{ 0 };
 
-        /** @brief Where the next time goes. */
+        /** @brief Where the next time is written. */
         u32 mNext{ 0 };
     };
 
-    /** @brief What everything that was measured under one name cost in the last frames. A frame that it didn't run in counts as 0. */
+    /** @brief What everything that was measured under one name cost in the last frames. A frame in which it didn't run
+     * counts as 0. */
     struct ProfileRow final {
         /** @brief The name. */
         StaticString Name;
 
-        /** @brief How long the CPU took, added up over all calls on all threads. Empty if only the GPU ran it. */
+        /** @brief The CPU time, added up over all calls on all threads. It is empty if only the GPU ran it. */
         TimeHistory Cpu;
 
-        /** @brief How long the GPU took. Empty if only the CPU ran it, or if the GPU can't tell. */
+        /** @brief The GPU time. It is empty if only the CPU ran it, or if the GPU has no timestamps. */
         TimeHistory Gpu;
 
         /** @brief How many times the CPU ran it in the last frame. */
@@ -95,16 +98,17 @@ export namespace Vulkyrie {
         /** @brief The part of `Total` that the main thread didn't spend in a `VE_PROFILE_WAIT`. */
         TimeHistory Cpu;
 
-        /** @brief The time from the start of the first pass to the end of the last, on the GPU. Empty if it can't tell. */
+        /** @brief The GPU time from the start of the first pass to the end of the last one. It is empty if the GPU has
+         * no timestamps. */
         TimeHistory Gpu;
     };
 
     /** @brief How long the GPU took for one thing in one frame. */
     struct GpuTime final {
-        /** @brief What it was, from `Profiler::RowOf`. */
+        /** @brief The row that the time belongs to, from `Profiler::RowOf`. */
         u32 Row{ 0 };
 
-        /** @brief How long it took. */
+        /** @brief The duration. */
         f32 Milliseconds{ 0.0f };
     };
 

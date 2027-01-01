@@ -22,7 +22,7 @@ namespace Vulkyrie {
         SliderJointComponentStore &sliderJointStore = _physicsWorld.GetSliderJointComponentStore();
         TransformComponentStore &transformStore = _physicsWorld.GetTransformComponentStore();
 
-        // These values were set by AddComponent before this constructor ran.
+        // PhysicsWorld has already added the component of this joint, so these values are set.
         VASSERT(sliderJointStore.GetUpperLimit(_entity) >= f32(0.0), "Upper limit must be >= 0.");
         VASSERT(sliderJointStore.GetLowerLimit(_entity) <= f32(0.0), "Lower limit must be <= 0.");
         VASSERT(sliderJointStore.GetMaxMotorForce(_entity) >= f32(0.0), "Max motor force must be >= 0.");
@@ -36,12 +36,12 @@ namespace Vulkyrie {
         const TransformComponent bodyTwoInverseTransform = bodyTwoTransform.Inverse();
 
         if (jointData.IsUsingLocalSpaceAnchors) {
-            // Caller supplied pre-computed local-space values; use them directly.
+            // The anchor points and the axis are already in local space, so use them as they are.
             anchorPointInBodyOneLocalSpace = jointData.AnchorPointInBodyOneLocalSpace;
             anchorPointInBodyTwoLocalSpace = jointData.AnchorPointInBodyTwoLocalSpace;
             sliderAxisInBodyOneLocalSpace = jointData.SliderAxisInBodyOneLocalSpace;
         } else {
-            // Transform world-space anchor and axis into each body's local space.
+            // Convert the anchor point to the local space of both bodies, and the axis to the local space of body one.
             const TransformComponent bodyOneInverseTransform = bodyOneTransform.Inverse();
             anchorPointInBodyOneLocalSpace = bodyOneInverseTransform * jointData.AnchorPointInWorldSpace;
             anchorPointInBodyTwoLocalSpace = bodyTwoInverseTransform * jointData.AnchorPointInWorldSpace;
@@ -52,19 +52,20 @@ namespace Vulkyrie {
         sliderJointStore.SetLocalSpaceAnchorPointOnBodyTwo(_entity, anchorPointInBodyTwoLocalSpace);
         sliderJointStore.SetSliderAxisInBodyOneLocalSpace(_entity, sliderAxisInBodyOneLocalSpace);
 
-        // Store q2^-1 * q1: derived from q2_0 = q1_0 * r0  =>  r0^-1 = q2_0^-1 * q1_0.
-        // The solver uses this each frame to compute the rotational constraint error.
+        // Store the inverse of the initial relative orientation (r0^-1 = q2^-1 * q1). In every step, the solver uses it
+        // to compute how far the bodies have rotated away from this orientation.
         sliderJointStore.SetInitialOrientationDifferenceInverse(_entity, bodyTwoInverseTransform.Rotation * bodyOneTransform.Rotation);
     }
 
     void SliderJoint::EnableOrDisableLimit(bool limitEnabled) {
         bool enabled = _physicsWorld.GetSliderJointComponentStore().IsLimitEnabled(_entity);
 
-        // Only update when the state changes to avoid discarding warm-start data unnecessarily.
+        // Only reset the impulse if the value really changes, because the solver starts the next step with it (warm
+        // starting).
         if (enabled != limitEnabled) {
             _physicsWorld.GetSliderJointComponentStore().SetLimitEnabledFlag(_entity, limitEnabled);
 
-            // Clear accumulated limit impulses so the solver doesn't warm-start with stale values.
+            // Reset the accumulated impulses of both limits, because they belong to the old limits.
             resetLimits();
         }
     }
@@ -76,8 +77,8 @@ namespace Vulkyrie {
     void SliderJoint::EnableOrDisableMotor(bool motorEnabled) {
         SliderJointComponentStore &sliderJointStore = _physicsWorld.GetSliderJointComponentStore();
 
-        // Always reset the accumulated motor impulse so the solver doesn't warm-start with a stale
-        // value when the motor is toggled, regardless of whether the flag actually changed.
+        // Always reset the accumulated impulse of the motor, even if the state doesn't change. The solver would
+        // otherwise start the next step with an old value.
         sliderJointStore.SetMotorEnabledFlag(_entity, motorEnabled);
         sliderJointStore.SetImpulseMotor(_entity, f32(0.0));
 
@@ -104,17 +105,17 @@ namespace Vulkyrie {
         const glm::quat &bodyOneRotation = bodyOneTransform.Rotation;
         const glm::quat &bodyTwoRotation = bodyTwoTransform.Rotation;
 
-        // Transform each body's local-space anchor to world space.
+        // Convert the anchor points to world space.
         const glm::vec3 anchorPointOnBodyOne = bodyOnePosition + bodyOneRotation * sliderJointStore.GetLocalSpaceAnchorPointOnBodyOne(_entity);
         const glm::vec3 anchorPointOnBodyTwo = bodyTwoPosition + bodyTwoRotation * sliderJointStore.GetLocalSpaceAnchorPointOnBodyTwo(_entity);
 
-        // u is the vector from body one's anchor to body two's anchor in world space.
+        // u is the vector from the anchor point of body one to the one of body two.
         const glm::vec3 u = anchorPointOnBodyTwo - anchorPointOnBodyOne;
 
-        // Rotate the local-space slider axis into world space using body one's current orientation.
+        // Rotate the slider axis to world space.
         glm::vec3 sliderAxisInWorldSpace = glm::normalize(bodyOneRotation * sliderJointStore.GetSliderAxisInBodyOneLocalSpace(_entity));
 
-        // Signed translation: positive when body two is ahead of body one along the axis.
+        // The translation is positive if body two has moved in the direction of the axis, relative to body one.
         return glm::dot(u, sliderAxisInWorldSpace);
     }
 
@@ -127,7 +128,8 @@ namespace Vulkyrie {
 
         VASSERT(sliderJointStore.GetUpperLimit(_entity) >= lowerLimit, "lower Limit cannot be less than upper limit");
 
-        // Only reset if the value changed to avoid discarding warm-start data on a no-op call.
+        // Only reset the impulse if the value really changes, because the solver starts the next step with it (warm
+        // starting).
         if (sliderJointStore.GetLowerLimit(_entity) != lowerLimit) {
             sliderJointStore.SetLowerLimit(_entity, lowerLimit);
 
@@ -144,7 +146,8 @@ namespace Vulkyrie {
 
         VASSERT(sliderJointStore.GetLowerLimit(_entity) <= upperLimit, "lower Limit cannot be less than upper limit");
 
-        // Only reset if the value changed to avoid discarding warm-start data on a no-op call.
+        // Only reset the impulse if the value really changes, because the solver starts the next step with it (warm
+        // starting).
         if (sliderJointStore.GetUpperLimit(_entity) != upperLimit) {
             sliderJointStore.SetUpperLimit(_entity, upperLimit);
 
@@ -189,23 +192,23 @@ namespace Vulkyrie {
 
         SliderJointComponentStore &sliderJointStore = _physicsWorld.GetSliderJointComponentStore();
 
-        // Use index-based accessors to avoid a second map lookup for each field.
+        // Look up the index once, instead of once for each property.
         const size_t jointIndex = sliderJointStore.GetEntityIndex(_entity);
 
-        // 2-DOF translational constraint impulse along n1 and n2 (perpendicular to the slider axis).
+        // This impulse prevents translations along n1 and n2, which are perpendicular to the slider axis.
         const glm::vec2 translationImpulse = sliderJointStore.GetImpulseTranslationAtIndex(jointIndex);
         const glm::vec3 &n1 = sliderJointStore.GetN1AtIndex(jointIndex);
         const glm::vec3 &n2 = sliderJointStore.GetN2AtIndex(jointIndex);
         const glm::vec3 jointImpulse = n1 * translationImpulse.x + n2 * translationImpulse.y;
 
-        // Limit and motor impulses act along the slider axis. Upper limit and motor are negated
-        // because their constraint constraint Jacobian rows point in the opposite direction to the lower limit.
+        // The impulses of the limits and the motor act along the slider axis. The ones of the upper limit and the motor
+        // are subtracted, because they act in the opposite direction to the one of the lower limit.
         const glm::vec3 &sliderAxisInWorldSpace = sliderJointStore.GetSliderAxisInWorldSpaceAtIndex(jointIndex);
         const glm::vec3 impulseLowerLimit = sliderJointStore.GetImpulseLowerLimitAtIndex(jointIndex) * sliderAxisInWorldSpace;
         const glm::vec3 impulseUpperLimit = -sliderJointStore.GetImpulseUpperLimitAtIndex(jointIndex) * sliderAxisInWorldSpace;
         const glm::vec3 motorImpulse = -sliderJointStore.GetImpulseMotorAtIndex(jointIndex) * sliderAxisInWorldSpace;
 
-        // Convert accumulated impulse to force by dividing by the time step.
+        // Divide the impulse by the duration of the step to get the force.
         return (jointImpulse + impulseLowerLimit + impulseUpperLimit + motorImpulse) / timestep.GetSeconds();
     }
 

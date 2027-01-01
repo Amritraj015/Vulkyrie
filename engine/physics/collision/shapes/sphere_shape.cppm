@@ -14,10 +14,8 @@ import vulkyrie.physics.components.transform_component;
 
 export namespace Vulkyrie {
 
-    /** @brief The `SphereShape` class represents a spherical collision shape, which is a type of convex shape defined by a single radius centered at the local
-     * origin. This class provides an efficient implementation for sphere-specific operations such as AABB computation and inertia tensor calculation, taking
-     * advantage of the sphere's rotational symmetry to avoid unnecessary matrix operations. It is designed to be used in collision detection and physics
-     * simulations where a simple and computationally inexpensive convex shape is required. */
+    /** @brief A sphere that is centered at the origin of its local space. Its radius is stored as the margin of the
+     * convex shape, so without the margin it is a single point. */
     class SphereShape final : public ConvexShape {
     public:
         /** @brief Construct a sphere collision shape.
@@ -73,47 +71,33 @@ export namespace Vulkyrie {
             return f32(4.0) / f32(3.0) * std::numbers::pi_v<f32> * _margin * _margin * _margin;
         }
 
-        /** @brief Check if a given point is contained within the sphere shape.
-         * @param point The point to check for containment, specified as a glm::vec3 in the local coordinate space of the sphere shape. The local coordinate
-         * space is defined such that the center of the sphere is at the origin (0, 0, 0).
-         * @returns True if the point is contained within the sphere shape, false otherwise. A point is considered to be contained within the sphere if
-         * its distance from the center of the sphere (the origin) is less than the radius of the sphere.
+        /** @brief Checks whether a point is inside the sphere.
+         * @param point The point to check, in the shape's local space.
+         * @returns True if the point is closer to the center than the radius, false otherwise.
          */
         [[nodiscard]] VE_INLINE bool ContainsPoint(const glm::vec3 &point) const override {
             return (glm::length2(point) < _margin * _margin);
         }
 
-        /** @brief Compute the axis-aligned bounding box (AABB) of the sphere shape after applying the given transformation.
-         * @param transform The transformation to apply to the sphere shape, which includes translation, rotation, and scaling. The AABB will be computed
-         * based on the transformed position and size of the sphere.
-         * @returns The AABB of the transformed sphere shape, defined by its minimum and maximum coordinates in world space. Since a sphere is rotationally
-         * symmetric, the AABB will always be a cube that encompasses the entire sphere regardless of its orientation. The effective radius used for the
-         * AABB calculation includes the collision margin to ensure that the broadphase collision detection does not miss contacts when objects are close to
-         * each other.
+        /** @brief Computes the AABB of the sphere at a position. The rotation of the transform has no effect on it.
+         * @param transform The position of the sphere in world space.
+         * @returns The AABB in world space.
          */
         [[nodiscard]] VE_INLINE AABB ComputeTransformedAABB(const TransformComponent &transform) const override {
-            // A sphere is rotationally symmetric, so its AABB is always a cube regardless of orientation.
-            // The effective radius includes the collision margin so the broadphase doesn't miss contacts.
+            // The sphere's radius is its margin. It is the distance from the center to each side of the AABB.
             const glm::vec3 halfExtents(_margin);
 
-            // The local center is at the origin, so rotation has no effect — the world center is just the translation.
+            // The sphere is centered at the local origin, so its center in world space is the position of the
+            // transform.
             return AABB(transform.Position - halfExtents, transform.Position + halfExtents);
         }
 
-        /** @brief Get the local support point on the sphere shape in the given direction, without applying the margin. The support point is the point on
-         * the shape that is farthest in the specified direction, and it is used in collision detection algorithms like GJK to determine if two shapes are
-         * intersecting. For a sphere, the support point in any direction is simply the center of the sphere (the origin) plus the radius in the direction
-         * of the input vector. Since this function is supposed to return the support point without margin, we will return the center of the sphere, which
-         * is (0, 0, 0) in local space.
-         * @param direction The direction in which to calculate the support point, represented as a glm::vec3. The direction vector does not need to be
-         * normalized.
-         * @returns The local support point on the sphere shape in the given direction, without applying the margin. This is the point on the shape that is
-         * farthest in the specified direction, and it is used for collision detection purposes. For a sphere, this will always be (0, 0, 0) in local space,
-         * since we are not applying any margin and the sphere's center is at the origin. */
+        /** @brief Returns the point of the sphere that lies farthest in a direction, without the margin. The margin is
+         * the sphere's radius, so this is always the center of the sphere.
+         * @param direction The direction in the shape's local space. It isn't used.
+         * @returns The center of the sphere, which is (0, 0, 0) in the shape's local space. */
         [[nodiscard]] VE_INLINE glm::vec3 GetLocalSupportPointWithoutMargin([[maybe_unused]] const glm::vec3 &direction) const override {
-            // For a sphere, the support point in any direction is simply the center of the sphere (the origin) plus the radius in the direction of the
-            // input vector. Since this function is supposed to return the support point without margin, we will return the center of the sphere, which is
-            // (0, 0, 0) in local space.
+            // Without its margin, which is the radius, the sphere is only its center point.
             return glm::vec3(0.0f);
         }
     };

@@ -111,7 +111,7 @@ export namespace Vulkyrie {
         friend constexpr bool operator==(const ComputePipelineDescriptor &, const ComputePipelineDescriptor &) = default;
     };
 
-    // Needed for GCC 16.
+    // The defaulted `operator==` is used here so that this module defines it, because GCC 16 crashes otherwise.
     static_assert(ComputePipelineDescriptor{} == ComputePipelineDescriptor{});
     static_assert(GraphicsPipelineDescriptor{} == GraphicsPipelineDescriptor{});
 

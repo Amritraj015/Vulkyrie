@@ -9,50 +9,50 @@ import vulkyrie.jobs.job;
 
 export namespace Vulkyrie {
 
-    // Held by reference below, so the declaration is enough. Importing its partition would be circular:
-    // frame_graph_resources -> resource_entry -> frame_graph_concepts -> this partition.
+    // This declaration is enough, because only a reference is stored below. Importing the partition would create a
+    // cycle: frame_graph_resources -> resource_entry -> frame_graph_concepts -> this partition.
     template <RendererBackend B> class FrameGraphResources;
 
-    /** @brief What acquiring a frame graph resource needs: the device that owns the transient pool,
-     * and the frame the resources belong to.
+    /** @brief Everything that is needed to acquire a frame graph resource: the device, which owns the transient pool,
+     * and the frame that the resources belong to.
      *
-     * Deliberately carries no command list. Materializing a resource must not be able to record commands - that is
-     * a pass's job, and a pass gets `FrameGraphPassContext` instead. Both structs hold references, so neither is
-     * default-constructible: there is no way to hand a resource type a zeroed context.
+     * It deliberately contains no command list, because acquiring a resource must not record any commands. Only passes
+     * do that, and they receive a `FrameGraphPassContext`. Both structs contain references, so they can't be
+     * default-constructed, and a resource type never receives an empty context.
      *
-     * @tparam B The renderer backend trait struct. */
+     * @tparam B The renderer backend. */
     template <RendererBackend B> struct FrameGraphContext final {
     public:
-        /** @brief The device owning the transient pool resources are acquired from. */
+        /** @brief The device, which owns the transient pool. */
         Vulkyrie::Device<B> &Device;
 
-        /** @brief The frame in flight the graph is recorded into. */
+        /** @brief The frame in flight that the graph is recorded into. */
         Vulkyrie::FrameContext<B> &Frame;
     };
 
-    /** @brief What one pass's execute function receives: the device, the resources it declared, and the command list
-     * it records into.
+    /** @brief What the execute function of a pass receives: the device, the declared resources and the command list.
      *
-     * Under `RecordParallel` several of these exist at once, each with its own command list. Memory that a pass needs per thread is
-     * indexed by `JobSystem::CurrentWorkerIndex()`.
+     * With `RecordParallel`, several of these exist at the same time, each with its own command list. If a pass needs
+     * separate memory for each thread, use `JobSystem::CurrentWorkerIndex()` as the index.
      *
-     * @tparam B The renderer backend trait struct. */
+     * @tparam B The renderer backend. */
     template <RendererBackend B> struct FrameGraphPassContext final {
     public:
-        /** @brief The device, for reaching caches and capabilities while recording. */
+        /** @brief The device, which provides the caches and the capabilities during recording. */
         Vulkyrie::Device<B> &Device;
 
-        /** @brief Resolves the handles in the pass data to the resource objects behind them. Const, so a pass can
-         * read a resource but cannot take part in the lifetime the graph just planned. */
+        /** @brief Returns the resources behind the handles in the pass data. It is const, so a pass can use a resource
+         * but can't change its lifetime. */
         const FrameGraphResources<B> &Resources;
 
-        /** @brief The command list this pass records into. Owned by the frame, not by the pass. */
+        /** @brief The command list that this pass records into. It belongs to the frame and not to the pass. */
         typename B::CommandList &Commands;
     };
 
-    /** @brief The barriers of one pass, naming real images and buffers. Reused from pass to pass: emptying a list keeps its
-     * memory. Aligned, because threads that record at the same time fill neighbors in one array.
-     * @tparam B The renderer backend trait struct. */
+    /** @brief The barriers of one pass, for real images and buffers. The same object is used for one pass after
+     * another, because an emptied list keeps its memory. It is aligned to prevent false sharing, because threads that
+     * record at the same time use neighboring elements of an array.
+     * @tparam B The renderer backend. */
     template <typename B> struct alignas(VE_CACHE_LINE_SIZE) BarrierBatch final {
         std::vector<ImageBarrier<typename B::Image>> ImageBarriers{};
         std::vector<BufferBarrier<typename B::Buffer>> BufferBarriers{};

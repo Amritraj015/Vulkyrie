@@ -86,7 +86,7 @@ TEST_CASE("GJKAlgorithm - Spheres touching in margins", "[physics][narrowphase][
     SphereShape sphere1(1.0f);
     SphereShape sphere2(1.0f);
 
-    // Spheres very close - distance 1.98, radii sum to 2.0
+    // The spheres almost only touch. Their distance is 1.98 and the sum of the radii is 2.0.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), sphere1, sphere2,
                              MakeTransform({0.0f, 0.0f, 0.0f}),
                              MakeTransform({1.98f, 0.0f, 0.0f}),
@@ -134,7 +134,7 @@ TEST_CASE("GJKAlgorithm - Spheres deeply interpenetrating", "[physics][narrowpha
     SphereShape sphere1(1.0f);
     SphereShape sphere2(1.0f);
 
-    // Significant overlap - distance 0.5, radii sum to 2.0
+    // The spheres overlap a lot. Their distance is 0.5 and the sum of the radii is 2.0.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), sphere1, sphere2,
                              MakeTransform({0.0f, 0.0f, 0.0f}),
                              MakeTransform({0.5f, 0.0f, 0.0f}),
@@ -223,6 +223,69 @@ TEST_CASE("GJKAlgorithm - Rotated spheres colliding", "[physics][narrowphase][gj
              results[0] == GJKAlgorithm::GJKResult::Interpenetrate));
 }
 
+TEST_CASE("GJKAlgorithm - A capsule away from the origin collides with a rotated capsule", "[physics][narrowphase][gjk][gjk_algorithm]") {
+    CapsuleShape capsule1(0.5f, 2.0f);
+    CapsuleShape capsule2(0.5f, 2.0f);
+
+    // The second capsule lies across the top of the first one. The segment of the first capsule ends at y = 1 and the
+    // other segment is at y = 1.9, so the distance is 0.9 and the two margins of 0.5 overlap by 0.1.
+    const TransformComponent capsuleTwoToOne = MakeTransform({ 0.0f, 1.9f, 0.0f }, glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+
+    // The contact must not depend on where the pair is or how it is rotated.
+    const auto checkContact = [&](const TransformComponent &capsuleOneToWorld) {
+        GJKAlgorithm gjk;
+        NarrowPhaseDataBatch batch;
+        std::vector<GJKAlgorithm::GJKResult> results;
+        LastFrameCollisionData lastFrame;
+
+        batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), capsule1, capsule2, capsuleOneToWorld, capsuleOneToWorld * capsuleTwoToOne, true, lastFrame);
+
+        gjk.PerformCollisionCheck(batch, 0, 1, results);
+
+        REQUIRE(results.size() == 1);
+        REQUIRE(results[0] == GJKAlgorithm::GJKResult::CollideInMargin);
+        REQUIRE(batch.Data[0].ContactPointCount == 1);
+
+        const auto &contact = batch.Data[0].ContactPoints[0];
+        const glm::vec3 expectedNormal = capsuleOneToWorld.Rotation * glm::vec3(0.0f, 1.0f, 0.0f);
+
+        REQUIRE(contact.PenetrationDepth == Approx(0.1f).margin(1.0e-3f));
+        REQUIRE(glm::distance(contact.WorldSpaceContactNormal, expectedNormal) < 1.0e-3f);
+        REQUIRE(glm::distance(contact.LocalSpaceContactPointOnBodyOne, glm::vec3(0.0f, 1.5f, 0.0f)) < 1.0e-3f);
+        REQUIRE(glm::distance(contact.LocalSpaceContactPointOnBodyTwo, glm::vec3(-0.5f, 0.0f, 0.0f)) < 1.0e-3f);
+    };
+
+    SECTION("The first capsule is only moved") {
+        checkContact(MakeTransform({ 10.0f, 0.0f, 0.0f }));
+    }
+
+    SECTION("The first capsule is moved and rotated") {
+        checkContact(MakeTransform({ 10.0f, -4.0f, 6.0f }, glm::angleAxis(glm::radians(50.0f), glm::normalize(glm::vec3(1.0f, 2.0f, 3.0f)))));
+    }
+}
+
+TEST_CASE("GJKAlgorithm - A capsule away from the origin is separated from a rotated capsule", "[physics][narrowphase][gjk][gjk_algorithm]") {
+    GJKAlgorithm gjk;
+    NarrowPhaseDataBatch batch;
+    std::vector<GJKAlgorithm::GJKResult> results;
+    LastFrameCollisionData lastFrame;
+
+    CapsuleShape capsule1(0.5f, 2.0f);
+    CapsuleShape capsule2(0.5f, 2.0f);
+
+    // The capsules are about 14 apart. With these values, combining their two transforms in the wrong order would put
+    // both of them at the same place.
+    const glm::quat rot90 = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+
+    batch.AddNarrowPhaseData(
+        0, Entity(0, 0), Entity(1, 0), capsule1, capsule2, MakeTransform({ 10.0f, 0.0f, 0.0f }), MakeTransform({ 0.0f, 10.0f, 0.0f }, rot90), false, lastFrame);
+
+    gjk.PerformCollisionCheck(batch, 0, 1, results);
+
+    REQUIRE(results.size() == 1);
+    REQUIRE(results[0] == GJKAlgorithm::GJKResult::Separated);
+}
+
 // ============================================================================
 // Mixed Shape Tests
 // ============================================================================
@@ -281,7 +344,7 @@ TEST_CASE("GJKAlgorithm - Spheres at same position", "[physics][narrowphase][gjk
     SphereShape sphere1(1.0f);
     SphereShape sphere2(1.0f);
 
-    // Exact same position - maximum penetration
+    // Both spheres are at the same position, which is the largest possible penetration.
     batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), sphere1, sphere2,
                              MakeTransform({0.0f, 0.0f, 0.0f}),
                              MakeTransform({0.0f, 0.0f, 0.0f}),
@@ -388,7 +451,7 @@ TEST_CASE("GJKAlgorithm - Frame coherence with cached separating axis", "[physic
     SphereShape sphere1(1.0f);
     SphereShape sphere2(1.0f);
 
-    // First frame - no cached data
+    // There is no data of an earlier frame.
     lastFrame.IsValid = false;
     lastFrame.WasUsingGJKAlgorithm = false;
 
@@ -650,7 +713,8 @@ TEST_CASE("GJKAlgorithm - Spheres exactly at margin boundary", "[physics][narrow
     gjk.PerformCollisionCheck(batch, 0, 1, results);
 
     REQUIRE(results.size() == 1);
-    // At exact boundary - could be separated or touching in margin
+    // The spheres touch exactly. Whether GJK reports them as separated or as overlapping within the margin depends on
+    // rounding, so the test doesn't check it.
 }
 
 TEST_CASE("GJKAlgorithm - Spheres just barely separated", "[physics][narrowphase][gjk][gjk_algorithm]") {

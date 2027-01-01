@@ -18,20 +18,19 @@ namespace Vulkyrie {
         glm::vec3 anchorPointInBodyOneLocalSpace;
         glm::vec3 anchorPointInBodyTwoLocalSpace;
 
-        // Transforms are always fetched regardless of the anchor path because they are needed below
-        // to compute the initial orientation difference, even when local-space anchors are provided.
+        // The transforms are needed in both cases, because the initial orientation difference is computed from them
+        // below.
         TransformComponentStore &transformStore = _physicsWorld.GetTransformComponentStore();
         const TransformComponent &bodyOneTransform = transformStore.GetTransform(jointData.BodyOne->GetEntity());
         const TransformComponent &bodyTwoTransform = transformStore.GetTransform(jointData.BodyTwo->GetEntity());
 
         if (jointData.IsUsingLocalSpaceAnchors) {
-            // Local-space anchors were provided directly — store them as-is.
+            // The anchor points are already in local space, so use them as they are.
             anchorPointInBodyOneLocalSpace = jointData.AnchorPointInBodyOneLocalSpace;
             anchorPointInBodyTwoLocalSpace = jointData.AnchorPointInBodyTwoLocalSpace;
         } else {
-            // Convert the world-space anchor to each body's local space using the full inverse
-            // transform (rotation + translation). Using only the rotation quaternion would produce
-            // wrong results for bodies not centred at the world origin.
+            // Convert the anchor point to the local space of both bodies. This needs the full inverse transform,
+            // because an inverse rotation alone would be wrong for a body that isn't at the world origin.
             anchorPointInBodyOneLocalSpace = bodyOneTransform.Inverse() * jointData.AnchorPointInWorldSpace;
             anchorPointInBodyTwoLocalSpace = bodyTwoTransform.Inverse() * jointData.AnchorPointInWorldSpace;
         }
@@ -40,23 +39,24 @@ namespace Vulkyrie {
         fixedJointStore.SetLocalSpaceAnchorPointOnBodyOne(_entity, anchorPointInBodyOneLocalSpace);
         fixedJointStore.SetLocalSpaceAnchorPointOnBodyTwo(_entity, anchorPointInBodyTwoLocalSpace);
 
-        // Store the inverse of the initial relative orientation (r0^-1 = q2^-1 * q1).
-        // The solver uses this each step to measure how far the current relative orientation
-        // has drifted from the rest pose and compute a corrective rotational impulse.
+        // Store the inverse of the initial relative orientation (r0^-1 = q2^-1 * q1). In every step, the solver uses it
+        // to compute how far the bodies have rotated away from this orientation, and corrects it with an impulse.
         fixedJointStore.SetInitialOrientationDifferenceInverse(_entity, glm::inverse(bodyTwoTransform.Rotation) * bodyOneTransform.Rotation);
     }
 
     glm::vec3 FixedJoint::GetReactionForce(Timestep timestep) const {
         VASSERT(timestep.GetSeconds() > VE_K_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
 
-        // Convert the accumulated translational impulse (N·s) to a force (N) by dividing by dt.
+        // Divide the accumulated impulse of the translation constraint (N·s) by the duration of the step to get the
+        // force (N).
         return _physicsWorld.GetFixedJointComponentStore().GetImpulseTranslation(_entity) / timestep.GetSeconds();
     }
 
     glm::vec3 FixedJoint::GetReactionTorque(Timestep timestep) const {
         VASSERT(timestep.GetSeconds() > VE_K_MACHINE_EPSILON, "Timestep must be greater than VE_MACHINE_EPSILON.");
 
-        // Convert the accumulated rotational impulse (N·m·s) to a torque (N·m) by dividing by dt.
+        // Divide the accumulated impulse of the rotation constraint (N·m·s) by the duration of the step to get the
+        // torque (N·m).
         return _physicsWorld.GetFixedJointComponentStore().GetImpulseRotation(_entity) / timestep.GetSeconds();
     }
 

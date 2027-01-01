@@ -14,7 +14,8 @@ using namespace Vulkyrie::RendererTests;
 
 namespace {
 
-    /** @brief Returns how many bytes creating a device allocates. The tag keeps other threads' allocations out. */
+    /** @brief Returns how many bytes are allocated when a device is created. Only memory with its tag is counted, so
+     * that allocations of other threads have no effect. */
     [[nodiscard]] i64 bytesToCreate(const DeviceCreationInfo &info) {
         const i64 before = MemoryTracker::TotalAllocated(MemoryTag::Rendering);
         const MemoryScope scope(MemoryTag::Rendering);
