@@ -350,6 +350,9 @@ namespace Vulkyrie {
         bool UpdateAfterBindUniformBuffers = false;
         bool UpdateAfterBindSamplers = false;
 
+        bool SampledImageDynamicIndexing{ false };
+        bool StorageImageDynamicIndexing{ false };
+
         bool SampledImageNonUniformIndexing = false;
         bool StorageImageNonUniformIndexing = false;
         bool StorageBufferNonUniformIndexing = false;
@@ -570,10 +573,12 @@ namespace Vulkyrie {
 
     /** @brief What a device needs in addition to the features in `RequiredDeviceFeatures()`. */
     struct DeviceRequirements final {
-        u32 MinimumApiVersion = VK_API_VERSION_1_3;
+        u32 MinimumApiVersion{ VK_API_VERSION_1_3 };
+
+        u32 MinimumBindlessTextures{ 65'536 };
 
         // This is false for a renderer without a window.
-        bool RequirePresent = true;
+        bool RequirePresent{ true };
 
         // The swapchain extension must be checked separately, even if a queue family can present.
         // vkGetPhysicalDeviceSurfaceSupportKHR belongs to the instance extension VK_KHR_surface and says nothing about

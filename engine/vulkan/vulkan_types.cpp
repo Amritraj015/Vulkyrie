@@ -279,6 +279,8 @@ namespace Vulkyrie {
                             UpdateAfterBindUniformBuffers,
                             UpdateAfterBindSamplers);
 
+        text += std::format("  Dynamic index  : sampled {}, storage image {}\n", SampledImageDynamicIndexing, StorageImageDynamicIndexing);
+
         text += std::format("  Non-uniform    : sampled {}, storage image {}, storage buffer {}, uniform buffer {}\n",
                             SampledImageNonUniformIndexing,
                             StorageImageNonUniformIndexing,

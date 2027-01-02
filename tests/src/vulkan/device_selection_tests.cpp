@@ -118,6 +118,15 @@ namespace {
         FeatureCase{ "imageCubeArray",
                      [](VulkanDeviceCapabilities &c) { c.Features.ImageCubeArray = false; },
                      [](const DeviceFeatureChain &c) { return c.Core.features.imageCubeArray; } },
+        FeatureCase{ "shaderSampledImageArrayDynamicIndexing",
+                     [](VulkanDeviceCapabilities &c) { c.Descriptors.SampledImageDynamicIndexing = false; },
+                     [](const DeviceFeatureChain &c) { return c.Core.features.shaderSampledImageArrayDynamicIndexing; } },
+        FeatureCase{ "shaderStorageImageArrayDynamicIndexing",
+                     [](VulkanDeviceCapabilities &c) { c.Descriptors.StorageImageDynamicIndexing = false; },
+                     [](const DeviceFeatureChain &c) { return c.Core.features.shaderStorageImageArrayDynamicIndexing; } },
+        FeatureCase{ "shaderInt64",
+                     [](VulkanDeviceCapabilities &c) { c.Features.ShaderInt64 = false; },
+                     [](const DeviceFeatureChain &c) { return c.Core.features.shaderInt64; } },
         FeatureCase{ "shaderDrawParameters",
                      [](VulkanDeviceCapabilities &c) { c.Features.ShaderDrawParameters = false; },
                      [](const DeviceFeatureChain &c) { return c.Vulkan11.shaderDrawParameters; } },
@@ -127,15 +136,27 @@ namespace {
         FeatureCase{ "shaderSampledImageArrayNonUniformIndexing",
                      [](VulkanDeviceCapabilities &c) { c.Descriptors.SampledImageNonUniformIndexing = false; },
                      [](const DeviceFeatureChain &c) { return c.Vulkan12.shaderSampledImageArrayNonUniformIndexing; } },
-        FeatureCase{ "descriptorBindingVariableDescriptorCount",
-                     [](VulkanDeviceCapabilities &c) { c.Descriptors.VariableDescriptorCount = false; },
-                     [](const DeviceFeatureChain &c) { return c.Vulkan12.descriptorBindingVariableDescriptorCount; } },
+        FeatureCase{ "descriptorBindingPartiallyBound",
+                     [](VulkanDeviceCapabilities &c) { c.Descriptors.PartiallyBound = false; },
+                     [](const DeviceFeatureChain &c) { return c.Vulkan12.descriptorBindingPartiallyBound; } },
+        FeatureCase{ "descriptorBindingSampledImageUpdateAfterBind",
+                     [](VulkanDeviceCapabilities &c) { c.Descriptors.UpdateAfterBindSampledImages = false; },
+                     [](const DeviceFeatureChain &c) { return c.Vulkan12.descriptorBindingSampledImageUpdateAfterBind; } },
+        FeatureCase{ "descriptorBindingStorageImageUpdateAfterBind",
+                     [](VulkanDeviceCapabilities &c) { c.Descriptors.UpdateAfterBindStorageImages = false; },
+                     [](const DeviceFeatureChain &c) { return c.Vulkan12.descriptorBindingStorageImageUpdateAfterBind; } },
+        FeatureCase{ "descriptorBindingUpdateUnusedWhilePending",
+                     [](VulkanDeviceCapabilities &c) { c.Descriptors.UpdateUnusedWhilePending = false; },
+                     [](const DeviceFeatureChain &c) { return c.Vulkan12.descriptorBindingUpdateUnusedWhilePending; } },
         FeatureCase{ "runtimeDescriptorArray",
                      [](VulkanDeviceCapabilities &c) { c.Descriptors.RuntimeDescriptorArray = false; },
                      [](const DeviceFeatureChain &c) { return c.Vulkan12.runtimeDescriptorArray; } },
         FeatureCase{ "bufferDeviceAddress",
                      [](VulkanDeviceCapabilities &c) { c.Features.BufferDeviceAddress = false; },
                      [](const DeviceFeatureChain &c) { return c.Vulkan12.bufferDeviceAddress; } },
+        FeatureCase{ "scalarBlockLayout",
+                     [](VulkanDeviceCapabilities &c) { c.Features.ScalarBlockLayout = false; },
+                     [](const DeviceFeatureChain &c) { return c.Vulkan12.scalarBlockLayout; } },
 #if VE_PROFILING
         FeatureCase{ "hostQueryReset",
                      [](VulkanDeviceCapabilities &c) { c.Features.HostQueryReset = false; },
@@ -168,17 +189,25 @@ namespace {
 
         caps.Features.SamplerAnisotropy = true;
         caps.Features.ImageCubeArray = true;
+        caps.Features.ShaderInt64 = true;
         caps.Features.ShaderDrawParameters = true;
         caps.Features.BufferDeviceAddress = true;
+        caps.Features.ScalarBlockLayout = true;
         caps.Features.HostQueryReset = true;
         caps.Features.TimelineSemaphore = true;
         caps.Features.Synchronization2 = true;
         caps.Features.DynamicRendering = true;
         caps.Features.Maintenance4 = true;
         caps.Descriptors.DescriptorIndexing = true;
-        caps.Descriptors.SampledImageNonUniformIndexing = true;
-        caps.Descriptors.VariableDescriptorCount = true;
         caps.Descriptors.RuntimeDescriptorArray = true;
+        caps.Descriptors.PartiallyBound = true;
+        caps.Descriptors.UpdateUnusedWhilePending = true;
+        caps.Descriptors.UpdateAfterBindSampledImages = true;
+        caps.Descriptors.UpdateAfterBindStorageImages = true;
+        caps.Descriptors.SampledImageDynamicIndexing = true;
+        caps.Descriptors.StorageImageDynamicIndexing = true;
+        caps.Descriptors.SampledImageNonUniformIndexing = true;
+        caps.Descriptors.MaxBindlessTextures = DeviceRequirements{}.MinimumBindlessTextures;
         return caps;
     }
 
@@ -302,6 +331,28 @@ TEST_CASE("MissingRequirements - a renderer without a window doesn't need presen
 
     caps.Queues = Queues({ Family(0, kCompute, false) });
     REQUIRE(Missing(caps, { .RequirePresent = false }) == Strings{ "graphics queue family" });
+}
+
+TEST_CASE("MissingRequirements - the bindless heap must hold enough textures", "[vulkan][deviceselection]") {
+    REQUIRE(DeviceRequirements{}.MinimumBindlessTextures == 65'536);
+
+    VulkanDeviceCapabilities caps = SuitableDevice();
+
+    SECTION("exactly enough") {
+        caps.Descriptors.MaxBindlessTextures = 65'536;
+        REQUIRE(Missing(caps).empty());
+    }
+
+    SECTION("one too few") {
+        caps.Descriptors.MaxBindlessTextures = 65'535;
+        REQUIRE(Missing(caps) == Strings{ "65536 bindless textures" });
+    }
+
+    SECTION("a different minimum") {
+        caps.Descriptors.MaxBindlessTextures = 1'000;
+        REQUIRE(Missing(caps, { .MinimumBindlessTextures = 1'000 }).empty());
+        REQUIRE(Missing(caps, { .MinimumBindlessTextures = 1'001 }) == Strings{ "1001 bindless textures" });
+    }
 }
 
 TEST_CASE("DeviceRequirements - enables the swapchain extension only when presenting", "[vulkan][deviceselection]") {

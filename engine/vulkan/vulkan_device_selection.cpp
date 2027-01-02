@@ -95,6 +95,17 @@ namespace Vulkyrie {
             RequiredDeviceFeature{ "imageCubeArray",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Features.ImageCubeArray; },
                                    [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Core.features.imageCubeArray; } },
+            // Arrays of descriptors need these even if every invocation uses the same index, unless it is a constant.
+            RequiredDeviceFeature{ "shaderSampledImageArrayDynamicIndexing",
+                                   [](const VulkanDeviceCapabilities &caps) { return caps.Descriptors.SampledImageDynamicIndexing; },
+                                   [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Core.features.shaderSampledImageArrayDynamicIndexing; } },
+            RequiredDeviceFeature{ "shaderStorageImageArrayDynamicIndexing",
+                                   [](const VulkanDeviceCapabilities &caps) { return caps.Descriptors.StorageImageDynamicIndexing; },
+                                   [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Core.features.shaderStorageImageArrayDynamicIndexing; } },
+            // GpuPtr converts its two 32-bit halves to a 64-bit address.
+            RequiredDeviceFeature{ "shaderInt64",
+                                   [](const VulkanDeviceCapabilities &caps) { return caps.Features.ShaderInt64; },
+                                   [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Core.features.shaderInt64; } },
             // For SV_VertexID and SV_InstanceID, Slang generates SPIR-V that needs the DrawParameters capability.
             RequiredDeviceFeature{ "shaderDrawParameters",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Features.ShaderDrawParameters; },
@@ -105,15 +116,29 @@ namespace Vulkyrie {
             RequiredDeviceFeature{ "shaderSampledImageArrayNonUniformIndexing",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Descriptors.SampledImageNonUniformIndexing; },
                                    [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.shaderSampledImageArrayNonUniformIndexing; } },
-            RequiredDeviceFeature{ "descriptorBindingVariableDescriptorCount",
-                                   [](const VulkanDeviceCapabilities &caps) { return caps.Descriptors.VariableDescriptorCount; },
-                                   [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.descriptorBindingVariableDescriptorCount; } },
+            RequiredDeviceFeature{ "descriptorBindingPartiallyBound",
+                                   [](const VulkanDeviceCapabilities &caps) { return caps.Descriptors.PartiallyBound; },
+                                   [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.descriptorBindingPartiallyBound; } },
+            // This one covers samplers too. They have no feature of their own.
+            RequiredDeviceFeature{ "descriptorBindingSampledImageUpdateAfterBind",
+                                   [](const VulkanDeviceCapabilities &caps) { return caps.Descriptors.UpdateAfterBindSampledImages; },
+                                   [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.descriptorBindingSampledImageUpdateAfterBind; } },
+            RequiredDeviceFeature{ "descriptorBindingStorageImageUpdateAfterBind",
+                                   [](const VulkanDeviceCapabilities &caps) { return caps.Descriptors.UpdateAfterBindStorageImages; },
+                                   [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.descriptorBindingStorageImageUpdateAfterBind; } },
+            RequiredDeviceFeature{ "descriptorBindingUpdateUnusedWhilePending",
+                                   [](const VulkanDeviceCapabilities &caps) { return caps.Descriptors.UpdateUnusedWhilePending; },
+                                   [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.descriptorBindingUpdateUnusedWhilePending; } },
             RequiredDeviceFeature{ "runtimeDescriptorArray",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Descriptors.RuntimeDescriptorArray; },
                                    [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.runtimeDescriptorArray; } },
             RequiredDeviceFeature{ "bufferDeviceAddress",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Features.BufferDeviceAddress; },
                                    [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.bufferDeviceAddress; } },
+            // The shaders are compiled with -fvk-use-scalar-layout, which gives their structs the layout of C++.
+            RequiredDeviceFeature{ "scalarBlockLayout",
+                                   [](const VulkanDeviceCapabilities &caps) { return caps.Features.ScalarBlockLayout; },
+                                   [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Vulkan12.scalarBlockLayout; } },
 #if VE_PROFILING
             RequiredDeviceFeature{ "hostQueryReset",
                                    [](const VulkanDeviceCapabilities &caps) { return caps.Features.HostQueryReset; },
@@ -553,6 +578,9 @@ namespace Vulkyrie {
         // own, and the specification uses descriptorBindingSampledImageUpdateAfterBind for it.
         di.UpdateAfterBindSamplers = f12.descriptorBindingSampledImageUpdateAfterBind;
 
+        di.SampledImageDynamicIndexing = core.shaderSampledImageArrayDynamicIndexing;
+        di.StorageImageDynamicIndexing = core.shaderStorageImageArrayDynamicIndexing;
+
         di.SampledImageNonUniformIndexing = f12.shaderSampledImageArrayNonUniformIndexing;
         di.StorageImageNonUniformIndexing = f12.shaderStorageImageArrayNonUniformIndexing;
         di.StorageBufferNonUniformIndexing = f12.shaderStorageBufferArrayNonUniformIndexing;
@@ -712,6 +740,10 @@ namespace Vulkyrie {
 
         for (const RequiredDeviceFeature &feature : kRequiredDeviceFeatures) {
             if (!feature.IsSupported(capabilities)) missing.emplace_back(feature.Name);
+        }
+
+        if (requirements.MinimumBindlessTextures > capabilities.Descriptors.MaxBindlessTextures) {
+            missing.push_back(std::format("{} bindless textures", requirements.MinimumBindlessTextures));
         }
 
         return missing;
