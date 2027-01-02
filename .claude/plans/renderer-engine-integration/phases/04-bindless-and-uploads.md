@@ -14,7 +14,7 @@ is copied to the GPU in the background, without ever making a frame wait.
 | Action | Files |
 |---|---|
 | Add | `tests/src/jobs/job_priority_tests.cpp`, `engine/renderer/shaders/shared/{gpu_ptr,bindless,packing}.slang`, `engine/renderer/common/uploader.cppm`, `engine/renderer/passes/quad_pass.cppm`, `engine/rhi/gpu_pointer.cppm`, `engine/core/types/shared_blob.cppm` |
-| Change | `engine/jobs/{job,job_system}.*`, `docs/jobs/job_system.md`, `benchmarks/src/jobs/job_system_benchmarks.cpp`, `engine/vulkan/vulkan_{descriptor_heap,context,device_selection,pipeline_builder,command_list,types}.*`, `engine/renderer/common/{upload_ring,device,deletion_queue}.cppm`, `engine/rhi/backend_concepts.cppm`, `cmake/Shaders.cmake`, the mocks |
+| Change | `engine/jobs/{job,job_system}.*`, `docs/jobs/job_system.md`, `benchmarks/src/jobs/job_system_benchmarks.cpp`, `engine/vulkan/vulkan_{descriptor_heap,context,device_selection,pipeline_builder,command_list,types}.*`, `engine/renderer/common/{upload_ring,device,deletion_queue}.cppm`, `engine/rhi/{backend_concepts,device_creation_info}.cppm`, `engine/core/status_codes.cppm`, `cmake/Shaders.cmake`, the mocks |
 
 ## Steps
 
@@ -89,40 +89,98 @@ Your GPU and the software driver support everything in this step.
 
 ### 2. The descriptor heap
 
-`VulkanDescriptorHeap` is empty today.
+**Why this step is needed:** shaders choose textures and samplers by number, so all of them must be in one table that stays
+bound. `VulkanDescriptorHeap` is that table, and today it's empty.
 
-- One descriptor set: binding 0 is sampled images, binding 1 samplers, binding 2 storage images. Buffers aren't in it;
-  they're reached by address.
-- Create the set layout with `UPDATE_AFTER_BIND`, `UPDATE_UNUSED_WHILE_PENDING` and `PARTIALLY_BOUND` on every binding. Size
-  each array as the smaller of the engine's limit and the device's.
-- **`UPDATE_UNUSED_WHILE_PENDING` is what allows writing an unused slot while a frame in flight uses the set.**
-  `UPDATE_AFTER_BIND` [only covers the time](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorBindingFlagBits.html)
-  between binding the set and submitting the command buffer.
-- Slots come from a free list. `Allocate()` and `Free()` are O(1).
+**What to do:**
 
-```cpp
-[[nodiscard]] u32 AllocateTexture(const VulkanImage &image);
-void FreeTexture(u32 index);           // only DeletionQueue calls this
-[[nodiscard]] VkDescriptorSetLayout Layout() const noexcept;
-```
+1. **Add the settings** (`engine/rhi/device_creation_info.cppm`). Lower `MaxTextures` from 262,144 to 65,536, and add
+   `u32 MaxStorageTextures{ 1024 };` after it. AMD's Linux driver keeps the table [in GPU memory that the CPU can
+   write](https://gitlab.freedesktop.org/mesa/mesa/-/blob/main/src/amd/vulkan/radv_descriptor_pool.c), with 32 or 64 bytes
+   per texture. At 64 bytes, 65,536 textures take 4 MB, and 262,144 would take 16 MB.
 
-- **Slot 0 of each array is the fallback:** a magenta and black checkerboard, and a linear sampler. An index of 0 in a
-  zeroed struct then shows something obviously wrong instead of crashing.
-- In Debug, freed texture slots are overwritten with the fallback, so using a freed texture is visible at once.
-- `VulkanContext::Heap()` returns a reference. Add `Device::Heap()`, which returns the same one.
-- The heap is full: log once, return slot 0.
+2. **Add three status codes** after `FailedToCreateVulkanSampler` (`engine/core/status_codes.cppm`):
+   `FailedToCreateVulkanDescriptorSetLayout`, `FailedToCreateVulkanDescriptorPool` and
+   `FailedToAllocateVulkanDescriptorSet`.
+
+3. **Write `DescriptorSlots`** (`vulkan_descriptor_heap.cppm`), which assigns the slots of one array and never calls Vulkan, so
+   its tests need no GPU:
+
+   ```cpp
+   explicit DescriptorSlots(u32 capacity);   // reserves the memory for the free slots
+   [[nodiscard]] u32 Allocate();             // the slot that was freed last, or 0 if the array is full
+   void Free(u32 slot);                      // ignores slot 0
+   ```
+
+   - Both functions are O(1) and never allocate memory.
+   - **Slot 0 of each array is reserved for the fallback,** so `Allocate` never assigns it. Step 9 fills it.
+   - `Free` must ignore slot 0. Every object that was created while the array was full has it, so freeing one of them would
+     otherwise give the fallback's slot to another texture.
+
+4. **Write `VulkanDescriptorHeap`.** It owns a set layout, a pool and one set, and has one `DescriptorSlots` per array:
+
+   ```cpp
+   explicit VulkanDescriptorHeap(VulkanContext *context);
+   [[nodiscard]] StatusCode Initialize(const DeviceCreationInfo &info);
+   void Release();
+   [[nodiscard]] u32 AllocateTexture(VkImageView view);
+   [[nodiscard]] u32 AllocateSampler(VkSampler sampler);
+   [[nodiscard]] u32 AllocateStorageTexture(VkImageView view);
+   void FreeTexture(u32 slot);
+   void FreeSampler(u32 slot);
+   void FreeStorageTexture(u32 slot);
+   [[nodiscard]] VkDescriptorSetLayout Layout() const noexcept;
+   ```
+
+   | Binding | Descriptor type | Setting | GPU limit in `Descriptors` |
+   |---|---|---|---|
+   | 0 | `SAMPLED_IMAGE` | `MaxTextures` | `MaxBindlessTextures` |
+   | 1 | `SAMPLER` | `MaxSamplers` | `MaxBindlessSamplers` |
+   | 2 | `STORAGE_IMAGE` | `MaxStorageTextures` | `MaxBindlessStorageImages` |
+
+   - The size of each array is the smaller of the setting and the GPU's limit, but at least 1. Buffers aren't in the table,
+     because shaders reach them by address.
+   - Every binding needs `UPDATE_AFTER_BIND`, `UPDATE_UNUSED_WHILE_PENDING` and `PARTIALLY_BOUND`.
+     **`UPDATE_UNUSED_WHILE_PENDING` is what allows writing an unused slot while a frame in flight uses the set.**
+     `UPDATE_AFTER_BIND` [only covers the
+     time](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorBindingFlagBits.html) between binding the set
+     and submitting the command buffer.
+   - `UPDATE_AFTER_BIND` also needs `VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT` [on the
+     layout](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorSetLayoutCreateInfo.html) and
+     `VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT` [on the
+     pool](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorSetAllocateInfo.html).
+   - The functions take a view and not a `VulkanImage`, because phase 10's [depth
+     pyramid](10-hidden-objects-and-frame-budget.md#3-the-depth-pyramid) needs one storage slot per mip.
+   - Write textures with the layout of `ImageLayout::ShaderReadOnly` and storage textures with `ImageLayout::General`, both
+     through `ToVkImageLayout`, which the barriers use too.
+   - If an array is full, log it once and return slot 0 without writing anything.
+   - Assert that only the thread that called `Initialize` allocates and frees.
+
+5. **Let `VulkanContext` own the heap.** `Heap()` returns a reference and not a copy. `Initialize` creates the heap after the
+   memory allocator, and the destructor releases it after the pipeline builder.
+
+6. **Simplify `getOrCreateLayout`** (`vulkan_pipeline_builder.cpp`). The heap's layout always exists now, so remove
+   `namesSetZero` and always pass one set layout.
+
+7. **Add `tests/src/vulkan/descriptor_heap_tests.cpp`:**
+   - Without a GPU: slots are reused in the right order, a full array returns slot 0, freeing slot 0 changes nothing, and
+     nothing allocates memory.
+   - With a GPU: the three bindings with their flags and sizes, each object is written into its own array, a full array
+     writes nothing, and each failure of the driver returns its own status code.
 
 ### 3. Put textures and samplers in the heap
 
-- `CreateImage` with `TextureUsage::Sampled` writes the descriptor and stores its index in `BindlessIndex`. `Storage`
-  does the same for the storage array.
+- `CreateImage` with `TextureUsage::Sampled` calls `AllocateTexture` and stores the slot in `BindlessIndex`.
+- `TextureUsage::Storage` calls `AllocateStorageTexture` and stores the slot in a second member of `VulkanImage`,
+  `StorageBindlessIndex`. An image can have both usages, and the two arrays assign their slots separately.
 - **A descriptor names a layout, and the image must [be in that
-  one](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDraw.html) when a shader reads it.** Take it from the
-  function that the barriers use ([phase 3, step 2](03-frame-graph-on-vulkan.md#2-barriers-that-name-real-resources)):
-  `ShaderReadOnly` for sampled images, `General` for storage images.
+  one](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDraw.html) when a shader reads it.** The heap names
+  `ShaderReadOnly` for sampled images and `General` for storage images, so the [barriers of phase 3, step
+  2](03-frame-graph-on-vulkan.md#2-barriers-that-name-real-resources) must change the image to that layout first.
 - `CreateSampler` does the same. Create the fixed set of samplers at startup.
-- **`DestroyImage` frees the slot, and only `DeletionQueue` calls `DestroyImage`.** So a slot is never reused while a
-  frame in flight can read it.
+- **`DestroyImage` frees the slots, so it may only run once the GPU has finished with the image.** `DeletionQueue` ensures
+  that. `RendererImpl` also calls it directly for the headless image, but only after the GPU has finished. So a slot is
+  never reused while a frame in flight can read it.
 - Descriptor writes happen on the main thread, so that the heap's free lists need no lock. Vulkan itself [allows several
   threads to write different descriptors](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorBindingFlagBits.html)
   of one set at the same time, because of the flags from step 2.
@@ -133,6 +191,8 @@ void FreeTexture(u32 index);           // only DeletionQueue calls this
   to one layout, and the pipeline cache's key loses `PushConstantBytes`.
 - `BindHeap` runs once per command list, right after `Begin`. The graph does it for each [group of
   passes](03-frame-graph-on-vulkan.md#6-parallel-recording-thats-correct), so passes can't forget.
+- `BindHeap` needs the descriptor set, so add a getter for it to `VulkanDescriptorHeap`. Also add `Device::Heap()`, which
+  returns the context's heap, and add the heap to the backend concept and the mocks.
 
 ### 5. Shared shader code
 
@@ -280,6 +340,15 @@ queues. Concurrent is simpler. Measure before changing it.
 Four vertices reached by `GpuPtr`, one texture, both uploaded with `Uploader`. Until they're ready, nothing draws and
 the texture is the fallback.
 
+**Fill slot 0 of the textures and samplers here,** because this is the first step that can upload pixels and the first one
+whose shaders sample a texture:
+
+- The texture is a magenta and black checkerboard, and the sampler is linear. An index of 0 in a zeroed struct then shows
+  something obviously wrong. Wait for the checkerboard's upload at startup, so that it's ready before the first frame.
+- In Debug, `FreeTexture` overwrites the freed slot with the fallback, so using a freed texture is visible at once.
+- Storage textures need no fallback, because only the engine's own passes use them. Slot 0 stays empty there, so those
+  passes must never use it.
+
 First make the triangle read its colour from a buffer whose address arrives in a push constant. It tests steps 1, 4 and
 5 alone, before uploads are involved.
 
@@ -314,7 +383,7 @@ First make the triangle read its colour from a buffer whose address arrives in a
 | `tests/src/jobs/job_priority_tests.cpp` | Urgent jobs run first; a thread waiting for a frame job never runs a background one, for 1, 2 and 15 workers; a thread waiting for a background job does; children inherit, also through `ParallelFor`; the limit holds, and is exempt for waiters; a full job pool doesn't make the main thread run background work; nested waits at every mix of priorities finish; no workers: same order as without priorities; a dependency on a less urgent job asserts |
 | `tests/src/vulkan/device_selection_tests.cpp` | Add: each feature from step 1 is required and turned on; 65,536 bindless textures are enough and 65,535 aren't; transfer prefers copying alone, then compute without graphics, then graphics; the RX 6900 XT's five families give the compute one |
 | `tests/src/renderer/common/uploader_tests.cpp` | Full ring waits; an item larger than the ring; pieces cover every byte once, for buffers and for each block size; never more than the limit per frame; order of values; ready only after the last piece; the owner is released after the last copy, and not before |
-| `tests/src/vulkan/descriptor_heap_tests.cpp` | Allocate, free, reuse order, full, slot 0 reserved |
+| `tests/src/vulkan/descriptor_heap_tests.cpp`, partly `[gpu]` | Allocate, free, reuse order, full, slot 0 reserved and never freed, no allocations, array sizes, bindings and flags, what is written for each object, driver failures |
 | `tests/src/renderer/shaders/shader_rules_tests.cpp` | No raw pointers or direct table access in shaders |
 | `tests/src/vulkan/upload_tests.cpp` `[gpu]` | Random bytes go up and come back equal, for buffers and for each texture format; 1,000 small uploads; one of 200 MB, during which no frame takes more than twice as long as without it |
 | `tests/src/vulkan/bindless_tests.cpp` `[gpu]` | Two textures chosen per pixel; destroying one while a frame uses it |

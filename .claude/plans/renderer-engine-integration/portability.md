@@ -87,7 +87,7 @@ The smallest limit among the three APIs is the engine's limit.
 | Limit | Engine value | Set by |
 |---|---|---|
 | Push constants | 128 bytes | Vulkan 1.3's guaranteed minimum |
-| Textures in the table | 65,536 required, up to 262,144 | Direct3D 12's heap holds [1,000,000](https://learn.microsoft.com/en-us/windows/win32/direct3d12/hardware-support) |
+| Textures in the table | 65,536 required, and the default. `MaxTextures` can raise it | Direct3D 12's heap holds [1,000,000](https://learn.microsoft.com/en-us/windows/win32/direct3d12/hardware-support) |
 | Samplers | 256 | Direct3D 12 allows 2,048 |
 | Meshlet | 64 vertices, 124 triangles at most | Fits every vendor's limits |
 | GPU memory the CPU writes directly | 128 MB in total | PCs without Resizable BAR offer 256 MB, such as yours today |

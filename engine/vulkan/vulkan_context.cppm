@@ -114,8 +114,8 @@ namespace Vulkyrie {
             return mVkSurface;
         }
 
-        /** @brief Returns the descriptor heap, which doesn't contain anything yet. */
-        [[nodiscard]] VE_INLINE VulkanDescriptorHeap Heap() const noexcept {
+        /** @brief Returns the descriptor heap, through which shaders access textures and samplers. */
+        [[nodiscard]] VE_INLINE VulkanDescriptorHeap &Heap() noexcept {
             return mHeap;
         }
 
@@ -315,8 +315,8 @@ namespace Vulkyrie {
         VulkanPipelineBuilder mPipelineBuilder{ this };
 
         // TODO: Shader modules.
-        /** @brief The descriptor heap, which doesn't contain anything yet. */
-        VulkanDescriptorHeap mHeap{};
+        /** @brief Returned by `Heap`. */
+        VulkanDescriptorHeap mHeap{ this };
 
         /** @brief The driver's pipeline cache. It is null if there is no cache folder, or if the cache couldn't be
          * created. */

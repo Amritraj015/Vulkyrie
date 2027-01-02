@@ -418,18 +418,14 @@ namespace Vulkyrie {
             .size = pushConstantBytes,
         };
 
-        // If there is no descriptor set layout yet, a null entry in pSetLayouts reserves set 0 for a layout that is
-        // provided when the pipeline is linked. Only the graphicsPipelineLibrary feature allows that. Without this
-        // feature, the set is left out, and the layout only contains the push constants.
         const VkDescriptorSetLayout descriptorSetLayout = pContext->Heap().Layout();
-        const bool namesSetZero = VK_NULL_HANDLE != descriptorSetLayout || pContext->GetVulkanDeviceCapabilities().Features.GraphicsPipelineLibrary;
 
         VkPipelineLayoutCreateInfo layoutCreateInfo{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pNext = VK_NULL_HANDLE,
             .flags = 0,
-            .setLayoutCount = namesSetZero ? 1u : 0u,
-            .pSetLayouts = namesSetZero ? &descriptorSetLayout : VK_NULL_HANDLE,
+            .setLayoutCount = 1u,
+            .pSetLayouts = &descriptorSetLayout,
             .pushConstantRangeCount = pushConstantBytes > 0 ? 1u : 0u,
             .pPushConstantRanges = pushConstantBytes > 0 ? &range : VK_NULL_HANDLE,
         };

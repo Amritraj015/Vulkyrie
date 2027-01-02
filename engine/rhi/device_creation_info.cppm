@@ -61,8 +61,13 @@ export namespace Vulkyrie {
         /** @brief The maximum number of buffers that the frame graph can own at once. */
         u32 MaxTransientBuffers{ 128 };
 
-        /** @brief The maximum number of textures that can exist at once. */
-        u32 MaxTextures{ 262144 };
+        /** @brief The maximum number of textures that shaders can sample. One of them is reserved for the fallback. The
+         * GPU memory for all of them is allocated at startup, up to 64 bytes for each on an AMD GPU. */
+        u32 MaxTextures{ 65'536 };
+
+        /** @brief The maximum number of textures that shaders can write. A texture needs one for each mip that is written
+         * separately. One of them is reserved for the fallback. */
+        u32 MaxStorageTextures{ 1024 };
 
         /** @brief The maximum number of textures that the frame graph can own at once. */
         u32 MaxTransientTextures{ 128 };
@@ -70,7 +75,7 @@ export namespace Vulkyrie {
         /** @brief The maximum number of pipelines that can exist at once. */
         u32 MaxPipelines{ 16384 };
 
-        /** @brief The maximum number of samplers that can exist at once. */
+        /** @brief The maximum number of samplers that shaders can use. One of them is reserved for the fallback. */
         u32 MaxSamplers{ 256 };
     };
 

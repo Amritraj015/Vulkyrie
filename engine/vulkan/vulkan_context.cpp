@@ -200,7 +200,8 @@ namespace Vulkyrie {
             vkDeviceWaitIdle(mVkDevice);
         }
 
-        // The functions of the device are null until there is a device. TODO: Will need to be moved
+        // The functions of the device are null until there is a device.
+        // TODO: Will need to be moved
         if (VK_NULL_HANDLE != mVkDevice) {
             // Save the pipeline cache, then destroy it.
             savePipelineCache();
@@ -210,6 +211,9 @@ namespace Vulkyrie {
 
             // Destroy pipeline layout.
             mPipelineBuilder.Destroy();
+
+            // Dispose the descriptor heap.
+            mHeap.Release();
         }
 
         // Destroy Vulkan memory allocator instance.
@@ -268,6 +272,9 @@ namespace Vulkyrie {
 
         // Try to initialize Vulkan memory allocator.
         VE_RETURN_ON_FAILURE(initializeVulkanMemoryAllocator());
+
+        // Try and initialize descriptor heap.
+        VE_RETURN_ON_FAILURE(mHeap.Initialize(mDeviceCreationInfo));
 
         // Try read or create the pipeline cache if the cache directory is set.
         // This should not stop startup.
