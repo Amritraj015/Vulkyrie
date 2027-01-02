@@ -104,12 +104,18 @@ namespace Vulkyrie::detail {
             std::ranges::sort(thread.Events, [](const Event &a, const Event &b) { return a.Start != b.Start ? a.Start < b.Start : a.End > b.End; });
 
             for (const Event &event : thread.Events) {
+                // Perfetto reads whole nanoseconds. Round the start and the end, and compute the duration from the
+                // results. If the duration were rounded on its own, a scope could end 1 ns after the start of the next
+                // one or after the end of the scope around it, and Perfetto reports such overlaps as errors.
+                const f64 start = std::round(static_cast<f64>(event.Start - traceStart) * microsecondsPerTick * 1'000.0);
+                const f64 end = std::round(static_cast<f64>(event.End - traceStart) * microsecondsPerTick * 1'000.0);
+
                 std::format_to(std::back_inserter(json),
                                R"({}{{"ph":"X","pid":1,"tid":{},"ts":{:.3f},"dur":{:.3f},"name":)",
                                separator,
                                i,
-                               static_cast<f64>(event.Start - traceStart) * microsecondsPerTick,
-                               static_cast<f64>(event.End - event.Start) * microsecondsPerTick);
+                               start / 1'000.0,
+                               (end - start) / 1'000.0);
                 appendText(json, core.NameOf(event.Row));
                 json += '}';
 

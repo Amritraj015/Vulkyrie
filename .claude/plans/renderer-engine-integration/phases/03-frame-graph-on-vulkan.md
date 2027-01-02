@@ -2563,14 +2563,14 @@ The costs of the checks, imports and attachments were measured separately, with 
 - [x] `frame_graph_resource_tests.cpp` and `pooled_transients_benchmarks.cpp` are in their builds, and the tests pass
 - [x] Pressing F3 twice in the sandbox prints each pass's CPU and GPU time, in a Debug and in a `release-profiling` build.
       Pressing F4 twice saves a timeline
-- [ ] [ui.perfetto.dev](https://ui.perfetto.dev) opens that timeline
+- [x] [ui.perfetto.dev](https://ui.perfetto.dev) opens that timeline without errors
 - [x] `RendererStatistics` describes the last submitted frame. On a real GPU, the triangle has 1 pass, 1 draw, 1
       pipeline bind and 2 barrier batches, and its depth image counts as memory
 - [x] In `[vulkan]` with validation off, the profiler adds less than 10 µs to a frame of 100 passes on the CPU in a
       `release-profiling` build, and less than 30 µs in Debug
 - [x] In a Release build without the profiler, all tests pass, and `nm -C` finds no `Profile`, `PassTimer` or
       `TimestampPool` in the sandbox
-- [ ] A RenderDoc capture shows the object and pass names in a Debug build, and in a Release build with
+- [x] A RenderDoc capture shows the object and pass names in a Debug build, and in a Release build with
       `--debug-names=on`
 - [x] With neither switch on, the engine doesn't ask for `VK_EXT_debug_utils`, and a Debug build logs no warning about
       it. A Release build can't show the second part, because its presets compile warnings out
@@ -2587,13 +2587,18 @@ and in Release with the profiler, and the whole test suite passes in each (1,443
 Both apps run with validation on and report nothing. F3 and F4 were pressed through an X server, in both builds that the
 list above names.
 
-**The phase was finished on 2027-01-01.** Two boxes in the list have no check mark, because nobody has recorded a result
-for them: this machine has no RenderDoc, and the Perfetto page needs a browser. To check them:
+**The phase was finished on 2027-01-01.** Raj checked the timeline in Perfetto and the names in RenderDoc by hand.
 
-1. Take a RenderDoc capture of the sandbox in a Debug build, and in a Release build with `--debug-names=on`. The frame has
-   a pass called "Triangle", and the images and the pipeline have names.
-2. In the sandbox, press F4 twice, and open the `profile.json` that it saves in the working directory in
-   [ui.perfetto.dev](https://ui.perfetto.dev).
+**Starting RenderDoc on Linux** needs two variables:
+
+```bash
+XDG_SESSION_TYPE=x11 VK_LOADER_DRIVERS_SELECT='radeon*' qrenderdoc
+```
+
+- The first one makes the sandbox use X11, because Fedora's RenderDoc is built without Wayland support.
+- The second one loads only the AMD driver. Without it, the sandbox crashes at startup: RenderDoc doesn't pass our
+  allocation callbacks on to the drivers, but the Vulkan loader uses them to free the memory of every driver that found
+  no GPU. On a machine with another GPU, use the name of its file in `/usr/share/vulkan/icd.d`.
 
 **Not checked at all:** GCC with the last versions of steps 11 and 12, any GPU other than the RX 6900 XT, and Windows with
 MSVC or MinGW.

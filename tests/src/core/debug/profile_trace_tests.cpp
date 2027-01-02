@@ -16,7 +16,8 @@ using Vulkyrie::detail::ProfileTrace;
 
 namespace {
 
-    /** @brief A timeline that started at tick 1,000, and the names for it. One tick is half a microsecond. */
+    /** @brief A timeline that started at tick 1,000, and the names for it. One tick is half a microsecond, unless a test
+     * passes another length to `End`. */
     struct Fixture final {
         Fixture() {
             Trace.NameThread(0, "Main");
@@ -24,10 +25,11 @@ namespace {
         }
 
         /** @brief Ends the timeline.
+         * @param microsecondsPerTick The length of a tick.
          * @returns The text of the file, without the beginning and the end that every file has. */
-        [[nodiscard]] std::string End() {
+        [[nodiscard]] std::string End(f64 microsecondsPerTick = 0.5) {
             std::ostringstream out;
-            Trace.End(out, 0.5, *Core);
+            Trace.End(out, microsecondsPerTick, *Core);
 
             const std::string text = out.str();
             constexpr std::string_view start = R"({"traceEvents":[)";
@@ -115,6 +117,23 @@ TEST_CASE("ProfileTrace - a scope comes before the ones inside it, which ended e
 {"ph":"X","pid":1,"tid":0,"ts":0.000,"dur":30.000,"name":"Physics"},
 {"ph":"X","pid":1,"tid":0,"ts":0.000,"dur":10.000,"name":"Animation"},
 {"ph":"X","pid":1,"tid":0,"ts":10.000,"dur":10.000,"name":"Animation"})");
+}
+
+TEST_CASE("ProfileTrace - rounding to nanoseconds never makes scopes overlap", "[core][profiler]") {
+    Fixture fixture;
+
+    // With a tick of 0.4 ns, the second scope lasts from 0.8 to 2.4 ns. This is rounded to 1 and 2 ns, so its duration
+    // has to be 1 ns. Its exact duration of 1.6 ns would be rounded to 2 ns, and the scope would then end after the
+    // scope around it and after the start of the next one.
+    fixture.Trace.Add(0, fixture.Animation, 1'002, 1'006);
+    fixture.Trace.Add(0, fixture.Physics, 1'000, 1'006);
+    fixture.Trace.Add(0, fixture.Physics, 1'006, 1'010);
+
+    REQUIRE(fixture.End(0.0004) == R"(
+{"ph":"M","pid":1,"tid":0,"name":"thread_name","args":{"name":"Main"}},
+{"ph":"X","pid":1,"tid":0,"ts":0.000,"dur":0.002,"name":"Physics"},
+{"ph":"X","pid":1,"tid":0,"ts":0.001,"dur":0.001,"name":"Animation"},
+{"ph":"X","pid":1,"tid":0,"ts":0.002,"dur":0.002,"name":"Physics"})");
 }
 
 TEST_CASE("ProfileTrace - holds only what started and ended between Begin and End", "[core][profiler]") {
