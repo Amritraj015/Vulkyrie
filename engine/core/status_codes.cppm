@@ -79,6 +79,7 @@ export namespace Vulkyrie {
         FailedToCreateVulkanDescriptorSetLayout,
         FailedToCreateVulkanDescriptorPool,
         FailedToAllocateVulkanDescriptorSet,
+        DescriptorHeapFull,
         FailedToLoadSpirvShaders,
         FailedToReflectSpirvShader,
         ShaderLibraryAlreadyLoaded,

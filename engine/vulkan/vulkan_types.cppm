@@ -45,9 +45,13 @@ namespace Vulkyrie {
         /** @brief The size of the largest mip, in pixels. */
         Extent3D Extents{ 0, 0, 0 };
 
-        /** @brief The bindless index, with which shaders find the image. It is `kInvalidRendererIndex` if shaders can't
-         * access the image. */
+        /** @brief The bindless index, with which shaders sample the image. It is `kInvalidRendererIndex` if the image was
+         * created without `TextureUsage::Sampled`. */
         u32 BindlessIndex{ kInvalidRendererIndex };
+
+        /** @brief The bindless index, with which shaders write the image. They only reach its first mip. It is
+         * `kInvalidRendererIndex` if the image was created without `TextureUsage::Storage`. */
+        u32 StorageBindlessIndex{ kInvalidRendererIndex };
 
         /** @brief The number of mips. */
         u16 Mips{ 0 };
@@ -90,8 +94,7 @@ namespace Vulkyrie {
         /** @brief The sampler. */
         VkSampler SamplerHandle{ VK_NULL_HANDLE };
 
-        /** @brief The bindless index, with which shaders find the sampler. It is `kInvalidRendererIndex` if shaders
-         * can't access the sampler. */
+        /** @brief The bindless index, with which shaders find the sampler. */
         u32 BindlessIndex{ kInvalidRendererIndex };
 
         /** @brief Returns whether this refers to a sampler. */

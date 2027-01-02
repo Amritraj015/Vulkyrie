@@ -80,6 +80,9 @@ the same method. The talk warns that it's slow on phone GPUs, which matters only
   power of two no larger than the image, and read enough texels that every one is covered. At 1920×1080 that's 1024×512,
   and each texel covers up to 3×4.
 - It's a transient texture. It's made and used in the same frame.
+- **Each level needs its own view and its own storage slot.** `CreateImage` makes one view of all levels, and a shader can
+  only write the first level of a view. `VulkanDescriptorHeap::AllocateStorageTexture` takes a view, so it can already give
+  each level a slot. Create these views together with the image and free them with it, so that a frame creates none.
 - One dispatch per level is simplest. Merging levels into fewer dispatches is worth trying only if the overlay shows
   more than 0.1 ms.
 

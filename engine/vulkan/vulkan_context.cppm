@@ -136,14 +136,16 @@ namespace Vulkyrie {
          * @returns `Successful`, or the status code of the first step that failed. */
         StatusCode Initialize();
 
-        /** @brief Creates an image, its memory, and one view of all its mips and layers.
+        /** @brief Creates an image, its memory, and one view of all its mips and layers. Shaders can then access it
+         * through the descriptor heap. Only call this from the thread that called `Initialize`.
          *
-         * An image that is only copied to or from has no view, because Vulkan doesn't allow one.
+         * An image that is only copied to or from has no view, because Vulkan doesn't allow one. If the heap has no free
+         * slot, shaders sample the fallback instead of the image.
          * @param name The debug name for the image.
          * @param descriptor The image to create. `Layers` must fit `Dimension`, and the width and height of a cube map
          * must be equal.
          * @returns The image, which must be destroyed with `DestroyImage`, or the status code of the step that failed.
-         */
+         * That is `DescriptorHeapFull` if the heap has no free slot for a texture that shaders write. */
         [[nodiscard]] Expected<VulkanImage> CreateImage(std::string_view name, const TextureDescriptor &descriptor);
 
         /** @brief Creates a buffer and its memory. `Mapped` is null for `MemoryDomain::DeviceLocal`, and never null for
@@ -153,7 +155,8 @@ namespace Vulkyrie {
          * @returns The buffer, which must be destroyed with `DestroyBuffer`, or `FailedToCreateVulkanBuffer`. */
         [[nodiscard]] Expected<VulkanBuffer> CreateBuffer(std::string_view name, const BufferDescriptor &descriptor);
 
-        /** @brief Creates a sampler.
+        /** @brief Creates a sampler. Shaders can then access it through the descriptor heap. Only call this from the
+         * thread that called `Initialize`. If the heap has no free slot, shaders use the fallback instead.
          * @param name The debug name for the sampler.
          * @param descriptor The sampler to create. `MaxAnisotropy` is reduced to the maximum that the GPU allows.
          * @returns The sampler, which must be destroyed with `DestroySampler`, or `FailedToCreateVulkanSampler`. */
@@ -188,7 +191,8 @@ namespace Vulkyrie {
         [[nodiscard]] Expected<VulkanPipeline>
         CreateComputePipeline(std::string_view name, const ComputePipelineDescriptor &descriptor, const VulkanShaderModule &shaderModule);
 
-        /** @brief Destroys an image, its view and its memory immediately, so the GPU must be finished with it.
+        /** @brief Destroys an image, its view and its memory immediately, and frees its slots in the descriptor heap. The
+         * GPU must be finished with it. Only call this from the thread that called `Initialize`.
          * @param image An image from `CreateImage`, never one of the swapchain's. A null image is ignored. */
         void DestroyImage(VulkanImage image);
 
@@ -196,7 +200,8 @@ namespace Vulkyrie {
          * @param buffer A buffer from `CreateBuffer`. A null buffer is ignored. */
         void DestroyBuffer(VulkanBuffer buffer);
 
-        /** @brief Destroys a sampler immediately, so the GPU must be finished with it.
+        /** @brief Destroys a sampler immediately, and frees its slot in the descriptor heap. The GPU must be finished with
+         * it. Only call this from the thread that called `Initialize`.
          * @param sampler A sampler from `CreateSampler`. A null sampler is ignored. */
         void DestroySampler(VulkanSampler sampler);
 

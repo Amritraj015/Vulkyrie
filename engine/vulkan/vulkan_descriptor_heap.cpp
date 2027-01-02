@@ -169,7 +169,7 @@ namespace Vulkyrie {
 
         if (kFallbackDescriptorSlot == slot) {
             if (std::exchange(mReportedFull[index], 1) != 1) {
-                VERROR("The descriptor heap is full, so some objects are drawn with the fallback. Raise DeviceCreationInfo::{}", kSizeSettings[index]);
+                VERROR("The descriptor heap has no free slots left. Raise DeviceCreationInfo::{}", kSizeSettings[index]);
             }
 
             return slot;

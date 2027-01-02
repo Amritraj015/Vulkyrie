@@ -20,6 +20,8 @@ is copied to the GPU in the background, without ever making a frame wait.
 
 ### 1. Turn on the features, and check for them
 
+**Status: done**, 2027-01-01.
+
 **Why this step is needed:** Vulkan only allows a feature if it was turned on when the device was created. The texture table
 in step 2 and the shaders in step 5 use eight features that the engine doesn't turn on yet.
 
@@ -89,8 +91,10 @@ Your GPU and the software driver support everything in this step.
 
 ### 2. The descriptor heap
 
+**Status: done**, 2027-01-02.
+
 **Why this step is needed:** shaders choose textures and samplers by number, so all of them must be in one table that stays
-bound. `VulkanDescriptorHeap` is that table, and today it's empty.
+bound. `VulkanDescriptorHeap` is that table.
 
 **What to do:**
 
@@ -170,20 +174,73 @@ bound. `VulkanDescriptorHeap` is that table, and today it's empty.
 
 ### 3. Put textures and samplers in the heap
 
-- `CreateImage` with `TextureUsage::Sampled` calls `AllocateTexture` and stores the slot in `BindlessIndex`.
-- `TextureUsage::Storage` calls `AllocateStorageTexture` and stores the slot in a second member of `VulkanImage`,
-  `StorageBindlessIndex`. An image can have both usages, and the two arrays assign their slots separately.
+**Status: done**, 2027-01-02.
+
+**Why this step is needed:** step 2 creates the table, but puts nothing in it. A texture or sampler needs a slot
+from the moment it's created until the GPU has finished with it, so that shaders can find it by number.
+
+**What to do:**
+
+1. **Add `u32 StorageBindlessIndex{ kInvalidRendererIndex };` to `VulkanImage`** (`vulkan_types.cppm`), after `BindlessIndex`.
+   Shaders can both sample and write the same image, and the two arrays assign their slots separately.
+
+2. **Add the status code `DescriptorHeapFull`** after `FailedToAllocateVulkanDescriptorSet` (`engine/core/status_codes.cppm`).
+
+3. **Take the slots at the end of `CreateImage`** (`vulkan_context.cpp`), once the view exists:
+
+   ```cpp
+   if (HasFlag(descriptor.Usage, TextureUsage::Sampled)) {
+       image.BindlessIndex = mHeap.AllocateTexture(image.ImageViewHandle);
+   }
+
+   if (HasFlag(descriptor.Usage, TextureUsage::Storage)) {
+       image.StorageBindlessIndex = mHeap.AllocateStorageTexture(image.ImageViewHandle);
+
+       if (kFallbackDescriptorSlot == image.StorageBindlessIndex) {
+           DestroyImage(image);
+
+           return std::unexpected(StatusCode::DescriptorHeapFull);
+       }
+   }
+   ```
+
+   If the heap is full, a sampled image shows the fallback. A storage image has no fallback, so creating it must fail. The
+   frame graph already drops a frame whose textures can't be created.
+
+4. **Free the slots in `DestroyImage`,** before it destroys the view. Skip an index that is `kInvalidRendererIndex`: depth
+   targets, and images that are only copied, never had a slot.
+
+5. **Do the same for samplers.** `CreateSampler` always takes a slot, and `DestroySampler` always frees it. Say in the
+   comments of all four functions that only the thread that called `Initialize` may call them.
+
+6. **Change the message for a full heap** (`vulkan_descriptor_heap.cpp`) so that it only says which setting to raise. Not
+   every array has a fallback.
+
+7. **Update the tests:**
+   - `resource_tests.cpp` checks that a new sampler has no slot. It must now check that it has one.
+   - Add to `descriptor_heap_tests.cpp`: which descriptors each usage writes, destroying frees the slots, a full array of each
+     kind, and that `DeletionQueue` keeps a slot until its frame comes round again.
+
+**Rules that this step relies on:**
+
 - **A descriptor names a layout, and the image must [be in that
   one](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDraw.html) when a shader reads it.** The heap names
   `ShaderReadOnly` for sampled images and `General` for storage images, so the [barriers of phase 3, step
   2](03-frame-graph-on-vulkan.md#2-barriers-that-name-real-resources) must change the image to that layout first.
-- `CreateSampler` does the same. Create the fixed set of samplers at startup.
 - **`DestroyImage` frees the slots, so it may only run once the GPU has finished with the image.** `DeletionQueue` ensures
   that. `RendererImpl` also calls it directly for the headless image, but only after the GPU has finished. So a slot is
   never reused while a frame in flight can read it.
-- Descriptor writes happen on the main thread, so that the heap's free lists need no lock. Vulkan itself [allows several
-  threads to write different descriptors](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorBindingFlagBits.html)
-  of one set at the same time, because of the flags from step 2.
+- **Images and samplers are created and destroyed on the main thread,** so that the heap's free lists need no lock. Vulkan
+  itself [allows several threads to write different
+  descriptors](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorBindingFlagBits.html) of one set at the
+  same time, because of the flags from step 2.
+- **Textures of every shape share one array.** Vulkan only requires the view to match the shader's declaration [when a
+  shader reads it](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDraw.html). `bindless.slang` declares
+  `Texture2D`, so the first shader that reads a cube map needs a second declaration for the same binding. Check then that
+  Slang accepts it.
+
+The fixed set of samplers comes in [phase 6](06-renderer-api-and-meshes.md#6-textures-and-materials), with `SamplerPreset`.
+Until then, step 9's linear sampler is enough.
 
 ### 4. One pipeline layout
 
@@ -383,7 +440,7 @@ First make the triangle read its colour from a buffer whose address arrives in a
 | `tests/src/jobs/job_priority_tests.cpp` | Urgent jobs run first; a thread waiting for a frame job never runs a background one, for 1, 2 and 15 workers; a thread waiting for a background job does; children inherit, also through `ParallelFor`; the limit holds, and is exempt for waiters; a full job pool doesn't make the main thread run background work; nested waits at every mix of priorities finish; no workers: same order as without priorities; a dependency on a less urgent job asserts |
 | `tests/src/vulkan/device_selection_tests.cpp` | Add: each feature from step 1 is required and turned on; 65,536 bindless textures are enough and 65,535 aren't; transfer prefers copying alone, then compute without graphics, then graphics; the RX 6900 XT's five families give the compute one |
 | `tests/src/renderer/common/uploader_tests.cpp` | Full ring waits; an item larger than the ring; pieces cover every byte once, for buffers and for each block size; never more than the limit per frame; order of values; ready only after the last piece; the owner is released after the last copy, and not before |
-| `tests/src/vulkan/descriptor_heap_tests.cpp`, partly `[gpu]` | Allocate, free, reuse order, full, slot 0 reserved and never freed, no allocations, array sizes, bindings and flags, what is written for each object, driver failures |
+| `tests/src/vulkan/descriptor_heap_tests.cpp`, partly `[gpu]` | Allocate, free, reuse order, full, slot 0 reserved and never freed, no allocations, array sizes, bindings and flags, what is written for each object, driver failures, the slots of images and samplers, a full heap, no reuse while a frame is in flight |
 | `tests/src/renderer/shaders/shader_rules_tests.cpp` | No raw pointers or direct table access in shaders |
 | `tests/src/vulkan/upload_tests.cpp` `[gpu]` | Random bytes go up and come back equal, for buffers and for each texture format; 1,000 small uploads; one of 200 MB, during which no frame takes more than twice as long as without it |
 | `tests/src/vulkan/bindless_tests.cpp` `[gpu]` | Two textures chosen per pixel; destroying one while a frame uses it |

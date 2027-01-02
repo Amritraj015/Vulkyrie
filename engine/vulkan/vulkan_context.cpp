@@ -388,6 +388,21 @@ namespace Vulkyrie {
 
         SetDebugName(name, VK_OBJECT_TYPE_IMAGE_VIEW, reinterpret_cast<u64>(image.ImageViewHandle));
 
+        if (HasFlag(descriptor.Usage, TextureUsage::Sampled)) {
+            image.BindlessIndex = mHeap.AllocateTexture(image.ImageViewHandle);
+        }
+
+        if (HasFlag(descriptor.Usage, TextureUsage::Storage)) {
+            image.StorageBindlessIndex = mHeap.AllocateStorageTexture(image.ImageViewHandle);
+
+            // There is no fallback for storage textures, so a shader must never write to that slot.
+            if (kFallbackDescriptorSlot == image.StorageBindlessIndex) {
+                DestroyImage(image);
+
+                return std::unexpected(StatusCode::DescriptorHeapFull);
+            }
+        }
+
         return image;
     }
 
@@ -476,13 +491,16 @@ namespace Vulkyrie {
 
         SetDebugName(name, VK_OBJECT_TYPE_SAMPLER, reinterpret_cast<u64>(sampler));
 
-        return VulkanSampler{ .SamplerHandle = sampler };
+        return VulkanSampler{
+            .SamplerHandle = sampler,
+            .BindlessIndex = mHeap.AllocateSampler(sampler),
+        };
     }
 
     Expected<VulkanShaderModule> VulkanContext::CreateShaderModule(std::string_view name, const ShaderBlob &blob) {
         // Return an error if the shader has no bytes, if the number of bytes isn't a multiple of 4, or if it has no
         // entry point name.
-        if (0 == blob.Bytes.size() || 0 != blob.Bytes.size() % 4 || nullptr == blob.EntryPoint) {
+        if (blob.Bytes.empty() || 0 != blob.Bytes.size() % 4 || nullptr == blob.EntryPoint) {
             return std::unexpected(StatusCode::FailedToReadSpirvShader);
         }
 
@@ -538,6 +556,14 @@ namespace Vulkyrie {
             return;
         }
 
+        if (kInvalidRendererIndex != image.BindlessIndex) {
+            mHeap.FreeTexture(image.BindlessIndex);
+        }
+
+        if (kInvalidRendererIndex != image.StorageBindlessIndex) {
+            mHeap.FreeStorageTexture(image.StorageBindlessIndex);
+        }
+
         vkDestroyImageView(mVkDevice, image.ImageViewHandle, mHostAllocator.Callbacks());
         vmaDestroyImage(mVmaAllocator, image.ImageHandle, image.ImageAllocation);
     }
@@ -554,6 +580,8 @@ namespace Vulkyrie {
         if (!sampler.Valid()) {
             return;
         }
+
+        mHeap.FreeSampler(sampler.BindlessIndex);
 
         vkDestroySampler(mVkDevice, sampler.SamplerHandle, mHostAllocator.Callbacks());
     }

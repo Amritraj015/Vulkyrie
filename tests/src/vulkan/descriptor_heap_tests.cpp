@@ -10,14 +10,18 @@ module;
 module vulkyrie.vulkan.vulkan_renderer;
 
 import std;
+import tests.jobs.jobs_test_support;
 import tests.vulkan.function_override;
 import tests.vulkan.gpu_test_support;
 import tests.vulkan.name_recorder;
 import vulkyrie.core.status_codes;
 import vulkyrie.core.types;
 import vulkyrie.core.types.application_types;
+import vulkyrie.jobs.job_system;
 import vulkyrie.memory.memory_tag;
 import vulkyrie.memory.memory_tracker;
+import vulkyrie.renderer.common.deletion_queue;
+import vulkyrie.rhi.constants;
 import vulkyrie.rhi.device_creation_info;
 import vulkyrie.rhi.formats;
 import vulkyrie.rhi.resource_types;
@@ -127,6 +131,11 @@ namespace {
             TextureDescriptor{ .Extents = Extent3D{ 4, 4, 1 }, .Format = Format::RGBA8Unorm, .Usage = TextureUsage::Sampled | TextureUsage::Storage });
         REQUIRE(image.has_value());
         return *image;
+    }
+
+    /** @brief Returns the smallest image with this usage. */
+    [[nodiscard]] TextureDescriptor describe(TextureUsage usage) {
+        return { .Extents = Extent3D{ 4, 4, 1 }, .Format = Format::RGBA8Unorm, .Usage = usage };
     }
 
 } // namespace
@@ -474,4 +483,188 @@ TEST_CASE("VulkanContext - owns one heap, which is ready after Initialize", "[gp
 
     CHECK((VK_NULL_HANDLE != heap.Layout()));
     CHECK(&heap == &device.Context().Heap());
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The slots of images and samplers
+// ---------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("VulkanContext::CreateImage - writes one descriptor for each way in which shaders use the image", "[gpu][vulkan][descriptorheap]") {
+    struct Case final {
+        TextureUsage Usage;
+        std::vector<u32> Bindings;
+    };
+
+    HeapTestDevice device;
+    VulkanContext &context = device.Context();
+    WriteRecorder::sDriver = vkUpdateDescriptorSets;
+
+    for (const Case &test : { Case{ TextureUsage::Sampled, { 0 } },
+                              Case{ TextureUsage::Storage, { 2 } },
+                              Case{ TextureUsage::Sampled | TextureUsage::Storage, { 0, 2 } },
+                              Case{ TextureUsage::RenderTarget, {} },
+                              Case{ TextureUsage::CopySrc | TextureUsage::CopyDst, {} } }) {
+        CAPTURE(std::to_underlying(test.Usage));
+        WriteRecorder::sWrites.clear();
+
+        const FunctionOverride update(vkUpdateDescriptorSets, &WriteRecorder::Update);
+        const auto image = context.CreateImage("TestImage", describe(test.Usage));
+        REQUIRE(image.has_value());
+
+        std::vector<u32> bindings;
+
+        for (const RecordedWrite &write : WriteRecorder::sWrites) {
+            bindings.push_back(write.Binding);
+            CHECK((write.Image.imageView == image->ImageViewHandle));
+            CHECK(write.Slot == (0 == write.Binding ? image->BindlessIndex : image->StorageBindlessIndex));
+            CHECK(write.Slot != kFallbackDescriptorSlot);
+        }
+
+        CHECK(bindings == test.Bindings);
+        CHECK((kInvalidRendererIndex != image->BindlessIndex) == HasFlag(test.Usage, TextureUsage::Sampled));
+        CHECK((kInvalidRendererIndex != image->StorageBindlessIndex) == HasFlag(test.Usage, TextureUsage::Storage));
+
+        context.DestroyImage(*image);
+    }
+}
+
+TEST_CASE("VulkanContext::CreateImage - shaders can sample a depth image", "[gpu][vulkan][descriptorheap]") {
+    HeapTestDevice device;
+    VulkanContext &context = device.Context();
+
+    TextureDescriptor descriptor = describe(TextureUsage::DepthStencil | TextureUsage::Sampled);
+    descriptor.Format = Format::D32Float;
+
+    const auto image = context.CreateImage("TestImage", descriptor);
+    REQUIRE(image.has_value());
+    CHECK(image->BindlessIndex != kInvalidRendererIndex);
+    CHECK(image->BindlessIndex != kFallbackDescriptorSlot);
+
+    context.DestroyImage(*image);
+}
+
+TEST_CASE("VulkanContext::DestroyImage - frees both slots", "[gpu][vulkan][descriptorheap]") {
+    HeapTestDevice device;
+    VulkanContext &context = device.Context();
+
+    // The first image keeps its slots, so the second one has to get others.
+    const VulkanImage kept = createImage(context);
+    const VulkanImage destroyed = createImage(context);
+    CHECK(destroyed.BindlessIndex != kept.BindlessIndex);
+    CHECK(destroyed.StorageBindlessIndex != kept.StorageBindlessIndex);
+
+    context.DestroyImage(destroyed);
+
+    const VulkanImage reused = createImage(context);
+    CHECK(reused.BindlessIndex == destroyed.BindlessIndex);
+    CHECK(reused.StorageBindlessIndex == destroyed.StorageBindlessIndex);
+
+    context.DestroyImage(reused);
+    context.DestroyImage(kept);
+}
+
+TEST_CASE("VulkanContext::DestroySampler - frees the slot", "[gpu][vulkan][descriptorheap]") {
+    HeapTestDevice device;
+    VulkanContext &context = device.Context();
+
+    const auto kept = context.CreateSampler("TestSampler", SamplerDescriptor{});
+    const auto destroyed = context.CreateSampler("TestSampler", SamplerDescriptor{});
+    REQUIRE(kept.has_value());
+    REQUIRE(destroyed.has_value());
+    CHECK(destroyed->BindlessIndex != kept->BindlessIndex);
+
+    context.DestroySampler(*destroyed);
+
+    const auto reused = context.CreateSampler("TestSampler", SamplerDescriptor{});
+    REQUIRE(reused.has_value());
+    CHECK(reused->BindlessIndex == destroyed->BindlessIndex);
+
+    context.DestroySampler(*reused);
+    context.DestroySampler(*kept);
+}
+
+TEST_CASE("VulkanContext::CreateImage - a sampled image gets the fallback if there is no free slot", "[gpu][vulkan][descriptorheap]") {
+    DeviceCreationInfo info = headlessInfo();
+    info.MaxTextures = 2;
+    HeapTestDevice device(info);
+    VulkanContext &context = device.Context();
+
+    const auto first = context.CreateImage("TestImage", describe(TextureUsage::Sampled));
+    const auto second = context.CreateImage("TestImage", describe(TextureUsage::Sampled));
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
+    CHECK(first->BindlessIndex == 1);
+    CHECK(second->BindlessIndex == kFallbackDescriptorSlot);
+
+    // Destroying the second image must not make the fallback's slot available.
+    context.DestroyImage(*second);
+    const auto third = context.CreateImage("TestImage", describe(TextureUsage::Sampled));
+    REQUIRE(third.has_value());
+    CHECK(third->BindlessIndex == kFallbackDescriptorSlot);
+
+    context.DestroyImage(*third);
+    context.DestroyImage(*first);
+}
+
+TEST_CASE("VulkanContext::CreateImage - fails if there is no free slot for a storage image", "[gpu][vulkan][descriptorheap]") {
+    DeviceCreationInfo info = headlessInfo();
+    info.MaxStorageTextures = 2;
+    HeapTestDevice device(info);
+    VulkanContext &context = device.Context();
+
+    const VulkanImage first = createImage(context);
+    CHECK(first.StorageBindlessIndex == 1);
+
+    // This image is large enough to get an allocation of its own, so the memory shows whether it was destroyed.
+    TextureDescriptor large = describe(TextureUsage::Sampled | TextureUsage::Storage);
+    large.Extents = Extent3D{ 6144, 6144, 1 };
+    const i64 before = MemoryTracker::CurrentBytes(MemoryTag::GpuVram);
+
+    const auto failed = context.CreateImage("TestImage", large);
+    REQUIRE_FALSE(failed.has_value());
+    CHECK(failed.error() == StatusCode::DescriptorHeapFull);
+    CHECK(MemoryTracker::CurrentBytes(MemoryTag::GpuVram) == before);
+
+    // The failed image must also have given back its slot for sampling.
+    const auto sampled = context.CreateImage("TestImage", describe(TextureUsage::Sampled));
+    REQUIRE(sampled.has_value());
+    CHECK(sampled->BindlessIndex == first.BindlessIndex + 1);
+
+    context.DestroyImage(first);
+    const VulkanImage second = createImage(context);
+    CHECK(second.StorageBindlessIndex == 1);
+
+    context.DestroyImage(second);
+    context.DestroyImage(*sampled);
+}
+
+TEST_CASE("DeletionQueue - a slot isn't used again before the GPU has finished with its image", "[gpu][vulkan][descriptorheap]") {
+    HeapTestDevice device;
+    VulkanContext &context = device.Context();
+
+    // Running a job starts a job system without workers if there is none yet.
+    const Tests::JobSystemConfigRestorer restorer;
+    JobSystem::Wait(JobSystem::Run([] {}));
+
+    DeletionQueue<VulkanBackend> queue(context, DeviceCreationInfo{ .WorkerCount = JobSystem::WorkerCount() });
+    queue.BeginSlot(0);
+
+    const VulkanImage deleted = createImage(context);
+    queue.Push(deleted);
+
+    std::vector<VulkanImage> others;
+
+    for (u32 slot = 1; slot < VulkanBackend::kFramesInFlight; ++slot) {
+        queue.BeginSlot(slot);
+        others.push_back(createImage(context));
+        CHECK(others.back().BindlessIndex != deleted.BindlessIndex);
+        CHECK(others.back().StorageBindlessIndex != deleted.StorageBindlessIndex);
+    }
+
+    queue.BeginSlot(0);
+    others.push_back(createImage(context));
+    CHECK(others.back().BindlessIndex == deleted.BindlessIndex);
+    CHECK(others.back().StorageBindlessIndex == deleted.StorageBindlessIndex);
+
+    for (const VulkanImage &image : others) context.DestroyImage(image);
 }

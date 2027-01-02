@@ -132,6 +132,9 @@ namespace {
               TextureDescriptor{ .Extents = Extent3D{ 64, 64, 1 }, .Layers = 12, .Format = Format::RGBA8Unorm, .Dimension = TextureDimensions::CubeMapArray },
               true },
             { "3D", TextureDescriptor{ .Extents = Extent3D{ 16, 16, 16 }, .Format = Format::RGBA8Unorm, .Dimension = TextureDimensions::Texture3D }, true },
+            { "sampled and written by shaders",
+              TextureDescriptor{ .Extents = Extent3D{ 64, 64, 1 }, .Format = Format::RGBA8Unorm, .Usage = TextureUsage::Sampled | TextureUsage::Storage },
+              true },
             { "only copied",
               TextureDescriptor{ .Extents = Extent3D{ 64, 64, 1 }, .Format = Format::RGBA8Unorm, .Usage = TextureUsage::CopySrc | TextureUsage::CopyDst },
               false },
@@ -292,6 +295,8 @@ TEST_CASE("VulkanContext::CreateImage - creates every kind of image and frees it
         CHECK(image->Extents == test.Descriptor.Extents);
         CHECK(image->Mips == test.Descriptor.Mips);
         CHECK(image->Layers == test.Descriptor.Layers);
+        CHECK((kInvalidRendererIndex != image->BindlessIndex) == HasFlag(test.Descriptor.Usage, TextureUsage::Sampled));
+        CHECK((kInvalidRendererIndex != image->StorageBindlessIndex) == HasFlag(test.Descriptor.Usage, TextureUsage::Storage));
 
         device.Context().DestroyImage(*image);
     }
@@ -541,7 +546,8 @@ TEST_CASE("VulkanContext::CreateSampler - creates every filter, address mode and
                     REQUIRE(sampler.has_value());
 
                     CHECK(sampler->Valid());
-                    CHECK(sampler->BindlessIndex == kInvalidRendererIndex);
+                    CHECK(sampler->BindlessIndex != kInvalidRendererIndex);
+                    CHECK(sampler->BindlessIndex != kFallbackDescriptorSlot);
 
                     device.Context().DestroySampler(*sampler);
                 }

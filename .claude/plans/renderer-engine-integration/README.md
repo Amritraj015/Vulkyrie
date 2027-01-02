@@ -29,7 +29,7 @@ checks](testing.md#speed-checks) say what is measured at the end of which phase.
 | 1 | [Clean foundation and frame loop](phases/01-foundation-and-frame-loop.md) | The triangle survives resizing and minimising | Done, 2026-12-25 |
 | 2 | [GPU objects, shaders, pipelines](phases/02-gpu-objects-shaders-pipelines.md) | Same triangle; a shader edit rebuilds | Done, 2026-12-28 |
 | 3 | [Frame graph on Vulkan](phases/03-frame-graph-on-vulkan.md) | Same triangle, no hand-written barriers, GPU timings | Done, 2027-01-01 |
-| 4 | [Bindless and uploads](phases/04-bindless-and-uploads.md) | A textured quad | Not started |
+| 4 | [Bindless and uploads](phases/04-bindless-and-uploads.md) | A textured quad | In progress: steps 1 to 3 of 9 done |
 | 5 | [UI layer](phases/05-ui-layer.md) | ImGui on Vulkan, with a timings overlay | Not started |
 | 6 | [Renderer API and meshes](phases/06-renderer-api-and-meshes.md) | 1,000,000 test meshes, chosen and drawn by the GPU | Not started |
 | 7 | [Assets, importer, hot reload](phases/07-assets-and-importer.md) | Your backpack model, from an engine file | Not started |

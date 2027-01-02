@@ -102,6 +102,8 @@ beside it in the deletion queue. **Otherwise the copy could land in another mesh
 
 ### 6. Textures and materials
 
+- Add `SamplerPreset` from [api-design.md](../api-design.md#textures), and create one sampler for each preset at startup. Each
+  one takes a slot in the table, and a material's `SamplerIndex` is that slot.
 - `CreateTexture` follows the same steps. Until ready, its table index is the neutral texture for its use.
 - **When a texture becomes ready or is replaced, its table index changes,** so materials that use it must be rewritten.
   Keep a list of materials per texture. Cost: O(materials using it).
