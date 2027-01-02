@@ -20,7 +20,7 @@ import vulkyrie.rhi.formats;
 namespace Vulkyrie {
 
     /** @brief The Vulkan version that the instance is created with. The engine doesn't use anything newer. */
-    inline constexpr u32 VULKAN_API_VERSION{ VK_API_VERSION_1_4 };
+    inline constexpr u32 kVulkanApiVersion{ VK_API_VERSION_1_4 };
 
     /** @brief A `std::vector` whose memory counts as rendering memory. */
     template <typename T> using RendererVector = TrackedVector<T, MemoryTag::Rendering>;

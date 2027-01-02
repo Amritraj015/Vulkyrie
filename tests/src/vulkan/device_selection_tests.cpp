@@ -67,6 +67,42 @@ namespace {
         }
     };
 
+    /** @brief A Vulkan 1.3 driver that reports the features in `sVulkan12` and nothing else. */
+    struct FakeDriver final {
+        static inline VkPhysicalDeviceVulkan12Features sVulkan12{};
+
+        static VKAPI_ATTR void VKAPI_CALL GetProperties(VkPhysicalDevice, VkPhysicalDeviceProperties *properties) {
+            properties->apiVersion = VK_API_VERSION_1_3;
+        }
+
+        static VKAPI_ATTR void VKAPI_CALL GetProperties2(VkPhysicalDevice, VkPhysicalDeviceProperties2 *) {
+        }
+
+        static VKAPI_ATTR VkResult VKAPI_CALL GetExtensions(VkPhysicalDevice, const char *, u32 *count, VkExtensionProperties *) {
+            *count = 0;
+            return VK_SUCCESS;
+        }
+
+        static VKAPI_ATTR void VKAPI_CALL GetFeatures2(VkPhysicalDevice, VkPhysicalDeviceFeatures2 *features) {
+            for (auto *node = static_cast<VkBaseOutStructure *>(features->pNext); nullptr != node; node = node->pNext) {
+                if (VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES != node->sType) continue;
+
+                auto *vulkan12 = reinterpret_cast<VkPhysicalDeviceVulkan12Features *>(node);
+                void *next = vulkan12->pNext;
+                *vulkan12 = sVulkan12;
+                vulkan12->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+                vulkan12->pNext = next;
+            }
+        }
+
+        static VKAPI_ATTR void VKAPI_CALL GetMemoryProperties2(VkPhysicalDevice, VkPhysicalDeviceMemoryProperties2 *) {
+        }
+
+        static VKAPI_ATTR void VKAPI_CALL GetQueueFamilies2(VkPhysicalDevice, u32 *count, VkQueueFamilyProperties2 *) {
+            *count = 0;
+        }
+    };
+
     // This list is written out and not generated from RequiredDeviceFeatures(). If a row of that table is wrong, a test
     // therefore fails.
     struct FeatureCase final {
@@ -152,6 +188,47 @@ namespace {
     }
 
 } // namespace
+
+// ---------------------------------------------------------------------------------------------------------------------
+// QueryDevice
+// ---------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("QueryDevice - Bindless needs only the features that the descriptor heap uses", "[vulkan][deviceselection]") {
+    constexpr std::array kHeapFeatures{
+        &VkPhysicalDeviceVulkan12Features::descriptorIndexing,
+        &VkPhysicalDeviceVulkan12Features::runtimeDescriptorArray,
+        &VkPhysicalDeviceVulkan12Features::descriptorBindingPartiallyBound,
+        &VkPhysicalDeviceVulkan12Features::descriptorBindingUpdateUnusedWhilePending,
+        &VkPhysicalDeviceVulkan12Features::descriptorBindingSampledImageUpdateAfterBind,
+        &VkPhysicalDeviceVulkan12Features::descriptorBindingStorageImageUpdateAfterBind,
+        &VkPhysicalDeviceVulkan12Features::shaderSampledImageArrayNonUniformIndexing,
+    };
+
+    const FunctionOverride getProperties(vkGetPhysicalDeviceProperties, &FakeDriver::GetProperties);
+    const FunctionOverride getProperties2(vkGetPhysicalDeviceProperties2, &FakeDriver::GetProperties2);
+    const FunctionOverride getExtensions(vkEnumerateDeviceExtensionProperties, &FakeDriver::GetExtensions);
+    const FunctionOverride getFeatures2(vkGetPhysicalDeviceFeatures2, &FakeDriver::GetFeatures2);
+    const FunctionOverride getMemoryProperties2(vkGetPhysicalDeviceMemoryProperties2, &FakeDriver::GetMemoryProperties2);
+    const FunctionOverride getQueueFamilies2(vkGetPhysicalDeviceQueueFamilyProperties2, &FakeDriver::GetQueueFamilies2);
+
+    FakeDriver::sVulkan12 = {};
+    for (const auto feature : kHeapFeatures) FakeDriver::sVulkan12.*feature = VK_TRUE;
+
+    const auto complete = QueryDevice(VK_NULL_HANDLE, VK_NULL_HANDLE);
+    REQUIRE(complete.has_value());
+    CHECK(complete->Features.Bindless);
+
+    for (usize i = 0; i < kHeapFeatures.size(); ++i) {
+        CAPTURE(i);
+
+        FakeDriver::sVulkan12.*kHeapFeatures[i] = VK_FALSE;
+        const auto incomplete = QueryDevice(VK_NULL_HANDLE, VK_NULL_HANDLE);
+        FakeDriver::sVulkan12.*kHeapFeatures[i] = VK_TRUE;
+
+        REQUIRE(incomplete.has_value());
+        CHECK_FALSE(incomplete->Features.Bindless);
+    }
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // MissingRequirements

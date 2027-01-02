@@ -20,21 +20,72 @@ is copied to the GPU in the background, without ever making a frame wait.
 
 ### 1. Turn on the features, and check for them
 
-Add rows to phase 1's feature table:
+**Why this step is needed:** Vulkan only allows a feature if it was turned on when the device was created. The texture table
+in step 2 and the shaders in step 5 use eight features that the engine doesn't turn on yet.
 
-| Feature | For |
-|---|---|
-| `descriptorBindingPartiallyBound` | Table entries may be empty |
-| `descriptorBindingSampledImageUpdateAfterBind`, `…StorageImageUpdateAfterBind` | Adding a texture while frames are in flight |
-| `descriptorBindingUpdateUnusedWhilePending` | The same |
-| `shaderStorageImageArrayNonUniformIndexing` | Each pixel may use a different texture. The sampled version is already on |
-| **`shaderInt64`** | `GpuPtr<T>`. My test shader's SPIR-V declares it |
-| **`scalarBlockLayout`** | Shader structs laid out like C++ ones. The same shader fails validation without it |
+**What to do:**
 
-Your GPU and the software driver report all of them. A device without them is rejected by name.
+1. **Read two features that `QueryDevice` doesn't read yet.** They belong to Vulkan 1.0, so they come from `core` and not
+   from `f12`. Add `SampledImageDynamicIndexing` and `StorageImageDynamicIndexing` to `VulkanDeviceDescriptorCapabilities`
+   (`vulkan_types.cppm`), print them in its `ToString` (`vulkan_types.cpp`), and fill them in `QueryDevice`
+   (`vulkan_device_selection.cpp`):
 
-Also require at least 65,536 update-after-bind sampled images: add `MinimumBindlessTextures` to `DeviceRequirements` and
-check it against `Descriptors.MaxBindlessTextures` in `MissingRequirements`.
+   ```cpp
+   di.SampledImageDynamicIndexing = core.shaderSampledImageArrayDynamicIndexing;
+   di.StorageImageDynamicIndexing = core.shaderStorageImageArrayDynamicIndexing;
+   ```
+
+   `QueryDevice` already reads the other six.
+
+2. **Add one row per feature to `kRequiredDeviceFeatures`** (`vulkan_device_selection.cpp`). A row both rejects a GPU without
+   the feature and turns the feature on:
+
+   | Feature | Vulkan version | Turn it on in | Check it in | Needed for |
+   |---|---|---|---|---|
+   | `shaderSampledImageArrayDynamicIndexing` | 1.0 | `chain.Core.features` | `caps.Descriptors.SampledImageDynamicIndexing` | Choosing a texture or sampler by a number that isn't a constant |
+   | `shaderStorageImageArrayDynamicIndexing` | 1.0 | `chain.Core.features` | `caps.Descriptors.StorageImageDynamicIndexing` | The same for storage images |
+   | `shaderInt64` | 1.0 | `chain.Core.features` | `caps.Features.ShaderInt64` | The 64-bit address in `GpuPtr<T>` |
+   | `descriptorBindingPartiallyBound` | 1.2 | `chain.Vulkan12` | `caps.Descriptors.PartiallyBound` | Leaving slots of the table empty |
+   | `descriptorBindingSampledImageUpdateAfterBind` | 1.2 | `chain.Vulkan12` | `caps.Descriptors.UpdateAfterBindSampledImages` | Adding a texture or sampler after the table was bound |
+   | `descriptorBindingStorageImageUpdateAfterBind` | 1.2 | `chain.Vulkan12` | `caps.Descriptors.UpdateAfterBindStorageImages` | The same for storage images |
+   | `descriptorBindingUpdateUnusedWhilePending` | 1.2 | `chain.Vulkan12` | `caps.Descriptors.UpdateUnusedWhilePending` | Changing an unused slot while the GPU still draws a frame |
+   | `scalarBlockLayout` | 1.2 | `chain.Vulkan12` | `caps.Features.ScalarBlockLayout` | Shader structs with the same layout as in C++ |
+
+   For example:
+
+   ```cpp
+   RequiredDeviceFeature{ "shaderInt64",
+                          [](const VulkanDeviceCapabilities &caps) { return caps.Features.ShaderInt64; },
+                          [](DeviceFeatureChain &chain) -> VkBool32 & { return chain.Core.features.shaderInt64; } },
+   ```
+
+3. **Remove the `descriptorBindingVariableDescriptorCount` row.** It only allows [the last binding of a
+   set](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorBindingFlagBits.html) to have a variable size, and
+   all three arrays in step 2 have a fixed size. Requiring it could reject a GPU for a feature that nothing uses.
+
+4. **Require room for 65,536 textures.** Add `u32 MinimumBindlessTextures = 65'536;` to `DeviceRequirements`
+   (`vulkan_types.cppm`). At the end of `MissingRequirements`, compare it with `Descriptors.MaxBindlessTextures`, which
+   `QueryDevice` already fills:
+
+   ```cpp
+   if (requirements.MinimumBindlessTextures > capabilities.Descriptors.MaxBindlessTextures) {
+       missing.push_back(std::format("{} bindless textures", requirements.MinimumBindlessTextures));
+   }
+   ```
+
+5. **Update `tests/src/vulkan/device_selection_tests.cpp`:**
+   - Add the eight features to `kFeatureCases` and remove the variable-size one. The order must be the same as in
+     `kRequiredDeviceFeatures`.
+   - Set the eight new values in `SuitableDevice`, and set `MaxBindlessTextures` to 65,536. Otherwise the tests reject their
+     own GPU.
+   - Test that 65,536 textures are enough and that 65,535 aren't.
+
+**Don't require `shaderStorageImageArrayNonUniformIndexing`.** It lets each pixel use a different storage image. The only
+storage images in this plan are the levels of phase 10's [depth
+pyramid](10-hidden-objects-and-frame-budget.md#3-the-depth-pyramid), and each dispatch writes one level. Sampled images do
+need their version of this feature, which the table already has.
+
+Your GPU and the software driver support everything in this step.
 
 ### 2. The descriptor heap
 
@@ -42,8 +93,11 @@ check it against `Descriptors.MaxBindlessTextures` in `MissingRequirements`.
 
 - One descriptor set: binding 0 is sampled images, binding 1 samplers, binding 2 storage images. Buffers aren't in it;
   they're reached by address.
-- Create the set layout with `UPDATE_AFTER_BIND` and `PARTIALLY_BOUND`. Size each array as the smaller of the engine's
-  limit and the device's.
+- Create the set layout with `UPDATE_AFTER_BIND`, `UPDATE_UNUSED_WHILE_PENDING` and `PARTIALLY_BOUND` on every binding. Size
+  each array as the smaller of the engine's limit and the device's.
+- **`UPDATE_UNUSED_WHILE_PENDING` is what allows writing an unused slot while a frame in flight uses the set.**
+  `UPDATE_AFTER_BIND` [only covers the time](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorBindingFlagBits.html)
+  between binding the set and submitting the command buffer.
 - Slots come from a free list. `Allocate()` and `Free()` are O(1).
 
 ```cpp
@@ -69,7 +123,9 @@ void FreeTexture(u32 index);           // only DeletionQueue calls this
 - `CreateSampler` does the same. Create the fixed set of samplers at startup.
 - **`DestroyImage` frees the slot, and only `DeletionQueue` calls `DestroyImage`.** So a slot is never reused while a
   frame in flight can read it.
-- Descriptor writes happen on the main thread. Vulkan doesn't allow two threads to update one set at once.
+- Descriptor writes happen on the main thread, so that the heap's free lists need no lock. Vulkan itself [allows several
+  threads to write different descriptors](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorBindingFlagBits.html)
+  of one set at the same time, because of the flags from step 2.
 
 ### 4. One pipeline layout
 
@@ -235,7 +291,7 @@ First make the triangle read its colour from a buffer whose address arrives in a
 | `float3` in a struct without the scalar layout flag | Every field after it is off by 4 bytes |
 | Trusting `IsComplete` without the GPU wait | Works on your GPU, garbage on another |
 | Reading from `UploadAllocation::Cpu` | 100 times slower than writing. It isn't cached |
-| Updating descriptors on a worker | A data race the validation layer reports only sometimes |
+| Updating descriptors on a worker | A data race in the heap's free lists, which the validation layer can't see |
 | Blocking when staging is full | Loading a level freezes the window |
 | Submitting a whole texture's copy at once | One slow frame per texture |
 | Starting a long job without a priority | It's `Frame`, so the main thread may run it in the middle of a frame |
@@ -256,7 +312,7 @@ First make the triangle read its colour from a buffer whose address arrives in a
 |---|---|
 | `tests/src/renderer/common/upload_ring_tests.cpp` | Alignment, exact fit, overflow, slots don't overlap, 16 threads allocating at once |
 | `tests/src/jobs/job_priority_tests.cpp` | Urgent jobs run first; a thread waiting for a frame job never runs a background one, for 1, 2 and 15 workers; a thread waiting for a background job does; children inherit, also through `ParallelFor`; the limit holds, and is exempt for waiters; a full job pool doesn't make the main thread run background work; nested waits at every mix of priorities finish; no workers: same order as without priorities; a dependency on a less urgent job asserts |
-| `tests/src/vulkan/device_selection_tests.cpp` | Add: transfer prefers copying alone, then compute without graphics, then graphics; the RX 6900 XT's five families give the compute one |
+| `tests/src/vulkan/device_selection_tests.cpp` | Add: each feature from step 1 is required and turned on; 65,536 bindless textures are enough and 65,535 aren't; transfer prefers copying alone, then compute without graphics, then graphics; the RX 6900 XT's five families give the compute one |
 | `tests/src/renderer/common/uploader_tests.cpp` | Full ring waits; an item larger than the ring; pieces cover every byte once, for buffers and for each block size; never more than the limit per frame; order of values; ready only after the last piece; the owner is released after the last copy, and not before |
 | `tests/src/vulkan/descriptor_heap_tests.cpp` | Allocate, free, reuse order, full, slot 0 reserved |
 | `tests/src/renderer/shaders/shader_rules_tests.cpp` | No raw pointers or direct table access in shaders |

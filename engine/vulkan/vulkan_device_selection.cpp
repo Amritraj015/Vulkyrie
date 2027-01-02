@@ -208,7 +208,7 @@ namespace Vulkyrie {
 
         // The instance was created with Vulkan 1.4, so nothing newer can be used, even if the device reports a higher
         // version. All version checks below use this value and not apiVersion.
-        caps.EffectiveApiVersion = std::min(VULKAN_API_VERSION, baseProperties.apiVersion);
+        caps.EffectiveApiVersion = std::min(kVulkanApiVersion, baseProperties.apiVersion);
 
         if (const StatusCode status = getSupportedDeviceExtensions(device, caps.Extensions); StatusCode::Successful != status) {
             return std::unexpected(status);
@@ -222,7 +222,7 @@ namespace Vulkyrie {
             return caps;
         }
 
-        const bool supportsVulkan14 = VULKAN_API_VERSION <= caps.EffectiveApiVersion;
+        const bool supportsVulkan14 = kVulkanApiVersion <= caps.EffectiveApiVersion;
 
         // ----------------------------------------------------------------------------------------------------
         // Query physical device properties.
@@ -558,10 +558,8 @@ namespace Vulkyrie {
         di.StorageBufferNonUniformIndexing = f12.shaderStorageBufferArrayNonUniformIndexing;
         di.UniformBufferNonUniformIndexing = f12.shaderUniformBufferArrayNonUniformIndexing;
 
-        caps.Features.Bindless = di.DescriptorIndexing && di.RuntimeDescriptorArray && di.PartiallyBound && di.VariableDescriptorCount &&
-                                 di.UpdateUnusedWhilePending && di.UpdateAfterBindSampledImages && di.UpdateAfterBindStorageImages &&
-                                 di.UpdateAfterBindStorageBuffers && di.SampledImageNonUniformIndexing && di.StorageImageNonUniformIndexing &&
-                                 di.StorageBufferNonUniformIndexing;
+        caps.Features.Bindless = di.DescriptorIndexing && di.RuntimeDescriptorArray && di.PartiallyBound && di.UpdateUnusedWhilePending &&
+                                 di.UpdateAfterBindSampledImages && di.UpdateAfterBindStorageImages && di.SampledImageNonUniformIndexing;
 
         caps.Features.MeshShader = hasMeshExtension && meshFeatures.meshShader;
 

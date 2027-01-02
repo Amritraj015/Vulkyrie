@@ -727,7 +727,7 @@ namespace Vulkyrie {
         applicationInfo.applicationVersion = VK_MAKE_VERSION(appInfo.Version.Major, appInfo.Version.Minor, appInfo.Version.Patch);
         applicationInfo.pEngineName = kEngineName.Data();
         applicationInfo.engineVersion = VK_MAKE_VERSION(kEngineMajorVersion, kEngineMinorVersion, kEnginePatchVersion);
-        applicationInfo.apiVersion = VULKAN_API_VERSION;
+        applicationInfo.apiVersion = kVulkanApiVersion;
 
         VkInstanceCreateInfo instanceCreateInfo{};
         instanceCreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
