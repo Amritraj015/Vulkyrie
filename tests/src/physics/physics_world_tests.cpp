@@ -332,7 +332,7 @@ TEST_CASE("PhysicsWorld - The mixed scene ends at the recorded positions", "[phy
     }
 
     // Without contacts the narrow phase was never exercised and the positions would prove little.
-    REQUIRE(scene.GetMostContactPairs() == 29);
+    REQUIRE(scene.GetMostContactPairs() == 32);
     REQUIRE(scene.GetSleepingBodyCount() == 1);
     REQUIRE(scene.GetResizedBody().GetCollider(0).GetWorldSpaceAABB().GetMax().x > -12.0f + 0.85f);
 

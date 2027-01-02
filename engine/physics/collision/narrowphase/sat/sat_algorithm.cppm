@@ -188,6 +188,21 @@ namespace Vulkyrie {
                                                           const TransformComponent &polyhedronOneToTwoTransform,
                                                           size_t faceIndex) const;
 
+        /** @brief Computes the penetration depth of two polyhedra against the direction of an axis. This is how far
+         * polyhedronTwo would have to move against the axis to leave polyhedronOne on the other side.
+         * @param polyhedronOne The first convex polyhedron.
+         * @param polyhedronTwo The second convex polyhedron.
+         * @param polyhedronOneToTwo The transform from the local space of polyhedronOne to that of polyhedronTwo.
+         * @param polyhedronTwoToOne The transform from the local space of polyhedronTwo to that of polyhedronOne.
+         * @param axis The normalized axis in the local space of polyhedronTwo, pointing from polyhedronOne to
+         * polyhedronTwo.
+         * @returns The penetration depth. Zero or a negative value means that the axis separates the shapes. */
+        f32 computeOppositePenetrationDepth(const ConvexPolyhedronShape &polyhedronOne,
+                                            const ConvexPolyhedronShape &polyhedronTwo,
+                                            const TransformComponent &polyhedronOneToTwo,
+                                            const TransformComponent &polyhedronTwoToOne,
+                                            const glm::vec3 &axis) const;
+
         /** @brief Tests the normals of all faces of polyhedronOne as separating axes. It stops at the first one that
          * separates the shapes.
          * @param polyhedronOne The polyhedron whose faces are tested.

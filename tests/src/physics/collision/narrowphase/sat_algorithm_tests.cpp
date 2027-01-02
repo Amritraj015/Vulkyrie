@@ -35,6 +35,76 @@ namespace {
         return t;
     }
 
+    /** @brief The result of one check of a `BoxPair`. */
+    struct BoxPairResult final {
+        bool IsColliding;
+
+        /** @brief The largest penetration depth of all contact points, or 0 if there are none. */
+        f32 Depth;
+
+        /** @brief The normal of the first contact point, or zero if there is none. It points from box one to box two. */
+        glm::vec3 Normal;
+    };
+
+    /** @brief Two boxes that are checked once per step. As in `CollisionSystem`, each step gets the result of the last
+     * one, so that the algorithm can reuse its axis. Box one stays at the origin. */
+    class BoxPair final {
+    public:
+        BoxPair(glm::vec3 halfExtentsOne, glm::quat rotationOne, glm::vec3 halfExtentsTwo, glm::quat rotationTwo)
+            : mBoxOne(halfExtentsOne, mContext.GetBoxShapeHalfEdgeMesh())
+            , mBoxTwo(halfExtentsTwo, mContext.GetBoxShapeHalfEdgeMesh())
+            , mRotationOne(rotationOne)
+            , mRotationTwo(rotationTwo) {
+        }
+
+        BoxPairResult Step(glm::vec3 positionTwo) {
+            NarrowPhaseDataBatch batch;
+            batch.AddNarrowPhaseData(0, Entity(0, 0), Entity(1, 0), mBoxOne, mBoxTwo,
+                                     MakeTransform(glm::vec3(0.0f), mRotationOne),
+                                     MakeTransform(positionTwo, mRotationTwo),
+                                     true, LastFrame);
+
+            ConvexPolyhedronVsConvexPolyhedronAlgorithm algorithm;
+            const bool isColliding = algorithm.PerformCollisionCheck(batch, 0, 1, true);
+
+            LastFrame.WasColliding = isColliding;
+            LastFrame.IsValid = true;
+
+            BoxPairResult result{ isColliding, 0.0f, glm::vec3(0.0f) };
+
+            for (size_t i = 0; i < batch.Data[0].ContactPointCount; ++i) {
+                result.Depth = glm::max(result.Depth, batch.Data[0].ContactPoints[i].PenetrationDepth);
+                result.Normal = batch.Data[0].ContactPoints[0].WorldSpaceContactNormal;
+            }
+
+            return result;
+        }
+
+        LastFrameCollisionData LastFrame;
+
+    private:
+        PhysicsContext mContext;
+        BoxShape mBoxOne;
+        BoxShape mBoxTwo;
+        glm::quat mRotationOne;
+        glm::quat mRotationTwo;
+    };
+
+    void RequireContact(const BoxPairResult &result, f32 normalY, f32 depth) {
+        REQUIRE(result.IsColliding);
+        REQUIRE(result.Normal.x == Approx(0.0f).margin(1e-4));
+        REQUIRE(result.Normal.y == Approx(normalY).margin(1e-4));
+        REQUIRE(result.Normal.z == Approx(0.0f).margin(1e-4));
+        REQUIRE(result.Depth == Approx(depth).margin(1e-4));
+    }
+
+    void RequireNoContact(const BoxPairResult &result) {
+        REQUIRE_FALSE(result.IsColliding);
+        REQUIRE(result.Depth == 0.0f);
+    }
+
+    constexpr glm::quat NO_ROTATION(1.0f, 0.0f, 0.0f, 0.0f);
+
 } // namespace
 
 // ============================================================================
@@ -391,4 +461,91 @@ TEST_CASE("SATAlgorithm - IsMinkowskiFaceCapsuleVsEdge with segment along X axis
     glm::vec3 faceNormal2(-0.6f, 0.8f, 0.0f); // dot < 0
 
     REQUIRE(sat.IsMinkowskiFaceCapsuleVsEdge(capsuleSegment, faceNormal1, faceNormal2));
+}
+
+// ============================================================================
+// SAT - Convex Polyhedron vs Convex Polyhedron, reusing the axis of the last step
+// ============================================================================
+
+TEST_CASE("SATAlgorithm - box that passes through a slab gets its contact from the nearer side", "[physics][narrowphase][sat]") {
+    // The first contact is on a face of box one, which is the slab. Its top is at y=0.5.
+    BoxPair pair({ 5.0f, 0.5f, 5.0f }, NO_ROTATION, glm::vec3(0.5f), NO_ROTATION);
+
+    RequireContact(pair.Step({ 0.0f, 0.9f, 0.0f }), 1.0f, 0.1f);
+    REQUIRE(pair.LastFrame.SATIsAxisFacePolyhedronOne);
+
+    SECTION("still overlapping the far side") {
+        RequireContact(pair.Step({ 0.0f, -0.9f, 0.0f }), -1.0f, 0.1f);
+    }
+
+    SECTION("just past the far side") {
+        RequireNoContact(pair.Step({ 0.0f, -1.05f, 0.0f }));
+    }
+}
+
+TEST_CASE("SATAlgorithm - tilted box that passes through a slab gets its contact from the nearer side", "[physics][narrowphase][sat]") {
+    // The box is turned by 30 degrees around z, so the first contact is on a face of box two, which is the slab.
+    const f32 angle = glm::radians(30.0f);
+    const f32 halfHeight = 0.5f * (glm::cos(angle) + glm::sin(angle));
+    const glm::quat tilt(glm::cos(angle * 0.5f), 0.0f, 0.0f, glm::sin(angle * 0.5f));
+    BoxPair pair(glm::vec3(0.5f), tilt, { 5.0f, 0.5f, 5.0f }, NO_ROTATION);
+
+    RequireContact(pair.Step({ 0.0f, -(halfHeight + 0.4f), 0.0f }), -1.0f, 0.1f);
+    REQUIRE(pair.LastFrame.SATIsAxisFacePolyhedronTwo);
+
+    SECTION("still overlapping the far side") {
+        RequireContact(pair.Step({ 0.0f, halfHeight + 0.4f, 0.0f }), 1.0f, 0.1f);
+    }
+
+    SECTION("just past the far side") {
+        RequireNoContact(pair.Step({ 0.0f, halfHeight + 0.55f, 0.0f }));
+    }
+}
+
+TEST_CASE("SATAlgorithm - crossed box edges that pass through each other get their contact from the nearer side", "[physics][narrowphase][sat]") {
+    // Each box is turned by 45 degrees around its long side, so that an edge points up and another one down. The long
+    // sides cross each other at a right angle, so the first contact is between two edges.
+    const f32 halfAngle = glm::radians(22.5f);
+    const f32 halfHeight = 0.5f * glm::sqrt(2.0f);
+    BoxPair pair({ 0.5f, 0.5f, 2.0f },
+                 glm::quat(glm::cos(halfAngle), 0.0f, 0.0f, glm::sin(halfAngle)),
+                 { 2.0f, 0.5f, 0.5f },
+                 glm::quat(glm::cos(halfAngle), glm::sin(halfAngle), 0.0f, 0.0f));
+
+    RequireContact(pair.Step({ 0.0f, (2.0f * halfHeight) - 0.1f, 0.0f }), 1.0f, 0.1f);
+    REQUIRE_FALSE(pair.LastFrame.SATIsAxisFacePolyhedronOne);
+    REQUIRE_FALSE(pair.LastFrame.SATIsAxisFacePolyhedronTwo);
+
+    SECTION("still overlapping the far side") {
+        RequireContact(pair.Step({ 0.0f, 0.1f - (2.0f * halfHeight), 0.0f }), -1.0f, 0.1f);
+    }
+
+    SECTION("just past the far side") {
+        RequireNoContact(pair.Step({ 0.0f, -(2.0f * halfHeight) - 0.05f, 0.0f }));
+    }
+}
+
+TEST_CASE("SATAlgorithm - box falling slowly through a slab always gets its contact from the nearer side", "[physics][narrowphase][sat]") {
+    BoxPair pair({ 5.0f, 0.5f, 5.0f }, NO_ROTATION, glm::vec3(0.5f), NO_ROTATION);
+
+    // The boxes touch while the distance between their centers is less than 1.
+    for (f32 y = 1.13f; y > -1.2f; y -= 0.06f) {
+        CAPTURE(y);
+        const BoxPairResult result = pair.Step({ 0.0f, y, 0.0f });
+
+        if (glm::abs(y) < 1.0f) {
+            RequireContact(result, glm::sign(y), 1.0f - glm::abs(y));
+        } else {
+            RequireNoContact(result);
+        }
+    }
+}
+
+TEST_CASE("SATAlgorithm - box keeps the axis of the last step while it is on the same side", "[physics][narrowphase][sat]") {
+    BoxPair pair(glm::vec3(0.5f), NO_ROTATION, glm::vec3(0.5f), NO_ROTATION);
+
+    RequireContact(pair.Step({ 0.0f, 0.9f, 0.0f }), 1.0f, 0.1f);
+
+    // The overlap along x is only 0.15 now, but the contact stays on the top face.
+    RequireContact(pair.Step({ 0.85f, 0.8f, 0.0f }), 1.0f, 0.2f);
 }

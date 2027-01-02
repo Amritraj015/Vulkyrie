@@ -30,7 +30,11 @@ namespace {
      * narrow-phase tests. */
     class PairBatch final {
     public:
-        PairBatch(CollisionShape &shapeOne, CollisionShape &shapeTwo, const glm::vec3 &offset)
+        PairBatch(CollisionShape &shapeOne,
+                  CollisionShape &shapeTwo,
+                  const glm::vec3 &offset,
+                  const glm::quat &rotationOne = glm::quat(1.f, 0.f, 0.f, 0.f),
+                  const glm::quat &rotationTwo = glm::quat(1.f, 0.f, 0.f, 0.f))
             : mLastFrame(PAIRS) {
             Batch.Data.reserve(PAIRS);
 
@@ -41,8 +45,8 @@ namespace {
                                          Entity((2 * i) + 1, 0),
                                          shapeOne,
                                          shapeTwo,
-                                         { glm::quat(1.f, 0.f, 0.f, 0.f), base },
-                                         { glm::quat(1.f, 0.f, 0.f, 0.f), base + offset },
+                                         { rotationOne, base },
+                                         { rotationTwo, base + offset },
                                          false,
                                          mLastFrame[i]);
             }
@@ -61,6 +65,15 @@ namespace {
             }
 
             return Batch;
+        }
+
+        /** @brief Stores that all pairs collided in the last step, so that the next check reuses their axes. Call it
+         * after a check that found collisions. */
+        void MarkAsCollidedLastFrame() {
+            for (LastFrameCollisionData &lastFrame : mLastFrame) {
+                lastFrame.WasColliding = true;
+                lastFrame.IsValid = true;
+            }
         }
 
         NarrowPhaseDataBatch Batch;
@@ -101,5 +114,36 @@ TEST_CASE("Narrow phase", "[physics]") {
 
     BENCHMARK("Capsule vs capsule - 1000 pairs") {
         return capsuleVsCapsule.PerformCollisionCheck(capsules.Fresh(), 0, PAIRS);
+    };
+
+    BoxShape slab(glm::vec3(2.f, 0.5f, 2.f), context.GetBoxShapeHalfEdgeMesh());
+    PairBatch boxesOnSlabs(slab, box, glm::vec3(0.f, 0.9f, 0.f));
+    ConvexPolyhedronVsConvexPolyhedronAlgorithm boxVsBox;
+    REQUIRE(boxVsBox.PerformCollisionCheck(boxesOnSlabs.Fresh(), 0, PAIRS, false));
+
+    BENCHMARK("Box vs box, all axes - 1000 pairs") {
+        return boxVsBox.PerformCollisionCheck(boxesOnSlabs.Fresh(), 0, PAIRS, false);
+    };
+
+    boxesOnSlabs.MarkAsCollidedLastFrame();
+
+    BENCHMARK("Box vs box, face axis of the last step - 1000 pairs") {
+        return boxVsBox.PerformCollisionCheck(boxesOnSlabs.Fresh(), 0, PAIRS, true);
+    };
+
+    // The long sides cross at a right angle. Each box is turned by 45 degrees around its long side, so two edges touch.
+    const f32 halfAngle = glm::radians(22.5f);
+    BoxShape beamOne(glm::vec3(0.5f, 0.5f, 2.f), context.GetBoxShapeHalfEdgeMesh());
+    BoxShape beamTwo(glm::vec3(2.f, 0.5f, 0.5f), context.GetBoxShapeHalfEdgeMesh());
+    PairBatch crossedBeams(beamOne,
+                           beamTwo,
+                           glm::vec3(0.f, 1.3f, 0.f),
+                           glm::quat(glm::cos(halfAngle), 0.f, 0.f, glm::sin(halfAngle)),
+                           glm::quat(glm::cos(halfAngle), glm::sin(halfAngle), 0.f, 0.f));
+    REQUIRE(boxVsBox.PerformCollisionCheck(crossedBeams.Fresh(), 0, PAIRS, false));
+    crossedBeams.MarkAsCollidedLastFrame();
+
+    BENCHMARK("Box vs box, edge axis of the last step - 1000 pairs") {
+        return boxVsBox.PerformCollisionCheck(crossedBeams.Fresh(), 0, PAIRS, true);
     };
 }

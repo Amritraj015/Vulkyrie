@@ -311,6 +311,10 @@ namespace Vulkyrie {
                 // Test the axis of the last frame first, because it is likely to still give the result. If it still
                 // separates the shapes, there is no collision. If the shapes still overlap on it, the contacts can be
                 // computed on it. In both cases, the other axes don't have to be tested.
+                //
+                // The depth on an axis only grows while one shape moves through the other, even after it has left on the
+                // far side. So the axis is only reused while the shapes overlap at least as far in the opposite
+                // direction.
 
                 // If the previous separating axis (or axis with minimum penetration depth)
                 // was a face normal of polyhedron 1
@@ -327,7 +331,13 @@ namespace Vulkyrie {
                     }
 
                     // The two shapes were overlapping in the previous frame and still seem to overlap in this one
-                    if (lastFrameCollisionData.WasColliding && _clipWithPreviousAxisIfStillColliding && penetrationDepth > 0.0f) {
+                    if (lastFrameCollisionData.WasColliding && _clipWithPreviousAxisIfStillColliding && penetrationDepth > 0.0f &&
+                        penetrationDepth <= computeOppositePenetrationDepth(*polyhedronOne,
+                                                                            *polyhedronTwo,
+                                                                            polyhedronOneToTwo,
+                                                                            polyhedronTwoToOne,
+                                                                            polyhedronOneToTwo.Rotation *
+                                                                                polyhedronOne->GetFaceNormal(lastFrameCollisionData.SATMinAxisFaceIndex))) {
 
                         minPenetrationDepth = penetrationDepth;
                         minFaceIndex = lastFrameCollisionData.SATMinAxisFaceIndex;
@@ -371,7 +381,12 @@ namespace Vulkyrie {
                     }
 
                     // The two shapes were overlapping in the previous frame and still seem to overlap in this one
-                    if (lastFrameCollisionData.WasColliding && _clipWithPreviousAxisIfStillColliding && penetrationDepth > 0.0f) {
+                    if (lastFrameCollisionData.WasColliding && _clipWithPreviousAxisIfStillColliding && penetrationDepth > 0.0f &&
+                        penetrationDepth <= computeOppositePenetrationDepth(*polyhedronOne,
+                                                                            *polyhedronTwo,
+                                                                            polyhedronOneToTwo,
+                                                                            polyhedronTwoToOne,
+                                                                            -polyhedronTwo->GetFaceNormal(lastFrameCollisionData.SATMinAxisFaceIndex))) {
 
                         minPenetrationDepth = penetrationDepth;
                         minFaceIndex = lastFrameCollisionData.SATMinAxisFaceIndex;
@@ -442,7 +457,9 @@ namespace Vulkyrie {
 
                         // If the shapes were overlapping on the previous axis and still seem to overlap in this frame
                         if (lastFrameCollisionData.WasColliding && _clipWithPreviousAxisIfStillColliding && penetrationDepth > 0.0f &&
-                            penetrationDepth < std::numeric_limits<f32>::max()) {
+                            penetrationDepth < std::numeric_limits<f32>::max() &&
+                            penetrationDepth <= computeOppositePenetrationDepth(
+                                                    *polyhedronOne, *polyhedronTwo, polyhedronOneToTwo, polyhedronTwoToOne, separatingAxisPolyhedron2Space)) {
 
                             // Compute the closest points between the two edges (in the local-space of polyhedron 2)
                             glm::vec3 closestPointPolyhedron1Edge, closestPointPolyhedron2Edge;
@@ -921,6 +938,17 @@ namespace Vulkyrie {
         f32 penetrationDepth = glm::dot(faceVertex - supportPoint, faceNormalInPolyhedronTwoSpace);
 
         return penetrationDepth;
+    }
+
+    f32 SATAlgorithm::computeOppositePenetrationDepth(const ConvexPolyhedronShape &polyhedronOne,
+                                                      const ConvexPolyhedronShape &polyhedronTwo,
+                                                      const TransformComponent &polyhedronOneToTwo,
+                                                      const TransformComponent &polyhedronTwoToOne,
+                                                      const glm::vec3 &axis) const {
+        const glm::vec3 supportPointOne = polyhedronOneToTwo * polyhedronOne.GetLocalSupportPointWithoutMargin(-(polyhedronTwoToOne.Rotation * axis));
+        const glm::vec3 supportPointTwo = polyhedronTwo.GetLocalSupportPointWithoutMargin(axis);
+
+        return glm::dot(supportPointTwo - supportPointOne, axis);
     }
 
     f32 SATAlgorithm::testFacesDirectionPolyhedronVsPolyhedron(const ConvexPolyhedronShape &polyhedronOne,
